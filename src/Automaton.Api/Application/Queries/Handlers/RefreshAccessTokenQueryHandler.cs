@@ -4,6 +4,7 @@ using Automaton.Api.Services;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using System.Collections.Immutable;
+using System.Security.Authentication;
 
 namespace Automaton.Api.Application.Queries.Handlers
 {
@@ -37,7 +38,7 @@ namespace Automaton.Api.Application.Queries.Handlers
 
             if (refreshToken == null)
             {
-                throw new InvalidOperationException("Refresh token not found.");
+                throw new AuthenticationException("Refresh token not found.");
             }
 
             refreshToken.ValidateRefreshToken();
@@ -46,7 +47,7 @@ namespace Automaton.Api.Application.Queries.Handlers
 
             if (user == null)
             {
-                throw new InvalidOperationException($"User: '{refreshToken.UserId}' not found.");
+                throw new AuthenticationException($"User: '{refreshToken.UserId}' not found.");
             }
 
             var newRefreshToken = new RefreshToken(user.Id, request.RefreshTokenExpirationDays);
@@ -86,7 +87,7 @@ namespace Automaton.Api.Application.Queries.Handlers
                     ex,
                     "Concurrency issue refreshing token for user {UserId}. The token may have been already refreshed or revoked elsewhere.",
                     userId);
-                throw new InvalidOperationException("Refresh token refresh operation failed. Please try again.", ex);
+                throw new AuthenticationException("Refresh token refresh operation failed. Please try again.", ex);
             }
             catch
             {
