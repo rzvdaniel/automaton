@@ -32,6 +32,18 @@ interface PageGuard {
   assertClean(context: string): void
 }
 
+function isKnownGoogleFontsCspError(text: string): boolean {
+  if (!text.includes('Content Security Policy')) return false
+  for (const match of text.matchAll(/https?:\/\/[^\s'"]+/g)) {
+    try {
+      if (new URL(match[0]).hostname === 'fonts.googleapis.com') return true
+    } catch {
+      // Ignore malformed URLs in console output.
+    }
+  }
+  return false
+}
+
 function attachPageGuard(page: Page): PageGuard {
   let consoleErrors: string[] = []
   let failedRequests: string[] = []
@@ -42,7 +54,7 @@ function attachPageGuard(page: Page): PageGuard {
       const text = msg.text()
       if (expected404Count > 0 && text.includes('status of 404')) return
       // Pre-existing CSP mismatch on 0.2.202: index.html loads Google Fonts while style-src is 'self' 'unsafe-inline'.
-      if (text.includes('fonts.googleapis.com') && text.includes('Content Security Policy')) return
+      if (isKnownGoogleFontsCspError(text)) return
       consoleErrors.push(text)
     }
   })
