@@ -216,8 +216,9 @@ restore_failure_message() { # classify restore.sh failure from its log so the me
 }
 # restore-wait:end
 
-checks() { # checks LABEL
+checks() { # checks LABEL [SMOKE_LABEL]
     step "Checks ($1)"
+    local smoke_label="${2:-}"
     # The certificate that Studio really serves: the Let's Encrypt run shows its issuer, the custom run the CI one.
     issuer=$(openssl s_client -connect "studio.$domain:443" -servername "studio.$domain" </dev/null 2>/dev/null | openssl x509 -noout -issuer 2>/dev/null | sed 's/^issuer= *//' || true)
     summary "- $1: certificate issuer \`${issuer:-unknown}\` ($([[ -n "$tls_args" ]] && echo custom || echo "Let's Encrypt"))"
@@ -274,6 +275,26 @@ echo "\$url" > /root/ci-app-url
 for i in \$(seq 1 30); do [ "\$(curl -s -o /dev/null -w '%{http_code}' "\$url")" = 200 ] && exit 0; sleep 10; done
 echo "The published app at \$url did not answer 200" >&2; exit 1
 REMOTE
+    if [[ -n "$smoke_label" ]]; then
+        step "Studio browser smoke check ($1)"
+        local repo_root smoke_app_id smoke_out
+        repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+        smoke_app_id=$(remote 'export PATH="$HOME/.local/bin:$PATH"; automaton apps --json' | jq -r '[.apps[] | select((.name // .Name) | startswith("CI Hello"))][0] | (.id // .Id) // empty' || true)
+        smoke_out="${STUDIO_SMOKE_DIR:-$work/studio-smoke}/$smoke_label"
+        mkdir -p "$smoke_out"
+        (
+            cd "$repo_root/src/automaton-studio-vue"
+            AUTOMATON_TEST_STUDIO_URL="https://studio.$domain" \
+            AUTOMATON_TEST_ADMIN_EMAIL="$email" \
+            AUTOMATON_TEST_ADMIN_PASSWORD="$password" \
+            AUTOMATON_TEST_APP_ID="$smoke_app_id" \
+            AUTOMATON_TEST_APP_NAME="CI Hello" \
+            AUTOMATON_SMOKE_DIR="$smoke_out" \
+            STUDIO_SMOKE_BREAK_APPS="${STUDIO_SMOKE_BREAK_APPS:-}" \
+                npm run smoke
+        ) || fail "$1: Studio browser smoke check failed (see the lines above)"
+        summary "- $1: Studio browser smoke check passed"
+    fi
     echo "Checks passed ($1)"
 }
 
@@ -281,7 +302,11 @@ step 'Wait for first boot'
 wait_ssh
 wait_healthy
 password=''
-checks "fresh install of $first"
+if [[ "$mode" == fresh ]]; then
+    checks "fresh install of $first" fresh
+else
+    checks "fresh install of $first"
+fi
 
 scan() { # scan LABEL [api]: "api" adds the signed-in scan of the whole API (fresh installs only)
     step "External scan ($1)"
@@ -308,7 +333,7 @@ automaton server update --version $VERSION --wait --timeout 1800
 REMOTE
     wait_healthy
     remote 'rm -rf /root/hello'
-    checks "after the upgrade to $VERSION"
+    checks "after the upgrade to $VERSION" upgrade
 fi
 if [[ "$mode" == restore || "$mode" == all ]]; then
     [[ "$mode" == all ]] && scan "upgrade"
@@ -350,7 +375,7 @@ REMOTE
     wait_install_lock
     if [[ "$mode" == all ]]; then
         password=''
-        checks "fresh install of $VERSION"
+        checks "fresh install of $VERSION" fresh
         scan "fresh install" api
     fi
 

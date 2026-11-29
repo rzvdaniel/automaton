@@ -1,11 +1,14 @@
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
-import { goTo, signIn } from './accounts'
+import { goTo, hasCredentials, signIn } from './accounts'
 
-// Read-only checks of the main Studio pages after an update. Each page is also saved as a screenshot in
-// smoke-results/ so a reviewer can look at it. Checks run in order on one signed-in page per role.
+// Read-only checks of the main Studio pages after an install or update. Each page is also saved as a screenshot in
+// smoke-results/ (or AUTOMATON_SMOKE_DIR) so a reviewer can look at it. Checks run in order on one signed-in page per role.
 test.describe.configure({ mode: 'serial' })
 
-const heading = (page: Page, name: string) => page.getByRole('heading', { name, exact: true })
+const smokeDir = process.env.AUTOMATON_SMOKE_DIR || 'smoke-results'
+const heading = (page: Page, name: string | RegExp) => page.getByRole('heading', { name, exact: typeof name === 'string' })
 
 /** Optional branches (no app or project on the server) are reported, not passed silently. */
 function skipped(what: string) {
@@ -13,22 +16,129 @@ function skipped(what: string) {
 }
 
 async function shot(page: Page, name: string) {
-  await page.screenshot({ path: `smoke-results/${name}.png`, fullPage: true })
+  mkdirSync(smokeDir, { recursive: true })
+  await page.screenshot({ path: join(smokeDir, `${name}.png`), fullPage: true })
+}
+
+function isExpectedFailure(status: number, url: string): boolean {
+  if (status === 401) return true
+  // AppDocsTab probes optional README files in app source; a static hello app has none.
+  if (status === 404 && /\/api\/apps\/[^/]+\/source\/(docs\/)?README\.md$/i.test(url)) return true
+  return false
+}
+
+interface PageGuard {
+  reset(): void
+  assertClean(context: string): void
+}
+
+function attachPageGuard(page: Page): PageGuard {
+  let consoleErrors: string[] = []
+  let failedRequests: string[] = []
+  let expected404Count = 0
+
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') {
+      const text = msg.text()
+      if (expected404Count > 0 && text.includes('status of 404')) return
+      consoleErrors.push(text)
+    }
+  })
+
+  page.on('pageerror', (err) => {
+    consoleErrors.push(`pageerror: ${err.message}`)
+  })
+
+  page.on('response', (res) => {
+    const status = res.status()
+    const url = res.url()
+    if (status >= 400) {
+      if (isExpectedFailure(status, url)) {
+        if (status === 404) expected404Count += 1
+        return
+      }
+      failedRequests.push(`${status} ${res.request().method()} ${url}`)
+    }
+  })
+
+  return {
+    reset() {
+      consoleErrors = []
+      failedRequests = []
+      expected404Count = 0
+    },
+    assertClean(context: string) {
+      const reasons: string[] = []
+      for (const req of failedRequests) reasons.push(`failed request: ${req}`)
+      for (const err of consoleErrors) reasons.push(`console error: ${err}`)
+      expect(reasons, `${context} had errors:\n${reasons.join('\n')}`).toEqual([])
+    },
+  }
+}
+
+async function openPage(page: Page, path: string) {
+  const res = await page.request.get(path)
+  expect(res.status(), `GET ${path} should return HTTP 200`).toBe(200)
+  await goTo(page, path)
 }
 
 test.describe('as the system administrator', () => {
   let page: Page
-  test.beforeAll(async ({ browser }) => { page = await signIn(browser, 'ADMIN') })
-  test.afterAll(async () => { await page?.context().close() })
+  let guard: PageGuard
+  let resolvedAppId = process.env.AUTOMATON_TEST_APP_ID ?? ''
+  const appNamePattern = process.env.AUTOMATON_TEST_APP_NAME
+    ? new RegExp(process.env.AUTOMATON_TEST_APP_NAME.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    : null
+
+  test.beforeAll(async ({ browser }) => {
+    page = await signIn(browser, 'ADMIN')
+    guard = attachPageGuard(page)
+    if (process.env.STUDIO_SMOKE_BREAK_APPS === '1') {
+      await page.route('**/api/apps*', (route) =>
+        route.fulfill({
+          status: 500,
+          contentType: 'application/json',
+          body: '{"error":"Injected 500 for smoke failure test"}',
+        }),
+      )
+    }
+  })
+  test.beforeEach(() => {
+    guard.reset()
+  })
+  test.afterEach(async () => {
+    await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {})
+    guard.assertClean(test.info().title)
+  })
+  test.afterAll(async () => {
+    await page?.context().close()
+  })
+
+  test('Home page loads', async () => {
+    await openPage(page, '/home')
+    await expect(heading(page, 'Home')).toBeVisible()
+    await shot(page, 'admin-home')
+  })
 
   test('Apps start page loads', async () => {
-    await goTo(page, '/apps')
+    await openPage(page, '/apps')
     await expect(heading(page, 'Apps')).toBeVisible()
+    if (!resolvedAppId) {
+      const href = await page.locator('a[href^="/apps/"]').first().getAttribute('href').catch(() => null)
+      const match = href ? /^\/apps\/([^/?#]+)/.exec(href) : null
+      if (match) resolvedAppId = match[1]
+    }
     await shot(page, 'admin-apps-start')
   })
 
+  test('Server page loads', async () => {
+    await openPage(page, '/server')
+    await expect(heading(page, 'Server')).toBeVisible()
+    await shot(page, 'admin-server')
+  })
+
   test('Admin → Users opens People, lists members and opens Create with password', async () => {
-    await goTo(page, '/admin/users')
+    await openPage(page, '/admin/users')
     await expect(page).toHaveURL(/\/people/)
     await expect(heading(page, 'People')).toBeVisible()
     await expect(page.getByRole('heading', { name: /^Members\b/ })).toBeVisible()
@@ -41,7 +151,7 @@ test.describe('as the system administrator', () => {
   })
 
   test('Admin → Apps lists apps and opens a Permissions tab when one exists', async () => {
-    await goTo(page, '/admin/apps')
+    await openPage(page, '/admin/apps')
     await expect(page.getByText('Every app on this server')).toBeVisible()
     await shot(page, 'admin-apps')
     const app = page.locator('a[href*="/admin/apps/"]').first()
@@ -54,7 +164,7 @@ test.describe('as the system administrator', () => {
   })
 
   test('Admin → Installation opens Settings and scrolls to Server settings', async () => {
-    await goTo(page, '/admin/installation')
+    await openPage(page, '/admin/installation')
     await expect(page).toHaveURL(/\/settings/)
     const serverSettings = heading(page, 'Server settings')
     await serverSettings.scrollIntoViewIfNeeded()
@@ -67,7 +177,7 @@ test.describe('as the system administrator', () => {
     await page.setViewportSize({ width: 390, height: 844 })
     try {
       for (const path of ['/apps', '/settings']) {
-        await goTo(page, path)
+        await openPage(page, path)
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
         expect(overflow, path).toBeLessThanOrEqual(1)
       }
@@ -78,7 +188,7 @@ test.describe('as the system administrator', () => {
 
   test('dark theme renders', async () => {
     // Sets the theme class directly: the toolbar switch also saves the choice to the user's settings on the server.
-    await goTo(page, '/admin/users')
+    await openPage(page, '/admin/users')
     const background = () =>
       page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--p-content-background').trim())
     await page.evaluate(() => document.documentElement.classList.remove('app-dark'))
@@ -90,20 +200,57 @@ test.describe('as the system administrator', () => {
   })
 
   test('a direct load of /apikeys shows Studio, not the API (#540)', async () => {
-    await page.goto('/apikeys')
+    const res = await page.goto('/apikeys')
+    expect(res?.status()).toBe(200)
     await expect(page).not.toHaveURL(/\/login/)
     await expect(heading(page, 'API Keys')).toBeVisible()
     await shot(page, 'admin-apikeys')
   })
+
+  // App tabs run last: navigating away from /apps/:id can fire empty-id requests on older releases.
+  for (const tab of [
+    { view: 'overview', label: 'Overview', slug: 'admin-app-overview' },
+    { view: 'settings', label: 'Settings', slug: 'admin-app-settings' },
+    { view: 'actions', label: 'Actions', slug: 'admin-app-actions' },
+    { view: 'docs', label: 'Docs', slug: 'admin-app-docs' },
+  ]) {
+    test(`App ${tab.label} tab loads`, async () => {
+      if (!resolvedAppId) {
+        skipped(`App ${tab.label} tab: the server has no apps`)
+        return
+      }
+      await openPage(page, `/apps/${resolvedAppId}?view=${tab.view}`)
+      const targetHeading = appNamePattern
+        ? page.getByRole('heading', { name: appNamePattern }).first()
+        : page.getByRole('heading').first()
+      await expect(targetHeading).toBeVisible()
+      await shot(page, tab.slug)
+    })
+  }
 })
 
 test.describe('as a regular user', () => {
+  test.skip(!hasCredentials('USER'), 'No USER account configured')
+
   let page: Page
-  test.beforeAll(async ({ browser }) => { page = await signIn(browser, 'USER') })
-  test.afterAll(async () => { await page?.context().close() })
+  let guard: PageGuard
+  test.beforeAll(async ({ browser }) => {
+    page = await signIn(browser, 'USER')
+    guard = attachPageGuard(page)
+  })
+  test.beforeEach(() => {
+    guard.reset()
+  })
+  test.afterEach(async () => {
+    await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {})
+    guard.assertClean(test.info().title)
+  })
+  test.afterAll(async () => {
+    await page?.context().close()
+  })
 
   test('Apps start page loads and Admin is refused', async () => {
-    await goTo(page, '/apps')
+    await openPage(page, '/apps')
     await expect(heading(page, 'Apps')).toBeVisible()
     await shot(page, 'user-apps-start')
     await goTo(page, '/admin/users')
@@ -112,7 +259,7 @@ test.describe('as a regular user', () => {
 
   test('phone width has no horizontal scroll', async () => {
     await page.setViewportSize({ width: 390, height: 844 })
-    await goTo(page, '/apps')
+    await openPage(page, '/apps')
     await expect(heading(page, 'Apps')).toBeVisible()
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     expect(overflow).toBeLessThanOrEqual(1)

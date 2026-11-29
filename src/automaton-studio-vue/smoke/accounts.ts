@@ -1,14 +1,16 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { expect, type Browser, type Page } from '@playwright/test'
 
-// Test-server accounts from the agent credentials file. Values are never printed or written to results.
+// Test-server accounts from env vars (CI) or the agent credentials file (test server).
+// Values are never printed or written to results.
 export type Role = 'ADMIN' | 'USER'
 
 const file = process.env.AUTOMATON_TEST_ACCOUNTS ?? join(homedir(), '.config', 'automaton-test', 'accounts.env')
 
 function readAccounts(): Record<string, string> {
+  if (!existsSync(file)) return {}
   const values: Record<string, string> = {}
   for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
     const match = /^(AUTOMATON_TEST_[A-Z0-9_]+)=(.*)$/.exec(line)
@@ -17,11 +19,20 @@ function readAccounts(): Record<string, string> {
   return values
 }
 
+export function hasCredentials(role: Role): boolean {
+  if (process.env[`AUTOMATON_TEST_${role}_EMAIL`] && process.env[`AUTOMATON_TEST_${role}_PASSWORD`]) return true
+  const values = readAccounts()
+  return Boolean(values[`AUTOMATON_TEST_${role}_EMAIL`] && values[`AUTOMATON_TEST_${role}_PASSWORD`])
+}
+
 export function credentials(role: Role): { email: string; password: string } {
+  const envEmail = process.env[`AUTOMATON_TEST_${role}_EMAIL`]
+  const envPassword = process.env[`AUTOMATON_TEST_${role}_PASSWORD`]
+  if (envEmail && envPassword) return { email: envEmail, password: envPassword }
   const values = readAccounts()
   const email = values[`AUTOMATON_TEST_${role}_EMAIL`]
   const password = values[`AUTOMATON_TEST_${role}_PASSWORD`]
-  if (!email || !password) throw new Error(`No ${role} account in the test credentials file.`)
+  if (!email || !password) throw new Error(`No ${role} account in env vars or the test credentials file.`)
   return { email, password }
 }
 

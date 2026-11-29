@@ -19,11 +19,10 @@ The test server is shared. Only one agent at a time releases and upgrades it.
 
 ## The release check
 
-1. **Install check** passes for the release (CI, fresh throwaway server).
+1. **Install check** passes for the release (CI, fresh throwaway server): covers upgrade, fresh install, restore, CLI, Runner, hello app, external scans, and the Playwright Studio smoke check (`npm run smoke` on both upgraded and fresh installs, with screenshots uploaded as an artifact).
 2. **Upgrade** the test server from the previous release; health, version and Runners are up.
-3. **Studio smoke check** in a browser (part of the install check once #1904 lands; until then `npm run smoke`, below).
-4. **Spot-checks** (1 spot-check per 5 issues in the release, rounded up, at least 1 and at most 5): the riskiest issues in the release (Runner, migrations, auth, install or update scripts first,
-   otherwise picked at random). Each gets its **Done when** run in full and a proof (`proof.py`).
+3. **Spot-checks** (1 spot-check per 5 issues in the release, rounded up, at least 1 and at most 5): the riskiest issues in the release (Runner, migrations, auth, install or update scripts first,
+   otherwise picked at random). Each gets its **Done when** run in full and a proof (`proof.py`). The agent run does only the spot-checks (plus the full check of any issue whose PR lacks a proof line); it does not re-run the Studio smoke check unless the install check did not cover it.
 
 Nothing else is re-checked. A merged PR without a proof line for a **Done when** item is a finding on the PR (the
 merge gate should have refused it), checked in full here.
