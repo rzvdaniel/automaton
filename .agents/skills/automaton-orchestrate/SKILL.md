@@ -102,9 +102,10 @@ switches it on; if a post-deploy check fails, roll back and report instead of fi
 
 ## Closing issues
 
-Merged with proof is done for the board (card to Done). After the production update run
-`python .agents/tools/close-released-issues.py --version server-vX.Y.Z` (dry run, then `--apply`): it closes every issue
-whose PR is in the release, adds `live` and names the version. `verification-failed` goes back to an agent and stays
+A PR with `Closes #N` closes its issue at merge (card to Done); the release summary issue records what reached
+production. An issue still open after its PR merged (`Part of #N`) is closed by hand when nothing is left, never sent
+back to Ready. After the production update run `python .agents/tools/close-released-issues.py --version server-vX.Y.Z`
+(dry run, then `--apply`) for the `Part of` leftovers. `verification-failed` goes back to an agent and stays
 open. Do not accept gaps yourself.
 
 ## Releases and production

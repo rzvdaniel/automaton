@@ -179,8 +179,8 @@ on pull requests that change `src/Automaton.Cli` or `src/automaton-studio-vue` w
   what is missing) or `verification-failed`. Other issues get no label: their PR proof is the verification.
 - `verification-failed`: comment the findings and move the card to `Ready for agents`
   (`bash .agents/tools/agent-board.sh move <owner/repo> <number> "Ready for agents"`).
-- **Close at the production update:** whoever deploys closes every issue whose PR is in the deployed release and not
-  `verification-failed`, with `live` and a comment naming the version (`.agents/tools/close-released-issues.py`).
+- **Closing:** issues close at merge (`Closes #N`). A `verification-failed` spot-check reopens its issue and moves it to
+  `Ready for agents`. The release summary issue lists what each deploy shipped.
 
 ## Production
 
