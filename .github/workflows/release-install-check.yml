@@ -35,6 +35,10 @@ on:
         description: 'Test the failure path: restore with a wrong key (the run must fail at the restore job)'
         type: boolean
         default: false
+      smoke_break_apps:
+        description: 'Test the failure path: inject HTTP 500 on /api/apps during the Studio smoke check'
+        type: boolean
+        default: false
 permissions:
   contents: read
 # One server at a time: both runs share the Cloudflare zone and the hcloud project.
@@ -154,6 +158,11 @@ jobs:
           curl -fsSL "https://github.com/hetznercloud/cli/releases/download/v${HCLOUD_VERSION}/hcloud-linux-amd64.tar.gz" -o hcloud.tgz
           sudo tar -xzf hcloud.tgz -C /usr/local/bin hcloud
           hcloud version
+      - name: Install Studio Playwright dependencies
+        working-directory: src/automaton-studio-vue
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
       - name: Pick the releases
         id: versions
         env:
@@ -190,10 +199,20 @@ jobs:
           VERSION: ${{ steps.versions.outputs.version }}
           PREVIOUS: ${{ steps.versions.outputs.previous }}
           RESTORE_WRONG_KEY: ${{ inputs.restore_wrong_key && '1' || '' }}
+          STUDIO_SMOKE_DIR: ${{ runner.temp }}/studio-smoke
+          STUDIO_SMOKE_BREAK_APPS: ${{ inputs.smoke_break_apps && '1' || '' }}
           # The weekly run is fresh only: the upgrade and restore paths do not depend on the certificate.
           MODE: ${{ github.event_name == 'schedule' && 'fresh' || inputs.mode || 'all' }}
           TLS_MODE: ${{ (github.event_name == 'schedule' || inputs.tls == 'letsencrypt') && 'letsencrypt' || 'custom' }}
         run: bash scripts/ci/release-install-check.sh "$MODE"
+      - name: Upload Studio smoke screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-smoke-screenshots
+          path: ${{ runner.temp }}/studio-smoke
+          retention-days: 7
+          if-no-files-found: ignore
       # The scripts delete what they create; this also covers a cancelled run.
       - name: Delete leftover servers of this run
         if: always()
