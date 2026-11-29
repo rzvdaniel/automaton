@@ -676,7 +676,8 @@ print("ci-tick-ok")
 PY
 automaton validate
 automaton deploy --non-interactive
-automaton action schedule add tick --cron '* * * * *'
+cron_min=\$(date -u -d '+2 minutes' +%-M)
+automaton action schedule add tick --cron "\$cron_min * * * *"
 printf '%s' 'secret-v1-$run_id' | automaton secrets set CI_SECRET
 publish=\$(timeout 600 automaton publish --yes --slug "ci-probe-\$RANDOM")
 probe_url=\$(grep -oE 'https://[^ ]+' <<< "\$publish" | head -1)
@@ -718,7 +719,7 @@ token=\$(python3 -c 'import json, sys; print(json.dumps({"email": sys.argv[1], "
 test -n "\$token"
 
 sched_ok=0
-for i in \$(seq 1 40); do
+for i in \$(seq 1 60); do
     execs=\$(curl -fsS -H "Authorization: Bearer \$token" "https://api.$domain/api/apps/\$probe_app_id/action-executions" 2>/dev/null || echo '[]')
     if python3 -c '
 import json, sys
@@ -736,7 +737,7 @@ sys.exit(0 if ok else 1)
     fi
     sleep 3
 done
-[ "\$sched_ok" = 1 ] || { echo "Scheduled action 'tick' did not record a Succeeded execution within 120s" >&2; exit 1; }
+[ "\$sched_ok" = 1 ] || { echo "Scheduled action 'tick' did not record a Succeeded execution within 180s" >&2; exit 1; }
 echo "Scheduled action 'tick' ran and succeeded"
 REMOTE
     summary "- secret changed: passed"
