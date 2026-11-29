@@ -16,4 +16,6 @@ When blocked (an owner decision, an owner-only step, a deploy waiting for "deplo
 
 Plan issues: one open `supervisor` issue per plan. When its plan is done (or after a week), write a short summary as the last comment, close it, and open a new `supervisor` issue with the next plan (Ready for agents plus what the owner asked), mentioning `@rzvdaniel`.
 
+A systemd timer restarts this session daily at 04:30 UTC (fresh context); state lives on the `supervisor` issue, not in this session.
+
 Keep turns short: read the board and PRs, act, stop. Use subagents only per the orchestrate skill's model rules.
