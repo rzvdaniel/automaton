@@ -244,7 +244,7 @@ if [[ "$catalog_code" != 200 ]]; then
     printf 'FAIL %-13s %-5s %-8s GET /api/catalog -> got %s, expected 200\n' catalog list sysadmin "$catalog_code"
     fail_count=$((fail_count + 1))
 else
-    entry_json=$(jq -c '[.apps[] | select((.requiresNewerServer // false) == false and (.requiresNewerRunner // false) == false and (.installedAppId == null))][0] // empty' "$work/resp")
+    entry_json=$(jq -c '[.apps[] | select((.requiresNewerServer // false) == false and (.requiresNewerRunner // false) == false and (.installedAppId == null) and ((.permissions // []) | length == 0))][0] // [.apps[] | select((.requiresNewerServer // false) == false and (.requiresNewerRunner // false) == false and (.installedAppId == null))][0] // empty' "$work/resp")
     if [[ -z "$entry_json" ]]; then
         printf 'FAIL %-13s %-5s %-8s GET /api/catalog -> no installable app found\n' catalog list sysadmin
         fail_count=$((fail_count + 1))
@@ -267,27 +267,33 @@ else
             printf 'PASS %-13s %-5s %-8s POST /api/catalog/install (%s) -> %s\n' catalog install sysadmin "$cat_name" "$install_code"
             pass_count=$((pass_count + 1))
 
-            # Wait up to 300s for the catalog app to reach running.
-            running=false
-            last_status='unknown'
-            for _ in $(seq 1 60); do
-                if [[ "$(api_call "$sysadmin_token" GET '/api/apps/status')" == 200 ]]; then
-                    last_status=$(jq -r --arg id "$created_catalog_app_id" \
-                        '[.[] | select((.id // .Id) == $id)][0] | (.liveStatus // .LiveStatus // "unknown")' "$work/resp")
-                    if [[ "${last_status,,}" == "running" ]]; then
-                        running=true
-                        break
-                    fi
-                fi
-                sleep 5
-            done
-
-            if [[ "$running" == true ]]; then
-                printf 'PASS %-13s %-5s %-8s %s reached running\n' catalog running sysadmin "$cat_name"
-                pass_count=$((pass_count + 1))
-            else
-                printf 'FAIL %-13s %-5s %-8s %s did not reach running within 300s (last status: %s)\n' catalog running sysadmin "$cat_name" "$last_status"
+            deploy_code=$(api_call "$sysadmin_token" POST "/api/apps/$created_catalog_app_id/deploy")
+            if [[ "$deploy_code" != 202 && "$deploy_code" != 200 ]]; then
+                printf 'FAIL %-13s %-5s %-8s POST /api/apps/%s/deploy -> got %s, expected 202\n' catalog deploy sysadmin "$created_catalog_app_id" "$deploy_code"
                 fail_count=$((fail_count + 1))
+            else
+                # Wait up to 300s for the catalog app to reach running.
+                running=false
+                last_status='unknown'
+                for _ in $(seq 1 60); do
+                    if [[ "$(api_call "$sysadmin_token" GET '/api/apps/status')" == 200 ]]; then
+                        last_status=$(jq -r --arg id "$created_catalog_app_id" \
+                            '[.[] | select((.id // .Id) == $id)][0] | (.liveStatus // .LiveStatus // "unknown")' "$work/resp")
+                        if [[ "${last_status,,}" == "running" ]]; then
+                            running=true
+                            break
+                        fi
+                    fi
+                    sleep 5
+                done
+
+                if [[ "$running" == true ]]; then
+                    printf 'PASS %-13s %-5s %-8s %s reached running\n' catalog running sysadmin "$cat_name"
+                    pass_count=$((pass_count + 1))
+                else
+                    printf 'FAIL %-13s %-5s %-8s %s did not reach running within 300s (last status: %s)\n' catalog running sysadmin "$cat_name" "$last_status"
+                    fail_count=$((fail_count + 1))
+                fi
             fi
 
             delete_code=$(api_call "$sysadmin_token" DELETE "/api/apps/$created_catalog_app_id")
