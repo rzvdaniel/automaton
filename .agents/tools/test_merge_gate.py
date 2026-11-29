@@ -7,7 +7,7 @@ spec.loader.exec_module(gate)
 OWNERS = "# comment\n/src/Automaton.Identity/ @o\n/scripts/update-automaton.sh @o  # why\n\n# --- security pass ---\n/.github/workflows/ @o\n"
 PATTERNS = gate.owner_patterns(OWNERS)
 SECURITY = gate.security_patterns(OWNERS)
-BODY = "Refs #1.\n**How verified:** x\n```\n$ run\nok\n```\n**Risk:** medium\n**How to revert:** revert this PR\n**Docs:** none, because test"
+BODY = "Part of #1.\n**How verified:** x\n```\n$ run\nok\n```\n**Risk:** medium\n**How to revert:** revert this PR\n**Docs:** none, because test"
 GREEN = [{"name": "tests", "conclusion": "SUCCESS"}]
 
 
@@ -159,7 +159,8 @@ class Gate(unittest.TestCase):
         self.assertEqual(failed(gate.check(pr(["README.md"], checks=[]), PATTERNS)), ["ci"])
         pending = [{"name": "tests", "status": "IN_PROGRESS", "conclusion": ""}]
         self.assertEqual(failed(gate.check(pr(["README.md"], checks=pending), PATTERNS)), ["ci"])
-        self.assertEqual(failed(gate.check(pr(["README.md"], body=BODY + "\nFixes #12"), PATTERNS)), ["description"])
+        self.assertEqual(failed(gate.check(pr(["README.md"], body=BODY.replace("Part of #1", "Closes #12")), PATTERNS)), [])
+        self.assertEqual(failed(gate.check(pr(["README.md"], body=BODY.replace("Part of #1", "Refs #1")), PATTERNS)), ["description"])
         self.assertEqual(failed(gate.check(pr(["README.md"], body="Refs #1"), PATTERNS)), ["description"])
 
 

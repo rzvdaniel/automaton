@@ -23,6 +23,7 @@ SECURITY_MARKER = "# --- security pass ---"
 # Skills, AGENTS.md, templates and the guidance shipped to users' agents steer agents, so they are never low.
 PEOPLE_DOCS = ("docs/",)
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
+PART_OF = re.compile(r"\bpart of\s+#\d+", re.I)
 CLOSING = re.compile(r"\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\s+#\d+", re.I)
 GREEN = {"SUCCESS", "SKIPPED", "NEUTRAL"}
 # A pull request that deletes more than this many lines of src/ (or removes a project) is high: a revert brings the
@@ -162,7 +163,7 @@ def proof_row(pr: dict, body: str) -> tuple[str, str, str] | None:
 
 INSTALL_CHECK_PATHS = re.compile(r"^(scripts/ci/|\.github/workflows/release-install-check\.yml$)")
 RUN_URL = re.compile(r"/actions/runs/(\d+)")
-ISSUE_REF = re.compile(r"\b(?:refs?|part of)\s+#(\d+)", re.I)
+ISSUE_REF = re.compile(r"\b(?:refs?|part of|close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)", re.I)
 DONE_WHEN_HEADING = re.compile(r"^[ \t]*(?:#{1,6}[ \t]*)?(?:\*\*|__)?Done when[ \t]*:?(?:\*\*|__)?[ \t]*:?[ \t]*$", re.I)
 ANY_HEADING = re.compile(r"^[ \t]*(?:#{1,6}[ \t]+\S|(?:\*\*|__)[A-Za-z][A-Za-z ]*:?(?:\*\*|__)[ \t]*:?[ \t]*$)")
 BULLET_LINE = re.compile(r"^[ \t]*(?:[-*]|\d+\.)[ \t]+(?:\[[ xX]\][ \t]+)?\S")
@@ -286,8 +287,8 @@ def check(pr: dict, patterns: list[str], security: list[str] = (), skip_ci: bool
     body = pr.get("body") or ""
     missing = [part for part in ("How verified", "Risk", "How to revert", "Docs")
                if not re.search(r"^\W*" + part + r"\W*:", body, re.I | re.M)]
-    if CLOSING.search(body):
-        rows.append(("FAIL", "description", "says Closes/Fixes #N; an issue closes only when it is live"))
+    if not (CLOSING.search(body) or PART_OF.search(body)):
+        rows.append(("FAIL", "description", "names no issue: write Closes #N (whole issue, closes at merge) or Part of #N"))
     elif missing:
         rows.append(("FAIL", "description", "missing: " + ", ".join(missing)))
     else:

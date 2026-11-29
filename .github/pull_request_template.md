@@ -1,4 +1,4 @@
-Refs #<issue>.
+Closes #<issue>. (Part of #<issue> when it delivers only part.)
 
 - **<behaviour>:** what changed and why, one line each.
 - **Docs:** `updated <page>` (user pages are in `src/automaton-vue/docs`; also Admin or architecture docs) or `none, because ...`.
