@@ -672,7 +672,8 @@ spec:
     - AppRunner
 YAML
 cat > actions/tick/main.py <<'PY'
-print("ci-tick-ok")
+import json
+print(json.dumps({"ok": True}))
 PY
 automaton validate
 automaton deploy --non-interactive
