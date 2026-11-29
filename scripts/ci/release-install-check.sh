@@ -727,7 +727,7 @@ execs = json.load(sys.stdin)
 if not isinstance(execs, list):
     sys.exit(1)
 ok = any(
-    (e.get("actionKey") or e.get("ActionKey")) == "tick"
+    (e.get("moduleKey") or e.get("ModuleKey") or e.get("actionKey") or e.get("ActionKey")) == "tick"
     and (e.get("status") or e.get("Status")) == "Succeeded"
     for e in execs if isinstance(e, dict)
 )
@@ -737,7 +737,7 @@ sys.exit(0 if ok else 1)
     fi
     sleep 3
 done
-[ "\$sched_ok" = 1 ] || { echo "Scheduled action 'tick' did not record a Succeeded execution within 180s" >&2; exit 1; }
+[ "\$sched_ok" = 1 ] || { echo "Scheduled action 'tick' did not record a Succeeded execution within 180s (last response: \$execs)" >&2; exit 1; }
 echo "Scheduled action 'tick' ran and succeeded"
 REMOTE
     summary "- secret changed: passed"
