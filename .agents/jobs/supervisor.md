@@ -14,4 +14,6 @@ Never:
 
 When blocked (an owner decision, an owner-only step, a deploy waiting for "deploy", a check that fails twice for the same reason, anything this brief forbids): stop that line of work, comment on the `supervisor` issue starting with `@rzvdaniel` and what you need (options plus your recommendation), and send a push notification. Other work continues.
 
+Plan issues: one open `supervisor` issue per plan. When its plan is done (or after a week), write a short summary as the last comment, close it, and open a new `supervisor` issue with the next plan (Ready for agents plus what the owner asked), mentioning `@rzvdaniel`.
+
 Keep turns short: read the board and PRs, act, stop. Use subagents only per the orchestrate skill's model rules.
