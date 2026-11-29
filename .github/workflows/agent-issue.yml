@@ -37,7 +37,7 @@ jobs:
       group: agent
       cancel-in-progress: false
     runs-on: [self-hosted, agent]
-    timeout-minutes: 190
+    timeout-minutes: 160
     steps:
       - name: Run the agent
         env:
@@ -45,7 +45,7 @@ jobs:
           PROMPT_FILE: .agents/jobs/implement-issue.md
           ISSUE_URL: ${{ github.event.issue.html_url || format('https://github.com/{0}/issues/{1}', inputs.repo, inputs.number) }}
           AGENT_REPO: ${{ inputs.repo || github.repository }}
-          AGENT_TASK_TIMEOUT: 180m
+          AGENT_TASK_TIMEOUT: 90m
           # Repo variables (#1864): AGENT_CLI claude|agy, AGENT_MODEL; with agy, a failed run or one without a PR reruns on claude.
           AGENT_CLI: ${{ inputs.agent_cli || vars.AGENT_CLI }}
           AGENT_MODEL: ${{ inputs.agent_model || vars.AGENT_MODEL }}

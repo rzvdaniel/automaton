@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Test agent-run.sh with fake claude/agy/gh and a temp repo: shared checkout stays on main, worktree removed after the run.
 set -euo pipefail
-unset AGENT_CLI AGENT_MODEL AGENT_REPO AGENT_RECORD AGENT_EFFORT AGENT_FALLBACK_MODEL AGENT_TASK_TIMEOUT AGENT_AGY_TIMEOUT ISSUE_URL PR_URL
+unset AGENT_CLI AGENT_MODEL AGENT_REPO AGENT_RECORD AGENT_EFFORT AGENT_FALLBACK_CLI AGENT_FALLBACK_MODEL AGENT_TASK_TIMEOUT AGENT_AGY_TIMEOUT ISSUE_URL PR_URL
 tools=$(cd "$(dirname "$0")" && pwd)
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 git init -q --bare "$t/origin.git"
@@ -84,4 +84,18 @@ exit 0
 ' "$t" "$t" > "$t/bin/claude"
 run_agy env FAKE_AGY_RC=1 FAKE_PRS=1 AGENT_REPO=o/other
 grep -q agents-ok "$t/calls" || { echo "FAIL: fallback in another repo lost the agents: $(cat "$t/calls")"; exit 1; }
+# #1933: a run that sleeps past AGENT_TASK_TIMEOUT is stopped at the cap (exit 124) and posts a hand-off comment with the tail of the log;
+# the fallback gets only what is left of the cap, not a new budget.
+printf '#!/bin/sh\necho "step 1 done"\necho "last error: stuck waiting"\nsleep 10\n' > "$t/bin/agy"
+printf '#!/bin/sh\necho "claude-fallback-ran" >> "%s/calls"\nsleep 10\n' "$t" > "$t/bin/claude"
+chmod +x "$t/bin/agy" "$t/bin/claude"
+rm -f "$t/calls" "$t/comments"
+rc=0
+HOME="$t/home" PATH="$t/bin:$PATH" AGENT_WORKDIR="$t/base" AGENT_WORK_ROOT="$t/work" PROMPT_FILE=prompt.md \
+  AGENT_CLI=agy AGENT_TASK_TIMEOUT=2s ISSUE_URL=https://github.com/o/automaton/issues/42 GITHUB_RUN_ID=11 \
+  bash "$tools/agent-run.sh" || rc=$?
+[ "$rc" = 124 ] || { echo "FAIL: expected exit 124 on cap, got $rc"; exit 1; }
+[ ! -f "$t/calls" ] || { echo "FAIL: fallback ran after cap was already exhausted: $(cat "$t/calls")"; exit 1; }
+grep -q "hit the 2s time cap" "$t/comments" || { echo "FAIL: missing cap hand-off comment: $(cat "$t/comments")"; exit 1; }
+grep -q "last error: stuck waiting" "$t/comments" || { echo "FAIL: cap hand-off comment missing log tail: $(cat "$t/comments")"; exit 1; }
 echo "PASS"

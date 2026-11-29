@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run one agent prompt on an agent machine (called by the agent workflows) through an agent tool adapter (agents/<tool>.sh: claude, agy).
-# Env: PROMPT_FILE (repo path), PR_URL (replaces PR_URL in the prompt), AGENT_REPO (owner/repo of the issue; its checkout ~/<repo> is the work base), ISSUE_URL (replaces ISSUE_URL in the prompt), AGENT_TASK_TIMEOUT (default 3h),
+# Env: PROMPT_FILE (repo path), PR_URL (replaces PR_URL in the prompt), AGENT_REPO (owner/repo of the issue; its checkout ~/<repo> is the work base), ISSUE_URL (replaces ISSUE_URL in the prompt), AGENT_TASK_TIMEOUT (default 90m),
 # AGENT_CLI (an adapter name: claude, agy; unknown names run claude), AGENT_MODEL (sonnet for claude, gemini-4-hydrogen-high for agy), AGENT_FALLBACK_CLI and AGENT_FALLBACK_MODEL (the retry after a failed agy run), AGENT_EFFORT (low, claude only), CLAUDE_CODE_OAUTH_TOKEN (never printed),
 # AGENT_RECORD=1: post one line on the issue with the tool, model, minutes and whether the Claude fallback ran (#1864).
 # With agy, a failed run, a usage limit or a run that leaves no pull request for the issue runs once more on claude.
@@ -40,8 +40,9 @@ mkdir -p "$work_root"
 for d in "$work_root"/*/; do [ -d "$d" ] && { git worktree remove --force "$d" 2>/dev/null || rm -rf "$d"; }; done
 git worktree prune
 wt="$work_root/${GITHUB_RUN_ID:-$$}-${GITHUB_RUN_ATTEMPT:-1}"
+run_log=$(mktemp)
 git worktree add -q --detach "$wt" origin/main
-cleanup() { cd "$base" && { git worktree remove --force "$wt" 2>/dev/null || rm -rf "$wt"; git worktree prune; }; }
+cleanup() { rm -f "$run_log"; cd "$base" && { git worktree remove --force "$wt" 2>/dev/null || rm -rf "$wt"; git worktree prune; }; }
 trap cleanup EXIT
 cd "$wt"
 # Another repository's worktree has no Automaton agent definitions or skills: bring them from the shared checkout
@@ -59,16 +60,28 @@ bring_agents
 prompt=$(cat "$prompt_base/$PROMPT_FILE"); prompt=${prompt//ISSUE_URL/${ISSUE_URL:-}}; prompt=${prompt//PR_URL/${PR_URL:-}}
 adapters="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/agents"
 cli=${AGENT_CLI:-claude}; [[ $cli =~ ^[a-z0-9-]+$ && -f "$adapters/$cli.sh" ]] || cli=claude
-timeout_after=${AGENT_TASK_TIMEOUT:-3h}
-# With agy, keep time for one Claude fallback inside the job's limit: agy gets AGENT_AGY_TIMEOUT (default 100m),
-# the fallback what is left of AGENT_TASK_TIMEOUT (in minutes, e.g. 180m).
-total_min=${timeout_after%m}; [[ $total_min =~ ^[0-9]+$ ]] || total_min=180
-agy_timeout=${AGENT_AGY_TIMEOUT:-100m}
+to_seconds() {
+  case "$1" in
+    *h) [[ ${1%h} =~ ^[0-9]+$ ]] && echo $(( ${1%h} * 3600 )) || echo 5400 ;;
+    *m) [[ ${1%m} =~ ^[0-9]+$ ]] && echo $(( ${1%m} * 60 )) || echo 5400 ;;
+    *s) [[ ${1%s} =~ ^[0-9]+$ ]] && echo "${1%s}" || echo 5400 ;;
+    *)  [[ $1 =~ ^[0-9]+$ ]] && echo "$1" || echo 5400 ;;
+  esac
+}
+timeout_after=${AGENT_TASK_TIMEOUT:-90m}
+total_sec=$(to_seconds "$timeout_after")
+# With agy, keep time for one fallback inside the job's limit: agy gets AGENT_AGY_TIMEOUT (default 60m, capped at total_sec),
+# and the fallback gets what is left of AGENT_TASK_TIMEOUT, not a new budget.
+agy_timeout=${AGENT_AGY_TIMEOUT:-60m}
+agy_sec=$(to_seconds "$agy_timeout")
+[ "$agy_sec" -gt "$total_sec" ] && agy_sec=$total_sec
 issue_number=${ISSUE_URL:-}; issue_number=${issue_number##*/}; [[ $issue_number =~ ^[0-9]+$ ]] || issue_number=
-# run_cli <tool> <model>: one run in this worktree through the tool's adapter (agents/<tool>.sh); returns its exit code (124 = timed out)
+# run_cli <tool> <model> <limit_sec>: one run in this worktree through the tool's adapter (agents/<tool>.sh); returns its exit code (124 = timed out)
 run_cli() {
-  local limit=$timeout_after; [ "$1" = agy ] && [ "$fallback" = no ] && limit=$agy_timeout
-  timeout -k 30 "$limit" bash "$adapters/$1.sh" run "$2" "$prompt"
+  local limit=$3 rc
+  timeout -k 30 "${limit}s" bash "$adapters/$1.sh" run "$2" "$prompt" 2>&1 | tee -a "$run_log"
+  rc=${PIPESTATUS[0]}
+  return "$rc"
 }
 # has_pr: an open or merged pull request references the issue (unknown issue: assume yes)
 has_pr() {
@@ -78,27 +91,41 @@ has_pr() {
   n=$(gh pr list -R "${AGENT_REPO:-rzvdaniel/automaton}" --state all --limit 50 --json state,title,body     --jq "[.[] | select(.state != \"CLOSED\") | select((.title + \" \" + .body) | test(\"#$issue_number([^0-9]|\$)\"))] | length" 2>/dev/null) || return 0
   [ "${n:-0}" -gt 0 ]
 }
-started=$(date +%s); fallback=no
+started=$(date +%s); deadline=$(( started + total_sec )); fallback=no
 # The retry after a failed agy run: AGENT_FALLBACK_CLI claude (Claude Code, the default) or agy (Claude models through
 # Antigravity, a separate quota from Gemini and from Claude Code), with AGENT_FALLBACK_MODEL.
 fb_cli=${AGENT_FALLBACK_CLI:-claude}; [[ $fb_cli =~ ^[a-z0-9-]+$ && -f "$adapters/$fb_cli.sh" ]] || fb_cli=claude
 if [ "$fb_cli" = agy ]; then fb_model=${AGENT_FALLBACK_MODEL:-claude-sonnet-5-5-low}; else fb_model=${AGENT_FALLBACK_MODEL:-sonnet}; fi
 if [ "$cli" = agy ]; then model=${AGENT_MODEL:-gemini-4-hydrogen-high}; else model=${AGENT_MODEL:-sonnet}; fi
+first_limit=$total_sec; [ "$cli" = agy ] && first_limit=$agy_sec
 set +e
-run_cli "$cli" "$model"; rc=$?
+run_cli "$cli" "$model" "$first_limit"; rc=$?
 # A usage limit ends agy with an error, or with no pull request; the log's wording is not trusted (it echoes the task).
 if [ "$cli" = agy ] && { [ "$rc" != 0 ] || ! has_pr; }; then
-  echo "agent-run: agy did not finish the job (exit $rc); running it again on $fb_cli ($fb_model)" >&2
-  # a clean worktree (agy's leftovers gone), then the agents and skills again: clean -x removes the copies too
-  if git checkout -q -f --detach origin/main && git clean -qfdx && bring_agents; then
-    fallback=yes; cli=$fb_cli; model=$fb_model
-    used_min=$(( ($(date +%s) - started) / 60 )); timeout_after="$(( total_min - used_min - 5 > 20 ? total_min - used_min - 5 : 20 ))m"
-    run_cli "$cli" "$model"; rc=$?
+  remaining=$(( deadline - $(date +%s) ))
+  if [ "$remaining" -gt 0 ]; then
+    echo "agent-run: agy did not finish the job (exit $rc); running it again on $fb_cli ($fb_model) with ${remaining}s left" >&2
+    # a clean worktree (agy's leftovers gone), then the agents and skills again: clean -x removes the copies too
+    if git checkout -q -f --detach origin/main && git clean -qfdx && bring_agents; then
+      fallback=yes; cli=$fb_cli; model=$fb_model
+      run_cli "$cli" "$model" "$remaining"; rc=$?
+    else
+      echo "agent-run: could not reset the worktree for the fallback; stopping" >&2; rc=1
+    fi
   else
-    echo "agent-run: could not reset the worktree for the fallback; stopping" >&2; rc=1
+    echo "agent-run: agy did not finish the job (exit $rc) and no time remains in the $timeout_after cap; stopping" >&2
   fi
 fi
-[ "$rc" = 124 ] && echo "agent-run: timed out after $timeout_after; stopped" >&2
+if [ "$rc" = 124 ]; then
+  echo "agent-run: timed out after $timeout_after; stopped" >&2
+  if [ -n "$issue_number" ]; then
+    minutes=$(( ($(date +%s) - started + 59) / 60 ))
+    tail_out=$(tail -n 40 "$run_log" 2>/dev/null || true)
+    [ -n "$tail_out" ] || tail_out="(no output captured)"
+    body=$(printf 'Agent run hit the %s time cap (tool %s, model %s, %s min, fallback: %s) and was stopped.\n\nLast output:\n```\n%s\n```' "$timeout_after" "$cli" "$model" "$minutes" "$fallback" "$tail_out")
+    gh issue comment "$issue_number" -R "${AGENT_REPO:-rzvdaniel/automaton}" --body "$body" >/dev/null 2>&1 || true
+  fi
+fi
 if [ "${AGENT_RECORD:-}" = 1 ] && [ -n "$issue_number" ]; then
   minutes=$(( ($(date +%s) - started + 59) / 60 ))
   gh issue comment "$issue_number" -R "${AGENT_REPO:-rzvdaniel/automaton}"     --body "Agent run: tool $cli, model $model, $minutes min, fallback: $fallback, exit $rc." >/dev/null 2>&1 || true
