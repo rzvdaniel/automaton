@@ -9,7 +9,7 @@ v() { bash "$d/verify-trigger.sh" "$@"; }
 echo server-v0.2.197 > "$t/version"
 [[ $(v check) == "run server-v0.2.197" ]] || { echo "FAIL: new version"; exit 1; }
 VERIFY_N=0; export VERIFY_N
-[[ $(v check) == "skip: nothing in Verify" ]] || { echo "FAIL: empty Verify"; exit 1; }
+[[ $(v check) == "run server-v0.2.197" ]] || { echo "FAIL: an empty Verify column must not skip"; exit 1; }
 VERIFY_N=3; export VERIFY_N
 v done
 rc=0; v done >/dev/null || rc=$?; [[ $rc == 3 ]] || { echo "FAIL: second claim must exit 3"; exit 1; }

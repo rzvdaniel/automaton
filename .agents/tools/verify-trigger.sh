@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Decide whether a release verification run must start (issue #1800). Runs on the test server's agent runner.
-#   verify-trigger.sh check   prints "run <version>" when the installed test-server version has not been verified yet
-#                             and the board has issues in Verify; otherwise "skip: <reason>". Always exits 0.
+#   verify-trigger.sh check   prints "run <version>" when the installed test-server version has not been verified yet;
+#                             otherwise "skip: <reason>". Always exits 0. Issues close at merge, so the board's Verify
+#                             column is no signal; the verifier takes its issues from the release's PRs.
 #   verify-trigger.sh done [v] records version v (default: the installed one) as verified (called when a run starts, so a failed run is not retried every poll).
 #                             Exits 3 without changing anything when v is already recorded: runs triggered together all
 #                             passed "check" before any recorded it, so only the first one may go on.
@@ -18,9 +19,6 @@ case ${1:-} in
   check)
     [[ -n $installed ]] || { echo "skip: no installed version in $VF"; exit 0; }
     [[ $installed != "$(cat "$SF" 2>/dev/null || true)" ]] || { echo "skip: $installed already verified"; exit 0; }
-    n=$("$GH" project item-list "${BOARD##*/}" --owner "${BOARD%%/*}" --format json -L 200 \
-      --jq '[.items[]|select(.content.type=="Issue" and .status=="Verify")]|length')
-    [[ ${n:-0} -gt 0 ]] || { echo "skip: nothing in Verify"; exit 0; }
     echo "run $installed" ;;
   done)
     installed=${2:-$installed}
