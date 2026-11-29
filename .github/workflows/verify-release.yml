@@ -1,10 +1,10 @@
 name: Verify release
 
-# Starts the release verification by itself once the test server runs a version nobody has checked yet and issues wait
-# in Verify (#1800). It polls the installed version, so it works however the test server was upgraded.
+# Runs the release check once per new test-server version (#1800). Server release starts it right after it upgrades
+# the test server; the daily poll catches a manual or missed upgrade. The version check makes extra starts harmless.
 on:
   schedule:
-    - cron: '*/10 * * * *'
+    - cron: '17 6 * * *'
   workflow_dispatch:
 
 permissions:

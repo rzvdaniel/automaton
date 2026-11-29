@@ -50,8 +50,8 @@ the command Studio shows under **Runners → Upgrade runner**.
 
 ## Automatic start
 
-The `Verify release` workflow (`.github/workflows/verify-release.yml`) polls the test server every 10 minutes and runs
-the release check (`.agents/jobs/verify-release.md`) once per new version. After a failed run delete the state file
+The `Verify release` workflow (`.github/workflows/verify-release.yml`) starts right after a release upgrades the test
+server (plus a daily poll for missed or manual upgrades) and runs the release check (`.agents/jobs/verify-release.md`) once per new version. After a failed run delete the state file
 (`~/.local/state/automaton/verified-version`) and run `gh workflow run verify-release.yml`.
 
 ## Test accounts
