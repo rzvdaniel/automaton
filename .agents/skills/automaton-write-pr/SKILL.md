@@ -29,8 +29,8 @@ Fill in [`.github/pull_request_template.md`](../../../.github/pull_request_templ
   work can follow it: who signs in, what they do, what they see. It comes from the issue's "Done when". Every value in it (a setting, a limit, an input)
   must pass this PR's own validation, and every item must be runnable by an agent on the test server without breaking it (or name the install check's throwaway server or the test hook it runs on): check the minimum and maximum in the code before you write it.
 
-Write `Closes #N` when the PR delivers the whole issue: GitHub closes it at merge, so no agent picks it again. Use
-`Part of #N` only when the PR delivers part of it; the issue then stays open for the rest.
+The merge gate closes the issue at merge: from the branch name (`agent/<N>-...`) or `Closes #N`. Write `Part of #N`
+when the PR delivers only part of the issue; it then stays open.
 
 ## Documentation
 

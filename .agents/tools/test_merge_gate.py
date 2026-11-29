@@ -168,6 +168,19 @@ FENCED = "\n```text\n$ curl -i x\nHTTP/1.1 200\n```"
 IMG = "![shot](https://github.com/user-attachments/assets/1)"
 
 
+class CloseAtMerge(unittest.TestCase):
+    def test_issue_from_branch_or_keyword(self):
+        self.assertEqual(gate.issue_to_close({"headRefName": "agent/1904-smoke", "body": "x"}), "1904")
+        self.assertEqual(gate.issue_to_close({"headRefName": "fix", "body": "Closes #12"}), "12")
+        self.assertIsNone(gate.issue_to_close({"headRefName": "agent/1904-smoke", "body": "Part of #1904"}))
+        self.assertIsNone(gate.issue_to_close({"headRefName": "fix", "body": "Refs #3"}))
+
+    def test_agent_branch_needs_no_keyword(self):
+        p = pr(["README.md"], body=BODY.replace("Part of #1", "Refs #1"))
+        p["headRefName"] = "agent/1-x"
+        self.assertEqual(failed(gate.check(p, PATTERNS)), [])
+
+
 class Proof(unittest.TestCase):
     def verdict(self, paths, verified, author=""):
         body = "**How verified:** " + verified + "\n**Risk:** low\n**How to revert:** r\n**Docs:** none, because t"
