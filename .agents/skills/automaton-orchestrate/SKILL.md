@@ -43,11 +43,11 @@ It does **not** write product code (exception: skills, docs and small chores the
 - **Lanes.** Give each agent an area whose files no other running agent touches (a Studio page, the CLI, the Runner,
   docs). Two issues in the same files go to the same agent, one after the other. Shared files (routes, navigation,
   migrations, translations) get one owner per batch.
-- **Batches.** Agents work to a merged PR and stop; they do not release or upgrade the test server. When the batch is
-  merged and `main` is green, cut one release, upgrade the test server once, and have one verifier run every PR's
-  "Check after release" list ([verify-release skill](../automaton-verify-release/SKILL.md)). Then update production
-  once. Risky changes (Runner, migrations, install or update scripts) get a release of their own, so a failure points
-  at one change.
+- **Batches.** Agents work to a merged PR (with proof lines for every **Done when**) and stop. When the batch is
+  merged and `main` is green, cut one release; it upgrades the test server, and the release check runs once
+  ([verify-release skill](../automaton-verify-release/SKILL.md): install check, upgrade, smoke, 3 spot-checks). A
+  pass goes to production on the owner's "deploy". Risky changes (Runner, migrations, install or update scripts) get a
+  release of their own.
 - **Start small.** Two or three agents until a batch goes through with no failed check, then add more. The limit is
   how fast reviews and the release check keep up, not how many agents can type.
 - **Stalls.** Watch every agent you start: run `.agents/tools/agent-watchdog.sh <transcript-dir> <minutes> <ids...>`
@@ -102,10 +102,10 @@ switches it on; if a post-deploy check fails, roll back and report instead of fi
 
 ## Closing issues
 
-`verified` plus the merge gate: update production, then run `python .agents/tools/close-released-issues.py --version server-vX.Y.Z` (dry
-run, then `--apply`) to add `live` and close naming the version. `verified-partial`: if an agent can run the missing
-check, send it back; only what truly cannot be checked goes to the owner, on the list above, and closes when the
-owner accepts the gap in a comment. `verification-failed` goes back to an agent. Do not accept gaps yourself.
+Merged with proof is done for the board (card to Done). After the production update run
+`python .agents/tools/close-released-issues.py --version server-vX.Y.Z` (dry run, then `--apply`): it closes every issue
+whose PR is in the release, adds `live` and names the version. `verification-failed` goes back to an agent and stays
+open. Do not accept gaps yourself.
 
 ## Releases and production
 

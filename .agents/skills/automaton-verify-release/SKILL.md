@@ -1,42 +1,39 @@
 ---
 name: automaton-verify-release
-description: Use after pull requests are merged, to release, upgrade the test server, check each change as real users, attach the proof to each issue and label it - for one change or a whole batch. Also holds the labels, the close gate and the test accounts.
+description: Use to check a release on the test server before production - install check, upgrade, smoke check and 3 spot-checks - and to close released issues. Also holds the test accounts, browser checks and proof format.
 license: Apache-2.0
 ---
 
 # Automaton verify release
 
-Merged is not done. This skill takes merged work to "proved on the test server": one agent's own change, or a batch
-of several agents' changes checked by one verifier.
+Verification checks a **release**, not each issue again. Each issue is proved before merge: its PR's **How verified**
+has a proof line for every **Done when** item (`automaton-implement-issue`). The release check proves that the
+release as a whole works on a real server, so it can go to production.
 
 ## Where to test
 
 All end-to-end checks run on the test server named in `.agents/environment.md`; the exact URLs are in `accounts.env` below.
 An agent running on that machine is already on the test server. Never test on production, and never use a local stack in place of the end-to-end check.
 
-The test server is shared. Only one agent at a time releases and upgrades it: the verifier of a batch, or an agent
-working alone. Everyone else waits for that release instead of cutting another.
+The test server is shared. Only one agent at a time releases and upgrades it.
 
-## One change or a batch
+## The release check
 
-- **One change:** release, upgrade, run the PR's "Check after release" list, proof, label.
-- **A batch:** list the PRs merged since the last release (`gh pr list --state merged --search "merged:>=<date>"`),
-  release once, upgrade once, then confirm the release instead of redoing every PR's proof:
-  - **Check what a PR cannot:** the upgrade from the previous release, the whole batch together (including Studio smoke
-    checks), real domains and certificates, plus a **spot-check of 3 issues picked at random** from the release.
-  - **Trust proven PRs:** when a PR's **How verified** section has a proof line covering every **Done when** item of its
-    issue, trust that proof instead of re-running those items (unless the issue is one of the 3 random spot-checks).
-  - **Check gaps in full:** an issue whose PR has no proof line for a **Done when** item gets that item checked in full
-    on the test server. A "Check after release" list that is missing or too vague to follow is a finding on that PR;
-    write the checks from the issue's "Done when".
-  - **Record the mode per issue:** in each issue's proof and in the batch summary, say whether it was `trusted proof`,
-    `spot-checked`, or `checked in full`.
-- Risky changes (Runner, migrations, install or update scripts) get a release of their own, so a failure points at
-  one change.
-- **When a check fails:** label that issue `verification-failed` and fix forward with a small follow-up PR (same
-  review and CI), a new release and a re-check; the other issues in the batch keep their results. Revert instead only
-  when the fix is not quick or the failure blocks other work on the test server. The follow-up PR also fixes the step
-  that should have caught it ([PR review](../pr-review/SKILL.md), last section).
+1. **Install check** passes for the release (CI, fresh throwaway server).
+2. **Upgrade** the test server from the previous release; health, version and Runners are up.
+3. **Studio smoke check** in a browser (part of the install check once #1904 lands; until then `npm run smoke`, below).
+4. **3 spot-checks**: the riskiest issues in the release (Runner, migrations, auth, install or update scripts first,
+   otherwise picked at random). Each gets its **Done when** run in full and a proof (`proof.py`).
+
+Nothing else is re-checked. A merged PR without a proof line for a **Done when** item is a finding on the PR (the
+merge gate should have refused it), checked in full here.
+
+**Result:** one comment on the release summary issue: pass, or the findings. Pass means the release may go to
+production (owner says "deploy"). A spot-check that fails gets `verification-failed` on its issue and a fix-forward
+issue in Ready for agents; it blocks the release only when it would harm production (data loss, security, users
+locked out, a broken upgrade). Anything else ships and is fixed in the next release.
+
+Risky changes (Runner, migrations, install or update scripts) get a release of their own, so a failure points at one change.
 
 ## Release
 
@@ -53,10 +50,9 @@ the command Studio shows under **Runners → Upgrade runner**.
 
 ## Automatic start
 
-The `Verify release` workflow (`.github/workflows/verify-release.yml`) polls the test server every 10 minutes. When
-`/opt/automaton-server/version` is a version it has not verified and issues sit in Verify, it starts an agent run
-(`.agents/jobs/verify-release.md`) that checks them all and labels each. Upgrading the test server is therefore enough;
-a version is tried once; after a failed run delete the state file and run `gh workflow run verify-release.yml` (the state is `~/.local/state/automaton/verified-version`).
+The `Verify release` workflow (`.github/workflows/verify-release.yml`) polls the test server every 10 minutes and runs
+the release check (`.agents/jobs/verify-release.md`) once per new version. After a failed run delete the state file
+(`~/.local/state/automaton/verified-version`) and run `gh workflow run verify-release.yml`.
 
 ## Test accounts
 
@@ -179,28 +175,12 @@ on pull requests that change `src/Automaton.Cli` or `src/automaton-studio-vue` w
 
 ## Labels and closing
 
-- `verified`: every "Done when" check passed end to end on the test server, with a proof artifact.
-- `verified-env-gap`: the only unchecked items cannot be shown on the test server (e.g. Docker restart not allowed,
-  missing machine/token/real domain, >2h wait); the proof says what is missing and why. Closes automatically once live
-  (owner's standing rule, 2026-11-27).
-- `verified-partial`: a product decision or owner-only check is still needed; the proof says what is missing and why.
-  If an agent can run the missing check, it is not partial yet: run it.
-- `verification-failed`: a check failed; comment the findings on the issue and move the card back to `Ready for agents`
-  (`bash .agents/tools/agent-board.sh move <owner/repo> <number> "Ready for agents"`, also triggered automatically by
-  `.github/workflows/verification-failed.yml` in `automaton`).
-- `live`: set by whoever updates production, just before closing.
-
-After labelling, comment the results (pass or fail per check) and every administrator action on the PR and link that
-comment from the issue. Leave the issue open with board Status In Progress: `is:open label:verified` is what the next
-production update ships.
-
-**Close gate** (at the production update). Done means live on production. Whoever updates production checks it, then
-closes each issue in that release with a comment naming the version (`.agents/tools/close-released-issues.py`), when:
-- the merge gate held (`python3 .agents/tools/merge-gate.py <N>` output is on the PR);
-- the issue has a `proof` artifact naming the release and how it was checked;
-- the label is `verified` or `verified-env-gap` (a `verified-partial` issue closes only when the owner accepts the gap,
-  said in a comment);
-- the production version contains the merge commit.
+- Spot-checked issues get `verified`, `verified-env-gap` (only items the test server cannot show; the proof names
+  what is missing) or `verification-failed`. Other issues get no label: their PR proof is the verification.
+- `verification-failed`: comment the findings and move the card to `Ready for agents`
+  (`bash .agents/tools/agent-board.sh move <owner/repo> <number> "Ready for agents"`).
+- **Close at the production update:** whoever deploys closes every issue whose PR is in the deployed release and not
+  `verification-failed`, with `live` and a comment naming the version (`.agents/tools/close-released-issues.py`).
 
 ## Production
 
