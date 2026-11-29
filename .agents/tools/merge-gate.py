@@ -23,19 +23,6 @@ SECURITY_MARKER = "# --- security pass ---"
 # Skills, AGENTS.md, templates and the guidance shipped to users' agents steer agents, so they are never low.
 PEOPLE_DOCS = ("docs/",)
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
-BRANCH_ISSUE = re.compile(r"^agent/(\d+)-")
-
-
-def issue_to_close(pr: dict) -> str | None:
-    """The issue this PR finishes: from an agent branch (agent/<N>-...) or Closes #N; None when it says Part of #N."""
-    body = pr.get("body") or ""
-    found = BRANCH_ISSUE.match(pr.get("headRefName") or "")
-    number = found.group(1) if found else (re.search(r"#(\d+)", CLOSING.search(body).group(0)).group(1) if CLOSING.search(body) else None)
-    if number and re.search(rf"\bpart of\s+#{number}\b", body, re.I):
-        return None
-    return number
-
-
 PART_OF = re.compile(r"\bpart of\s+#\d+", re.I)
 CLOSING = re.compile(r"\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\s+#\d+", re.I)
 GREEN = {"SUCCESS", "SKIPPED", "NEUTRAL"}
@@ -300,8 +287,9 @@ def check(pr: dict, patterns: list[str], security: list[str] = (), skip_ci: bool
     body = pr.get("body") or ""
     missing = [part for part in ("How verified", "Risk", "How to revert", "Docs")
                if not re.search(r"^\W*" + part + r"\W*:", body, re.I | re.M)]
-    if not (BRANCH_ISSUE.match(pr.get("headRefName") or "") or CLOSING.search(body) or PART_OF.search(body)):
-        rows.append(("FAIL", "description", "names no issue: use an agent/<N>-... branch, or write Part of #N"))
+    # GitHub closes the issue at merge when the PR is linked to it (a branch made with gh issue develop, or Closes #N).
+    if not (pr.get("closingIssuesReferences") or CLOSING.search(body) or PART_OF.search(body)):
+        rows.append(("FAIL", "description", "not linked to an issue: open it from the issue's linked branch, or write Part of #N"))
     elif missing:
         rows.append(("FAIL", "description", "missing: " + ", ".join(missing)))
     else:
@@ -350,7 +338,7 @@ def main() -> int:
     if len(args) != 1:
         print(__doc__)
         return 2
-    fields = "number,headRefName,headRefOid,baseRefName,author,body,reviews,comments,commits"
+    fields = "number,headRefOid,closingIssuesReferences,baseRefName,author,body,reviews,comments,commits"
     pr = json.loads(gh("pr", "view", args[0], "--json", fields, *repo))
     slug = repo[1] if repo else "{owner}/{repo}"
     # GitHub's own latest result per check (filter=latest): an older failed run of a check that passed since is gone.
@@ -403,13 +391,6 @@ def main() -> int:
         subprocess.run(["gh", "pr", "merge", args[0], "--squash", "--delete-branch",
                         "--match-head-commit", pr["headRefOid"], *repo], check=True)
         print(f"MERGED PR {args[0]}")
-        # The merge closes the issue it finishes, so nobody has to remember Closes #N and no agent picks it again.
-        number = issue_to_close(pr)
-        if number:
-            state = json.loads(gh("api", f"repos/{slug}/issues/{number}")).get("state")
-            if state == "open":
-                subprocess.run(["gh", "issue", "close", number, "--comment", f"Closed by the merge of PR #{pr['number']}.", *repo])
-                print(f"CLOSED issue #{number}")
     return 0
 
 
