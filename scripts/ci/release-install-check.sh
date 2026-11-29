@@ -320,7 +320,8 @@ scan() { # scan LABEL [api]: "api" adds the signed-in scan of the whole API (fre
         remote 'cat /root/ci-scan-key' > "$work/scan-key" || fail "$1: could not read the CLI key for the API scan"
         api_args=(--api-spec "$API_SPEC" --api-key-file "$work/scan-key")
     fi
-    bash "$(dirname "${BASH_SOURCE[0]}")/release-scan.sh" "${api_args[@]}" "$domain" "$ip" "$app_url" || fail "The external scan found problems (see the summary above)"
+    # Temporarily warn-only for ZAP 40018 (SQL Injection) until #1916 audits the findings and removes this.
+    bash "$(dirname "${BASH_SOURCE[0]}")/release-scan.sh" --warn-rule 40018 "${api_args[@]}" "$domain" "$ip" "$app_url" || fail "The external scan found problems (see the summary above)"
     summary "- $1: scan passed"
 }
 

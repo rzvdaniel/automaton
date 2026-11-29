@@ -1,3 +1,4 @@
 # Accepted findings of the external scan (scripts/ci/release-scan.sh). One per line:
 #   <ZAP plugin id or port/tcp> <url substring, or * for all> <reason>
 # A line without a reason is an error. Remove a line when the finding is fixed.
+# ZAP rule 40018 is temporarily warn-only in scripts/ci/release-install-check.sh (not allowlisted here); remove it when #1916 closes.

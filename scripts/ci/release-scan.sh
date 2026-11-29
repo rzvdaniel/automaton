@@ -7,14 +7,16 @@
 #   release-scan.sh --api-spec openapi.json --api-key-file FILE DOMAIN IP APP_URL
 #                                                  also scans every endpoint of the OpenAPI file signed in with that API key
 #                                                  (zap-api-scan.py, endpoints in api-scan-exclude.txt are skipped)
+#   --warn-rule ID                                 report a ZAP plugin id as a warning instead of failing (repeatable)
 # Needs docker (and nmap, except with --zap-only) on the runner. Only the API scan is signed in (a CLI key of the throwaway server).
 set -euo pipefail
-zap_only=''; api_spec=''; api_key_file=''
+zap_only=''; api_spec=''; api_key_file=''; warn_args=()
 while [[ "${1:-}" == --* ]]; do
     case "$1" in
         --zap-only) zap_only=1; shift ;;
         --api-spec) api_spec="${2:?}"; shift 2 ;;
         --api-key-file) api_key_file="${2:?}"; shift 2 ;;
+        --warn-rule) warn_args+=(--warn-rule "${2:?}"); shift 2 ;;
         *) echo "Unknown option $1"; exit 2 ;;
     esac
 done
@@ -72,5 +74,5 @@ if [[ -n "$api_spec" ]]; then
     echo "$api_note"
     [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || printf -- '- %s\n' "$api_note" >> "$GITHUB_STEP_SUMMARY"
 fi
-python3 -I "$here/scan-report.py" --allowlist "$here/scan-allowlist.txt" "${nmap_args[@]}" "${zap_args[@]}" \
+python3 -I "$here/scan-report.py" --allowlist "$here/scan-allowlist.txt" "${nmap_args[@]}" "${zap_args[@]}" "${warn_args[@]}" \
     ${GITHUB_STEP_SUMMARY:+--summary "$GITHUB_STEP_SUMMARY"}

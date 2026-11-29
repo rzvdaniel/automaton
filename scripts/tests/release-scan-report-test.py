@@ -2,11 +2,11 @@ import json, os, subprocess, sys, tempfile
 here = os.path.dirname(os.path.abspath(__file__))
 script = os.path.join(here, "..", "ci", "scan-report.py")
 d = tempfile.mkdtemp()
-def run(alerts, nmap="", allow="", name="t"):
+def run(alerts, nmap="", allow="", name="t", extra=()):
     z = os.path.join(d, "z.json"); json.dump({"site": [{"@name": "s", "alerts": alerts}]}, open(z, "w"))
     a = os.path.join(d, "a.txt"); open(a, "w").write(allow)
     n = os.path.join(d, "n.gnmap"); open(n, "w").write(nmap)
-    r = subprocess.run([sys.executable, "-I", script, "--allowlist", a, "--zap", f"{name}={z}", "--nmap", n], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, "-I", script, "--allowlist", a, "--zap", f"{name}={z}", "--nmap", n, *extra], capture_output=True, text=True)
     return r.returncode, r.stdout
 csp = {"pluginid": "10038", "alert": "CSP Header Not Set", "riskcode": "2", "instances": [{"uri": "https://x/store"}]}
 med = {"pluginid": "90001", "alert": "Some medium", "riskcode": "2", "instances": [{"uri": "https://x/"}]}
@@ -25,4 +25,15 @@ z = os.path.join(d, "z.json"); json.dump({"site": [{"@name": "s", "alerts": [csp
 a = os.path.join(d, "a.txt"); open(a, "w").write("")
 subprocess.run([sys.executable, "-I", script, "--allowlist", a, "--zap", f"t={z}", "--failing-json", fj], capture_output=True, text=True)
 assert [f["id"] for f in json.load(open(fj))] == ["10038"]  # only the failing finding, not the medium
+sqli_uris = [f"https://x/api/endpoint-{i}" for i in range(6)]
+sqli = {"pluginid": "40018", "alert": "SQL Injection", "riskcode": "3", "instances": [{"uri": u} for u in sqli_uris]}
+rc, out = run([sqli], ok, name="api-spec", extra=("--warn-rule", "40018"))
+assert rc == 0 and "0 finding(s) fail the check." in out
+for u in sqli_uris:
+    assert f"- **warning**: SQL Injection [40018] on {u} (api-spec)" in out
+other_high = {"pluginid": "99999", "alert": "Other High", "riskcode": "3", "instances": [{"uri": "https://x/api/other"}]}
+rc, out = run([sqli, other_high], ok, name="api-spec", extra=("--warn-rule", "40018"))
+assert rc == 1 and "**warning**: SQL Injection [40018]" in out and "**high**: Other High [99999]" in out
+rc, out = run([sqli], ok, name="api-spec")
+assert rc == 1 and "**high**: SQL Injection [40018]" in out
 print("ok")
