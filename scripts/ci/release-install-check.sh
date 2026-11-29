@@ -17,7 +17,7 @@
 # API_SPEC (path of the release's openapi.json: the fresh scan also scans the whole API signed in), VERSION / PREVIOUS (X.Y.Z), optional CI_DOMAIN (automatontest.fyi), CI_EMAIL, SERVER_TYPES ("cx23 cpx12"),
 # LOCATIONS ("nbg1 fsn1 hel1"), CI_TLS_CERT / CI_TLS_KEY (PEM of the wildcard for *.ci.$CI_DOMAIN and *.apps.ci.$CI_DOMAIN, from
 # ci-certificate.yml: installs with --tls-mode custom on the fixed ci names and asks Let's Encrypt for nothing; an installer
-# that predates custom mode, or no certificate, falls back to one Let's Encrypt sub-domain per run), RUN_ID, RESTORE_WRONG_KEY=1 (restore mode: use a wrong key, the job must fail). Secrets are never printed; the administrator password is generated here and
+# that predates custom mode, or no certificate, falls back to one Let's Encrypt sub-domain per run), RUN_ID, RESTORE_WRONG_KEY=1 (restore mode: use a wrong key, the job must fail), UPGRADE_REMOVE_MARKER=1 (upgrade/all mode: remove the upgrade marker before reading it back, the job must fail). Secrets are never printed; the administrator password is generated here and
 # lives only in a variable and a root-only file on the throwaway server.
 set -euo pipefail
 
@@ -549,7 +549,176 @@ scan() { # scan LABEL [api]: "api" adds the signed-in scan of the whole API (fre
     summary "- $1: scan passed"
 }
 
+check_email_delivery() {
+    step 'Email delivery (Mailpit: invite and password reset)'
+    remote "bash -s" <<REMOTE || { on_failure; fail 'Email delivery check failed (see the lines above)'; }
+set -euo pipefail
+api_container=\$(docker ps -q --filter label=com.docker.compose.service=api | head -1)
+test -n "\$api_container"
+net=\$(docker inspect --format '{{range \$k,\$v := .NetworkSettings.Networks}}{{\$k}}{{"\n"}}{{end}}' "\$api_container" | head -1)
+test -n "\$net"
+docker rm -f ci-mailpit >/dev/null 2>&1 || true
+trap 'docker rm -f ci-mailpit >/dev/null 2>&1 || true' EXIT
+docker run -d --name ci-mailpit --network "\$net" -p 127.0.0.1:8025:8025 \
+    -e MP_SMTP_AUTH_ACCEPT_ANY=1 -e MP_SMTP_AUTH_ALLOW_INSECURE=1 \
+    axllent/mailpit:latest >/dev/null
+for i in \$(seq 1 30); do
+    curl -fsS http://127.0.0.1:8025/api/v1/messages >/dev/null 2>&1 && break
+    sleep 2
+done
+curl -fsS http://127.0.0.1:8025/api/v1/messages >/dev/null
+
+pw=\$(cat /root/ci-password)
+token=\$(jq -n --arg e '$email' --arg p "\$pw" '{email:\$e,password:\$p}' |
+    curl -fsS -X POST "https://api.$domain/api/Account/LoginUser" -H 'Content-Type: application/json' --data-binary @- |
+    jq -r '.accessToken // empty')
+test -n "\$token"
+
+smtp_status=\$(jq -n \
+    --arg host "ci-mailpit" \
+    --arg acc "ci@$zone_name" \
+    --arg pw "ci-mailpit-password" \
+    --arg from "noreply@$zone_name" \
+    --arg sup "support@$zone_name" \
+    '{emailHost:\$host,emailPort:1025,emailUseSsl:false,emailAccount:\$acc,emailPassword:\$pw,fromEmail:\$from,supportEmail:\$sup}' |
+    curl -s -o /dev/null -w '%{http_code}' -X PUT "https://api.$domain/api/admin/installation/smtp" \
+        -H "Authorization: Bearer \$token" -H 'Content-Type: application/json' --data-binary @-)
+[ "\$smtp_status" = 204 ] || { echo "Saving SMTP settings returned HTTP \$smtp_status" >&2; exit 1; }
+
+invite_email="ci-invite-$run_id@example.test"
+invite_status=\$(jq -n --arg e "\$invite_email" --arg n "CI Invite" '{email:\$e,name:\$n}' |
+    curl -s -o /dev/null -w '%{http_code}' -X POST "https://api.$domain/api/admin/users/invite" \
+        -H "Authorization: Bearer \$token" -H 'Content-Type: application/json' --data-binary @-)
+[ "\$invite_status" = 200 ] || { echo "Invite user returned HTTP \$invite_status" >&2; exit 1; }
+
+reset_status=\$(jq -n --arg e '$email' '{email:\$e}' |
+    curl -s -o /dev/null -w '%{http_code}' -X POST "https://api.$domain/api/Account/ForgotUserPassword" \
+        -H 'Content-Type: application/json' --data-binary @-)
+[ "\$reset_status" = 204 ] || [ "\$reset_status" = 200 ] || { echo "ForgotUserPassword returned HTTP \$reset_status" >&2; exit 1; }
+
+invite_ok=0; reset_ok=0
+for i in \$(seq 1 30); do
+    msgs=\$(curl -fsS http://127.0.0.1:8025/api/v1/messages)
+    if [ "\$invite_ok" = 0 ] && jq -e --arg to "\$invite_email" \
+        '[.messages[] | select((.To[]?.Address // "" | ascii_downcase) == (\$to | ascii_downcase) and (.Subject // "" | length > 0))] | length > 0' <<< "\$msgs" >/dev/null; then
+        invite_ok=1
+        echo "Invite mail arrived for \$invite_email"
+    fi
+    if [ "\$reset_ok" = 0 ] && jq -e --arg to '$email' \
+        '[.messages[] | select((.To[]?.Address // "" | ascii_downcase) == (\$to | ascii_downcase) and (.Subject // "" | test("reset|password"; "i")))] | length > 0' <<< "\$msgs" >/dev/null; then
+        reset_ok=1
+        echo "Password reset mail arrived for $email"
+    fi
+    [ "\$invite_ok" = 1 ] && [ "\$reset_ok" = 1 ] && break
+    sleep 2
+done
+[ "\$invite_ok" = 1 ] || { echo "Invite mail did not arrive in Mailpit for \$invite_email" >&2; exit 1; }
+[ "\$reset_ok" = 1 ] || { echo "Password reset mail did not arrive in Mailpit for $email" >&2; exit 1; }
+REMOTE
+    summary "- invite mail: passed"
+    summary "- reset mail: passed"
+}
+
+check_schedule_and_secret() {
+    step 'Schedule and secret change without manual restart'
+    remote "bash -s" <<REMOTE || { on_failure; fail 'Schedule or secret check failed (see the lines above)'; }
+set -euo pipefail
+export PATH="\$HOME/.local/bin:\$PATH"
+rm -rf /root/hello-probe && mkdir /root/hello-probe && cd /root/hello-probe
+automaton new "CI Probe" --template node
+jq '.application.secrets = [{"name":"CI_SECRET","optional":true}]' automaton.json > automaton.json.tmp && mv automaton.json.tmp automaton.json
+cat > server.mjs <<'JS'
+import { createServer } from 'node:http';
+createServer((request, response) => {
+  response.setHeader('Content-Type', 'text/plain');
+  if (request.url === '/health') return response.end('ok');
+  if (request.url === '/secret') return response.end(process.env.CI_SECRET || '');
+  response.end('Hello from CI Probe!');
+}).listen(Number(process.env.AUTOMATON_PORT), '0.0.0.0');
+JS
+mkdir -p actions/tick
+cat > actions/tick/action.yaml <<'YAML'
+apiVersion: automaton.dev/v1
+kind: Action
+metadata:
+  name: CI Tick
+  key: tick
+spec:
+  runtime: python
+  entrypoint: main.py
+  timeoutSeconds: 60
+  schedulable: true
+  allowedExecutionScopes:
+    - AppRunner
+YAML
+cat > actions/tick/main.py <<'PY'
+print("ci-tick-ok")
+PY
+automaton validate
+automaton deploy --non-interactive
+automaton action schedule add tick --cron '* * * * *'
+printf '%s' 'secret-v1-$run_id' | automaton secrets set CI_SECRET
+publish=\$(timeout 600 automaton publish --yes --slug "ci-probe-\$RANDOM")
+probe_url=\$(grep -oE 'https://[^ ]+' <<< "\$publish" | head -1)
+test -n "\$probe_url"
+
+v1_ok=0
+for i in \$(seq 1 30); do
+    if [ "\$(curl -fsS "\$probe_url/secret" 2>/dev/null || true)" = "secret-v1-$run_id" ]; then
+        v1_ok=1; break
+    fi
+    sleep 3
+done
+[ "\$v1_ok" = 1 ] || { echo "Initial secret did not reach \$probe_url/secret" >&2; exit 1; }
+
+printf '%s' 'secret-v2-$run_id' | automaton secrets set CI_SECRET
+v2_ok=0
+for i in \$(seq 1 30); do
+    if [ "\$(curl -fsS "\$probe_url/secret" 2>/dev/null || true)" = "secret-v2-$run_id" ]; then
+        v2_ok=1; break
+    fi
+    sleep 3
+done
+[ "\$v2_ok" = 1 ] || { echo "Changed secret did not reach \$probe_url/secret without a manual restart" >&2; exit 1; }
+echo "Changed secret reached the app without manual restart"
+
+probe_app_id=\$(automaton apps --json | jq -r '[.apps[] | select((.name // .Name) == "CI Probe")][0] | (.id // .Id) // empty')
+test -n "\$probe_app_id"
+pw=\$(cat /root/ci-password)
+token=\$(jq -n --arg e '$email' --arg p "\$pw" '{email:\$e,password:\$p}' |
+    curl -fsS -X POST "https://api.$domain/api/Account/LoginUser" -H 'Content-Type: application/json' --data-binary @- |
+    jq -r '.accessToken // empty')
+test -n "\$token"
+
+sched_ok=0
+for i in \$(seq 1 40); do
+    execs=\$(curl -fsS -H "Authorization: Bearer \$token" "https://api.$domain/api/apps/\$probe_app_id/action-executions" 2>/dev/null || echo '[]')
+    if jq -e '[.[]? | select((.actionKey // .ActionKey) == "tick" and (.status // .Status) == "Succeeded")] | length > 0' <<< "\$execs" >/dev/null 2>&1; then
+        sched_ok=1; break
+    fi
+    sleep 3
+done
+[ "\$sched_ok" = 1 ] || { echo "Scheduled action 'tick' did not record a Succeeded execution within 120s" >&2; exit 1; }
+echo "Scheduled action 'tick' ran and succeeded"
+REMOTE
+    summary "- secret changed: passed"
+    summary "- schedule ran: passed"
+}
+
 if [[ "$mode" == upgrade || "$mode" == all ]]; then
+    step "Write app data marker before upgrade"
+    upgrade_app_id=$(remote 'export PATH="$HOME/.local/bin:$PATH"; automaton apps --json' | jq -r '[.apps[] | select((.name // .Name) | startswith("CI Hello"))][0] | (.id // .Id) // empty')
+    [[ -n "$upgrade_app_id" ]] || fail 'Upgrade data check: the CI Hello app is not on the first install'
+    first_app_url=$(remote 'cat /root/ci-app-url')
+    [[ -n "$first_app_url" ]] || fail 'Runner upgrade check: /root/ci-app-url is empty on the first install'
+    remote "bash -s" <<REMOTE || { on_failure; fail 'Upgrade data check: could not write the app marker before upgrade'; }
+set -euo pipefail
+helper=\$(docker inspect --format '{{.Config.Image}}' \$(docker ps -aq --filter label=com.docker.compose.service=api | head -1))
+volume=\$(docker volume ls -q --filter label=automaton.resource=machine-workspace-volume | head -1)
+test -n "\$volume"
+docker run --rm --user 0:0 --entrypoint sh -v "\$volume:/v" "\$helper" -c 'mkdir -p /v/workspace/data/$upgrade_app_id && echo upgrade-marker-$run_id > /v/workspace/data/$upgrade_app_id/ci-upgrade-marker'
+REMOTE
+
     step "Upgrade $first to $VERSION"
     remote "bash -s" <<REMOTE || { on_failure; fail "Upgrade to $VERSION failed"; }
 set -euo pipefail
@@ -557,6 +726,39 @@ export PATH="\$HOME/.local/bin:\$PATH"
 automaton server update --version $VERSION --wait --timeout 1800
 REMOTE
     wait_healthy
+
+    step "Verify app data survived upgrade"
+    if [[ "${UPGRADE_REMOVE_MARKER:-}" == 1 ]]; then
+        echo 'UPGRADE_REMOVE_MARKER=1: removing the upgrade marker before reading it back.'
+        remote "bash -s" <<REMOTE
+set -euo pipefail
+helper=\$(docker inspect --format '{{.Config.Image}}' \$(docker ps -aq --filter label=com.docker.compose.service=api | head -1))
+volume=\$(docker volume ls -q --filter label=automaton.resource=machine-workspace-volume | head -1)
+docker run --rm --user 0:0 --entrypoint sh -v "\$volume:/v" "\$helper" -c 'rm -f /v/workspace/data/$upgrade_app_id/ci-upgrade-marker'
+REMOTE
+    fi
+    remote "bash -s" <<REMOTE || { on_failure; fail 'Upgrade data check: app marker did not survive the upgrade'; }
+set -euo pipefail
+helper=\$(docker inspect --format '{{.Config.Image}}' \$(docker ps -aq --filter label=com.docker.compose.service=api | head -1))
+volume=\$(docker volume ls -q --filter label=automaton.resource=machine-workspace-volume | head -1)
+test -n "\$volume"
+docker run --rm --entrypoint cat -v "\$volume:/v:ro" "\$helper" /v/workspace/data/$upgrade_app_id/ci-upgrade-marker | grep -q "upgrade-marker-$run_id"
+REMOTE
+    summary "- data survives upgrade: passed"
+
+    step "Upgrade Runner and verify hello app still answers 200"
+    remote "bash -s" <<REMOTE || { on_failure; fail 'Runner upgrade check failed (see the lines above)'; }
+set -euo pipefail
+export PATH="\$HOME/.local/bin:\$PATH"
+automaton runners upgrade main --wait --timeout 600
+for i in \$(seq 1 30); do
+    [ "\$(curl -s -o /dev/null -w '%{http_code}' '$first_app_url')" = 200 ] && exit 0
+    sleep 5
+done
+echo "The hello app at $first_app_url did not answer 200 after Runner upgrade" >&2; exit 1
+REMOTE
+    summary "- Runner upgrade: passed"
+
     remote 'rm -rf /root/hello'
     checks "after the upgrade to $VERSION" upgrade
 fi
@@ -602,6 +804,8 @@ REMOTE
         password=''
         checks "fresh install of $VERSION" fresh
         scan "fresh install" api
+        check_email_delivery
+        check_schedule_and_secret
     fi
 
     step 'Restore the backup with the key'
@@ -652,5 +856,9 @@ if [[ "$mode" == fullscan ]]; then
     exit 0
 fi
 scan "$mode" "$([[ "$mode" == fresh ]] && echo api)"
+if [[ "$mode" == fresh || "$mode" == upgrade ]]; then
+    check_email_delivery
+    check_schedule_and_secret
+fi
 summary "- $mode: passed"
 echo "All checks passed ($mode)"
