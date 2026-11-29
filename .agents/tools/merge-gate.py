@@ -287,9 +287,9 @@ def check(pr: dict, patterns: list[str], security: list[str] = (), skip_ci: bool
     body = pr.get("body") or ""
     missing = [part for part in ("How verified", "Risk", "How to revert", "Docs")
                if not re.search(r"^\W*" + part + r"\W*:", body, re.I | re.M)]
-    # GitHub closes the issue at merge when the PR is linked to it (a branch made with gh issue develop, or Closes #N).
+    # GitHub closes the issue at merge when the PR says Closes #N (closingIssuesReferences); Part of #N keeps it open.
     if not (pr.get("closingIssuesReferences") or CLOSING.search(body) or PART_OF.search(body)):
-        rows.append(("FAIL", "description", "not linked to an issue: open it from the issue's linked branch, or write Part of #N"))
+        rows.append(("FAIL", "description", "names no issue: write Closes #N (whole issue) or Part of #N"))
     elif missing:
         rows.append(("FAIL", "description", "missing: " + ", ".join(missing)))
     else:

@@ -1,4 +1,4 @@
-Part of #<issue> only when this PR delivers part of it. (PRs from the issue's linked branch close it at merge.)
+Closes #<issue>. (Part of #<issue> when it delivers only part.)
 
 - **<behaviour>:** what changed and why, one line each.
 - **Docs:** `updated <page>` (user pages are in `src/automaton-vue/docs`; also Admin or architecture docs) or `none, because ...`.

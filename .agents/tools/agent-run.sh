@@ -57,21 +57,6 @@ bring_agents() {
 }
 bring_agents
 prompt=$(cat "$prompt_base/$PROMPT_FILE"); prompt=${prompt//ISSUE_URL/${ISSUE_URL:-}}; prompt=${prompt//PR_URL/${PR_URL:-}}
-# Implementation runs work on a branch GitHub links to the issue (its Development panel): merging the PR from that
-# branch closes the issue natively, whatever the PR text or branch name says. A later round reuses the linked branch.
-if [ -n "${ISSUE_URL:-}" ] && [ -z "${PR_URL:-}" ] && [[ ${ISSUE_URL##*/} =~ ^[0-9]+$ ]]; then
-  issue_num=${ISSUE_URL##*/}
-  branch=$(gh issue develop --list "$issue_num" -R "$AGENT_REPO" 2>/dev/null | awk -F'\t' 'NF{print $1; exit}')
-  [ -n "$branch" ] || branch=$(gh issue develop "$issue_num" -R "$AGENT_REPO" --base main 2>/dev/null | sed -n 's|.*/tree/||p' | tail -1)
-  if [ -n "$branch" ] && git fetch -q origin "$branch" && git checkout -q -B "$branch" "origin/$branch"; then
-    git branch -q --set-upstream-to "origin/$branch"
-    prompt="$prompt
-
-Your branch is \`$branch\`, already checked out and linked to the issue on GitHub: commit, push and open the pull request from it. Do not create another branch."
-  else
-    echo "agent-run: could not create a linked branch for #$issue_num; the agent makes its own" >&2
-  fi
-fi
 adapters="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/agents"
 cli=${AGENT_CLI:-claude}; [[ $cli =~ ^[a-z0-9-]+$ && -f "$adapters/$cli.sh" ]] || cli=claude
 timeout_after=${AGENT_TASK_TIMEOUT:-3h}
