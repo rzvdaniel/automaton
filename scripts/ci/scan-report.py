@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Turns ZAP baseline JSON reports and an nmap grepable report into a Markdown summary and an exit code.
 
-  scan-report.py --allowlist FILE [--zap NAME=report.json ...] [--nmap nmap.gnmap] [--summary out.md]
+  scan-report.py --allowlist FILE [--zap NAME=report.json ...] [--nmap nmap.gnmap] [--warn-rule ID ...] [--summary out.md]
 
 Exit 1 when a finding is not allowlisted and is high, a missing security header, or an unexpected open port.
 Allowlist lines: `<zap plugin id | port/tcp> <url substring or *> <reason>`; blank lines and `#` lines are ignored,
@@ -34,7 +34,7 @@ def allowed(rules, key, where):
     return any(k == key and (u == "*" or u in where) for k, u in rules)
 
 
-def zap_findings(name, path):
+def zap_findings(name, path, warn_rules=()):
     findings = []
     data = json.load(open(path, encoding="utf-8"))
     for site in data.get("site", []):
@@ -46,7 +46,7 @@ def zap_findings(name, path):
                 continue
             uris = [i.get("uri", "") for i in a.get("instances", [])] or [site.get("@name", name)]
             level = "high" if risk >= 3 else "fail" if pid in HEADER_RULES or api_fail else "medium"
-            for uri in uris[:5]:
+            for uri in (uris if pid in warn_rules else uris[:5]):
                 findings.append((level, pid, uri, a.get("alert", pid), name))
     return findings
 
@@ -68,14 +68,16 @@ def main():
     p.add_argument("--allowlist", required=True)
     p.add_argument("--zap", action="append", default=[])
     p.add_argument("--nmap")
+    p.add_argument("--warn-rule", action="append", default=[], help="ZAP plugin id to report as a warning instead of failing")
     p.add_argument("--summary")
     p.add_argument("--failing-json", help="write the failing findings (not allowlisted) as a JSON list of {level, id, where, title, source}")
     a = p.parse_args()
     rules = load_allowlist(a.allowlist)
+    warn_rules = set(a.warn_rule)
     findings = []
     for z in a.zap:
         name, path = z.split("=", 1)
-        findings += zap_findings(name, path)
+        findings += zap_findings(name, path, warn_rules)
     if a.nmap:
         findings += nmap_findings(a.nmap)
     out = ["### External scan", ""]
@@ -89,6 +91,8 @@ def main():
         if allowed(rules, pid, where):
             out.append(f"- allowed: {title} on {where} ({src})")
             continue
+        if pid in warn_rules and level in ("high", "fail"):
+            level = "warning"
         out.append(f"- **{level}**: {title} [{pid}] on {where} ({src})")
         if level in ("high", "fail"):
             failing += 1
