@@ -32,6 +32,7 @@ merge gate should have refused it), checked in full here.
 production (owner says "deploy"). A spot-check that fails gets `verification-failed` on its issue and a fix-forward
 issue in Ready for agents; it blocks the release only when it would harm production (data loss, security, users
 locked out, a broken upgrade). Anything else ships and is fixed in the next release.
+An install-check failure the previous release also had is not a regression: it does not block the deploy and becomes an issue.
 
 Risky changes (Runner, migrations, install or update scripts) get a release of their own, so a failure points at one change.
 
