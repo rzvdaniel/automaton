@@ -1,6 +1,6 @@
 ---
 name: automaton-verify-release
-description: Use to check a release on the test server before production - install check, upgrade, smoke check and 3 spot-checks - and to close released issues. Also holds the test accounts, browser checks and proof format.
+description: Use to check a release on the test server before production - install check, upgrade, smoke check and 1-5 spot-checks - and to close released issues. Also holds the test accounts, browser checks and proof format.
 license: Apache-2.0
 ---
 
@@ -22,7 +22,7 @@ The test server is shared. Only one agent at a time releases and upgrades it.
 1. **Install check** passes for the release (CI, fresh throwaway server).
 2. **Upgrade** the test server from the previous release; health, version and Runners are up.
 3. **Studio smoke check** in a browser (part of the install check once #1904 lands; until then `npm run smoke`, below).
-4. **3 spot-checks**: the riskiest issues in the release (Runner, migrations, auth, install or update scripts first,
+4. **Spot-checks** (1 spot-check per 5 issues in the release, rounded up, at least 1 and at most 5): the riskiest issues in the release (Runner, migrations, auth, install or update scripts first,
    otherwise picked at random). Each gets its **Done when** run in full and a proof (`proof.py`).
 
 Nothing else is re-checked. A merged PR without a proof line for a **Done when** item is a finding on the PR (the

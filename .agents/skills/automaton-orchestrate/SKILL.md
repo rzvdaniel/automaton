@@ -45,7 +45,7 @@ It does **not** write product code (exception: skills, docs and small chores the
   migrations, translations) get one owner per batch.
 - **Batches.** Agents work to a merged PR (with proof lines for every **Done when**) and stop. When the batch is
   merged and `main` is green, cut one release; it upgrades the test server, and the release check runs once
-  ([verify-release skill](../automaton-verify-release/SKILL.md): install check, upgrade, smoke, 3 spot-checks). A
+  ([verify-release skill](../automaton-verify-release/SKILL.md): install check, upgrade, smoke, 1-5 spot-checks). A
   pass goes to production on the owner's "deploy". Risky changes (Runner, migrations, install or update scripts) get a
   release of their own.
 - **Start small.** Two or three agents until a batch goes through with no failed check, then add more. The limit is
