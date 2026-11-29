@@ -163,12 +163,11 @@ test.describe('as the system administrator', () => {
     } else skipped('Permissions tab: the server has no apps')
   })
 
-  test('Admin → Installation opens Settings and scrolls to Server settings', async () => {
+  test('Admin → Installation opens Settings on the Email tab', async () => {
     await openPage(page, '/admin/installation')
-    await expect(page).toHaveURL(/\/settings/)
-    const serverSettings = heading(page, 'Server settings')
-    await serverSettings.scrollIntoViewIfNeeded()
-    await expect(serverSettings).toBeInViewport()
+    await expect(page).toHaveURL(/\/settings#email/)
+    await expect(heading(page, 'Settings')).toBeVisible()
+    await expect(page.getByTestId('email-tab')).toBeVisible()
     await shot(page, 'admin-installation')
   })
 
@@ -203,7 +202,8 @@ test.describe('as the system administrator', () => {
     const res = await page.goto('/apikeys')
     expect(res?.status()).toBe(200)
     await expect(page).not.toHaveURL(/\/login/)
-    await expect(heading(page, 'API Keys')).toBeVisible()
+    await expect(page).toHaveURL(/\/settings#keys/)
+    await expect(heading(page, 'Settings')).toBeVisible()
     await shot(page, 'admin-apikeys')
   })
 
