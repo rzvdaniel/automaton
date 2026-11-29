@@ -569,29 +569,24 @@ done
 curl -fsS http://127.0.0.1:8025/api/v1/messages >/dev/null
 
 pw=\$(cat /root/ci-password)
-token=\$(jq -n --arg e '$email' --arg p "\$pw" '{email:\$e,password:\$p}' |
+token=\$(python3 -c 'import json, sys; print(json.dumps({"email": sys.argv[1], "password": sys.argv[2]}))' '$email' "\$pw" |
     curl -fsS -X POST "https://api.$domain/api/Account/LoginUser" -H 'Content-Type: application/json' --data-binary @- |
-    jq -r '.accessToken // empty')
+    python3 -c 'import json, sys; print(json.load(sys.stdin).get("accessToken") or "")')
 test -n "\$token"
 
-smtp_status=\$(jq -n \
-    --arg host "ci-mailpit" \
-    --arg acc "ci@$zone_name" \
-    --arg pw "ci-mailpit-password" \
-    --arg from "noreply@$zone_name" \
-    --arg sup "support@$zone_name" \
-    '{emailHost:\$host,emailPort:1025,emailUseSsl:false,emailAccount:\$acc,emailPassword:\$pw,fromEmail:\$from,supportEmail:\$sup}' |
+smtp_status=\$(python3 -c 'import json, sys; print(json.dumps({"emailHost": sys.argv[1], "emailPort": 1025, "emailUseSsl": False, "emailAccount": sys.argv[2], "emailPassword": sys.argv[3], "fromEmail": sys.argv[4], "supportEmail": sys.argv[5]}))' \
+    "ci-mailpit" "ci@$zone_name" "ci-mailpit-password" "noreply@$zone_name" "support@$zone_name" |
     curl -s -o /dev/null -w '%{http_code}' -X PUT "https://api.$domain/api/admin/installation/smtp" \
         -H "Authorization: Bearer \$token" -H 'Content-Type: application/json' --data-binary @-)
 [ "\$smtp_status" = 204 ] || { echo "Saving SMTP settings returned HTTP \$smtp_status" >&2; exit 1; }
 
 invite_email="ci-invite-$run_id@example.test"
-invite_status=\$(jq -n --arg e "\$invite_email" --arg n "CI Invite" '{email:\$e,name:\$n}' |
+invite_status=\$(python3 -c 'import json, sys; print(json.dumps({"email": sys.argv[1], "name": sys.argv[2]}))' "\$invite_email" "CI Invite" |
     curl -s -o /dev/null -w '%{http_code}' -X POST "https://api.$domain/api/admin/users/invite" \
         -H "Authorization: Bearer \$token" -H 'Content-Type: application/json' --data-binary @-)
 [ "\$invite_status" = 200 ] || { echo "Invite user returned HTTP \$invite_status" >&2; exit 1; }
 
-reset_status=\$(jq -n --arg e '$email' '{email:\$e}' |
+reset_status=\$(python3 -c 'import json, sys; print(json.dumps({"email": sys.argv[1]}))' '$email' |
     curl -s -o /dev/null -w '%{http_code}' -X POST "https://api.$domain/api/Account/ForgotUserPassword" \
         -H 'Content-Type: application/json' --data-binary @-)
 [ "\$reset_status" = 204 ] || [ "\$reset_status" = 200 ] || { echo "ForgotUserPassword returned HTTP \$reset_status" >&2; exit 1; }
@@ -599,13 +594,31 @@ reset_status=\$(jq -n --arg e '$email' '{email:\$e}' |
 invite_ok=0; reset_ok=0
 for i in \$(seq 1 30); do
     msgs=\$(curl -fsS http://127.0.0.1:8025/api/v1/messages)
-    if [ "\$invite_ok" = 0 ] && jq -e --arg to "\$invite_email" \
-        '[.messages[] | select((.To[]?.Address // "" | ascii_downcase) == (\$to | ascii_downcase) and (.Subject // "" | length > 0))] | length > 0' <<< "\$msgs" >/dev/null; then
+    if [ "\$invite_ok" = 0 ] && python3 -c '
+import json, sys
+to_want = sys.argv[1].lower()
+data = json.load(sys.stdin)
+ok = any(
+    any((t.get("Address") or "").lower() == to_want for t in (m.get("To") or []))
+    and bool(m.get("Subject"))
+    for m in (data.get("messages") or [])
+)
+sys.exit(0 if ok else 1)
+' "\$invite_email" <<< "\$msgs"; then
         invite_ok=1
         echo "Invite mail arrived for \$invite_email"
     fi
-    if [ "\$reset_ok" = 0 ] && jq -e --arg to '$email' \
-        '[.messages[] | select((.To[]?.Address // "" | ascii_downcase) == (\$to | ascii_downcase) and (.Subject // "" | test("reset|password"; "i")))] | length > 0' <<< "\$msgs" >/dev/null; then
+    if [ "\$reset_ok" = 0 ] && python3 -c '
+import json, re, sys
+to_want = sys.argv[1].lower()
+data = json.load(sys.stdin)
+ok = any(
+    any((t.get("Address") or "").lower() == to_want for t in (m.get("To") or []))
+    and bool(re.search(r"reset|password", m.get("Subject") or "", re.I))
+    for m in (data.get("messages") or [])
+)
+sys.exit(0 if ok else 1)
+' '$email' <<< "\$msgs"; then
         reset_ok=1
         echo "Password reset mail arrived for $email"
     fi
@@ -626,7 +639,14 @@ set -euo pipefail
 export PATH="\$HOME/.local/bin:\$PATH"
 rm -rf /root/hello-probe && mkdir /root/hello-probe && cd /root/hello-probe
 automaton new "CI Probe" --template node
-jq '.application.secrets = [{"name":"CI_SECRET","optional":true}]' automaton.json > automaton.json.tmp && mv automaton.json.tmp automaton.json
+python3 -c '
+import json
+with open("automaton.json") as f:
+    d = json.load(f)
+d.setdefault("application", {})["secrets"] = [{"name": "CI_SECRET", "optional": True}]
+with open("automaton.json", "w") as f:
+    json.dump(d, f, indent=2)
+'
 cat > server.mjs <<'JS'
 import { createServer } from 'node:http';
 createServer((request, response) => {
@@ -682,18 +702,36 @@ done
 [ "\$v2_ok" = 1 ] || { echo "Changed secret did not reach \$probe_url/secret without a manual restart" >&2; exit 1; }
 echo "Changed secret reached the app without manual restart"
 
-probe_app_id=\$(automaton apps --json | jq -r '[.apps[] | select((.name // .Name) == "CI Probe")][0] | (.id // .Id) // empty')
+probe_app_id=\$(automaton apps --json | python3 -c '
+import json, sys
+apps = json.load(sys.stdin).get("apps") or []
+for a in apps:
+    if (a.get("name") or a.get("Name")) == "CI Probe":
+        print(a.get("id") or a.get("Id") or "")
+        break
+')
 test -n "\$probe_app_id"
 pw=\$(cat /root/ci-password)
-token=\$(jq -n --arg e '$email' --arg p "\$pw" '{email:\$e,password:\$p}' |
+token=\$(python3 -c 'import json, sys; print(json.dumps({"email": sys.argv[1], "password": sys.argv[2]}))' '$email' "\$pw" |
     curl -fsS -X POST "https://api.$domain/api/Account/LoginUser" -H 'Content-Type: application/json' --data-binary @- |
-    jq -r '.accessToken // empty')
+    python3 -c 'import json, sys; print(json.load(sys.stdin).get("accessToken") or "")')
 test -n "\$token"
 
 sched_ok=0
 for i in \$(seq 1 40); do
     execs=\$(curl -fsS -H "Authorization: Bearer \$token" "https://api.$domain/api/apps/\$probe_app_id/action-executions" 2>/dev/null || echo '[]')
-    if jq -e '[.[]? | select((.actionKey // .ActionKey) == "tick" and (.status // .Status) == "Succeeded")] | length > 0' <<< "\$execs" >/dev/null 2>&1; then
+    if python3 -c '
+import json, sys
+execs = json.load(sys.stdin)
+if not isinstance(execs, list):
+    sys.exit(1)
+ok = any(
+    (e.get("actionKey") or e.get("ActionKey")) == "tick"
+    and (e.get("status") or e.get("Status")) == "Succeeded"
+    for e in execs if isinstance(e, dict)
+)
+sys.exit(0 if ok else 1)
+' <<< "\$execs" 2>/dev/null; then
         sched_ok=1; break
     fi
     sleep 3
