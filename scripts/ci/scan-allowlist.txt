@@ -1,7 +1,8 @@
 # Accepted findings of the external scan (scripts/ci/release-scan.sh). One per line:
-#   <ZAP plugin id or port/tcp> <url substring, or * for all> <reason>
+#   <ZAP plugin id or port/tcp> <exact /path[?param], url substring, or * for all> <reason>
 # A line without a reason is an error. Remove a line when the finding is fixed.
-40018 /api/AiChatHistory/sessions/active False positive (#1903): EF Core LINQ only (AiChatHistoryService.GetOrCreateActiveSessionAsync); ZAP 40018 triggers on ASP.NET Core 400 model-binding validation differences for invalid Guid resourceId / ChatResourceType enum.
+40018 /api/AiChatHistory/sessions/active?provider False positive (#1903): EF Core LINQ only (AiChatHistoryService.GetOrCreateActiveSessionAsync); ZAP 40018 triggers on ASP.NET Core 400 model-binding validation differences for invalid Guid resourceId.
+40018 /api/AiChatHistory/sessions/active?resourceType False positive (#1903): EF Core LINQ only (AiChatHistoryService.GetOrCreateActiveSessionAsync); ZAP 40018 triggers on ASP.NET Core 400 model-binding validation differences for invalid ChatResourceType enum.
 40018 /api/ClientLogs False positive (#1903): ClientLogsController.Post does not touch the database (Serilog logger.Write only); ZAP 40018 triggers on 400 JSON model-binding vs 204 NoContent response differences.
 40018 /api/Projects False positive (#1903): EF Core LINQ only (ProjectService.ListUserProjectsAsync and CreateProjectAsync); ZAP 40018 triggers on 400 validation/duplicate-name vs 201 Created response differences.
 40018 /api/Token/RefreshAccessToken False positive (#1903): EF Core LINQ only (RefreshAccessTokenQueryHandler.Handle); ZAP 40018 triggers on 429 AuthRefreshToken rate-limit / 400 JSON validation vs 401 Unauthorized response differences.

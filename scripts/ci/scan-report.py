@@ -4,13 +4,14 @@
   scan-report.py --allowlist FILE [--zap NAME=report.json ...] [--nmap nmap.gnmap] [--summary out.md]
 
 Exit 1 when a finding is not allowlisted and is high, a missing security header, or an unexpected open port.
-Allowlist lines: `<zap plugin id | port/tcp> <url substring or *> <reason>`; blank lines and `#` lines are ignored,
+Allowlist lines: `<zap plugin id | port/tcp> <exact /path[?param], url substring, or *> <reason>`; blank lines and `#` lines are ignored,
 and a line without a reason is an error.
 """
 import argparse
 import json
 import re
 import sys
+from urllib.parse import urlsplit
 
 HEADER_RULES = {"10038", "10020", "10035", "10021", "10037"}  # CSP, clickjacking, HSTS, nosniff, server version leak
 EXPECTED_PORTS = {22, 80, 443, 5671}  # 5671: Runner broker (amqps), documented as required
@@ -30,8 +31,20 @@ def load_allowlist(path):
     return rules
 
 
-def allowed(rules, key, where):
-    return any(k == key and (u == "*" or u in where) for k, u in rules)
+def allowed(rules, key, where, param=""):
+    parsed_path = urlsplit(where).path if where else ""
+    for k, u in rules:
+        if k != key:
+            continue
+        if u == "*":
+            return True
+        if u.startswith("/"):
+            path_rule, _, param_rule = u.partition("?")
+            if parsed_path == path_rule and (not param_rule or param == param_rule):
+                return True
+        elif u in where:
+            return True
+    return False
 
 
 def zap_findings(name, path):
@@ -44,10 +57,10 @@ def zap_findings(name, path):
             api_fail = name.startswith("api-") and pid in API_FAIL_RULES
             if risk < 2 and pid not in HEADER_RULES and not api_fail:
                 continue
-            uris = [i.get("uri", "") for i in a.get("instances", [])] or [site.get("@name", name)]
+            instances = [(i.get("uri", ""), i.get("param", "")) for i in a.get("instances", [])] or [(site.get("@name", name), "")]
             level = "high" if risk >= 3 else "fail" if pid in HEADER_RULES or api_fail else "medium"
-            for uri in uris[:5]:
-                findings.append((level, pid, uri, a.get("alert", pid), name))
+            for uri, param in instances[:5]:
+                findings.append((level, pid, uri, a.get("alert", pid), name, param))
     return findings
 
 
@@ -59,7 +72,7 @@ def nmap_findings(path):
         for m in re.finditer(r"(\d+)/open/tcp//([^/]*)", line):
             port = int(m.group(1))
             if port not in EXPECTED_PORTS:
-                findings.append(("high", f"{port}/tcp", "host", f"Unexpected open port {port} ({m.group(2) or 'unknown'})", "nmap"))
+                findings.append(("high", f"{port}/tcp", "host", f"Unexpected open port {port} ({m.group(2) or 'unknown'})", "nmap", ""))
     return findings
 
 
@@ -82,11 +95,11 @@ def main():
     failing = 0
     failed = []
     seen = set()
-    for level, pid, where, title, src in findings:
-        if (pid, where) in seen:
+    for level, pid, where, title, src, param in findings:
+        if (pid, where, param) in seen:
             continue
-        seen.add((pid, where))
-        if allowed(rules, pid, where):
+        seen.add((pid, where, param))
+        if allowed(rules, pid, where, param):
             out.append(f"- allowed: {title} on {where} ({src})")
             continue
         out.append(f"- **{level}**: {title} [{pid}] on {where} ({src})")
@@ -106,4 +119,5 @@ def main():
     return 1 if failing else 0
 
 
-sys.exit(main())
+if __name__ == "__main__":
+    sys.exit(main())
