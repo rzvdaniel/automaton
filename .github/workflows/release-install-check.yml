@@ -48,10 +48,8 @@ on:
         default: false
 permissions:
   contents: read
-# One server at a time: both runs share the Cloudflare zone and the hcloud project.
-concurrency:
-  group: release-install-check
-  cancel-in-progress: false
+# One server at a time: runs share the Cloudflare zone and the hcloud project. No concurrency group (it keeps one waiting
+# run and cancels the others, #1896): the check job waits its turn in "Wait for earlier runs" instead.
 env:
   HCLOUD_VERSION: '1.62.0'  # server rebuild --user-data-from-file needs 1.62 or later
 jobs:
@@ -189,6 +187,9 @@ jobs:
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.repository.default_branch }}
           persist-credentials: false
+      - name: Wait for earlier runs
+        run: scripts/ci/wait-for-turn.sh
+        timeout-minutes: 125
       - name: Require the secrets
         run: |
           [[ -n "$HCLOUD_TOKEN" && -n "$CLOUDFLARE_DNS_TOKEN" ]] || { echo "::error::Set the HCLOUD_TOKEN and CLOUDFLARE_DNS_TOKEN repository secrets."; exit 1; }
