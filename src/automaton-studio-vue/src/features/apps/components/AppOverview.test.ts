@@ -257,3 +257,25 @@ describe('AppOverview never-deployed app (#1844)', () => {
     expect(appsService.applyCatalogUpdate).toHaveBeenCalled()
   })
 })
+
+describe('AppOverview announces update work (#1929)', () => {
+  const base = { available: true, installedCommit: 'aaaaaaa1', latestCommit: 'bbbbbbb2', edited: false, editedFiles: [], newSecrets: [], newSettings: [], newPermissions: [] }
+  const run = async (apply: () => Promise<unknown>) => {
+    vi.mocked(appsService.getCatalogUpdate).mockResolvedValue(base as never)
+    vi.mocked(appsService.applyCatalogUpdate).mockImplementation(apply as never)
+    const wrapper = mountOverview({ installedFromRepo: 'o/apps' } as Partial<App>)
+    await flushPromises()
+    await wrapper.get('[data-testid="update-apply"]').trigger('click')
+    await flushPromises()
+    return wrapper
+  }
+  it('emits started then ended(true) for an update', async () => {
+    const wrapper = await run(async () => ({ operationId: 'op', status: 'Pending' }))
+    expect(wrapper.emitted('work-started')?.[0]).toEqual(['updating…'])
+    expect(wrapper.emitted('work-ended')?.[0]).toEqual([true])
+  })
+  it('emits ended(false) when the update fails', async () => {
+    const wrapper = await run(async () => { throw new Error('boom') })
+    expect(wrapper.emitted('work-ended')?.[0]).toEqual([false])
+  })
+})

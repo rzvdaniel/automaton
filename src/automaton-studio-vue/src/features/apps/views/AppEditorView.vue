@@ -147,6 +147,21 @@ async function restartNow(id: string) {
     transition.value = ''
   }
 }
+/** An update or deploy from Overview: the pill says so until the app answers healthy again (or about five minutes pass). */
+function workStarted(label: string) { transition.value = label }
+async function workEnded(succeeded: boolean) {
+  if (!succeeded) { transition.value = ''; return }
+  try {
+    for (let attempt = 0; attempt < 150; attempt++) {
+      await Promise.all([editorStore.refreshApp(appId.value), refreshTargets(), refreshExecutions()])
+      if (health.value === 'healthy') break
+      await new Promise((resolve) => setTimeout(resolve, 2000))
+    }
+    toast.add({ severity: 'success', summary: 'Updated', detail: 'The app is healthy.', life: 4000 })
+  } finally {
+    transition.value = ''
+  }
+}
 async function setPaused(pause: boolean) {
   if (!app.value) return
   pauseBusy.value = true
@@ -517,6 +532,8 @@ async function handleSharingChanged() {
           @decide-permission="decidePermission"
           @navigate="handleNavigation"
           @paused-changed="editorStore.refreshApp(appId)"
+          @work-started="workStarted"
+          @work-ended="workEnded"
           @targets-changed="refreshTargets"
           @executions-changed="refreshExecutions"
         />
