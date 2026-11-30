@@ -648,6 +648,15 @@ REMOTE
                 npm run smoke
         ) || fail "$1: Studio browser smoke check failed (see the lines above)"
         summary "- $1: Studio browser smoke check passed"
+
+        step "API role-boundary and catalog checks ($1)"
+        API_URL="https://api.$domain" \
+        ADMIN_EMAIL="$email" \
+        ADMIN_PASSWORD="$password" \
+        API_CHECKS_BREAK="${API_CHECKS_BREAK:-}" \
+            bash "$repo_root/scripts/ci/api-checks.sh" \
+            || fail "$1: API role-boundary and catalog checks failed (see the lines above)"
+        summary "- $1: API role-boundary and catalog checks passed"
     fi
     echo "Checks passed ($1)"
 }

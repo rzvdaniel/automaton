@@ -46,6 +46,10 @@ on:
         description: 'Test the failure path: remove the upgrade data marker before reading it back (the run must fail)'
         type: boolean
         default: false
+      api_checks_break:
+        description: 'Test the failure path: override one expected status in api-checks.sh (e.g. users:write:admin=200)'
+        required: false
+        default: ''
 permissions:
   contents: read
 # One server at a time: runs share the Cloudflare zone and the hcloud project. No concurrency group (it keeps one waiting
@@ -270,6 +274,7 @@ jobs:
           STUDIO_SMOKE_DIR: ${{ runner.temp }}/studio-smoke
           STUDIO_SMOKE_BREAK_APPS: ${{ inputs.smoke_break_apps && '1' || '' }}
           UPGRADE_REMOVE_MARKER: ${{ inputs.upgrade_remove_marker && '1' || '' }}
+          API_CHECKS_BREAK: ${{ inputs.api_checks_break || '' }}
           # The weekly run is fresh only: the upgrade and restore paths do not depend on the certificate.
           MODE: ${{ github.event_name == 'schedule' && 'fresh' || inputs.mode || 'all' }}
           TLS_MODE: ${{ (github.event_name == 'schedule' || inputs.tls == 'letsencrypt') && 'letsencrypt' || 'custom' }}
