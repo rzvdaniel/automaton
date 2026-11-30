@@ -85,26 +85,73 @@ function openInNewTab() {
 }
 
 // The app session cookie lives 10 minutes; renew it while the app is shown and the Studio session is valid.
+// A hidden tab's timers are throttled or frozen, so a renewal also runs when the tab becomes visible or focused.
 const RUNTIME_RENEW_MS = 4 * 60 * 1000
+// Tabs share one Studio refresh token (it rotates on use), so one tab refreshes at a time and the others reuse a fresh result.
+const REFRESH_LOCK = 'automaton-studio-session-refresh'
+const REFRESHED_AT_KEY = 'automaton-studio-session-refreshed-at'
+const REFRESH_REUSE_MS = 30 * 1000
 let renewTimer: ReturnType<typeof setInterval> | undefined
-function renewRuntimeSession() {
-  if (!appId.value || !applicationUrl.value) return
-  // The access token outlives a sign-out in another tab, so check the Studio session itself (the refresh cookie sign-out revokes)
-  // before renewing. A failure (Studio session ended) is left alone: the app then shows its own "session ended".
+let renewing = false
+
+function refreshedRecently(): boolean {
+  const at = Number(localStorage.getItem(REFRESHED_AT_KEY))
+  return Number.isFinite(at) && Date.now() - at < REFRESH_REUSE_MS
+}
+async function refreshStudioSession() {
+  await authService.refreshToken()
+  localStorage.setItem(REFRESHED_AT_KEY, String(Date.now()))
+}
+async function renewOnce(reason: string) {
   const id = appId.value
-  authService.refreshToken().then(() => appsService.createRuntimeLaunch(id)).catch(() => undefined)
+  if (!id) return
+  try {
+    if (!refreshedRecently()) await refreshStudioSession()
+    await appsService.createRuntimeLaunch(id)
+    console.info(`[app session] renewed (${reason})`)
+  } catch (first) {
+    console.warn(`[app session] renewal failed (${reason}), status ${statusOf(first)}; retrying once`)
+    try {
+      // The access token outlives a sign-out in another tab, so the refresh decides whether the Studio session is still valid.
+      await refreshStudioSession()
+      await appsService.createRuntimeLaunch(id)
+      console.info(`[app session] renewed on retry (${reason})`)
+    } catch (second) {
+      // The Studio session ended: leave the app to show its own "session ended".
+      console.warn(`[app session] renewal failed again (${reason}), status ${statusOf(second)}`)
+    }
+  }
+}
+function statusOf(err: unknown): string {
+  const status = (err as { response?: { status?: number } })?.response?.status
+  return status ? String(status) : 'none'
+}
+async function renewRuntimeSession(reason = 'timer') {
+  if (!appId.value || !applicationUrl.value || renewing) return
+  renewing = true
+  try {
+    if (navigator.locks) await navigator.locks.request(REFRESH_LOCK, () => renewOnce(reason))
+    else await renewOnce(reason)
+  } finally {
+    renewing = false
+  }
 }
 function onVisible() {
-  if (document.visibilityState === 'visible') renewRuntimeSession()
+  if (document.visibilityState === 'visible') void renewRuntimeSession('visible')
+}
+function onFocus() {
+  void renewRuntimeSession('focus')
 }
 onBeforeUnmount(() => {
   if (renewTimer) clearInterval(renewTimer)
   document.removeEventListener('visibilitychange', onVisible)
+  window.removeEventListener('focus', onFocus)
 })
 
 onMounted(() => {
-  renewTimer = setInterval(renewRuntimeSession, RUNTIME_RENEW_MS)
+  renewTimer = setInterval(() => void renewRuntimeSession(), RUNTIME_RENEW_MS)
   document.addEventListener('visibilitychange', onVisible)
+  window.addEventListener('focus', onFocus)
   void loadRuntimeView()
 })
 </script>
