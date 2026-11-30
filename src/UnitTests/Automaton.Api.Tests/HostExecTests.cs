@@ -147,7 +147,9 @@ public sealed class HostExecTests
         var refused = Assert.ThrowsAsync<HostExecRefusedException>(() => s.Run());
         Assert.That(refused!.Message, Does.Contain("approve it again"));
         Assert.That((await s.Service.ListAsync(s.AppId, default)).Single().Suspended, Is.True);
+        Assert.That(await s.Service.SuspendedMachinesAsync(s.AppId, default), Is.EqualTo(new[] { "runner-01" }));
         await s.Service.SetAsync(s.AppId, s.Runner, true, s.Admin, default);
+        Assert.That(await s.Service.SuspendedMachinesAsync(s.AppId, default), Is.Empty);
         Assert.That((await s.Run()).ExitCode, Is.EqualTo(0));
     }
 

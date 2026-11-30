@@ -95,6 +95,10 @@ public sealed class HostExecService(ApplicationDbContext db, AppPermissionServic
         }).ToList();
     }
 
+    /// <summary>Names of the machines where an approval was suspended because the app changed; read-only, for the app's owners.</summary>
+    public async Task<IReadOnlyList<string>> SuspendedMachinesAsync(Guid appId, CancellationToken token)
+        => (await ListAsync(appId, token)).Where(item => item.Suspended).Select(item => item.Name).ToArray();
+
     /// <summary>A system administrator approves (again) or revokes host commands for one app on one machine.</summary>
     public async Task<IReadOnlyList<HostExecRunnerDto>> SetAsync(Guid appId, Guid runnerId, bool approved, Guid? actor, CancellationToken token)
     {

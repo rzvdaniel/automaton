@@ -499,6 +499,8 @@ export interface AppPermissionsResponse {
   permissions: AppPermissionStatus[]
   waiting: string[]
   approvalUrl?: string | null
+  /** Machines where host access (runner:host-exec) is suspended because the app changed. */
+  suspendedHostAccess?: string[]
 }
 
 export interface AppSettingValue {

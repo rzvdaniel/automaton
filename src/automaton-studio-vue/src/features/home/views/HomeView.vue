@@ -14,6 +14,8 @@ import type { HomeCard, HomePinnedApp } from '../types/home.types'
 import PublisherBadge from '@/features/apps/components/PublisherBadge.vue'
 import { usePublishers } from '@/features/apps/composables/usePublishers'
 import HomeAppCard from '../components/HomeAppCard.vue'
+import { appsService } from '@/features/apps/services/apps.service'
+import { approvalWaitCount } from '@/features/apps/utils/approval-waits'
 import { useHomeStore } from '../stores/home.store'
 import { footerLine, moved, mosaic, slotAt, type MosaicPlace, type SlotRect } from '../utils'
 import PermissionRequestRow from '@/features/admin/components/PermissionRequestRow.vue'
@@ -31,8 +33,21 @@ const empty = computed(() => store.pinned.length === 0 && store.needsYou.length 
 const permissions = usePermissionRequests()
 const visibleRequests = computed(() => permissions.requests.value.slice(0, 3))
 const hasPermissionCard = computed(() => store.needsYou.some((card) => card.kind === 'permission-requests'))
+// Apps on Home with a permission or host access that waits for an administrator.
+const needsApproval = ref<Record<string, boolean>>({})
+async function loadApprovalWaits() {
+  const apps = store.pinned.map((item) => item.app).filter((app) => app.canUpdate)
+  const results = await Promise.all(apps.map(async (app) => {
+    try {
+      const waits = await appsService.getPermissions(app.id)
+      return [app.id, approvalWaitCount({ permissions: waits.waiting, suspendedMachines: waits.suspendedHostAccess ?? [] }) > 0] as const
+    } catch { return [app.id, false] as const }
+  }))
+  needsApproval.value = Object.fromEntries(results)
+}
 onMounted(async () => {
   await store.load()
+  void loadApprovalWaits()
   // The card names each request; it needs the list only when the server says some wait.
   if (hasPermissionCard.value && isAdmin.value) await permissions.load()
 })
@@ -488,6 +503,7 @@ onBeforeUnmount(() => {
               data-testid="pin-grip" @pointerdown="onPointerDown($event, index)" @dragstart.prevent
             ><i class="pi pi-ellipsis-h" aria-hidden="true" /></button>
             <PublisherBadge v-if="publisherOf(item.app.id)" class="pin__above" :publisher="publisherOf(item.app.id)!" />
+            <RouterLink v-if="needsApproval[item.app.id]" :to="`/apps/${item.app.id}`" class="pin__approval" data-testid="pin-needs-approval"><span class="pin__dot" />Needs approval</RouterLink>
             <HomeAppCard v-if="item.card" :app-id="item.app.id" :item="item.card" />
             <p class="pin__footer" data-testid="app-card-time">{{ footerLine(item.app, item.card) }}</p>
             <div class="pin__actions">
@@ -579,6 +595,9 @@ onBeforeUnmount(() => {
 .pin__name { flex: 1; min-width: 0; font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pin__state { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-soft); }
 .pin__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-soft); opacity: 0.7; }
+.pin__approval { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--signal-ink); text-decoration: none; }
+.pin__approval .pin__dot { background: var(--signal); opacity: 1; }
+.pin__approval:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
 .pin__state--attention { color: var(--signal-ink); }
 .pin__state--attention .pin__dot { background: var(--signal); opacity: 1; }
 .pin__state--failing { color: var(--hc-critical, #c0392b); }
