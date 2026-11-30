@@ -33,8 +33,12 @@ cat > "$t/curl" <<'F'
 cat > /dev/null; echo "curl $*" >> "$T/calls"; printf '%s' "${FAKE_CODE:-200}"
 F
 chmod +x "$t/curl"; export AGENT_CURL=$t/curl AGENT_PICKUP_URL=http://x AGENT_PICKUP_APP_ID=app1 AGENT_PICKUP_KEY=secretkey AGENT_PICKUP_DELAY=0
+unset GITHUB_RUN_ID
 : > "$t/calls"; bash "$d/agent-board.sh" kick r/x 9 >/dev/null
 grep -q 'actions/pick/executions' "$t/calls" || { echo "FAIL: kick did not call the API"; exit 1; }
+grep -q -- '-d {"input":{}}' "$t/calls" || { echo "FAIL: kick body without a run id"; exit 1; }
+: > "$t/calls"; GITHUB_RUN_ID=77 bash "$d/agent-board.sh" kick r/x 9 >/dev/null
+grep -q -- '-d {"input":{"ignore_run":"77"}}' "$t/calls" || { echo "FAIL: kick body with a run id"; exit 1; }
 ! grep -q 'secretkey' "$t/calls" || { echo "FAIL: key on the command line"; exit 1; }
 ! grep -q 'issue comment' "$t/calls" || { echo "FAIL: comment on success"; exit 1; }
 : > "$t/calls"; FAKE_CODE=500 bash "$d/agent-board.sh" kick r/x 9 >/dev/null 2>&1 || { echo "FAIL: kick failure must not fail the caller"; exit 1; }

@@ -23,10 +23,12 @@ items() { "$GH" project item-list "$NUM" --owner "$OWNER" --format json -L 200 \
 kick() { # [repo number]
   # The key goes into a curl config line: it must not contain " or \ (Automaton-generated keys do not).
   [[ -n ${AGENT_PICKUP_URL:-} && -n ${AGENT_PICKUP_APP_ID:-} && -n ${AGENT_PICKUP_KEY:-} ]] || { echo "pickup not configured; the timer starts the next card" >&2; return 0; }
-  local n=${AGENT_PICKUP_TRIES:-3} i code
+  local n=${AGENT_PICKUP_TRIES:-3} i code body='{"input":{}}'
+  # The Action API requires an "input" object; ignore_run lets Pick up skip the run that is finishing.
+  [[ -n ${GITHUB_RUN_ID:-} ]] && body="{\"input\":{\"ignore_run\":\"$GITHUB_RUN_ID\"}}"
   for ((i=1; i<=n; i++)); do
     code=$(printf 'header = "X-API-Key: %s"\n' "$AGENT_PICKUP_KEY" | "${AGENT_CURL:-curl}" -s -o /dev/null -w '%{http_code}' -m 60 -K - \
-      -X POST -H 'Content-Type: application/json' -d "{\"ignore_run\":\"${GITHUB_RUN_ID:-}\"}" \
+      -X POST -H 'Content-Type: application/json' -d "$body" \
       "${AGENT_PICKUP_URL%/}/api/apps/$AGENT_PICKUP_APP_ID/actions/pick/executions" 2>/dev/null) || code=000
     [[ $code == 2* ]] && { echo "pick up started"; return 0; }
     (( i < n )) && sleep "${AGENT_PICKUP_DELAY:-5}"
