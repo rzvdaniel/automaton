@@ -128,7 +128,7 @@ class InstallCheckFinishTests(unittest.TestCase):
         self.assertIn("Fresh install smoke (failure)", issue_comments[0][-1])
         self.assertIn("Ready for agents", issue_comments[0][-1])
 
-    def test_ignores_non_agent_branch(self):
+    def test_branch_without_open_pr_only_looks_up_pr(self):
         run_cmd, calls = self._make_runner([])
         rc = icf.finish_install_check(
             repo="rzvdaniel/automaton",
@@ -140,7 +140,7 @@ class InstallCheckFinishTests(unittest.TestCase):
             tools_dir=TOOLS_DIR,
         )
         self.assertEqual(rc, 0)
-        self.assertEqual(calls, [])
+        self.assertEqual(len(calls), 1)  # only gh pr list
 
     def test_ignores_untrusted_pr_author(self):
         prs = [{"number": 99, "body": "Part of #1932", "author": {"login": "stranger"}}]
