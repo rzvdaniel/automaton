@@ -68,11 +68,31 @@ watch(() => props.app.id, async (id) => {
   }
   // Ask even without a recorded source: the server links apps installed before update tracking during this call (#1080).
   if (props.app.canUpdate !== false) {
-    appsService.getCatalogUpdate(id).then((result) => { if (props.app.id === id && result.available) update.value = result }).catch(() => {})
+    appsService.getCatalogUpdate(id).then((result) => { if (props.app.id === id && (result.available || result.paused)) update.value = result }).catch(() => {})
   }
 }, { immediate: true })
 
-/** Replaces the app with the catalog's newer commit and redeploys it; asks first when the owner edited the files. */
+const keepBusy = ref(false)
+
+/** Keep my version stops catalog updates for this app; Resume brings the offer back. */
+async function setKeepVersion(paused: boolean) {
+  if (keepBusy.value) return
+  keepBusy.value = true
+  try {
+    await appsService.setCatalogUpdatesPaused(props.app.id, paused)
+    if (paused) update.value = { ...(update.value as CatalogUpdate), available: false, paused: true, edited: false }
+    else {
+      update.value = null
+      appsService.getCatalogUpdate(props.app.id).then((result) => { if (result.available) update.value = result }).catch(() => {})
+    }
+  } catch (error) {
+    toast.add({ severity: 'error', summary: 'Could not change updates', detail: appActionErrorMessage(error, 'The change was not saved.'), life: 8000 })
+  } finally {
+    keepBusy.value = false
+  }
+}
+
+/** Replaces the app with the catalog's newer commit and redeploys it (the owner's edits are saved as a version first). */
 async function applyUpdate() {
   const current = update.value
   if (!current || updateBusy.value) return
@@ -255,7 +275,12 @@ async function runScheduleNow(schedule: ActionSchedule) {
 
 <template>
   <div class="overview">
-    <section v-if="update" class="strip strip--update" aria-label="Needs you" data-testid="update-card">
+    <section v-if="update?.paused" class="strip" aria-label="Catalog updates stopped" data-testid="update-paused">
+      <span><strong class="needs">Catalog updates are stopped</strong> <span class="hint">· you kept your version of this app, so no update is offered. Resume to see updates again.</span></span>
+      <Button label="Resume catalog updates" :loading="keepBusy" severity="secondary" @click="setKeepVersion(false)" />
+    </section>
+
+    <section v-else-if="update" class="strip strip--update" aria-label="Needs you" data-testid="update-card">
       <div class="update-copy">
         <div class="update-title">
           <strong class="needs">{{ retryOnly ? 'Last deploy failed' : 'Update available' }}</strong>
@@ -274,9 +299,17 @@ async function runScheduleNow(schedule: ActionSchedule) {
           <template v-if="update.newSettings.length"> New settings: {{ update.newSettings.join(', ') }}.</template>
           <template v-if="update.newSecrets.length"> New secrets: {{ update.newSecrets.join(', ') }}.</template>
           <template v-if="update.newPermissions.length"> New permissions: {{ update.newPermissions.join(', ') }} (an administrator approves them again).</template>
-          <template v-if="update.edited"> You edited this app, so updating replaces your changes.</template>
+          <template v-if="update.editsMatchLatest"><span data-testid="update-edits-match"> Your edits are already in this version.</span></template>
+          <template v-else-if="update.edited"> <span data-testid="update-edited">You changed {{ update.editedFiles?.length ?? 0 }} {{ update.editedFiles?.length === 1 ? 'file' : 'files' }}<template v-if="update.editedFiles?.length">: <code v-for="(file, index) in update.editedFiles" :key="file.path">{{ file.path }}<template v-if="index < update.editedFiles.length - 1">, </template></code></template>. Updating replaces them; they are saved first as a version you can restore.</span></template>
           Data, settings, secrets, sharing and schedules are kept.
           <a v-if="update.compareUrl" class="link" :href="update.compareUrl" target="_blank" rel="noopener noreferrer">What changed</a>
+        </div>
+        <div v-if="update.edited && update.editedFiles?.length" class="edits" data-testid="update-edit-diffs">
+          <details v-for="file in update.editedFiles" :key="file.path" class="edit">
+            <summary><code>{{ file.path }}</code> <span class="hint">{{ file.status }}</span></summary>
+            <pre v-if="file.diff" class="details">{{ file.diff }}</pre>
+            <p v-else class="hint">{{ file.binary ? 'Binary file changed.' : 'The file is too large to show a diff.' }}</p>
+          </details>
         </div>
         <div v-if="update.newSecrets.length" class="newsecrets" data-testid="update-secrets">
           <label v-for="name in update.newSecrets" :key="name" class="newsecret"><span class="mono">{{ name }}</span>
@@ -284,7 +317,10 @@ async function runScheduleNow(schedule: ActionSchedule) {
           </label>
         </div>
       </div>
-      <Button :label="retryOnly ? 'Retry deploy' : update.edited ? 'Replace my changes and update' : 'Update'" :loading="updateBusy" class="update-btn" @click="applyUpdateWithSecrets" />
+      <div class="update-actions">
+        <Button v-if="update.edited && !retryOnly" label="Keep my version" severity="secondary" :loading="keepBusy" data-testid="update-keep" title="Stop catalog updates for this app; you can resume them here later" @click="setKeepVersion(true)" />
+        <Button :label="retryOnly ? 'Retry deploy' : update.edited ? 'Replace and update' : 'Update'" :loading="updateBusy" class="update-btn" data-testid="update-apply" @click="applyUpdateWithSecrets" />
+      </div>
     </section>
 
     <section v-if="app.isPaused" class="strip" aria-label="Paused" data-testid="pause-card">
@@ -410,6 +446,9 @@ h2 { margin: 0 0 10px; font-size: 17px; font-weight: 600; }
 .update-body { color: var(--ink); line-height: 1.45; }
 .commit-chip { font-family: var(--mono); font-size: 12px; background: var(--paper); color: var(--ink); padding: 2px 6px; border-radius: 4px; border: 1px solid color-mix(in srgb, var(--signal) 22%, var(--line)); }
 .update-btn { flex-shrink: 0; }
+.update-actions { display: flex; gap: 8px; flex-wrap: wrap; flex-shrink: 0; }
+.edits { margin-top: 8px; }
+.edit summary { cursor: pointer; }
 .strip-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .needs { color: var(--signal-ink); }
 .notice__actions { display: flex; gap: 8px; }

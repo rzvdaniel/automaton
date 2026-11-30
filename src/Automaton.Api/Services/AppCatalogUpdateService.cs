@@ -24,7 +24,13 @@ public sealed record AppCatalogUpdateModel(
     bool DeployFailed = false,
     string? DeployError = null,
     string? RunningCommit = null,
-    bool HasPreviousVersion = false);
+    bool HasPreviousVersion = false,
+    IReadOnlyList<CatalogEditedFile>? EditedFiles = null,
+    bool EditsMatchLatest = false,
+    bool Paused = false);
+
+/// <summary>One file the owner changed against the installed catalog version. Diff is null for binary or very large files.</summary>
+public sealed record CatalogEditedFile(string Path, string Status, bool Binary, string? Diff);
 
 public sealed class AppCatalogUpdateRequest
 {
@@ -33,6 +39,12 @@ public sealed class AppCatalogUpdateRequest
 
     /// <summary>Create the default schedules the new version declares and the app lacks. Clients that plan schedules themselves (the CLI) send false.</summary>
     public bool CreateSchedules { get; set; } = true;
+}
+
+public sealed class AppCatalogPauseRequest
+{
+    /// <summary>True keeps the owner's version (no update is offered); false resumes catalog updates.</summary>
+    public bool Paused { get; set; }
 }
 
 /// <summary>
@@ -49,6 +61,7 @@ public sealed class AppCatalogUpdateService(
     AppCatalogService catalog,
     AppCatalogInstallService installer,
     AppCatalogBackfillService backfill,
+    AppVersionService versions,
     StoredSourceDeploymentService deployment,
     ActionScheduleService schedules,
     ILogger<AppCatalogUpdateService> logger,
@@ -67,6 +80,7 @@ public sealed class AppCatalogUpdateService(
     {
         var (app, ownerId, source) = await FindAsync(appId, cancellationToken);
         if (source is null) return None(app.InstalledFromCommit);
+        if (app.CatalogUpdatesPaused) return None(source.Commit) with { Paused = true };
         var (failure, hasDeployed) = await DeployStateAsync(dbContext, appId, cancellationToken);
         // Apps deployed before DeployedFromCommit existed have no recorded commit: say "previous version", never guess one.
         var running = app.DeployedFromCommit;
@@ -145,12 +159,31 @@ public sealed class AppCatalogUpdateService(
         var current = ApplicationContractSerialization.Deserialize(app.ApplicationContractJson);
         var next = AppCatalogInstallService.ReadManifest(newer, target).Application;
         var moved = !string.Equals(source.Repo, target.Repo, StringComparison.OrdinalIgnoreCase);
+        var directory = fileStorageService.GetAppSourceDirectoryPath(ownerId, appId);
+        var files = EditedFiles(installed, source, directory);
+        var edited = !Directory.Exists(directory) || files.Count > 0;
+        // The owner's files already are the new version (a branch build of what merged): nothing would be lost (#1956).
+        var matchesLatest = edited && !IsEdited(newer, target, directory);
         return new AppCatalogUpdateModel(true, source.Commit, target.Commit,
             moved ? null : $"https://github.com/{source.Repo}/compare/{source.Commit}...{target.Commit}",
-            IsEdited(installed, source, fileStorageService.GetAppSourceDirectoryPath(ownerId, appId)),
+            edited && !matchesLatest,
             Added(current.Secrets.Select(x => x.Name), next.Secrets.Select(x => x.Name)),
             Added(current.Settings.Select(x => x.Name), next.Settings.Select(x => x.Name)),
-            Added(current.Permissions, next.Permissions));
+            Added(current.Permissions, next.Permissions),
+            EditedFiles: matchesLatest ? [] : files, EditsMatchLatest: matchesLatest);
+    }
+
+    /// <exception cref="KeyNotFoundException">The app does not exist for this user.</exception>
+    /// <exception cref="UnauthorizedAccessException">The user cannot update the app.</exception>
+    public async Task SetPausedAsync(Guid appId, bool paused, CancellationToken cancellationToken)
+    {
+        var userId = userContextService.GetUserId();
+        await FindAsync(appId, cancellationToken);
+        if (!await authorizationService.CanUpdateAppAsync(appId, userId, cancellationToken))
+            throw new UnauthorizedAccessException("You do not have permission to change this app.");
+        var entity = await dbContext.WebApps.FirstAsync(x => x.Id == appId, cancellationToken);
+        entity.CatalogUpdatesPaused = paused;
+        await dbContext.SaveChangesAsync(cancellationToken);
     }
 
     /// <exception cref="KeyNotFoundException">The app does not exist for this user.</exception>
@@ -163,15 +196,14 @@ public sealed class AppCatalogUpdateService(
         if (!await authorizationService.CanUpdateAppAsync(appId, userId, cancellationToken))
             throw new UnauthorizedAccessException("You do not have permission to update this app.");
         var update = await GetAsync(appId, fresh: true, cancellationToken);
-        if (!update.Available || source is null) throw new InvalidOperationException("This app has no update.");
-        if (update.Edited && !request.ConfirmEdited)
-            throw new InvalidOperationException("This app was edited after it was installed. Confirm that the update replaces your changes.");
+        RequireUpdate(update, source, request);
 
         // Same commit as installed: the files are in place and only the deploy failed, so retry it.
-        if (update.LatestCommit == source.Commit)
+        if (update.LatestCommit == source!.Commit)
             return await deployment.AcceptAsync(appId, userId, ownerId, null, false, cancellationToken);
 
         var target = await CurrentTargetAsync(source, update.LatestCommit!, cancellationToken);
+        await SaveEditsAsync(update, appId, userId, target.Commit);
         List<ApplicationScheduleDeclaration> declared = [];
         using (var package = await installer.DownloadAsync(target, cancellationToken))
         {
@@ -217,6 +249,21 @@ public sealed class AppCatalogUpdateService(
         });
         if (request.CreateSchedules) await CreateMissingSchedulesAsync(entity, declared, userId, cancellationToken);
         return await deployment.AcceptAsync(appId, userId, ownerId, null, false, cancellationToken);
+    }
+
+    private static void RequireUpdate(AppCatalogUpdateModel update, GitAppSource? source, AppCatalogUpdateRequest request)
+    {
+        if (update.Paused) throw new InvalidOperationException("Updates are stopped for this app because you kept your version. Resume catalog updates first.");
+        if (!update.Available || source is null) throw new InvalidOperationException("This app has no update.");
+        if (update.Edited && !request.ConfirmEdited)
+            throw new InvalidOperationException("This app was edited after it was installed. Confirm that the update replaces your changes.");
+    }
+
+    /// <summary>The owner's edits are about to be replaced: keep them first as a version they can restore.</summary>
+    private async Task SaveEditsAsync(AppCatalogUpdateModel update, Guid appId, Guid userId, string commit)
+    {
+        if (update.Edited)
+            await versions.CreateSnapshotAsync(appId, userId, AppVersionTrigger.ManualSave, summary: $"Your edits before updating to {commit[..7]}");
     }
 
     /// <summary>The updated files are in place, so the declared Actions resolve; a schedule that cannot be created is logged and does not undo the update.</summary>
@@ -282,9 +329,16 @@ public sealed class AppCatalogUpdateService(
         after.Except(before, StringComparer.Ordinal).ToList();
 
     /// <summary>True when the files on the server differ from the installed commit (changed, added or removed).</summary>
-    internal static bool IsEdited(System.IO.Compression.ZipArchive installed, GitAppSource source, string directory)
+    internal static bool IsEdited(System.IO.Compression.ZipArchive installed, GitAppSource source, string directory) =>
+        !Directory.Exists(directory) || EditedFiles(installed, source, directory, firstOnly: true).Count > 0;
+
+    private const int MaxDiffBytes = 200_000;
+
+    /// <summary>The files on the server that differ from the installed commit, with a line diff of each text file.</summary>
+    internal static List<CatalogEditedFile> EditedFiles(System.IO.Compression.ZipArchive installed, GitAppSource source, string directory, bool firstOnly = false)
     {
-        if (!Directory.Exists(directory)) return true;
+        var result = new List<CatalogEditedFile>();
+        if (!Directory.Exists(directory)) return result;
         var root = Path.GetFullPath(directory);
         var onDisk = Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
             .Select(path => Path.GetRelativePath(root, path).Replace('\\', '/'))
@@ -298,20 +352,42 @@ public sealed class AppCatalogUpdateService(
             {
                 // Files the deploy rules leave out (AGENTS.md, the app's .automatonignore entries) are not kept on the server.
                 if (notStored(relative)) continue;
-                return true;
+                result.Add(Describe(relative, "removed", ReadEntry(entry), null));
+                if (firstOnly) return result;
+                continue;
             }
-            using var stream = entry.Open();
-            using var memory = new MemoryStream();
-            stream.CopyTo(memory);
-            var original = memory.GetBuffer().AsSpan(0, (int)memory.Length).ToArray();
+            var original = ReadEntry(entry);
             var current = File.ReadAllBytes(Path.Combine(root, relative));
             if (original.AsSpan().SequenceEqual(current)) continue;
             if (relative == ManifestFile && SameManifest(original, current)) continue;
             if (relative == IgnoreFile) continue;
-            return true;
+            result.Add(Describe(relative, "changed", original, current));
+            if (firstOnly) return result;
         }
         onDisk.Remove(IgnoreFile);
-        return onDisk.Count > 0;
+        foreach (var added in onDisk.OrderBy(x => x, StringComparer.Ordinal))
+        {
+            result.Add(Describe(added, "added", null, File.ReadAllBytes(Path.Combine(root, added))));
+            if (firstOnly) break;
+        }
+        return result;
+    }
+
+    private static byte[] ReadEntry(System.IO.Compression.ZipArchiveEntry entry)
+    {
+        using var stream = entry.Open();
+        using var memory = new MemoryStream();
+        stream.CopyTo(memory);
+        return memory.ToArray();
+    }
+
+    private static CatalogEditedFile Describe(string path, string status, byte[]? before, byte[]? after)
+    {
+        var binary = (before ?? []).Contains((byte)0) || (after ?? []).Contains((byte)0);
+        if (binary || (before?.Length ?? 0) > MaxDiffBytes || (after?.Length ?? 0) > MaxDiffBytes)
+            return new CatalogEditedFile(path, status, binary, null);
+        var diff = CatalogEditDiff.Lines(before is null ? "" : System.Text.Encoding.UTF8.GetString(before), after is null ? "" : System.Text.Encoding.UTF8.GetString(after));
+        return new CatalogEditedFile(path, status, false, diff);
     }
 
     /// <summary>True for archive files the deploy rules leave out of the stored source: AGENTS.md, CLAUDE.md and the app's .automatonignore entries; a later "!" line brings a file back.</summary>

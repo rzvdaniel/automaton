@@ -4002,6 +4002,9 @@ namespace Automaton.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<bool>("CatalogUpdatesPaused")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("CatalogVisibility")
                         .IsRequired()
                         .ValueGeneratedOnAdd()

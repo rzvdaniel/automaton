@@ -120,6 +120,8 @@ automaton catalog install <id> --name NAME --runner RUNNER --setting NAME=VALUE 
 
 Secrets come only from a file, `--secrets-stdin` or a hidden prompt, never from an argument. An app with missing secrets stops with "Missing secret(s): NAME"; put each `NAME=value` in the file and rerun. Permissions are never granted by installing: a system administrator approves them. Only add catalog sources you trust: an app is code that runs on your Runners.
 
+A catalog app shows **Update available** on its Overview. If you changed its files after installing, Studio lists them with a diff against the installed version. **Keep my version** stops catalog updates for that app (Overview offers **Resume catalog updates**); **Replace and update** installs the catalog version and first saves your edited files as a version you can restore. If your files already equal the new catalog version, the update shows no warning. To try a branch build of a catalog app, install it as a separate app instead of deploying over the installed one.
+
 ## All commands
 
 Run `automaton <command> --help` for a command's options.

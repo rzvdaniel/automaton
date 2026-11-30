@@ -118,6 +118,58 @@ public class AppCatalogUpdateTests
     }
 
     [Test]
+    public void EditedFiles_ListsEachChangedAddedAndRemovedFile_WithALineDiffOfTextFiles()
+    {
+        var original = new[] { ("automaton.json", "{}"), ("index.html", "one\ntwo\nthree"), ("gone.txt", "x") };
+        var files = AppCatalogUpdateService.EditedFiles(Archive(original), Source, Folder(("automaton.json", "{}"), ("index.html", "one\n2\nthree"), ("new.txt", "n")));
+
+        Assert.That(files.Select(f => (f.Path, f.Status)), Is.EquivalentTo(new[] { ("index.html", "changed"), ("gone.txt", "removed"), ("new.txt", "added") }));
+        var changed = files.Single(f => f.Path == "index.html");
+        Assert.Multiple(() =>
+        {
+            Assert.That(changed.Diff, Does.Contain("- two").And.Contain("+ 2").And.Contain("  one"));
+            Assert.That(files.Single(f => f.Path == "new.txt").Diff, Does.Contain("+ n"));
+        });
+    }
+
+    [Test]
+    public void EditedFiles_SaysBinaryFileChangedWithoutADiff()
+    {
+        var dir = Folder(("automaton.json", "{}"));
+        File.WriteAllBytes(Path.Combine(dir, "logo.bin"), [1, 0, 2]);
+        var files = AppCatalogUpdateService.EditedFiles(Archive(("automaton.json", "{}")), Source, dir);
+        Assert.That(files.Single(), Has.Property("Binary").True.And.Property("Diff").Null);
+    }
+
+    [Test]
+    public void EditedFiles_AreEmptyForUntouchedFiles_AndEditsEqualToANewerVersionAreNotEditedAgainstIt()
+    {
+        var installed = new[] { ("automaton.json", "{}"), ("index.html", "hi") };
+        var newer = new[] { ("automaton.json", "{}"), ("index.html", "hi v2") };
+        var branchBuild = Folder(("automaton.json", "{}"), ("index.html", "hi v2"));
+        Assert.Multiple(() =>
+        {
+            Assert.That(AppCatalogUpdateService.EditedFiles(Archive(installed), Source, Folder(installed)), Is.Empty);
+            Assert.That(AppCatalogUpdateService.EditedFiles(Archive(installed), Source, branchBuild), Has.Count.EqualTo(1));
+            Assert.That(AppCatalogUpdateService.IsEdited(Archive(newer), Source, branchBuild), Is.False);
+            Assert.That(AppCatalogUpdateService.IsEdited(Archive(newer), Source, Folder(("automaton.json", "{}"), ("index.html", "mine"))), Is.True);
+        });
+    }
+
+    [Test]
+    public void Diff_ShowsOnlyChangedLinesWithContext_AndRefusesVeryLongFiles()
+    {
+        var before = string.Join('\n', Enumerable.Range(1, 20).Select(i => "l" + i));
+        var after = before.Replace("l10", "ten");
+        var diff = CatalogEditDiff.Lines(before, after);
+        Assert.Multiple(() =>
+        {
+            Assert.That(diff, Does.Contain("- l10").And.Contain("+ ten").And.Contain("  l8").And.Not.Contain("l3"));
+            Assert.That(CatalogEditDiff.Lines(string.Join('\n', Enumerable.Range(0, 3000)), "x"), Does.Contain("too long"));
+        });
+    }
+
+    [Test]
     public void IsEdited_IgnoresFilesTheServerDoesNotStore()
     {
         var original = new[] { ("automaton.json", "{}"), (".automatonignore", "# t\ntest/\n"), ("AGENTS.md", "guide"), ("test/a.js", "x"), ("index.html", "hi") };

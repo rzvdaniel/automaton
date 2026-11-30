@@ -34,6 +34,9 @@ import type {
 } from '../types/apps.types'
 import { getFileIcon } from '../types/apps.types'
 
+/** One file the owner changed against the installed catalog version; diff is null for binary or very large files. */
+export type CatalogEditedFile = { path: string; status: 'changed' | 'added' | 'removed'; binary: boolean; diff: string | null }
+
 export type CatalogUpdate = {
   available: boolean
   installedCommit: string | null
@@ -47,6 +50,11 @@ export type CatalogUpdate = {
   deployError?: string | null
   runningCommit?: string | null
   hasPreviousVersion?: boolean
+  editedFiles?: CatalogEditedFile[]
+  /** The owner's files already equal the new catalog version: a normal update, nothing is lost. */
+  editsMatchLatest?: boolean
+  /** The owner chose Keep my version: no update is offered until they resume. */
+  paused?: boolean
 }
 
 export type DeployAppResult = {
@@ -437,6 +445,11 @@ class AppsService {
   async applyCatalogUpdate(id: string, confirmEdited: boolean): Promise<DeploymentOperation> {
     const { data } = await apiClient.post<DeploymentOperation>(`/api/catalog/apps/${id}/update`, { confirmEdited })
     return data
+  }
+
+  /** Keep my version (true: stop catalog updates for this app) or resume them (false). */
+  async setCatalogUpdatesPaused(id: string, paused: boolean): Promise<void> {
+    await apiClient.post(`/api/catalog/apps/${id}/update/pause`, { paused })
   }
 
   /** Deploys the app from the source the server stores for it; returns the pending operation. */

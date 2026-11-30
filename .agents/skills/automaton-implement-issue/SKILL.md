@@ -30,6 +30,7 @@ the area skills that `AGENTS.md` lists for the code you touch; this skill is onl
   quotes the failing step and moves the card back to Ready for agents when it fails.
 - **Others work beside you.** Use your own worktree and branch. Touch only the files your issue needs. Do not upgrade
   the test server or cut a release while an orchestrator is running a batch.
+- **Never test over an installed catalog app.** To try a branch build of a catalog app, install it as a separate `e2e-` app and deploy there; deploying over the installed app marks it edited and its next update warns the owner (#1956).
 - **Destructive scripts run only in a throwaway place.** Test anything that deletes, uninstalls, restores or prunes in a
   throwaway container or on runner-02, never on a host with a live server (check `docker` is not the real one).
 - **Stop only what you started.** Kill the PIDs you launched (mock servers, dev servers), never by image name

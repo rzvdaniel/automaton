@@ -153,6 +153,51 @@ describe('AppOverview catalog update', () => {
   })
 })
 
+describe("AppOverview catalog update with the owner's edits (#1956)", () => {
+  const base = { available: true, installedCommit: 'aaaaaaa1', latestCommit: 'bbbbbbb2', newSecrets: [], newSettings: [], newPermissions: [] }
+  const show = async (update: Record<string, unknown>) => {
+    vi.mocked(appsService.getCatalogUpdate).mockResolvedValue({ ...base, ...update } as never)
+    const wrapper = mountOverview({ installedFromRepo: 'o/apps' } as Partial<App>)
+    await flushPromises()
+    return wrapper
+  }
+
+  it('not edited: a plain Update and no edit warning', async () => {
+    const wrapper = await show({ edited: false, editedFiles: [] })
+    expect(wrapper.get('[data-testid="update-apply"]').text()).toBe('Update')
+    expect(wrapper.find('[data-testid="update-keep"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('replaces')
+  })
+
+  it('edits equal the new version: says so, no warning, normal Update', async () => {
+    const wrapper = await show({ edited: false, editsMatchLatest: true, editedFiles: [] })
+    expect(wrapper.get('[data-testid="update-edits-match"]').text()).toContain('already in this version')
+    expect(wrapper.get('[data-testid="update-apply"]').text()).toBe('Update')
+    expect(wrapper.text()).not.toContain('replaces your changes')
+  })
+
+  it('real edit: lists the files with their diff, offers Keep my version and Replace and update', async () => {
+    const wrapper = await show({ edited: true, editedFiles: [{ path: 'index.html', status: 'changed', binary: false, diff: '- two\n+ 2' }, { path: 'logo.png', status: 'changed', binary: true, diff: null }] })
+    expect(wrapper.get('[data-testid="update-edited"]').text()).toContain('You changed 2 files: index.html, logo.png')
+    expect(wrapper.get('[data-testid="update-edit-diffs"]').text()).toContain('+ 2')
+    expect(wrapper.get('[data-testid="update-edit-diffs"]').text()).toContain('Binary file changed.')
+    expect(wrapper.get('[data-testid="update-apply"]').text()).toBe('Replace and update')
+    await wrapper.get('[data-testid="update-keep"]').trigger('click')
+    await flushPromises()
+    expect(appsService.setCatalogUpdatesPaused).toHaveBeenCalledWith('app-1', true)
+    expect(wrapper.get('[data-testid="update-paused"]').text()).toContain('Resume catalog updates')
+    expect(wrapper.find('[data-testid="update-card"]').exists()).toBe(false)
+  })
+
+  it('shows the stopped state and resumes catalog updates', async () => {
+    const wrapper = await show({ available: false, paused: true })
+    expect(wrapper.get('[data-testid="update-paused"]').text()).toContain('stopped')
+    await wrapper.get('[data-testid="update-paused"] button').trigger('click')
+    await flushPromises()
+    expect(appsService.setCatalogUpdatesPaused).toHaveBeenCalledWith('app-1', false)
+  })
+})
+
 describe('AppOverview waiting permissions', () => {
   it('shows a notice with Approve and Deny near the top for an administrator', async () => {
     const wrapper = mountOverview({}, { waitingPermissions: ['notify:email'] })
