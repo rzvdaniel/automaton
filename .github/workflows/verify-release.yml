@@ -18,7 +18,7 @@ concurrency:
 jobs:
   check:
     # No concurrency group: a poll that finds nothing must not queue behind, or cancel, an Agent issue run.
-    runs-on: [self-hosted, release-verify]
+    runs-on: [self-hosted, "${{ vars.RELEASE_VERIFY_LABEL || 'agent' }}"]
     timeout-minutes: 5
     outputs:
       version: ${{ steps.check.outputs.version }}
@@ -33,10 +33,10 @@ jobs:
   verify:
     needs: check
     if: needs.check.outputs.version != ''
-    runs-on: [self-hosted, release-verify]
+    runs-on: [self-hosted, "${{ vars.RELEASE_VERIFY_LABEL || 'agent' }}"]
     timeout-minutes: 190
     concurrency:
-      group: release-verify
+      group: ${{ vars.RELEASE_VERIFY_LABEL || 'agent' }}
       cancel-in-progress: false
     steps:
       - name: Claim version for verification
@@ -73,7 +73,8 @@ jobs:
           AGENT_MODEL: ${{ vars.AGENT_VERIFY_MODEL || 'opus' }}
           AGENT_FALLBACK_CLI: ${{ vars.AGENT_FALLBACK_CLI }}
           AGENT_FALLBACK_MODEL: ${{ vars.AGENT_FALLBACK_MODEL }}
-        run: bash "$HOME/automaton/.agents/tools/agent-run.sh"
+        # Own worktree folder: agent-run.sh prunes it at start, so it must not be ~/agent-work, which agent cards use.
+        run: AGENT_WORK_ROOT="$HOME/agent-work-verify" bash "$HOME/automaton/.agents/tools/agent-run.sh"
       - name: Post Release summary issue
         if: steps.claim.outputs.claimed == 'true' && !cancelled()
         env:

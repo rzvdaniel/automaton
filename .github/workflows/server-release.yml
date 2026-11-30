@@ -649,18 +649,18 @@ jobs:
           gh run watch "$run_id" --exit-status --interval 20 > /dev/null
 
   # Upgrades the test server and its online Runners after a release on main is published (#1887).
-  # Runs on the `release-verify` runner, not behind agent cards (#1991), and shares the
+  # Runs on the `release-verify` runner (repo variable RELEASE_VERIFY_LABEL, default `agent` until it is online; #1991) and shares the
   # `release-verify` concurrency group with Verify release so upgrades run one at a time.
   upgrade-test-server:
     needs: publish
     if: github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, release-verify]
+    runs-on: [self-hosted, "${{ vars.RELEASE_VERIFY_LABEL || 'agent' }}"]
     timeout-minutes: 130
     permissions:
       contents: read
       actions: write
     concurrency:
-      group: release-verify
+      group: ${{ vars.RELEASE_VERIFY_LABEL || 'agent' }}
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
