@@ -15,24 +15,21 @@ public class AppVersionsController : BaseController
 {
     private readonly AppVersionService appVersionService;
     private readonly AppsService appsService;
-    private readonly AppVersionRestoreService restoreService;
     private readonly ILogger<AppVersionsController> logger;
 
     public AppVersionsController(
         AppVersionService appVersionService,
-        AppVersionRestoreService restoreService,
         AppsService appsService,
         ILogger<AppVersionsController> logger)
     {
         this.appVersionService = appVersionService;
         this.appsService = appsService;
-        this.restoreService = restoreService;
         this.logger = logger;
     }
 
     /// <summary>Saved versions of the app's source, newest first.</summary>
     [HttpGet]
-    public async Task<ActionResult<List<AppVersionDto>>> List(Guid appId, CancellationToken cancellationToken)
+    public async Task<ActionResult<List<AppVersionDto>>> List(Guid appId, [FromServices] AppVersionRestoreService restoreService, CancellationToken cancellationToken)
     {
         try { return Ok(await restoreService.ListAsync(appId, GetUserId(), cancellationToken)); }
         catch (KeyNotFoundException) { return NotFound(new { message = "App not found" }); }
@@ -40,7 +37,7 @@ public class AppVersionsController : BaseController
 
     /// <summary>Puts a saved version's files back (the current files are saved first) and redeploys the app.</summary>
     [HttpPost("{versionNumber:int}/restore")]
-    public async Task<ActionResult<DeploymentOperationResponse>> Restore(Guid appId, int versionNumber, CancellationToken cancellationToken)
+    public async Task<ActionResult<DeploymentOperationResponse>> Restore(Guid appId, int versionNumber, [FromServices] AppVersionRestoreService restoreService, CancellationToken cancellationToken)
     {
         try { return Accepted(await restoreService.RestoreAsync(appId, versionNumber, GetUserId(), cancellationToken)); }
         catch (KeyNotFoundException exception) { return NotFound(new { message = exception.Message }); }

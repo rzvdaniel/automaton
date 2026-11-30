@@ -58,26 +58,21 @@ public sealed class AppVersionRestoreService(
         var snapshot = fileStorageService.GetVersionSnapshotFilesPath(ownerId, appId, versionNumber)
             ?? throw new InvalidOperationException("The files of this version are no longer stored.");
 
-        // Keep what is there now, so the restore can itself be undone.
-        await versions.CreateSnapshotAsync(appId, userId, AppVersionTrigger.Restore, summary: $"Before restoring version {versionNumber}");
-
         var directory = Path.GetFullPath(fileStorageService.GetAppSourceDirectoryPath(ownerId, appId)).TrimEnd(Path.DirectorySeparatorChar);
         var staging = $"{directory}.restore-{Guid.NewGuid():N}";
-        var previous = $"{directory}.previous-{Guid.NewGuid():N}";
+        // Copy first: saving the current files below can prune the oldest version, which may be this one.
+        CopyDirectory(snapshot, staging);
         try
         {
-            CopyDirectory(snapshot, staging);
-            AppCatalogUpdateService.KeepServerWrittenFiles(directory, staging);
-            if (Directory.Exists(directory)) Directory.Move(directory, previous);
-            Directory.Move(staging, directory);
+            // Keep what is there now, so the restore can itself be undone.
+            await versions.CreateSnapshotAsync(appId, userId, AppVersionTrigger.Restore, summary: $"Before restoring version {versionNumber}");
+            SwapIn(directory, staging);
         }
         catch
         {
-            if (!Directory.Exists(directory) && Directory.Exists(previous)) Directory.Move(previous, directory);
             if (Directory.Exists(staging)) Directory.Delete(staging, true);
             throw;
         }
-        if (Directory.Exists(previous)) Directory.Delete(previous, true);
 
         return await deployment.AcceptAsync(appId, userId, ownerId, null, false, cancellationToken);
     }
@@ -85,7 +80,25 @@ public sealed class AppVersionRestoreService(
     private async Task<Guid> OwnerIdAsync(Guid appId, Guid userId, CancellationToken cancellationToken) =>
         (await appsService.GetAccessibleAppInfoByIdAsync(appId, userId, cancellationToken))?.OwnerId ?? userId;
 
-    private static void CopyDirectory(string from, string to)
+    /// <summary>Replaces <paramref name="directory"/> with <paramref name="staging"/>, keeping the server-written manifest fields; the old files come back if the swap fails.</summary>
+    internal static void SwapIn(string directory, string staging)
+    {
+        var previous = $"{directory}.previous-{Guid.NewGuid():N}";
+        try
+        {
+            AppCatalogUpdateService.KeepServerWrittenFiles(directory, staging);
+            if (Directory.Exists(directory)) Directory.Move(directory, previous);
+            Directory.Move(staging, directory);
+        }
+        catch
+        {
+            if (!Directory.Exists(directory) && Directory.Exists(previous)) Directory.Move(previous, directory);
+            throw;
+        }
+        if (Directory.Exists(previous)) Directory.Delete(previous, true);
+    }
+
+    internal static void CopyDirectory(string from, string to)
     {
         Directory.CreateDirectory(to);
         foreach (var file in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
