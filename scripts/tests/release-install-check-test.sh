@@ -179,4 +179,115 @@ out=$(bash "$repo/scripts/ci/release-install-check.sh" --only schedules --target
     fail_test 'expected CLI missing probe script to exit non-zero'
 [[ "$out" == *'probe script scripts/ci/probes/schedules.sh not found'* ]] || fail_test "unexpected CLI missing-probe output: $out"
 
+# 5. report-install-check-failure.sh files one lesson issue on board 17 Inbox and comments without duplicating.
+mock_dir="$work/mock-gh"
+mkdir -p "$mock_dir"
+state_file="$mock_dir/issues.json"
+board_log="$mock_dir/board.log"
+comment_log="$mock_dir/comments.log"
+echo '[]' > "$state_file"
+: > "$board_log"
+: > "$comment_log"
+
+cat > "$mock_dir/gh" <<'MOCKGH'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$1 ${2:-}" in
+  "issue list")
+    cat "$MOCK_STATE"
+    ;;
+  "issue create")
+    title='' body_file='' label=''
+    shift 2
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --title) title=$2; shift 2 ;;
+        --body-file) body_file=$2; shift 2 ;;
+        --label) label=$2; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    python3 - "$MOCK_STATE" "$title" "$body_file" "$label" <<'PY'
+import json, sys
+state_path, title, body_file, label = sys.argv[1:5]
+data = json.load(open(state_path))
+num = 100 + len(data)
+url = f"https://github.com/rzvdaniel/automaton/issues/{num}"
+body = open(body_file).read()
+data.append({"number": num, "title": title, "url": url, "labels": [{"name": label}], "author": {"login": "rzvdaniel-bot"}, "body": body})
+json.dump(data, open(state_path, "w"))
+print(url)
+PY
+    ;;
+  "issue comment")
+    num=$3; shift 3
+    body_file=''
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --body-file) body_file=$2; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    printf 'ISSUE=%s\n' "$num" >> "$MOCK_COMMENTS"
+    cat "$body_file" >> "$MOCK_COMMENTS"
+    ;;
+  "project item-add")
+    echo "item-add $*" >> "$MOCK_BOARD_LOG"
+    ;;
+  "project item-list")
+    echo "1"
+    ;;
+  *)
+    ;;
+esac
+MOCKGH
+chmod +x "$mock_dir/gh"
+
+cat > "$mock_dir/board.sh" <<'MOCKBOARD'
+#!/usr/bin/env bash
+echo "board $*" >> "$MOCK_BOARD_LOG"
+MOCKBOARD
+chmod +x "$mock_dir/board.sh"
+
+MOCK_STATE="$state_file" MOCK_BOARD_LOG="$board_log" MOCK_COMMENTS="$comment_log" \
+  GH_BIN="$mock_dir/gh" BOARD_SCRIPT="$mock_dir/board.sh" AGENT_GH_TOKEN="fake-token" \
+  REPO="rzvdaniel/automaton" VERSION="0.2.205" COMMIT_SHA="0123456789abcdef0123456789abcdef01234567" \
+  RELEASE_RUN_URL="https://github.com/rzvdaniel/automaton/actions/runs/111" \
+  CHECK_RUN_URL="https://github.com/rzvdaniel/automaton/actions/runs/222" \
+  FAILED_STEP="Upgrade, fresh install and restore on one rebuilt server" \
+  bash "$repo/scripts/ci/report-install-check-failure.sh"
+
+count=$(python3 -c "import json; print(len(json.load(open('$state_file'))))")
+[[ "$count" == 1 ]] || fail_test "expected 1 created lesson issue, got $count"
+grep -q 'board move rzvdaniel/automaton 100 Inbox' "$board_log" || fail_test "expected issue 100 moved to Inbox"
+
+MOCK_STATE="$state_file" MOCK_BOARD_LOG="$board_log" MOCK_COMMENTS="$comment_log" \
+  GH_BIN="$mock_dir/gh" BOARD_SCRIPT="$mock_dir/board.sh" AGENT_GH_TOKEN="fake-token" \
+  REPO="rzvdaniel/automaton" VERSION="0.2.206" COMMIT_SHA="fedcba9876543210fedcba9876543210fedcba98" \
+  RELEASE_RUN_URL="https://github.com/rzvdaniel/automaton/actions/runs/333" \
+  CHECK_RUN_URL="https://github.com/rzvdaniel/automaton/actions/runs/444" \
+  FAILED_STEP="External scan" \
+  bash "$repo/scripts/ci/report-install-check-failure.sh"
+
+count=$(python3 -c "import json; print(len(json.load(open('$state_file'))))")
+[[ "$count" == 1 ]] || fail_test "expected duplicate-free 1 issue, got $count"
+grep -q 'ISSUE=100' "$comment_log" || fail_test "expected comment on existing issue 100"
+
+# An open issue with the same title from an untrusted author is never reused: a fresh lesson issue is filed.
+python3 - "$state_file" <<'PY'
+import json, sys
+json.dump([{"number": 999, "title": "Release candidate install check failed", "url": "https://github.com/rzvdaniel/automaton/issues/999", "labels": [{"name": "lesson"}], "author": {"login": "external-attacker"}}], open(sys.argv[1], "w"))
+PY
+: > "$comment_log"
+MOCK_STATE="$state_file" MOCK_BOARD_LOG="$board_log" MOCK_COMMENTS="$comment_log" \
+  GH_BIN="$mock_dir/gh" BOARD_SCRIPT="$mock_dir/board.sh" AGENT_GH_TOKEN="fake-token" \
+  REPO="rzvdaniel/automaton" VERSION="0.2.207" COMMIT_SHA="0123456789abcdef0123456789abcdef01234567" \
+  RELEASE_RUN_URL="https://github.com/rzvdaniel/automaton/actions/runs/555" \
+  CHECK_RUN_URL="https://github.com/rzvdaniel/automaton/actions/runs/666" \
+  FAILED_STEP="External scan" \
+  bash "$repo/scripts/ci/report-install-check-failure.sh"
+count=$(python3 -c "import json; print(len(json.load(open('$state_file'))))")
+[[ "$count" == 2 ]] || fail_test "expected a new issue next to the untrusted one, got $count"
+[[ ! -s "$comment_log" ]] || fail_test "must not comment on an untrusted author's issue"
+
 echo 'release-install-check-test: ok'

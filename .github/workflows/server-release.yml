@@ -10,12 +10,49 @@ on:
         type: choice
         options: [auto, always, never]
         default: auto
+      skip_install_check:
+        description: 'Emergency only: written reason to skip the candidate install check'
+        required: false
+        default: ''
 permissions:
   contents: read
 jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      skip_install_check: ${{ steps.check.outputs.skip_install_check }}
+      skip_reason: ${{ steps.check.outputs.skip_reason }}
+    steps:
+      - name: Validate release inputs
+        id: check
+        env:
+          VERSION: ${{ inputs.version }}
+          SKIP_RAW: ${{ inputs.skip_install_check }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][a-zA-Z0-9.-]+)?$ ]] || { echo "::error::Invalid version: $VERSION"; exit 1; }
+          reason=$(printf '%s' "$SKIP_RAW" | tr '\r\n' '  ' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+          if [[ -z "$reason" ]]; then
+            echo "skip_install_check=false" >> "$GITHUB_OUTPUT"
+            echo "skip_reason=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          lower=${reason,,}
+          if [[ ${#reason} -lt 4 || "$lower" =~ ^(true|false|yes|no|1|0|ok|skip|none)$ ]]; then
+            echo "::error::skip_install_check must be a written emergency reason (not '$reason')."
+            exit 1
+          fi
+          echo "::warning::Skipping candidate install check: $reason"
+          echo "skip_install_check=true" >> "$GITHUB_OUTPUT"
+          echo "skip_reason=$reason" >> "$GITHUB_OUTPUT"
+
   # The release report: every pull request merged since the previous release, the risky ones first, then an AI
   # check. It never fails the release: without the token or on a usage limit the body says "AI check unavailable".
   report:
+    needs: validate
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -62,8 +99,13 @@ jobs:
             inconsistent with its description. Do not write anything else.
       - name: Assemble the release body
         if: always()
+        env:
+          SKIP_REASON: ${{ needs.validate.outputs.skip_reason }}
         run: |
           {
+            if [[ -n "$SKIP_REASON" ]]; then
+              printf '> **Install check skipped:** %s\n\n' "$SKIP_REASON"
+            fi
             echo "## AI check"; echo
             # The release body is public: keep only the verdict line and up to five short bullets, never raw model output.
             if [[ -f release-ai-check.md ]] && head -1 release-ai-check.md | grep -qE '^Verdict: (Green|Yellow|Red)$'; then
@@ -81,6 +123,7 @@ jobs:
           name: release-body
           path: release-body.md
   images:
+    needs: validate
     runs-on: ubuntu-24.04
     permissions:
       packages: write
@@ -162,13 +205,13 @@ jobs:
           name: image-${{ matrix.component }}
           path: '*.image'
   bundle:
-    needs: [images, report]
+    needs: [validate, images, report]
     # A report problem must never stop a release: run whenever the images were built.
     if: always() && needs.images.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
-      contents: write
-      packages: write
+      contents: read
+      packages: read
       actions: read
     steps:
       - uses: actions/checkout@v4
@@ -273,10 +316,102 @@ jobs:
       - name: Backup and restore round trip
         # A release must prove its own backup restores: back up, wipe containers and volumes, restore, check the data.
         run: sudo env AUTOMATON_RUN_INSTALL_SMOKE=1 bash scripts/tests/server-restore-smoke.sh "$PWD/automaton-server"
-      - name: Package release
+      - name: Package candidate bundle
         run: |
           tar -czf automaton-server.tar.gz automaton-server
           sha256sum automaton-server.tar.gz > automaton-server.tar.gz.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate-bundle
+          path: |
+            automaton-server.tar.gz
+            automaton-server.tar.gz.sha256
+          retention-days: 3
+
+  # Runs the full install check (upgrade, fresh install, scans, Studio smoke check, backup/restore) on a throwaway
+  # Hetzner server against the candidate bundle before any release tag or GitHub release is published (#1888).
+  install-check:
+    needs: [validate, bundle]
+    if: needs.validate.outputs.skip_install_check != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 220
+    permissions:
+      contents: read
+      actions: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run candidate install check
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          out=$(gh workflow run release-install-check.yml --ref "$GITHUB_REF_NAME" \
+            -f version="$VERSION" \
+            -f candidate_run_id="$GITHUB_RUN_ID" \
+            -f candidate_sha="$GITHUB_SHA" \
+            -f mode=all 2>&1)
+          echo "$out"
+          url=$(grep -oE "https://[^ ]*/runs/[0-9]+" <<< "$out" | head -1 || true)
+          # Fail closed: never guess the run, a wrong one could be an older passing check.
+          [[ -n "$url" ]] || { echo "::error::release-install-check.yml started but gh did not return its run URL"; exit 1; }
+          run_id=${url##*/}
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          echo "run_url=$url" >> "$GITHUB_OUTPUT"
+          echo "### Candidate install check: [Release install check]($url)" >> "$GITHUB_STEP_SUMMARY"
+          for delay in 2 4 8 16 30; do
+            gh run view "$run_id" --json status > /dev/null 2>&1 && break
+            echo "Run $run_id is not readable yet; retrying in ${delay}s."
+            sleep "$delay"
+          done
+          gh run watch "$run_id" --exit-status --interval 20 > /dev/null
+      - name: Report failed candidate install check
+        if: failure()
+        env:
+          REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+          COMMIT_SHA: ${{ github.sha }}
+          RELEASE_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CHECK_RUN_ID: ${{ steps.check.outputs.run_id }}
+          CHECK_RUN_URL: ${{ steps.check.outputs.run_url }}
+          AGENT_GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          failed_step="Release install check"
+          if [[ -n "$CHECK_RUN_ID" ]]; then
+            failed_step=$(GH_TOKEN="$GITHUB_TOKEN" gh run view "$CHECK_RUN_ID" --json jobs \
+              --jq '[.jobs[] | select(.conclusion == "failure") | .steps[] | select(.conclusion == "failure") | .name][0] // "Release install check"' 2>/dev/null || echo "Release install check")
+          fi
+          FAILED_STEP="$failed_step" bash scripts/ci/report-install-check-failure.sh
+
+  publish:
+    needs: [validate, bundle, install-check]
+    if: ${{ !cancelled() && needs.bundle.result == 'success' && (needs.install-check.result == 'success' || needs.validate.outputs.skip_install_check == 'true') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate-bundle
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: release-body
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/setup-buildx-action@v3
       - name: Publish public distribution image
         env:
@@ -298,10 +433,10 @@ jobs:
           [[ -s release-body.md ]] && notes=(--notes-file release-body.md)
           gh release create "server-v$VERSION" --target "$GITHUB_SHA" --title "Automaton Server $VERSION" "${notes[@]}" automaton-server.tar.gz automaton-server.tar.gz.sha256 scripts/install-automaton.sh scripts/update-automaton.sh scripts/cli/install.sh scripts/cli/install.ps1
 
-  # Standalone CLI binaries (self-contained, no .NET needed), attached to the release the bundle job created.
+  # Standalone CLI binaries (self-contained, no .NET needed), attached to the release the publish job created.
   # Each one is built on its own platform and must answer --help and --version before it is uploaded.
   cli-binaries:
-    needs: bundle
+    needs: publish
     timeout-minutes: 30
     runs-on: ${{ matrix.os }}
     permissions:
@@ -349,8 +484,8 @@ jobs:
   # Keeps the newest KEEP server releases (the ones still worth rolling back to) and deletes older ones with their
   # files. Tags stay: no --cleanup-tag. Drafts and the release just published are never deleted. It never fails a release.
   prune:
-    needs: [bundle, cli-binaries]
-    if: always() && needs.bundle.result == 'success'
+    needs: [publish, cli-binaries]
+    if: always() && needs.publish.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -376,7 +511,7 @@ jobs:
   # automaton.json contract (Automaton.Core) also publishes the CLI. It starts nuget.yml rather than
   # calling it, so publishing runs as nuget.yml and matches the NuGet trusted publishing policy.
   cli:
-    needs: bundle
+    needs: publish
     if: inputs.cli != 'never' && github.ref == 'refs/heads/main'
     timeout-minutes: 30
     runs-on: ubuntu-24.04
@@ -425,7 +560,7 @@ jobs:
   # Shares the `agent` concurrency group with Verify release and Agent issue so an upgrade
   # waits for any running verification or agent job to finish first.
   upgrade-test-server:
-    needs: bundle
+    needs: publish
     if: github.ref == 'refs/heads/main'
     runs-on: [self-hosted, agent]
     timeout-minutes: 30

@@ -4,16 +4,19 @@ name: Release install check
 # same server (rebuilt, so one server per run), then deletes it. Needs the repository secrets
 # HCLOUD_TOKEN and CLOUDFLARE_DNS_TOKEN; without them the run fails at the first step.
 on:
-  workflow_run:
-    workflows: ['Publish Automaton Server']
-    types: [completed]
-  # The default certificate path (Traefik, Let's Encrypt): fresh mode only, about 5 certificates a week.
+  # Weekly Sunday Let's Encrypt certificate check (fresh mode only; no nightly run).
   schedule:
     - cron: '17 22 * * 0'
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release to check, e.g. 0.2.195 (default: the newest server release)'
+        description: 'Release or candidate version, e.g. 0.2.195 (default: the newest server release)'
+        required: false
+      candidate_run_id:
+        description: 'Run ID of Publish Automaton Server containing candidate-bundle (empty: check a published release)'
+        required: false
+      candidate_sha:
+        description: 'Commit SHA of the candidate release (required when candidate_run_id is set)'
         required: false
       server_types:
         description: 'Server types to try in order'
@@ -55,7 +58,6 @@ jobs:
   # Builds the API's OpenAPI file from the release's own source (Swagger stays off on servers). It runs the release's startup
   # code, so this job has no secrets, only a read-only token, and passes the file on as an artifact.
   openapi:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     services:
@@ -71,8 +73,10 @@ jobs:
           --health-cmd "pg_isready -U spec" --health-interval 5s --health-timeout 5s --health-retries 10
     permissions:
       contents: read
+      actions: read
     outputs:
       version: ${{ steps.versions.outputs.version }}
+      is_candidate: ${{ steps.versions.outputs.is_candidate }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -84,17 +88,33 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           INPUT_VERSION: ${{ inputs.version }}
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
         run: |
           set -euo pipefail
+          if [[ -n "$CANDIDATE_RUN_ID" ]]; then
+            [[ "$CANDIDATE_RUN_ID" =~ ^[0-9]+$ ]] || { echo "::error::Invalid candidate_run_id: $CANDIDATE_RUN_ID"; exit 1; }
+            [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::candidate_sha must be a 40-character commit SHA"; exit 1; }
+            [[ "$INPUT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][a-zA-Z0-9.-]+)?$ ]] || { echo "::error::Invalid candidate version: $INPUT_VERSION"; exit 1; }
+            run_json=$(gh api "repos/$GH_REPO/actions/runs/$CANDIDATE_RUN_ID")
+            jq -e --arg repo "$GH_REPO" --arg sha "$CANDIDATE_SHA" '.path == ".github/workflows/server-release.yml" and .event == "workflow_dispatch" and .head_repository.full_name == $repo and .head_sha == $sha' <<< "$run_json" > /dev/null \
+              || { echo "::error::candidate_run_id $CANDIDATE_RUN_ID is not a server-release.yml dispatch run of $GH_REPO at $CANDIDATE_SHA"; exit 1; }
+            echo "version=$INPUT_VERSION" >> "$GITHUB_OUTPUT"
+            echo "checkout_ref=$CANDIDATE_SHA" >> "$GITHUB_OUTPUT"
+            echo "is_candidate=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           # Only a published, non-draft server release is built: no tag pushed for the purpose.
           mapfile -t tags < <(gh release list --limit 100 --json tagName,isDraft,isPrerelease \
             --jq '.[] | select((.isDraft or .isPrerelease) | not) | select(.tagName | startswith("server-v")) | .tagName')
           current="${INPUT_VERSION:+server-v$INPUT_VERSION}"; current="${current:-${tags[0]}}"
           printf '%s\n' "${tags[@]}" | grep -qxF -- "$current" || { echo "::error::$current is not a published server release."; exit 1; }
           echo "version=${current#server-v}" >> "$GITHUB_OUTPUT"
+          echo "checkout_ref=$current" >> "$GITHUB_OUTPUT"
+          echo "is_candidate=false" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
-          ref: server-v${{ steps.versions.outputs.version }}
+          ref: ${{ steps.versions.outputs.checkout_ref }}
           path: release-src
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
@@ -124,13 +144,30 @@ jobs:
           path: ${{ runner.temp }}/openapi.json
           retention-days: 3
           if-no-files-found: ignore
+      - name: Build candidate linux-x64 CLI
+        if: steps.versions.outputs.is_candidate == 'true'
+        env:
+          VERSION: ${{ steps.versions.outputs.version }}
+        run: |
+          set -euo pipefail
+          dotnet publish release-src/src/Automaton.Cli/Automaton.Cli.csproj -c Release -r linux-x64 --self-contained true \
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
+            -p:Version="$VERSION" -p:AssemblyVersion=1.0.0.0 -p:FileVersion=1.0.0.0 \
+            -o "$RUNNER_TEMP/cli-publish"
+          install -m 0755 "$RUNNER_TEMP/cli-publish/automaton" "$RUNNER_TEMP/automaton-linux-x64"
+      - uses: actions/upload-artifact@v4
+        if: steps.versions.outputs.is_candidate == 'true'
+        with:
+          name: candidate-cli
+          path: ${{ runner.temp }}/automaton-linux-x64
+          retention-days: 3
   check:
     needs: openapi
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 210
     permissions:
       contents: read
+      actions: read
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -197,6 +234,32 @@ jobs:
           fi
           echo "API_SPEC=$RUNNER_TEMP/openapi/openapi.json" >> "$GITHUB_ENV"
           echo "- OpenAPI file: $(jq '.paths | length' "$RUNNER_TEMP/openapi/openapi.json") paths" >> "$GITHUB_STEP_SUMMARY"
+      - name: Download candidate bundle and CLI
+        if: needs.openapi.outputs.is_candidate == 'true'
+        env:
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          run_json=$(gh api "repos/$GH_REPO/actions/runs/$CANDIDATE_RUN_ID")
+          jq -e --arg repo "$GH_REPO" --arg sha "$CANDIDATE_SHA" '.path == ".github/workflows/server-release.yml" and .event == "workflow_dispatch" and .head_repository.full_name == $repo and .head_sha == $sha' <<< "$run_json" > /dev/null \
+            || { echo "::error::candidate_run_id $CANDIDATE_RUN_ID is not a server-release.yml dispatch run of $GH_REPO at $CANDIDATE_SHA"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/candidate-bundle"
+          gh run download "$CANDIDATE_RUN_ID" --repo "$GH_REPO" -n candidate-bundle -D "$RUNNER_TEMP/candidate-bundle"
+          ls -la "$RUNNER_TEMP/candidate-bundle"
+          echo "BUNDLE_ARCHIVE=$RUNNER_TEMP/candidate-bundle/automaton-server.tar.gz" >> "$GITHUB_ENV"
+          echo "BUNDLE_CHECKSUM=$RUNNER_TEMP/candidate-bundle/automaton-server.tar.gz.sha256" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        if: needs.openapi.outputs.is_candidate == 'true'
+        with:
+          name: candidate-cli
+          path: ${{ runner.temp }}/candidate-cli
+      - name: Configure candidate CLI binary
+        if: needs.openapi.outputs.is_candidate == 'true'
+        run: |
+          set -euo pipefail
+          chmod +x "$RUNNER_TEMP/candidate-cli/automaton-linux-x64"
+          echo "CLI_BINARY=$RUNNER_TEMP/candidate-cli/automaton-linux-x64" >> "$GITHUB_ENV"
       # One server for the run: upgrade and scan, back up, rebuild, fresh install and scan, restore, delete.
       - name: Upgrade, fresh install and restore on one rebuilt server
         env:
