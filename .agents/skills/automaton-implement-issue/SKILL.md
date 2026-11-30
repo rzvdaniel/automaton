@@ -23,8 +23,8 @@ the area skills that `AGENTS.md` lists for the code you touch; this skill is onl
   `gh run watch`). A turn that ends while a background job runs leaves the task idle until someone notices.
   Do the work itself in the foreground too: if you hand a part to a subagent, wait for its result before you end. A run
   that ends while a background subagent works finishes with nothing done, and the card still moves to Verify (#1625).
-  **Exception for install-check PRs (#1932):** when a PR touches `scripts/ci/` or `.github/workflows/release-install-check.yml`,
-  dispatch `release-install-check.yml` on your `agent/*` branch, add the dispatched run URL under `**How verified:**` in
+  **Exception for install-check PRs (#1932):** when a PR touches the install check (`release-install-check.sh`, `api-checks.sh`, `release-scan.sh`, `wait-for-turn.sh`) or `.github/workflows/release-install-check.yml`,
+  dispatch `release-install-check.yml` on your `agent/*` branch with the smallest `mode` the gate accepts (`-f mode=...`, see docs/maintainers/release-install-check.md), add the dispatched run URL under `**How verified:**` in
   the PR description, and stop immediately — never
   poll, watch, or sleep for it. `.github/workflows/install-check-finish.yml` merges through the gate when it passes, or
   quotes the failing step and moves the card back to Ready for agents when it fails.

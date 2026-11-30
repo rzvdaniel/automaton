@@ -229,10 +229,10 @@ class InstallCheck(unittest.TestCase):
         return item
 
     def test_ci_script_without_a_branch_run_fails(self):
-        self.assertIn("install-check", failed(gate.check(self.item("scripts/ci/x.sh", []), PATTERNS)))
+        self.assertIn("install-check", failed(gate.check(self.item("scripts/ci/wait-for-turn.sh", []), PATTERNS)))
 
     def test_passing_run_on_the_final_commit_passes(self):
-        self.assertNotIn("install-check", failed(gate.check(self.item("scripts/ci/x.sh", [self.RUN]), PATTERNS)))
+        self.assertNotIn("install-check", failed(gate.check(self.item("scripts/ci/wait-for-turn.sh", [self.RUN]), PATTERNS)))
 
     def test_workflow_change_needs_it_too(self):
         path = ".github/workflows/release-install-check.yml"
@@ -240,7 +240,46 @@ class InstallCheck(unittest.TestCase):
 
     def test_stale_or_failed_run_fails(self):
         for bad in ({**self.RUN, "head_sha": "old"}, {**self.RUN, "conclusion": "failure"}, {**self.RUN, "path": ".github/workflows/tests.yml"}):
-            self.assertIn("install-check", failed(gate.check(self.item("scripts/ci/x.sh", [bad]), PATTERNS)))
+            self.assertIn("install-check", failed(gate.check(self.item("scripts/ci/wait-for-turn.sh", [bad]), PATTERNS)))
+
+    SCRIPT = "scripts/ci/release-install-check.sh"
+    TEXT = "\n".join(["set -e", "# install-check-area: scan", "scan() {", "  a", "}",
+                      "# install-check-area: upgrade", "up_a", "up_b"])
+    SCAN_PATCH = "@@ -3,1 +3,1 @@\n-  a\n+  b"
+    UPGRADE_PATCH = "@@ -7,1 +7,1 @@\n-up_a\n+up_x"
+
+    def script_item(self, patch, runs):
+        item = self.item(self.SCRIPT, runs)
+        item["install_script_text"], item["install_script_patch"] = self.TEXT, patch
+        return item
+
+    def titled(self, mode):
+        return {**self.RUN, "title": f"Release install check [mode={mode}]"}
+
+    def test_allowlist_only_needs_no_run(self):
+        for path in ("scripts/ci/scan-allowlist.txt", "scripts/ci/scan-report.py", "scripts/ci/release-full-scan.sh"):
+            self.assertNotIn("install-check", [n for _, n, _ in gate.check(pr([path]), PATTERNS)[1]])
+
+    def test_scan_step_change_passes_with_fresh(self):
+        item = self.script_item(self.SCAN_PATCH, [self.titled("fresh")])
+        self.assertNotIn("install-check", failed(gate.check(item, PATTERNS)))
+        self.assertIn("install-check", failed(gate.check(self.script_item(self.SCAN_PATCH, [self.titled("upgrade")]), PATTERNS)))
+
+    def test_upgrade_step_change_needs_upgrade_or_all(self):
+        for mode, ok in (("fresh", False), ("restore", False), ("upgrade", True), ("all", True)):
+            item = self.script_item(self.UPGRADE_PATCH, [self.titled(mode)])
+            self.assertEqual("install-check" not in failed(gate.check(item, PATTERNS)), ok, mode)
+
+    def test_change_across_areas_or_shared_needs_all(self):
+        both = self.SCAN_PATCH + "\n" + self.UPGRADE_PATCH
+        shared = "@@ -1,1 +1,1 @@\n-x\n+set -eu"
+        for patch in (both, shared):
+            self.assertIn("install-check", failed(gate.check(self.script_item(patch, [self.titled("fresh")]), PATTERNS)))
+            self.assertNotIn("install-check", failed(gate.check(self.script_item(patch, [self.titled("all")]), PATTERNS)))
+
+    def test_run_without_mode_in_title_counts_as_all(self):
+        self.assertEqual(gate.run_mode("Release install check"), "all")
+        self.assertEqual(gate.run_mode("Release install check [mode=restore]"), "restore")
 
     def test_other_paths_need_no_run(self):
         self.assertNotIn("install-check", [n for _, n, _ in gate.check(pr(["src/a.cs"]), PATTERNS)[1]])

@@ -161,7 +161,17 @@ def proof_row(pr: dict, body: str) -> tuple[str, str, str] | None:
             + ' (or a line "Proof: not possible, because ...")')
 
 
-INSTALL_CHECK_PATHS = re.compile(r"^(scripts/ci/|\.github/workflows/release-install-check\.yml$)")
+# Files whose change can break the install check itself. The other scripts/ci files (scan-allowlist.txt, scan-report.py,
+# release-full-scan.sh, the failure reporter, ...) have their own tests or run outside it and need no branch run (#1985).
+INSTALL_CHECK_PATHS = re.compile(r"^(scripts/ci/(release-install-check\.sh|api-checks\.sh|release-scan\.sh|wait-for-turn\.sh)$"
+                                 r"|\.github/workflows/release-install-check\.yml$)")
+# The mode a changed file needs: a run covers it when its mode is that one or "all". Lines of release-install-check.sh
+# take the area of the last "# install-check-area: <name>" marker above them (no marker: shared, so "all").
+FILE_MODES = {"scripts/ci/api-checks.sh": "fresh", "scripts/ci/release-scan.sh": "fresh"}
+AREA_MODES = {"scan": "fresh", "upgrade": "upgrade", "restore": "restore", "shared": "all"}
+INSTALL_SCRIPT = "scripts/ci/release-install-check.sh"
+AREA_MARKER = re.compile(r"^# install-check-area: (\w+)\s*$")
+RUN_MODE = re.compile(r"\[mode=(fresh|upgrade|restore|all)\]")
 RUN_URL = re.compile(r"/actions/runs/(\d+)")
 ISSUE_REF = re.compile(r"\b(?:refs?|part of|close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)", re.I)
 DONE_WHEN_HEADING = re.compile(r"^[ \t]*(?:#{1,6}[ \t]*)?(?:\*\*|__)?Done when[ \t]*:?(?:\*\*|__)?[ \t]*:?[ \t]*$", re.I)
@@ -218,16 +228,68 @@ def install_run_ids(body: str) -> list[str]:
     return RUN_URL.findall(how_verified(body))
 
 
+def changed_lines(patch: str) -> list[int]:
+    """New-side line numbers touched by a unified diff (a pure deletion counts at the line after it)."""
+    lines, new = [], 0
+    for row in (patch or "").splitlines():
+        hunk = re.match(r"@@ -\d+(?:,\d+)? \+(\d+)", row)
+        if hunk:
+            new = int(hunk.group(1))
+        elif row.startswith("+"):
+            lines.append(new)
+            new += 1
+        elif row.startswith("-"):
+            lines.append(new)
+        else:
+            new += 1
+    return lines
+
+
+def script_modes(text: str, patch: str) -> set[str]:
+    """Modes the changed lines of release-install-check.sh need, by the area marker above each line."""
+    area_at, area = {}, "shared"
+    for number, line in enumerate((text or "").splitlines(), 1):
+        marker = AREA_MARKER.match(line)
+        if marker:
+            area = marker.group(1)
+        area_at[number] = area
+    last = max(area_at, default=0)
+    return {AREA_MODES.get(area_at.get(min(n, last), "shared"), "all") for n in changed_lines(patch)} or {"all"}
+
+
+def install_modes(pr: dict) -> set[str]:
+    """Modes a branch run must cover for this PR; empty when no changed file needs a run."""
+    modes = set()
+    for path in pr["paths"]:
+        if not INSTALL_CHECK_PATHS.search(path):
+            continue
+        if path == INSTALL_SCRIPT:
+            modes |= script_modes(pr.get("install_script_text", ""), pr.get("install_script_patch", ""))
+        else:
+            modes.add(FILE_MODES.get(path, "all"))
+    return modes
+
+
+def run_mode(title: str) -> str:
+    """Mode in a run's title (see run-name in release-install-check.yml); a run without one counts as all."""
+    found = RUN_MODE.search(title or "")
+    return found.group(1) if found else "all"
+
+
 def install_row(pr: dict, body: str) -> tuple[str, str, str] | None:
-    """A change to the install check needs a passing branch run of it on the final commit."""
-    if not any(INSTALL_CHECK_PATHS.search(path) for path in pr["paths"]):
+    """A change to the install check needs a passing branch run of the affected mode on the final commit."""
+    needed = install_modes(pr)
+    if not needed:
         return None
     for run in pr.get("install_runs", []):
+        mode = run_mode(run.get("title"))
         if (run.get("path") or "").endswith("release-install-check.yml") and run.get("head_sha") == pr["headRefOid"] \
-                and run.get("conclusion") == "success":
-            return ("PASS", "install-check", f"branch run {run.get('id')} passed on the final commit")
-    return ("FAIL", "install-check", "this change touches the install check: run release-install-check.yml on the branch "
-            "(workflow_dispatch with ref) and link the passing run under How verified; it must be for the final commit")
+                and run.get("conclusion") == "success" and (mode == "all" or needed <= {mode}):
+            return ("PASS", "install-check", f"branch run {run.get('id')} (mode {mode}) passed on the final commit")
+    want = "mode all" if len(needed) > 1 or "all" in needed else f"mode {next(iter(needed))} or all"
+    return ("FAIL", "install-check", f"this change touches the install check and needs a branch run with {want}: run "
+            "release-install-check.yml on the branch (workflow_dispatch with ref and mode) and link the passing run under "
+            "How verified; it must be for the final commit")
 
 
 def check(pr: dict, patterns: list[str], security: list[str] = (), skip_ci: bool = False) -> tuple[str, list[tuple[str, str, str]]]:
@@ -354,14 +416,22 @@ def main() -> int:
         pr["files"].append({"path": name, "status": status, "deletions": int(deletions)})
         pr["paths"] += [name] + ([old] if old else [])
     pr["install_runs"] = []
-    if any(INSTALL_CHECK_PATHS.search(path) for path in pr["paths"]):
+    if INSTALL_SCRIPT in pr["paths"]:
+        pr["install_script_patch"] = gh("api", "--paginate", f"repos/{slug}/pulls/{pr['number']}/files?per_page=100",
+                                        "-q", f'.[] | select(.filename == "{INSTALL_SCRIPT}") | .patch // ""')
+        try:
+            pr["install_script_text"] = gh("api", "-H", "Accept: application/vnd.github.raw",
+                                           f"repos/{slug}/contents/{INSTALL_SCRIPT}?ref={pr['headRefOid']}")
+        except subprocess.CalledProcessError:
+            pr["install_script_text"] = ""
+    if install_modes(pr):
         for run_id in install_run_ids(pr.get("body") or "")[:10]:
             try:
                 run = json.loads(gh("api", f"repos/{slug}/actions/runs/{run_id}"))
             except subprocess.CalledProcessError:
                 continue
             pr["install_runs"].append({"id": run_id, "path": run.get("path"), "head_sha": run.get("head_sha"),
-                                       "conclusion": run.get("conclusion")})
+                                       "title": run.get("display_title"), "conclusion": run.get("conclusion")})
     pr["done_when"] = []
     for issue_num in issue_refs(pr.get("body") or "")[:5]:
         try:

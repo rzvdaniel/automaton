@@ -21,6 +21,32 @@
 # lives only in a variable and a root-only file on the throwaway server.
 set -euo pipefail
 
+# retry:begin
+# One retry for known infrastructure failures (registry "unknown blob" or 503, apt mirror 503, Docker Hub 503): the first
+# attempt's log is checked, and the run starts over once on a new server (the first attempt's exit trap deleted its server).
+# INSTALL_CHECK_SIMULATE_INFRA_FAILURE=1 makes the first attempt fail that way, to prove the retry.
+INFRA_FAILURE_RE='unknown blob|received unexpected HTTP status: 50[23]|503 Service Unavailable|502 Bad Gateway|toomanyrequests|TLS handshake timeout'
+if [[ -z "${INSTALL_CHECK_ATTEMPT:-}" && "${1:-}" =~ ^(fresh|upgrade|restore|all)$ ]]; then
+    attempt_log=$(mktemp)
+    set +e
+    INSTALL_CHECK_ATTEMPT=1 bash "${BASH_SOURCE[0]}" "$@" 2>&1 | tee "$attempt_log"
+    rc=${PIPESTATUS[0]}
+    if (( rc != 0 )) && grep -qiE "$INFRA_FAILURE_RE" "$attempt_log"; then
+        reason=$(grep -iE -m1 "$INFRA_FAILURE_RE" "$attempt_log" | sed 's/^::[a-z]*:://' | head -c 200)
+        echo "::warning::Infrastructure failure, retrying once: $reason"
+        [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || printf '%s\n' "- retried once after an infrastructure failure: \`$reason\`" >> "$GITHUB_STEP_SUMMARY"
+        INSTALL_CHECK_SIMULATE_INFRA_FAILURE='' INSTALL_CHECK_ATTEMPT=2 bash "${BASH_SOURCE[0]}" "$@"
+        rc=$?
+    fi
+    rm -f "$attempt_log"
+    exit "$rc"
+fi
+if [[ "${INSTALL_CHECK_ATTEMPT:-}" == 1 && -n "${INSTALL_CHECK_SIMULATE_INFRA_FAILURE:-}" ]]; then
+    echo '::error::Simulated: received unexpected HTTP status: 503 Service Unavailable'
+    exit 1
+fi
+# retry:end
+
 run_start=$SECONDS
 current_step=''
 current_step_start=0
@@ -675,6 +701,7 @@ else
     checks "fresh install of $first" "" "$first"
 fi
 
+# install-check-area: scan
 scan() { # scan LABEL [api]: "api" adds the signed-in scan of the whole API (fresh installs only)
     step_selected scan || return 0
     step "External scan ($1)"
@@ -732,6 +759,7 @@ docker compose --project-directory /opt/automaton-server --env-file /opt/automat
     [[ "$scan_rc" == 0 ]] || fail "The external scan found problems (see the summary above)"
     summary "- $1: scan passed"
 }
+# install-check-area: shared
 
 check_email_delivery() {
     step 'Email delivery (Mailpit: invite and password reset)'
@@ -816,6 +844,7 @@ REMOTE
     summary "- reset mail: passed"
 }
 
+# install-check-area: upgrade
 if [[ "$mode" == upgrade || "$mode" == all ]]; then
     step "Write app data marker before upgrade"
     upgrade_app_id=$(remote 'export PATH="$HOME/.local/bin:$PATH"; automaton apps --json' | jq -r '[.apps[] | select((.name // .Name) | startswith("CI Hello"))][0] | (.id // .Id) // empty')
@@ -885,6 +914,7 @@ REMOTE
     remote 'rm -rf /root/hello'
     checks "after the upgrade to $VERSION" upgrade
 fi
+# install-check-area: restore
 if [[ "$mode" == restore || "$mode" == all ]]; then
     [[ "$mode" == all ]] && scan "upgrade"
     step 'Create an app marker and a backup on the first install'
@@ -975,6 +1005,7 @@ REMOTE
     echo "All checks passed ($mode)"
     exit 0
 fi
+# install-check-area: scan
 if [[ "$mode" == fullscan ]]; then
     step 'Signed-in full scan'
     [[ -n "${API_SPEC:-}" ]] || fail 'fullscan needs API_SPEC (the release openapi.json)'
@@ -987,6 +1018,7 @@ if [[ "$mode" == fullscan ]]; then
     summary '- full scan: passed'
     exit 0
 fi
+# install-check-area: shared
 scan "$mode" "$([[ "$mode" == fresh ]] && echo api)"
 if [[ "$mode" == fresh || "$mode" == upgrade ]]; then
     check_email_delivery

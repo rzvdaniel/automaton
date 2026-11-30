@@ -1,4 +1,6 @@
 name: Release install check
+# The mode is in the run title: merge-gate.py reads it to see which part a branch run covered.
+run-name: Release install check [mode=${{ github.event_name == 'schedule' && 'fresh' || inputs.mode || 'all' }}]
 # Installs each published server release on a throwaway Hetzner server (separate project "automaton-ci"), checks it by
 # script, installs the previous release and upgrades it, restores a backup of one install onto a fresh install of the
 # same server (rebuilt, so one server per run), then deletes it. Needs the repository secrets
@@ -44,6 +46,10 @@ on:
         default: false
       upgrade_remove_marker:
         description: 'Test the failure path: remove the upgrade data marker before reading it back (the run must fail)'
+        type: boolean
+        default: false
+      simulate_infra_failure:
+        description: 'Test the retry: the first attempt fails like a registry 503, the second must pass'
         type: boolean
         default: false
       api_checks_break:
@@ -275,6 +281,7 @@ jobs:
           STUDIO_SMOKE_BREAK_APPS: ${{ inputs.smoke_break_apps && '1' || '' }}
           UPGRADE_REMOVE_MARKER: ${{ inputs.upgrade_remove_marker && '1' || '' }}
           API_CHECKS_BREAK: ${{ inputs.api_checks_break || '' }}
+          INSTALL_CHECK_SIMULATE_INFRA_FAILURE: ${{ inputs.simulate_infra_failure && '1' || '' }}
           # The weekly run is fresh only: the upgrade and restore paths do not depend on the certificate.
           MODE: ${{ github.event_name == 'schedule' && 'fresh' || inputs.mode || 'all' }}
           TLS_MODE: ${{ (github.event_name == 'schedule' || inputs.tls == 'letsencrypt') && 'letsencrypt' || 'custom' }}
