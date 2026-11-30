@@ -10,7 +10,7 @@ Usage:
 Rules (anything not decidable is "needs a human", left open, and makes the exit code 1):
 - Open issues referenced by PRs in the release range (previous tag..--version, as release-report.py finds them)
   and open `verified`/`verified-env-gap`/`verified-partial` issues are considered. No `verified` label is needed.
-- Merged PRs that say `Refs #N` or `Part of #N` are searched in `--repo` (default rzvdaniel/automaton) and `--apps-repo`.
+- Merged PRs that say `Closes #N`, `Refs #N` or `Part of #N` are searched in `--repo` (default rzvdaniel/automaton) and `--apps-repo`.
 - Server and CLI changes are live when the merge commit is an ancestor of (or equal to) the release tag.
 - Changes only under src/automaton-vue/ or docs/ (website, docs) are live only with `--website-sha`.
 - automaton-apps PRs are live only for issues listed in `--published`.
@@ -45,11 +45,11 @@ def classify_files(paths, repo_is_apps=False):
 
 
 def references(body, number, main_repo=None, qualified_only=False):
-    """True when body says Refs/Part of #N. In another repo (qualified_only) it must name main_repo#N."""
+    """True when body says Refs/Part of/Closes/Fixes #N. In another repo (qualified_only) it must name main_repo#N."""
     repo = re.escape(main_repo) if main_repo else r"[\w.-]+/[\w.-]+"
     prefix = rf"(?:{repo})" if qualified_only else rf"(?:{repo})?"
     item = rf"{prefix}#\d+"
-    for run in re.finditer(rf"\b(?:Refs|Part of)\s+{item}(?:\s*(?:,\s*(?:and\s+|&\s*)?|and\s+|&\s*){item})*", body or "", re.I):
+    for run in re.finditer(rf"\b(?:Refs|Part of|Closes|Fixes)\s+{item}(?:\s*(?:,\s*(?:and\s+|&\s*)?|and\s+|&\s*){item})*", body or "", re.I):
         if re.search(rf"{prefix}#{number}\b", run.group(0), re.I):
             return True
     return False
@@ -77,12 +77,12 @@ def release_pr_numbers(start, end):
 
 
 def referenced_issues(body, main_repo=None, qualified_only=False):
-    """Return sorted issue numbers referenced by Refs/Part of/Closes/Fixes in body."""
+    """Return sorted issue numbers a PR delivers whole: Closes/Fixes (and legacy Refs). `Part of` is not collected, so a partial PR never closes its issue."""
     repo = re.escape(main_repo) if main_repo else r"[\w.-]+/[\w.-]+"
     prefix = rf"(?:{repo})" if qualified_only else rf"(?:{repo})?"
     item = rf"{prefix}#(\d+)"
     found = set()
-    for run in re.finditer(rf"\b(?:Refs|Part of|Closes|Fixes)\s+{prefix}#\d+(?:\s*(?:,\s*(?:and\s+|&\s*)?|and\s+|&\s*){prefix}#\d+)*", body or "", re.I):
+    for run in re.finditer(rf"\b(?:Refs|Closes|Fixes)\s+{prefix}#\d+(?:\s*(?:,\s*(?:and\s+|&\s*)?|and\s+|&\s*){prefix}#\d+)*", body or "", re.I):
         for m in re.finditer(item, run.group(0), re.I):
             found.add(int(m.group(1)))
     return sorted(found)
@@ -100,7 +100,7 @@ def decide(number, labels, prs, ctx):
         if not ctx["reason"]:
             return "human", "--accept needs --reason"
     if not prs:
-        return "human", "no merged PR with Refs/Part of found"
+        return "human", "no merged PR with Closes/Refs/Part of found"
     for pr in prs:
         kind = pr["kind"]
         if kind == "apps":
@@ -207,7 +207,9 @@ def main(argv=None):
 
     issues = {}
     start = a.start or previous_tag(version)
-    if start:
+    if not start:
+        print(f"warning: no previous server-v* tag for {version} (run git fetch --tags or pass --from); only labelled issues are listed", file=sys.stderr)
+    else:
         for pr_number in release_pr_numbers(start, version):
             try:
                 pr = api(f"repos/{a.repo}/pulls/{pr_number}")

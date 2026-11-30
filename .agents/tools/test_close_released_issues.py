@@ -95,7 +95,9 @@ class Helpers(unittest.TestCase):
 
     def test_referenced_issues(self):
         self.assertEqual(cri.referenced_issues("Refs #12, #13 and #14"), [12, 13, 14])
-        self.assertEqual(cri.referenced_issues("Part of rzvdaniel/automaton#1908"), [1908])
+        self.assertEqual(cri.referenced_issues("Closes rzvdaniel/automaton#1908"), [1908])
+        self.assertEqual(cri.referenced_issues("Part of #1908"), [])
+        self.assertTrue(cri.references("Closes #7", 7))
         self.assertEqual(cri.referenced_issues("mentions #12"), [])
 
 
