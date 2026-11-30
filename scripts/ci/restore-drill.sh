@@ -22,12 +22,13 @@ result="${RESULT_FILE:-/dev/null}"
 ok() { printf '%s\n' "- ✅ $*" | tee -a "$result"; }
 
 work=$(mktemp -d)
-server_id=''; ssh_key_id=''; zone_id=''; ip=''; domain=''
+server_id=''; ssh_key_id=''; firewall_id=''; zone_id=''; ip=''; domain=''
 cleanup() {
     set +e
     if [[ "$mode" == drill ]]; then
         [[ -n "$server_id" ]] && hcloud server delete "$server_id" >/dev/null && echo "Deleted server $server_id"
         [[ -n "$ssh_key_id" ]] && hcloud ssh-key delete "$ssh_key_id" >/dev/null
+        if [[ -n "$firewall_id" ]]; then for _ in 1 2 3 4 5 6; do hcloud firewall delete "$firewall_id" >/dev/null 2>&1 && break; sleep 5; done; fi
         dns_delete
     fi
     rm -rf -- "$work"
@@ -118,9 +119,18 @@ runcmd:
   - curl -fL https://github.com/rzvdaniel/automaton/releases/download/$tag/install-automaton.sh -o /root/install-automaton.sh
   - bash /root/install-automaton.sh --version $tag --unattended --domain $domain --email $email --admin-email $email --tls-mode custom --cert-file /root/ci-cert.pem --key-file /root/ci-key.pem
 YAML
+# Firewall first: the server is created behind it, so the restored production copy is reachable only from this runner.
+runner_ip=$(curl -fsS --retry 3 https://api.ipify.org) && [[ "$runner_ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 'Could not find the runner IP'
+cat > "$work/fw.json" <<JSON
+[{"direction":"in","protocol":"tcp","port":"22","source_ips":["$runner_ip/32"]},
+ {"direction":"in","protocol":"tcp","port":"80","source_ips":["$runner_ip/32"]},
+ {"direction":"in","protocol":"tcp","port":"443","source_ips":["$runner_ip/32"]}]
+JSON
+firewall_id=$(hcloud firewall create --name "automaton-ci-$run_id-drill" --rules-file "$work/fw.json" --label "$label" --label "run=$run_id" -o json | jq -r '.firewall.id')
+[[ -n "$firewall_id" && "$firewall_id" != null ]] || fail 'Could not create the firewall'
 for t in ${SERVER_TYPES:-cx23 cpx12}; do
     for l in ${LOCATIONS:-nbg1 fsn1 hel1}; do
-        if out=$(hcloud server create --name "automaton-ci-$run_id-drill" --type "$t" --location "$l" --image ubuntu-24.04 --ssh-key "$ssh_key_id" \
+        if out=$(hcloud server create --name "automaton-ci-$run_id-drill" --type "$t" --location "$l" --image ubuntu-24.04 --ssh-key "$ssh_key_id" --firewall "$firewall_id" \
                 --user-data-from-file "$work/user-data" --label "$label" --label "run=$run_id" -o json 2>"$work/err"); then
             server_id=$(jq -r '.server.id' <<< "$out"); ip=$(jq -r '.server.public_net.ipv4.ip' <<< "$out"); break 2
         fi
@@ -152,13 +162,20 @@ scp "${ssh_opts[@]}" "$work/backup.tar.age" "root@$ip:/root/backup.tar.age" >/de
 remote 'install -m 0600 /dev/stdin /root/backup-key' < "$work/backup-key"
 # What the archive says it holds, to compare with the restored server (listing only: member names, no data).
 age --decrypt -i "$work/backup-key" "$work/backup.tar.age" 2>/dev/null | tar -xOf - --wildcards '*/app-data/manifest.tsv' > "$work/manifest.tsv" 2>/dev/null || true
+# The worker must never start with production's data: a compose override hides it from restore.sh (it only restarts the
+# services compose lists), and the fresh-install worker is stopped before the restore.
+remote 'cd /opt/automaton-server && docker compose stop worker && printf "services:\n  worker:\n    profiles: [never]\n" > compose.override.yaml' >/dev/null 2>&1 || fail 'Could not keep the worker from starting'
 if ! remote "bash /opt/automaton-server/restore.sh --archive /root/backup.tar.age --key /root/backup-key --confirm $domain" > "$work/restore.log" 2>&1; then
     echo '--- restore output (secrets filtered)'; tail -n 25 "$work/restore.log" | grep -viE 'token|secret|password|AGE-SECRET' || true
     fail 'restore.sh failed with the real archive and key'
 fi
 remote 'rm -f /root/backup-key /root/backup.tar.age'
-# The restored copy holds production's schedules and mail settings: stop the worker so it cannot run jobs or send mail.
-remote 'cd /opt/automaton-server && docker compose stop worker' >/dev/null 2>&1 || fail 'Could not stop the restored worker'
+# Prove both: only the runner can reach the server, and the worker never ran after the restore.
+[[ "$(remote "docker inspect --format '{{.State.Running}} {{.State.StartedAt}}' \$(cd /opt/automaton-server && docker compose ps -aq worker)" | awk '{print $1}')" == false ]] || fail 'The restored worker is running'
+started=$(remote "docker inspect --format '{{.State.StartedAt}}' \$(cd /opt/automaton-server && docker compose ps -aq worker)")
+fw_rules=$(hcloud firewall describe "$firewall_id" -o json | jq -c '[.rules[] | .source_ips[]] | unique')
+[[ "$fw_rules" == "[\"$runner_ip/32\"]" ]] || fail 'The firewall allows more than the runner'
+ok "firewall allows only the runner ($runner_ip/32); worker is not running (last started $started, in the fresh install before the restore)"
 wait_healthy
 ok 'restore.sh --archive --key --confirm finished with the real archive'
 
