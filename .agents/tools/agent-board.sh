@@ -3,7 +3,7 @@
 #   agent-board.sh move <owner/repo> <number> <Status>   move the card
 #   agent-board.sh kick [<owner/repo> <number>]          start Agent Keeper's Pick up now (#1953); comments on the issue if it fails
 #   agent-board.sh pick                                  start agent-issue.yml for the top Ready card with a Done when and move it to Running
-# pick does nothing while an agent-issue.yml run is queued or in progress, and sends cards without "Done when" back to
+# pick does nothing while another agent-issue.yml run is in flight, and sends cards without "Done when" back to
 # Inbox with one comment. Flow state lives in the board Status only, never in labels.
 set -euo pipefail
 GH=${AGENT_GH:-gh}
@@ -53,9 +53,11 @@ move() { # repo number status
 
 pick() {
   local id repo num st done_ busy
-  # The lock against two runs is an in-flight agent-issue.yml run (queued or in progress); no label is involved.
-  for busy in in_progress queued; do
-    [[ -n $("$GH" run list -R "$OWNER/automaton" -w agent-issue.yml -s "$busy" --json databaseId --jq '.[].databaseId') ]] \
+  # The lock against two runs is an in-flight agent-issue.yml run; no label is involved. The calling run
+  # (GITHUB_RUN_ID, set when the finish job kicks) is ignored: it is ending and must not block the next card.
+  for busy in in_progress queued waiting pending requested; do
+    [[ -n $("$GH" run list -R "$OWNER/automaton" -w agent-issue.yml -s "$busy" --json databaseId \
+      --jq "[.[].databaseId|select(tostring != \"${GITHUB_RUN_ID:-}\")]|.[]") ]] \
       && { echo "an agent-issue.yml run is $busy; nothing to pick"; return 0; }
   done
   while IFS=$'\t' read -r id repo num st; do
