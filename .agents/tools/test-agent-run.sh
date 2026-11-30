@@ -158,4 +158,19 @@ HOME="$t/home" PATH="$t/bin:$PATH" AGENT_WORKDIR="$t/base" AGENT_WORK_ROOT="$t/w
   bash "$tools/agent-run.sh" || rc=$?
 [ "$rc" = 124 ] || { echo "FAIL: expected exit 124 on review cap, got $rc"; exit 1; }
 [ ! -f "$t/comments" ] || { echo "FAIL: review run posted raw transcript comment: $(cat "$t/comments")"; exit 1; }
+# #1914: agy gets the skip-reviews note on implement prompts, not on review prompts
+printf '#!/bin/sh\nprintf "%%s" "$2" >> "%s/agy-prompt"\n' "$t" > "$t/bin/agy"
+chmod +x "$t/bin/agy"
+for pf in prompt.md review-main.md review-security.md; do
+  cp "$t/base/prompt.md" "$t/base/$pf" 2>/dev/null || true
+  rm -f "$t/agy-prompt"
+  HOME="$t/home" PATH="$t/bin:$PATH" AGENT_WORKDIR="$t/base" AGENT_WORK_ROOT="$t/work" PROMPT_FILE="$pf" \
+    AGENT_CLI=agy ISSUE_URL=https://github.com/o/automaton/issues/42 GITHUB_RUN_ID=16 bash "$tools/agent-run.sh" || true
+  [ -s "$t/agy-prompt" ] || { echo "FAIL: agy got no prompt for $pf"; exit 1; }
+  if [ "$pf" = prompt.md ]; then
+    grep -q "cannot start subagents" "$t/agy-prompt" || { echo "FAIL: implement prompt lost the skip-reviews note"; exit 1; }
+  else
+    ! grep -q "cannot start subagents" "$t/agy-prompt" || { echo "FAIL: $pf got the skip-reviews note"; exit 1; }
+  fi
+done
 echo "PASS"
