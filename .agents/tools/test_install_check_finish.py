@@ -1,0 +1,144 @@
+import importlib.util
+import json
+import pathlib
+import unittest
+
+TOOLS_DIR = pathlib.Path(__file__).parent
+spec = importlib.util.spec_from_file_location("icf", TOOLS_DIR / "install-check-finish.py")
+icf = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(icf)
+
+
+class InstallCheckFinishTests(unittest.TestCase):
+    def _make_runner(self, pr_list, merge_rc=0, merge_out="MERGE GATE: PASS", jobs_data=None):
+        calls = []
+
+        def run_cmd(cmd):
+            calls.append(cmd)
+            if cmd[:3] == ["gh", "pr", "list"]:
+                return 0, json.dumps(pr_list)
+            if len(cmd) >= 2 and cmd[1].endswith("merge-gate.py"):
+                return merge_rc, merge_out
+            if cmd[:3] == ["gh", "run", "view"]:
+                return 0, json.dumps(jobs_data or {"jobs": []})
+            return 0, ""
+
+        return run_cmd, calls
+
+    def test_green_merges_through_gate_without_requeue(self):
+        prs = [{"number": 42, "body": "Part of #1932", "author": {"login": "rzvdaniel"}}]
+        run_cmd, calls = self._make_runner(prs, merge_rc=0)
+
+        rc = icf.finish_install_check(
+            repo="rzvdaniel/automaton",
+            branch="agent/1932-async-install-check",
+            conclusion="success",
+            run_id="999",
+            run_url="https://github.com/rzvdaniel/automaton/actions/runs/999",
+            run_cmd=run_cmd,
+            tools_dir=TOOLS_DIR,
+        )
+
+        self.assertEqual(rc, 0)
+        merge_calls = [c for c in calls if len(c) >= 2 and c[1].endswith("merge-gate.py")]
+        self.assertEqual(len(merge_calls), 1)
+        self.assertIn("--merge", merge_calls[0])
+        self.assertIn("42", merge_calls[0])
+        board_calls = [c for c in calls if any("agent-board.sh" in a for a in c)]
+        self.assertEqual(board_calls, [])
+        pr_comments = [c for c in calls if c[:3] == ["gh", "pr", "comment"]]
+        issue_comments = [c for c in calls if c[:3] == ["gh", "issue", "comment"]]
+        self.assertEqual(len(pr_comments), 1)
+        self.assertEqual(len(issue_comments), 1)
+        self.assertIn("merged through the gate", issue_comments[0][-1])
+
+    def test_green_when_gate_fails_does_not_requeue(self):
+        prs = [{"number": 42, "body": "Part of #1932", "author": {"login": "rzvdaniel"}}]
+        run_cmd, calls = self._make_runner(prs, merge_rc=1, merge_out="FAIL  review: none")
+
+        rc = icf.finish_install_check(
+            repo="rzvdaniel/automaton",
+            branch="agent/1932-async-install-check",
+            conclusion="success",
+            run_id="999",
+            run_url="https://github.com/rzvdaniel/automaton/actions/runs/999",
+            run_cmd=run_cmd,
+            tools_dir=TOOLS_DIR,
+        )
+
+        self.assertEqual(rc, 1)
+        board_calls = [c for c in calls if any("agent-board.sh" in a for a in c)]
+        self.assertEqual(board_calls, [])
+        pr_comments = [c for c in calls if c[:3] == ["gh", "pr", "comment"]]
+        self.assertEqual(len(pr_comments), 1)
+        self.assertIn("FAIL  review: none", pr_comments[0][-1])
+
+    def test_red_requeues_card_and_quotes_failing_step(self):
+        prs = [{"number": 42, "body": "Part of #1932", "author": {"login": "rzvdaniel-bot"}}]
+        jobs = {
+            "jobs": [
+                {
+                    "name": "install-check",
+                    "conclusion": "failure",
+                    "steps": [
+                        {"name": "Provision server", "conclusion": "success"},
+                        {"name": "Fresh install smoke", "conclusion": "failure"},
+                    ],
+                }
+            ]
+        }
+        run_cmd, calls = self._make_runner(prs, jobs_data=jobs)
+
+        rc = icf.finish_install_check(
+            repo="rzvdaniel/automaton",
+            branch="agent/1932-async-install-check",
+            conclusion="failure",
+            run_id="1001",
+            run_url="https://github.com/rzvdaniel/automaton/actions/runs/1001",
+            run_cmd=run_cmd,
+            tools_dir=TOOLS_DIR,
+        )
+
+        self.assertEqual(rc, 0)
+        merge_calls = [c for c in calls if len(c) >= 2 and c[1].endswith("merge-gate.py")]
+        self.assertEqual(merge_calls, [])
+        board_calls = [c for c in calls if any("agent-board.sh" in a for a in c)]
+        self.assertEqual(len(board_calls), 1)
+        self.assertEqual(board_calls[0][2:], ["move", "rzvdaniel/automaton", "1932", "Ready for agents"])
+        issue_comments = [c for c in calls if c[:3] == ["gh", "issue", "comment"]]
+        self.assertEqual(len(issue_comments), 1)
+        self.assertIn("Fresh install smoke (failure)", issue_comments[0][-1])
+        self.assertIn("Ready for agents", issue_comments[0][-1])
+
+    def test_ignores_non_agent_branch(self):
+        run_cmd, calls = self._make_runner([])
+        rc = icf.finish_install_check(
+            repo="rzvdaniel/automaton",
+            branch="main",
+            conclusion="success",
+            run_id="1002",
+            run_url="https://example.invalid/1002",
+            run_cmd=run_cmd,
+            tools_dir=TOOLS_DIR,
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls, [])
+
+    def test_ignores_untrusted_pr_author(self):
+        prs = [{"number": 99, "body": "Part of #1932", "author": {"login": "stranger"}}]
+        run_cmd, calls = self._make_runner(prs)
+        rc = icf.finish_install_check(
+            repo="rzvdaniel/automaton",
+            branch="agent/1932-evil",
+            conclusion="success",
+            run_id="1003",
+            run_url="https://example.invalid/1003",
+            run_cmd=run_cmd,
+            tools_dir=TOOLS_DIR,
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(calls), 1)  # only gh pr list
+
+
+if __name__ == "__main__":
+    unittest.main()

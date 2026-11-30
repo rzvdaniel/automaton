@@ -35,6 +35,16 @@ for pr in $prs; do
       ISSUE_URL="https://github.com/$repo/issues/$number" \
       PR_URL="https://github.com/$repo/pull/$pr" bash "$tools/agent-run.sh" || rc=$?
   done
+  head_branch=$(gh pr view "$pr" -R "$repo" --json headRefName -q .headRefName 2>/dev/null || true)
+  active_ic=0
+  if [ -n "$head_branch" ]; then
+    active_ic=$(gh run list -R "$repo" --workflow release-install-check.yml --branch "$head_branch" --json status \
+      -q '[.[] | select(.status == "queued" or .status == "in_progress" or .status == "waiting" or .status == "pending")] | length' 2>/dev/null || echo 0)
+  fi
+  if [ "${active_ic:-0}" -gt 0 ]; then
+    echo "agent-finish-pr: PR $pr has a branch install check in progress; leaving merge to install-check-finish.yml"
+    continue
+  fi
   if python3 "$tools/merge-gate.py" "$pr" --repo "$repo" --merge; then
     gh issue comment "$number" -R "$repo" --body "Reviews posted by $AGENT_REVIEW_CLI (${AGENT_REVIEW_MODEL:-gemini-4-neon-high}); PR #$pr merged through the gate." >/dev/null 2>&1 || true
   else
