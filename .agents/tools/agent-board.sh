@@ -26,7 +26,7 @@ kick() { # [repo number]
   local n=${AGENT_PICKUP_TRIES:-3} i code
   for ((i=1; i<=n; i++)); do
     code=$(printf 'header = "X-API-Key: %s"\n' "$AGENT_PICKUP_KEY" | "${AGENT_CURL:-curl}" -s -o /dev/null -w '%{http_code}' -m 60 -K - \
-      -X POST -H 'Content-Type: application/json' -d '{}' \
+      -X POST -H 'Content-Type: application/json' -d "{\"ignore_run\":\"${GITHUB_RUN_ID:-}\"}" \
       "${AGENT_PICKUP_URL%/}/api/apps/$AGENT_PICKUP_APP_ID/actions/pick/executions" 2>/dev/null) || code=000
     [[ $code == 2* ]] && { echo "pick up started"; return 0; }
     (( i < n )) && sleep "${AGENT_PICKUP_DELAY:-5}"
