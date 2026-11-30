@@ -18,4 +18,7 @@ jobs:
         env:
           REPO: ${{ github.repository }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
+          AGENT_PICKUP_URL: ${{ vars.AGENT_PICKUP_URL }}
+          AGENT_PICKUP_APP_ID: ${{ vars.AGENT_PICKUP_APP_ID }}
+          AGENT_PICKUP_KEY: ${{ secrets.AGENT_PICKUP_KEY }}
         run: bash "$HOME/automaton/.agents/tools/agent-board.sh" move "$REPO" "$ISSUE_NUMBER" "Ready for agents"
