@@ -388,145 +388,6 @@ namespace Automaton.Infrastructure.Migrations
                     b.ToTable("AiApiKeys");
                 });
 
-            modelBuilder.Entity("Automaton.Api.Entities.AiChatMessage", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<string>("Content")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<int?>("InputTokens")
-                        .HasColumnType("integer");
-
-                    b.Property<int>("MessageType")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("Metadata")
-                        .HasColumnType("jsonb");
-
-                    b.Property<string>("Model")
-                        .HasColumnType("text");
-
-                    b.Property<int?>("OutputTokens")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("Role")
-                        .IsRequired()
-                        .HasMaxLength(50)
-                        .HasColumnType("citext");
-
-                    b.Property<Guid>("SessionId")
-                        .HasColumnType("uuid");
-
-                    b.Property<int?>("TotalTokens")
-                        .HasColumnType("integer");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("CreatedAt");
-
-                    b.HasIndex("SessionId");
-
-                    b.ToTable("AiChatMessages");
-                });
-
-            modelBuilder.Entity("Automaton.Api.Entities.AiChatSession", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<string>("ComplexityTier")
-                        .HasColumnType("text");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<bool>("IsActive")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("boolean")
-                        .HasDefaultValue(false);
-
-                    b.Property<DateTime?>("LastActivityAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<string>("Model")
-                        .HasMaxLength(100)
-                        .HasColumnType("citext");
-
-                    b.Property<string>("Provider")
-                        .HasMaxLength(50)
-                        .HasColumnType("citext");
-
-                    b.Property<Guid>("ResourceId")
-                        .HasColumnType("uuid");
-
-                    b.Property<int>("ResourceType")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("Title")
-                        .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("citext");
-
-                    b.Property<int>("TotalApiCalls")
-                        .HasColumnType("integer");
-
-                    b.Property<int>("TotalCacheCreationTokens")
-                        .HasColumnType("integer");
-
-                    b.Property<int>("TotalCacheReadTokens")
-                        .HasColumnType("integer");
-
-                    b.Property<int>("TotalInputTokens")
-                        .HasColumnType("integer");
-
-                    b.Property<int>("TotalOutputTokens")
-                        .HasColumnType("integer");
-
-                    b.Property<int>("TotalPromptsSubmitted")
-                        .HasColumnType("integer");
-
-                    b.Property<int>("TotalTokens")
-                        .HasColumnType("integer");
-
-                    b.Property<DateTime>("UpdatedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("CreatedAt");
-
-                    b.HasIndex("ResourceType", "ResourceId");
-
-                    b.HasIndex("ResourceType", "ResourceId", "IsActive");
-
-                    b.ToTable("AiChatSessions");
-                });
-
-            modelBuilder.Entity("Automaton.Api.Entities.AiChatSessionUser", b =>
-                {
-                    b.Property<Guid>("SessionId")
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid>("UserId")
-                        .HasColumnType("uuid");
-
-                    b.HasKey("SessionId", "UserId");
-
-                    b.HasIndex(new[] { "SessionId" }, "IX_AiChatSessionUser_SessionId");
-
-                    b.HasIndex(new[] { "UserId" }, "IX_AiChatSessionUser_UserId");
-
-                    b.ToTable("AiChatSessionUsers");
-                });
-
             modelBuilder.Entity("Automaton.Api.Entities.AiModel", b =>
                 {
                     b.Property<Guid>("Id")
@@ -4439,36 +4300,6 @@ namespace Automaton.Infrastructure.Migrations
                     b.Navigation("AiProvider");
                 });
 
-            modelBuilder.Entity("Automaton.Api.Entities.AiChatMessage", b =>
-                {
-                    b.HasOne("Automaton.Api.Entities.AiChatSession", "Session")
-                        .WithMany("Messages")
-                        .HasForeignKey("SessionId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("Session");
-                });
-
-            modelBuilder.Entity("Automaton.Api.Entities.AiChatSessionUser", b =>
-                {
-                    b.HasOne("Automaton.Api.Entities.AiChatSession", "Session")
-                        .WithMany("AiChatSessionUsers")
-                        .HasForeignKey("SessionId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.HasOne("Automaton.Api.Entities.ApplicationUser", "User")
-                        .WithMany()
-                        .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("Session");
-
-                    b.Navigation("User");
-                });
-
             modelBuilder.Entity("Automaton.Api.Entities.AiModel", b =>
                 {
                     b.HasOne("Automaton.Api.Entities.AiProvider", "Provider")
@@ -5231,13 +5062,6 @@ namespace Automaton.Infrastructure.Migrations
             modelBuilder.Entity("Automaton.Api.Entities.AiApiKey", b =>
                 {
                     b.Navigation("ProjectAiApiKeys");
-                });
-
-            modelBuilder.Entity("Automaton.Api.Entities.AiChatSession", b =>
-                {
-                    b.Navigation("AiChatSessionUsers");
-
-                    b.Navigation("Messages");
                 });
 
             modelBuilder.Entity("Automaton.Api.Entities.AiProvider", b =>

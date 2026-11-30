@@ -750,7 +750,6 @@ internal static class ApiOperationsRegistration
         services.AddScoped<AiApiKeyService>();
         services.AddScoped<AiProviderMetadataService>();
         services.AddScoped<AiConversationProviderResolver>();
-        services.AddScoped<AiConversationHistoryPersistenceService>();
         services.AddSingleton<AiGuidanceRuntimeService>();
         services.AddSingleton<IAiGuidanceRuntimeService>(sp => sp.GetRequiredService<AiGuidanceRuntimeService>());
         services.AddSingleton<IAutomatonGuidanceRuntimeProvider>(sp => sp.GetRequiredService<AiGuidanceRuntimeService>());
@@ -818,7 +817,6 @@ internal static class ApiMcpToolRegistration
                            Automaton.Mcp.Tools.UiAutomationTool>();
         // Instruction injector — injects .instructions/ files into system prompts
         services.AddScoped<AppInstructionInjector>();
-        services.AddScoped<AppMemoryService>();
         return services;
     }
 }
@@ -835,7 +833,6 @@ internal static class ApiAiClientRegistration
         services.AddSingleton<Automaton.Ai.IAiProviderRegistry, DynamicAiProviderRegistry>();
 
         // AI Chat History Service
-        services.AddScoped<IAiChatHistoryService, AiChatHistoryService>();
         services.AddScoped<ITokenBudgetService, TokenBudgetService>();
         services.AddScoped<IAppVerificationStrategyResolver, AppVerificationStrategyResolver>();
         return services;

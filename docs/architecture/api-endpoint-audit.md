@@ -27,7 +27,6 @@ Also removed: the Studio client methods for those calls (`apps.service.ts`) and 
 | `PUT /api/admin/settings/store` | API-only app store on/off switch, documented in the Admin docs; no Studio page |
 | `organizations/apps/assigned`, `organizations/{id}/apps/assigned` | Studio app list and organization dashboard |
 | `user-settings` | Studio (`useUserSettings`) |
-| `AiChatHistoryController` | AI agents / MCP chat history |
 
 ## Not removed yet (needs the owner's decision)
 

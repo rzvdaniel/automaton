@@ -324,59 +324,6 @@ export interface AiChatConfig {
   enableHistory?: boolean
 }
 
-// ============================================
-// Chat Statistics
-// ============================================
-
-/**
- * Statistics for a single AI chat session
- */
-export interface ChatSessionStats {
-  sessionId: string
-  title: string
-  promptsSubmitted: number
-  totalTokens: number
-  inputTokens: number
-  outputTokens: number
-}
-
-/**
- * Aggregate statistics for an app's AI chat sessions
- */
-export interface AppChatStats {
-  totalPromptsSubmitted: number
-  totalApiCalls: number
-  totalTokens: number
-  inputTokens: number
-  outputTokens: number
-  sessionCount: number
-  totalCacheReadTokens: number
-  totalCacheCreationTokens: number
-  effectiveInputTokens: number
-  cacheHitRate: number
-  cacheHitPercent: number
-}
-
-// ============================================
-// Admin App Activity
-// ============================================
-
-/**
- * Per-app AI activity summary for the admin dashboard.
- * Aggregates across ALL users for a given app.
- */
-export interface AppActivityItem {
-  appId: string
-  appName: string
-  totalPromptsSubmitted: number
-  totalApiCalls: number
-  totalTokens: number
-  inputTokens: number
-  outputTokens: number
-  sessionCount: number
-  lastActivityAt?: string
-}
-
 export interface ApplicationEvent {
   id: string
   appId: string

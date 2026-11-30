@@ -79,9 +79,6 @@ public partial class ApplicationDbContext
     public virtual DbSet<OrganizationMember> OrganizationMembers { get; set; }
     public virtual DbSet<OrganizationAppAssignment> OrganizationAppAssignments { get; set; }
     public virtual DbSet<OrganizationInvitation> OrganizationInvitations { get; set; }
-    public virtual DbSet<AiChatSession> AiChatSessions { get; set; }
-    public virtual DbSet<AiChatMessage> AiChatMessages { get; set; }
-    public virtual DbSet<AiChatSessionUser> AiChatSessionUsers { get; set; }
     public virtual DbSet<ApplicationEvent> ApplicationEvents { get; set; }
     public virtual DbSet<UserSetting> UserSettings { get; set; }
 }
