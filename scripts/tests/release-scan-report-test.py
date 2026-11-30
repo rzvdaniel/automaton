@@ -36,4 +36,19 @@ rc, out = run([sqli, other_high], ok, name="api-spec", extra=("--warn-rule", "40
 assert rc == 1 and "**warning**: SQL Injection [40018]" in out and "**high**: Other High [99999]" in out
 rc, out = run([sqli], ok, name="api-spec")
 assert rc == 1 and "**high**: SQL Injection [40018]" in out
+# Exact path and parameter allowlist matching (#1916):
+proj_exact = {"pluginid": "40018", "alert": "SQL Injection", "riskcode": "3", "instances": [{"uri": "https://x/api/Projects"}]}
+proj_longer = {"pluginid": "40018", "alert": "SQL Injection", "riskcode": "3", "instances": [{"uri": "https://x/api/Projects/00000000-0000-0000-0000-000000000001/reactivate"}]}
+assert run([proj_exact], ok, "40018 /api/Projects audited false positive\n", name="api-spec")[0] == 0
+rc, out = run([proj_longer], ok, "40018 /api/Projects audited false positive\n", name="api-spec")
+assert rc == 1 and "/api/Projects/00000000-0000-0000-0000-000000000001/reactivate" in out
+chat_provider = {"pluginid": "40018", "alert": "SQL Injection", "riskcode": "3", "instances": [{"uri": "https://x/api/AiChatHistory/sessions/active?provider=a&resourceType=b", "param": "provider"}]}
+chat_resource = {"pluginid": "40018", "alert": "SQL Injection", "riskcode": "3", "instances": [{"uri": "https://x/api/AiChatHistory/sessions/active?provider=a&resourceType=b", "param": "resourceType"}]}
+chat_longer = {"pluginid": "40018", "alert": "SQL Injection", "riskcode": "3", "instances": [{"uri": "https://x/api/AiChatHistory/sessions/active/extra?provider=a", "param": "provider"}]}
+allow_chat = "40018 /api/AiChatHistory/sessions/active?provider audited false positive\n"
+assert run([chat_provider], ok, allow_chat, name="api-spec")[0] == 0
+rc, out = run([chat_resource], ok, allow_chat, name="api-spec")
+assert rc == 1 and "SQL Injection [40018]" in out
+rc, out = run([chat_longer], ok, allow_chat, name="api-spec")
+assert rc == 1 and "/api/AiChatHistory/sessions/active/extra" in out
 print("ok")

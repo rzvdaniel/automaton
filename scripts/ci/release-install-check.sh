@@ -685,15 +685,51 @@ scan() { # scan LABEL [api]: "api" adds the signed-in scan of the whole API (fre
     app_url=$(remote 'cat /root/ci-app-url' 2>/dev/null || true)
     [[ -n "$app_url" ]] || app_url="https://apps.$domain/"
     local api_args=()
+    local raised_limits=0
     if [[ "${2:-}" == api && -n "${API_SPEC:-}" ]]; then
         # Signed in: a developer CLI key created on this server (the password is on the server only), used as the Authorization header.
         remote "export PATH=\"\$HOME/.local/bin:\$PATH\"; rm -f /root/ci-scan-key; automaton keys create --name ci-scan-$run_id --email '$email' --out /root/ci-scan-key < /root/ci-password >/dev/null" \
             || fail "$1: could not create the CLI key for the API scan"
         remote 'cat /root/ci-scan-key' > "$work/scan-key" || fail "$1: could not read the CLI key for the API scan"
         api_args=(--api-spec "$API_SPEC" --api-key-file "$work/scan-key")
+        # Raise API rate limits on this throwaway CI server during the active ZAP scan so 429 window boundaries
+        # do not cause non-deterministic boolean SQLi (40018) false positives (#1916). Real servers keep default limits.
+        remote 'cat > /root/ci-scan-ratelimit.yaml <<YAML
+services:
+  api:
+    environment:
+      RateLimiting__GlobalAnonymous__PermitLimit: "1000000"
+      RateLimiting__RunnerApi__PermitLimit: "1000000"
+      RateLimiting__GlobalAuthenticated__PermitLimit: "1000000"
+      RateLimiting__AppStaticAssets__PermitLimit: "1000000"
+      RateLimiting__AuthLogin__PermitLimit: "1000000"
+      RateLimiting__AuthRegistration__PermitLimit: "1000000"
+      RateLimiting__AuthForgotPassword__PermitLimit: "1000000"
+      RateLimiting__AuthResendConfirmation__PermitLimit: "1000000"
+      RateLimiting__AuthResetPassword__PermitLimit: "1000000"
+      RateLimiting__AuthRefreshToken__PermitLimit: "1000000"
+      RateLimiting__ApiKeyValidation__PermitLimit: "1000000"
+      RateLimiting__ApiKeyFailures__PermitLimit: "1000000"
+      RateLimiting__InvitationAccept__PermitLimit: "1000000"
+      RateLimiting__CliApproval__PermitLimit: "1000000"
+      RateLimiting__PublicAppControllerExecution__PermitLimit: "1000000"
+      RateLimiting__PublicAppFlowExecution__PermitLimit: "1000000"
+      RateLimiting__PublicAppStepExecution__PermitLimit: "1000000"
+      RateLimiting__ActionWebhookCall__PermitLimit: "1000000"
+      RateLimiting__PublicMarketplaceAppLaunch__PermitLimit: "1000000"
+YAML
+docker compose --project-directory /opt/automaton-server --env-file /opt/automaton-server/release.env --env-file /opt/automaton-server/.env -f /opt/automaton-server/compose.yaml -f /root/ci-scan-ratelimit.yaml up -d --no-deps api' \
+            || fail "$1: could not raise API rate limits for the CI scan"
+        wait_healthy
+        raised_limits=1
     fi
-    # Temporarily warn-only for ZAP 40018 (SQL Injection) until #1916 audits the findings and removes this.
-    bash "$(dirname "${BASH_SOURCE[0]}")/release-scan.sh" --warn-rule 40018 "${api_args[@]}" "$domain" "$ip" "$app_url" || fail "The external scan found problems (see the summary above)"
+    local scan_rc=0
+    bash "$(dirname "${BASH_SOURCE[0]}")/release-scan.sh" "${api_args[@]}" "$domain" "$ip" "$app_url" || scan_rc=$?
+    if [[ "$raised_limits" == 1 ]]; then
+        remote 'rm -f /root/ci-scan-ratelimit.yaml && docker compose --project-directory /opt/automaton-server --env-file /opt/automaton-server/release.env --env-file /opt/automaton-server/.env -f /opt/automaton-server/compose.yaml up -d --no-deps api' || true
+        wait_healthy
+    fi
+    [[ "$scan_rc" == 0 ]] || fail "The external scan found problems (see the summary above)"
     summary "- $1: scan passed"
 }
 
