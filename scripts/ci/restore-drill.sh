@@ -157,6 +157,8 @@ if ! remote "bash /opt/automaton-server/restore.sh --archive /root/backup.tar.ag
     fail 'restore.sh failed with the real archive and key'
 fi
 remote 'rm -f /root/backup-key /root/backup.tar.age'
+# The restored copy holds production's schedules and mail settings: stop the worker so it cannot run jobs or send mail.
+remote 'cd /opt/automaton-server && docker compose stop worker' >/dev/null 2>&1 || fail 'Could not stop the restored worker'
 wait_healthy
 ok 'restore.sh --archive --key --confirm finished with the real archive'
 
