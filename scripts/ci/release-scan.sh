@@ -32,6 +32,14 @@ trap 'rm -rf "$work"' EXIT
 # Pull the image once before starting parallel containers so they do not race on docker pull.
 docker image inspect "$zap_image" >/dev/null 2>&1 || docker pull -q "$zap_image" >/dev/null
 
+# The throwaway server's DNS records were just created: the runner's resolver can still answer "Name or service not known"
+# (the failed run 46501639521 had no report for any target). Pin the hosts to the server IP so ZAP does not depend on it.
+host_args=()
+if [[ -n "$ip" ]]; then
+    app_host="${app_url#*://}"; app_host="${app_host%%[/:]*}"
+    for h in "studio.$domain" "api.$domain" "store.$domain" "$app_host"; do host_args+=(--add-host "$h:$ip"); done
+fi
+
 nmap_args=(); nmap_pid=''
 if [[ -z "$zap_only" ]]; then
     nmap -Pn -p- --open -T4 -oG "$work/nmap.gnmap" "$ip" >/dev/null &
@@ -44,7 +52,7 @@ for idx in "${!zap_targets[@]}"; do
     i=$((idx + 1))
     target="${zap_targets[$idx]}"
     # Exit codes 1 and 2 only mean alerts were raised; the report decides. Anything else is a scan error.
-    docker run --rm -v "$work:/zap/wrk:rw" "$zap_image" zap-baseline.py -t "$target" -J "z$i.json" -m 2 -I >"$work/z$i.log" 2>&1 &
+    docker run --rm ${host_args[@]+"${host_args[@]}"} -v "$work:/zap/wrk:rw" "$zap_image" zap-baseline.py -t "$target" -J "z$i.json" -m 2 -I >"$work/z$i.log" 2>&1 &
     zap_pids+=($!)
 done
 
@@ -69,7 +77,7 @@ if [[ -n "$api_spec" ]]; then
         zopts+=(-config "globalexcludeurl.url_list.url($n).regex=$rx" -config "globalexcludeurl.url_list.url($n).enabled=true"); n=$((n + 1))
     done < "$here/api-scan-exclude.txt"
     # -T: at most 15 minutes of scanning; -I: alerts do not fail the script, the report decides.
-    docker run --rm -v "$work:/zap/wrk:rw" "$zap_image" zap-api-scan.py -t /zap/wrk/openapi.json -f openapi -O "https://api.$domain" \
+    docker run --rm ${host_args[@]+"${host_args[@]}"} -v "$work:/zap/wrk:rw" "$zap_image" zap-api-scan.py -t /zap/wrk/openapi.json -f openapi -O "https://api.$domain" \
         -J zapi.json -T 15 -I -z "$(printf '%q ' "${zopts[@]}")" >"$work/zapi.log" 2>&1 &
     api_pid=$!
     api_note="API scan: $endpoints of $all_endpoints endpoints in the OpenAPI file scanned signed in with a CLI key (the rest are destructive, see api-scan-exclude.txt)"
