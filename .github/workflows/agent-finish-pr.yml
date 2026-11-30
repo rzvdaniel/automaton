@@ -22,16 +22,48 @@ permissions:
 
 jobs:
   finish-pr:
-    # Only the owner or the bot; runs on the second runner (label agent-finish) so it never blocks an implementation run.
+    # Only the owner or the bot. Runs on a GitHub-hosted runner by default so runner-01 only implements (#1960);
+    # repo variable AGENT_FINISH_RUNNER (JSON labels) can point it at a self-hosted runner (needed for AGENT_REVIEW_CLI=agy).
     if: contains(fromJSON('["rzvdaniel","rzvdaniel-bot"]'), github.actor)
     concurrency:
-      group: agent-finish
+      group: agent-finish-${{ inputs.repo }}-${{ inputs.number }}
       cancel-in-progress: false
-    # Repo variable AGENT_FINISH_RUNNER (JSON labels) is set to ["self-hosted","agent-finish"] once that runner is registered;
-    # until then finishing shares the agent runner, as before (#1942). 90 min = 60m review task plus the CI wait.
-    runs-on: ${{ fromJSON(vars.AGENT_FINISH_RUNNER || '["self-hosted","agent"]') }}
+    runs-on: ${{ fromJSON(vars.AGENT_FINISH_RUNNER || '["ubuntu-latest"]') }}
     timeout-minutes: 90
     steps:
+      - name: Check the review tool fits this runner
+        if: runner.environment == 'github-hosted'
+        env:
+          CLI: ${{ inputs.review_cli || vars.AGENT_REVIEW_CLI || 'claude' }}
+        run: |
+          if [ "$CLI" != claude ]; then
+            echo "::error::AGENT_REVIEW_CLI=$CLI needs a self-hosted runner; set AGENT_FINISH_RUNNER to one, or use claude on hosted runners."
+            exit 1
+          fi
+      - name: Prepare the hosted runner (checkouts, Claude Code, reviewer logins)
+        if: runner.environment == 'github-hosted'
+        env:
+          BOT_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
+          WARDEN_TOKEN: ${{ secrets.AGENT_WARDEN_GH_TOKEN }}
+          AGENT_REPO: ${{ inputs.repo }}
+        run: |
+          set -euo pipefail
+          for v in BOT_TOKEN WARDEN_TOKEN; do
+            [ -n "${!v}" ] || { echo "::error::secret for $v is missing (AGENT_GH_TOKEN, AGENT_WARDEN_GH_TOKEN)"; exit 1; }
+          done
+          # The job's tools and .claude/agents come from automaton main; another repository is cloned beside it.
+          git clone -q --depth 50 https://github.com/rzvdaniel/automaton.git "$HOME/automaton"
+          name=${AGENT_REPO##*/}
+          if [ "$name" != automaton ]; then
+            [[ $AGENT_REPO =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ && $name != .* ]] || { echo "::error::bad repo"; exit 1; }
+            git clone -q --depth 50 "https://github.com/$AGENT_REPO.git" "$HOME/$name"
+          fi
+          npm install -g @anthropic-ai/claude-code >/dev/null
+          # Both logins into gh; the bot stays active (the warden is used as GH_TOKEN=$(gh auth token -u ...)).
+          unset GH_TOKEN GITHUB_TOKEN
+          printf '%s' "$WARDEN_TOKEN" | gh auth login --with-token
+          printf '%s' "$BOT_TOKEN" | gh auth login --with-token
+          gh auth status
       - name: Finish an open pull request that only lacks reviews
         # Posts the missing main review / security pass with the runner's other logins and merges through the gate.
         env:
