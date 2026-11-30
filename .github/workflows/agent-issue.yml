@@ -12,13 +12,13 @@ on:
         required: true
       # Set by Agent Keeper's settings; empty falls back to the repo variables of the same name.
       agent_cli:
-        description: 'Implementation tool: claude or agy (empty: repo variable AGENT_CLI)'
+        description: 'Implementation tool: claude, agy or muse (empty: repo variable AGENT_CLI)'
         required: false
       agent_model:
         description: 'Implementation model (empty: repo variable AGENT_MODEL)'
         required: false
       review_cli:
-        description: 'Review tool: claude or agy (empty: repo variable AGENT_REVIEW_CLI)'
+        description: 'Review tool: claude, agy or muse (empty: repo variable AGENT_REVIEW_CLI)'
         required: false
       review_model:
         description: 'Review model (empty: repo variable AGENT_REVIEW_MODEL)'
@@ -44,7 +44,7 @@ jobs:
           ISSUE_URL: ${{ format('https://github.com/{0}/issues/{1}', inputs.repo, inputs.number) }}
           AGENT_REPO: ${{ inputs.repo || github.repository }}
           AGENT_TASK_TIMEOUT: 90m
-          # Repo variables (#1864): AGENT_CLI claude|agy, AGENT_MODEL; with agy, a failed run or one without a PR reruns on claude.
+          # Repo variables (#1864): AGENT_CLI claude|agy|muse, AGENT_MODEL; with agy, a failed run or one without a PR reruns on claude.
           AGENT_CLI: ${{ inputs.agent_cli || vars.AGENT_CLI }}
           AGENT_MODEL: ${{ inputs.agent_model || vars.AGENT_MODEL }}
           # Retry after a failed agy run: AGENT_FALLBACK_CLI claude|agy, AGENT_FALLBACK_MODEL (agy: claude-sonnet-5-5-low).

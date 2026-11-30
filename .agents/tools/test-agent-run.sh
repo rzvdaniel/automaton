@@ -173,4 +173,36 @@ for pf in prompt.md review-main.md review-security.md; do
     ! grep -q "cannot start subagents" "$t/agy-prompt" || { echo "FAIL: $pf got the skip-reviews note"; exit 1; }
   fi
 done
+# muse is treated like agy: its own default model, --reasoning-effort from AGENT_EFFORT, the skip-reviews note on implement prompts
+# only, no Claude token, and a Claude fallback after a failed run
+cat > "$t/bin/muse" <<'M'
+#!/bin/sh
+echo "muse $*" >> "$T/calls"
+printf '%s' "$CLAUDE_CODE_OAUTH_TOKEN" > "$T/muse-token"
+exit "${FAKE_MUSE_RC:-0}"
+M
+printf '#!/bin/sh\necho "gh $*" >> "%s/gh-calls"\ncase "$*" in *"pr list"*) echo "${FAKE_PRS:-1}" ;; esac\n' "$t" > "$t/bin/gh"
+printf '#!/bin/sh\necho "claude $*" >> "%s/calls"\n' "$t" > "$t/bin/claude"
+chmod +x "$t/bin/muse" "$t/bin/gh" "$t/bin/claude"
+run_muse() {
+  rm -f "$t/calls" "$t/muse-token"
+  T="$t" HOME="$t/home" PATH="$t/bin:$PATH" AGENT_WORKDIR="$t/base" AGENT_WORK_ROOT="$t/work" PROMPT_FILE="${PF:-prompt.md}" \
+    AGENT_CLI=muse CLAUDE_CODE_OAUTH_TOKEN=muse-must-not-see-this "$@" GITHUB_RUN_ID=17 bash "$tools/agent-run.sh" || true
+}
+run_muse env AGENT_EFFORT=medium
+grep -q -- "^muse exec --model muse-spark-1.3 --approval-mode never --reasoning-effort medium " "$t/calls" || { echo "FAIL: muse call: $(cat "$t/calls")"; exit 1; }
+grep -q "cannot start subagents" "$t/calls" || { echo "FAIL: muse implement prompt lost the skip-reviews note"; exit 1; }
+[ ! -s "$t/muse-token" ] || { echo "FAIL: muse saw the Claude token"; exit 1; }
+run_muse env AGENT_MODEL=muse-wonder-1.0
+grep -q -- "--model muse-wonder-1.0 --approval-mode never [^-]" "$t/calls" && ! grep -q -- "--reasoning-effort" "$t/calls" || { echo "FAIL: muse without AGENT_EFFORT: $(cat "$t/calls")"; exit 1; }
+PF=review-main.md run_muse env
+! grep -q "cannot start subagents" "$t/calls" || { echo "FAIL: muse review prompt got the skip-reviews note"; exit 1; }
+run_muse env FAKE_MUSE_RC=1
+grep -q '^claude' "$t/calls" || { echo "FAIL: no claude fallback after muse failed: $(cat "$t/calls")"; exit 1; }
+# the adapter's own models and check, with a fake muse and a fake sign-in file
+printf '#!/bin/sh\nprintf "muse-wonder-1.0  Wonder\nmuse-spark-1.3\n"\n' > "$t/bin/muse"
+[ "$(PATH="$t/bin:$PATH" HOME="$t/home" bash "$tools/agents/muse.sh" models | tr '\t\n' ' ')" = "muse-wonder-1.0 muse-wonder-1.0 muse-spark-1.3 muse-spark-1.3 " ] || { echo "FAIL: muse models"; exit 1; }
+! PATH="$t/bin:$PATH" HOME="$t/home" bash "$tools/agents/muse.sh" check || { echo "FAIL: muse check passed without a sign-in"; exit 1; }
+mkdir -p "$t/home/.config/muse"; echo '{}' > "$t/home/.config/muse/auth.json"
+PATH="$t/bin:$PATH" HOME="$t/home" bash "$tools/agents/muse.sh" check || { echo "FAIL: muse check failed when signed in"; exit 1; }
 echo "PASS"
