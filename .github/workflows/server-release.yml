@@ -255,7 +255,7 @@ jobs:
           cp scripts/update-automaton.sh automaton-server/update.sh
           cp src/automaton-vue/docs/install.md automaton-server/README.md
           printf 'server-v%s\n' "$VERSION" > automaton-server/version
-          previous=$(gh release list --limit 100 --json tagName --jq '[.[] | select(.tagName | startswith("server-v"))][0].tagName // empty')
+          previous=$(gh release list --limit 100 --json tagName,isPrerelease --jq '[.[] | select(.isPrerelease | not) | select(.tagName | startswith("server-v"))][0].tagName // empty')
           if [[ -n "$previous" ]]; then
             mkdir previous-release
             gh release download "$previous" --pattern automaton-server.tar.gz --pattern automaton-server.tar.gz.sha256 --dir previous-release
@@ -408,8 +408,10 @@ jobs:
           FAILED_STEP="$failed_step" bash scripts/ci/report-install-check-failure.sh
 
   # Publishes the release as a pre-release while the candidate install check still runs (#1906): installers, "latest"
-  # and the install check's release lists ignore pre-releases, so nobody gets it by default, but the test server can
-  # upgrade to the explicit tag and Verify release can start at once. `promote` makes it the latest release only
+  # and the install check's release lists ignore pre-releases, but the distribution image below carries the final tag
+  # at once (the updater has no other way to fetch an explicit version), so an update run without --version during the
+  # install check could pick it up; production only updates with an explicit version. The test server upgrades
+  # to the explicit tag and Verify release can start at once. `promote` makes it the latest release only
   # after the install check passed; `withdraw` deletes it when the check failed.
   publish:
     needs: [validate, bundle]
@@ -477,7 +479,7 @@ jobs:
   # The install check failed: take the pre-release away so it is never installable. The tag stays (a rerun reuses it).
   withdraw:
     needs: [validate, publish, install-check]
-    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.install-check.result == 'failure' }}
+    if: ${{ !cancelled() && needs.publish.result == 'success' && (needs.install-check.result == 'failure' || needs.install-check.result == 'cancelled') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
