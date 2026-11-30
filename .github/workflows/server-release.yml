@@ -407,9 +407,13 @@ jobs:
           fi
           FAILED_STEP="$failed_step" bash scripts/ci/report-install-check-failure.sh
 
+  # Publishes the release as a pre-release while the candidate install check still runs (#1906): installers, "latest"
+  # and the install check's release lists ignore pre-releases, so nobody gets it by default, but the test server can
+  # upgrade to the explicit tag and Verify release can start at once. `promote` makes it the latest release only
+  # after the install check passed; `withdraw` deletes it when the check failed.
   publish:
-    needs: [validate, bundle, install-check]
-    if: ${{ !cancelled() && needs.bundle.result == 'success' && (needs.install-check.result == 'success' || needs.validate.outputs.skip_install_check == 'true') }}
+    needs: [validate, bundle]
+    if: ${{ !cancelled() && needs.bundle.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -445,16 +449,53 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ inputs.version }}
+          SKIP_INSTALL_CHECK: ${{ needs.validate.outputs.skip_install_check }}
         run: |
           # The body is the release report; fall back to generated notes if the report job produced nothing.
           notes=(--generate-notes)
           [[ -s release-body.md ]] && notes=(--notes-file release-body.md)
-          gh release create "server-v$VERSION" --verify-tag --title "Automaton Server $VERSION" "${notes[@]}" automaton-server.tar.gz automaton-server.tar.gz.sha256 scripts/install-automaton.sh scripts/update-automaton.sh scripts/cli/install.sh scripts/cli/install.ps1
+          pre=(--prerelease)
+          [[ "$SKIP_INSTALL_CHECK" == true ]] && pre=()
+          gh release create "server-v$VERSION" --verify-tag "${pre[@]}" --title "Automaton Server $VERSION" "${notes[@]}" automaton-server.tar.gz automaton-server.tar.gz.sha256 scripts/install-automaton.sh scripts/update-automaton.sh scripts/cli/install.sh scripts/cli/install.ps1
+
+  # The candidate install check passed (or was skipped with a written reason): the pre-release becomes the latest release.
+  promote:
+    needs: [validate, publish, install-check]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && (needs.install-check.result == 'success' || needs.validate.outputs.skip_install_check == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Make the release the latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+        run: gh release edit "server-v$VERSION" --prerelease=false --latest
+
+  # The install check failed: take the pre-release away so it is never installable. The tag stays (a rerun reuses it).
+  withdraw:
+    needs: [validate, publish, install-check]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.install-check.result == 'failure' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Delete the pre-release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          gh release delete "server-v$VERSION" --yes
+          echo "::error::The install check failed, so server-v$VERSION was withdrawn. If the test server already upgraded to it, treat that version as failed."
 
   # Standalone CLI binaries (self-contained, no .NET needed), attached to the release the publish job created.
   # Each one is built on its own platform and must answer --help and --version before it is uploaded.
   cli-binaries:
-    needs: publish
+    needs: promote
     timeout-minutes: 30
     runs-on: ${{ matrix.os }}
     permissions:
@@ -502,8 +543,8 @@ jobs:
   # Keeps the newest KEEP server releases (the ones still worth rolling back to) and deletes older ones with their
   # files. Tags stay: no --cleanup-tag. Drafts and the release just published are never deleted. It never fails a release.
   prune:
-    needs: [publish, cli-binaries]
-    if: always() && needs.publish.result == 'success'
+    needs: [promote, cli-binaries]
+    if: always() && needs.promote.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -529,7 +570,7 @@ jobs:
   # automaton.json contract (Automaton.Core) also publishes the CLI. It starts nuget.yml rather than
   # calling it, so publishing runs as nuget.yml and matches the NuGet trusted publishing policy.
   cli:
-    needs: publish
+    needs: promote
     if: inputs.cli != 'never' && github.ref == 'refs/heads/main'
     timeout-minutes: 30
     runs-on: ubuntu-24.04
