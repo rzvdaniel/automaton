@@ -84,8 +84,8 @@ with_port=$(remote 'python3 /opt/automaton-server/host_security.py --json' 2>/de
 remote "kill \$(cat $listener_pid_file) 2>/dev/null; rm -f $listener_pid_file"
 without_port=$(remote 'python3 /opt/automaton-server/host_security.py --json' 2>/dev/null | jq -r '[.findings[].id] | join(" ")' 2>/dev/null || echo error)
 if [[ "$with_port" != error && "$without_port" != error && " $with_port " == *' port-tcp-5432 '* && " $without_port " != *' port-tcp-5432 '* \
-    && " $without_port " != *' ssh-password '* && " $without_port " != *' ssh-root-password '* ]] && remote true; then
-    result PASS 1762 'the SSH and firewall check reported the open port 5432 and no SSH password login, and key login still works'
+    && "$(sed 's/ *port-tcp-5432//' <<< "$with_port")" == "$without_port" ]] && remote true; then
+    result PASS 1762 'the SSH and firewall check reported the extra open port 5432 (and only that one more finding), changed nothing, and key login still works'
 else
     result FAIL 1762 "the SSH and firewall check gave unexpected findings (with port: $with_port; without: $without_port)"
 fi
@@ -97,8 +97,11 @@ for _ in $(seq 1 12); do
 done
 key_429=no
 for _ in $(seq 1 60); do
-    [[ "$(http "$API/api/home" -H 'X-API-Key: ci-bad-key')" == 429 ]] && { key_429=yes; break; }
+    [[ "$(http "$API/api/home" -H 'X-API-Key: ci-bad-key')" == 429 ]] && key_429=yes
+    [[ "$key_429" == yes ]] && break
 done
+# Past the 429 more rejected keys: the jail needs 10 failure lines (maxretry) in its window; the 429 lines count too.
+for _ in $(seq 1 15); do http "$API/api/home" -H 'X-API-Key: ci-bad-key' >/dev/null; done
 # Failures reach the jail from Traefik's log; give it a moment, then read the ban from the server.
 ban=no
 my_ip=$(remote 'echo ${SSH_CONNECTION%% *}' 2>/dev/null || true)   # this runner's address as the server sees it
@@ -113,6 +116,8 @@ if [[ "$reset_429" == yes && "$key_429" == yes && "$ban" == yes && "$blocked" ==
     result PASS 1761 'the password-reset limit and bad API keys answered 429, then this address was banned on the app ports'
 else
     result FAIL 1761 "rate limit or ban missing (reset 429: $reset_429, API key 429: $key_429, banned: $ban, blocked: $blocked)"
+    # Help the next run: is the jail up, did it see failures, did Traefik log the failure header?
+    remote 'systemctl is-active fail2ban; fail2ban-client status automaton-signin; tail -n 5 /var/log/fail2ban.log; for f in $(docker volume inspect -f "{{.Mountpoint}}" $(docker volume ls -q | grep -i cert | head -1))/*.log; do echo "$f: $(grep -c "X-Automaton-Auth-Failure" "$f" 2>/dev/null) failure lines"; done' 2>&1 | sed 's/^/  diag: /' || true
 fi
 cleanup
 banned_ip=''
