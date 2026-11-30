@@ -60,10 +60,34 @@ jobs:
           fi
           npm install -g @anthropic-ai/claude-code >/dev/null
           # Both logins into gh; the bot stays active (the warden is used as GH_TOKEN=$(gh auth token -u ...)).
+          # `gh auth login --with-token` demands the read:org scope (#1973), so write hosts.yml directly.
+          # Tokens go through the environment and a 0600 file, never the command line or the log.
           unset GH_TOKEN GITHUB_TOKEN
-          printf '%s' "$WARDEN_TOKEN" | gh auth login --with-token
-          printf '%s' "$BOT_TOKEN" | gh auth login --with-token
-          gh auth status
+          bot_login=$(GH_TOKEN="$BOT_TOKEN" gh api user --jq .login)
+          warden_login=$(GH_TOKEN="$WARDEN_TOKEN" gh api user --jq .login)
+          [[ $bot_login =~ ^[A-Za-z0-9-]+$ && $warden_login =~ ^[A-Za-z0-9-]+$ && $bot_login != "$warden_login" ]] \
+            || { echo "::error::the two agent tokens must belong to two different valid logins"; exit 1; }
+          mkdir -p "$HOME/.config/gh"
+          hosts="$HOME/.config/gh/hosts.yml"
+          (
+            umask 077
+            {
+              echo "github.com:"
+              echo "  users:"
+              echo "    $warden_login:"
+              echo "      oauth_token: $WARDEN_TOKEN"
+              echo "    $bot_login:"
+              echo "      oauth_token: $BOT_TOKEN"
+              echo "  user: $bot_login"
+              echo "  oauth_token: $BOT_TOKEN"
+              echo "  git_protocol: https"
+            } > "$hosts"
+          )
+          chmod 600 "$hosts"
+          for l in "$bot_login" "$warden_login"; do
+            [ -n "$(gh auth token -u "$l")" ] || { echo "::error::no stored token for $l"; exit 1; }
+          done
+          echo "gh logins stored: $bot_login (active), $warden_login"
       - name: Finish an open pull request that only lacks reviews
         # Posts the missing main review / security pass with the runner's other logins and merges through the gate.
         env:
