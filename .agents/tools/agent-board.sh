@@ -17,7 +17,8 @@ items() { "$GH" project item-list "$NUM" --owner "$OWNER" --format json -L 200 \
 
 move() { # repo number status
   local id pid f
-  id=$(items | awk -F'\t' -v r="$1" -v n="$2" '$2==r && $3==n {print $1; exit}'); [[ -n $id ]] || { echo "card $1#$2 not on board" >&2; return 1; }
+  # Read the whole list: an early awk exit would SIGPIPE gh and fail the pipeline under pipefail (#1941).
+  id=$(items | awk -F'\t' -v r="$1" -v n="$2" '!f && $2==r && $3==n {print $1; f=1}'); [[ -n $id ]] || { echo "card $1#$2 not on board" >&2; return 1; }
   pid=$("$GH" project view "$NUM" --owner "$OWNER" --format json --jq .id)
   f=$("$GH" project field-list "$NUM" --owner "$OWNER" --format json \
     --jq ".fields[]|select(.name==\"Status\")|[.id,(.options[]|select(.name==\"$3\")|.id)]|@tsv")
