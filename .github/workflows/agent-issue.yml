@@ -1,9 +1,7 @@
 name: Agent issue
 
 on:
-  issues:
-    types: [labeled]
-  # agent-board.sh pick starts issues from other repositories (automaton-apps) this way; the runner lives here.
+  # agent-board.sh pick starts every issue this way; the runner lives here. A queued or running run is the lock.
   workflow_dispatch:
     inputs:
       repo:
@@ -31,8 +29,8 @@ permissions:
 
 jobs:
   run:
-    # Only the owner or the bot adding agent:go; never a pull_request trigger.
-    if: (github.event_name == 'workflow_dispatch' || github.event.label.name == 'agent:go') && contains(fromJSON('["rzvdaniel","rzvdaniel-bot"]'), github.actor)
+    # Only the owner or the bot dispatching; never a pull_request trigger.
+    if: contains(fromJSON('["rzvdaniel","rzvdaniel-bot"]'), github.actor)
     concurrency:
       group: agent
       cancel-in-progress: false
@@ -43,7 +41,7 @@ jobs:
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           PROMPT_FILE: .agents/jobs/implement-issue.md
-          ISSUE_URL: ${{ github.event.issue.html_url || format('https://github.com/{0}/issues/{1}', inputs.repo, inputs.number) }}
+          ISSUE_URL: ${{ format('https://github.com/{0}/issues/{1}', inputs.repo, inputs.number) }}
           AGENT_REPO: ${{ inputs.repo || github.repository }}
           AGENT_TASK_TIMEOUT: 90m
           # Repo variables (#1864): AGENT_CLI claude|agy, AGENT_MODEL; with agy, a failed run or one without a PR reruns on claude.
@@ -54,14 +52,13 @@ jobs:
           AGENT_FALLBACK_MODEL: ${{ vars.AGENT_FALLBACK_MODEL }}
           AGENT_RECORD: '1'
         run: bash "$HOME/automaton/.agents/tools/agent-run.sh"
-      - name: Release the agent:go label
+      - name: Park the card in Verify
         # The agent has handed its PR off: free Pick up now instead of after the finish step below (#1942).
         # The finish job still settles the card; doing these twice is harmless.
         env:
           REPO: ${{ inputs.repo || github.repository }}
-          NUMBER: ${{ github.event.issue.number || inputs.number }}
+          NUMBER: ${{ inputs.number }}
         run: |
-          gh issue edit "$NUMBER" -R "$REPO" --remove-label agent:go || true
           # Pick up also counts a card still in progress as taken: park it in Verify while its PR is open.
           OPEN_PR=$(gh pr list -R "$REPO" --state open --limit 50 --json number,title,body \
             --jq "[.[] | select((.title + \" \" + .body) | test(\"#$NUMBER([^0-9]|$)\"))] | length" || echo 0)
@@ -73,7 +70,7 @@ jobs:
         continue-on-error: true
         env:
           REPO: ${{ inputs.repo || github.repository }}
-          NUMBER: ${{ github.event.issue.number || inputs.number }}
+          NUMBER: ${{ inputs.number }}
           REVIEW_CLI: ${{ inputs.review_cli || vars.AGENT_REVIEW_CLI }}
           REVIEW_MODEL: ${{ inputs.review_model || vars.AGENT_REVIEW_MODEL }}
         run: |
@@ -87,7 +84,7 @@ jobs:
     timeout-minutes: 10
     env:
       REPO: ${{ inputs.repo || github.repository }}
-      NUMBER: ${{ github.event.issue.number || inputs.number }}
+      NUMBER: ${{ inputs.number }}
       RESULT: ${{ needs.run.result }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       AGENT_PICKUP_URL: ${{ vars.AGENT_PICKUP_URL }}
@@ -97,7 +94,6 @@ jobs:
       - name: Move the card
         run: |
           B="$HOME/automaton/.agents/tools/agent-board.sh"
-          gh issue edit "$NUMBER" -R "$REPO" --remove-label agent:go || true
           # A green job is not enough: the run must have left an open or merged PR that references the issue (#1625).
           # Keep Verify while a PR is open; move to Done once merged (#1908).
           OPEN_PR=0
@@ -113,29 +109,11 @@ jobs:
           elif [ "$RESULT" = success ] && [ "${MERGED_PR:-0}" -gt 0 ]; then
             "$B" move "$REPO" "$NUMBER" "Done" || true
           elif [ "$RESULT" = success ]; then
-            gh issue edit "$NUMBER" -R "$REPO" --add-label agent:failed || true
             gh issue comment "$NUMBER" -R "$REPO" --body "Agent run ended without a pull request that references this issue: $RUN_URL. Moved to Inbox, it needs the owner. Comment here and move the card to Ready for agents to let it run again." || true
             "$B" move "$REPO" "$NUMBER" "Inbox" || true
           else
-            gh issue edit "$NUMBER" -R "$REPO" --add-label agent:failed || true
             gh issue comment "$NUMBER" -R "$REPO" --body "Agent run failed ($RESULT): $RUN_URL. Moved to Inbox, it needs the owner. Comment here and move the card to Ready for agents to let it run again." || true
             "$B" move "$REPO" "$NUMBER" "Inbox" || true
           fi
           # Start Agent Keeper's Pick up now (#1953); the 10-minute timer stays as the safety net.
           "$B" kick "$REPO" "$NUMBER" || true
-
-  refuse:
-    # agent:go added by anyone else: take it off again so the queue is not blocked
-    if: github.event_name == 'issues' && github.event.label.name == 'agent:go' && !contains(fromJSON('["rzvdaniel","rzvdaniel-bot"]'), github.actor)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      issues: write
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          NUMBER: ${{ github.event.issue.number }}
-          ACTOR: ${{ github.actor }}
-        run: |
-          gh issue edit "$NUMBER" -R "$GITHUB_REPOSITORY" --remove-label agent:go
-          gh issue comment "$NUMBER" -R "$GITHUB_REPOSITORY" --body "Refused: only the owner or the bot may start agent work (label added by $ACTOR)."

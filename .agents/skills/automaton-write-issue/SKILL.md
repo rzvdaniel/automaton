@@ -24,7 +24,7 @@ What should be true, in plain words: "An app owner can delete their app after lo
 ## Body
 
 The section names are those of the issue forms in `.github/ISSUE_TEMPLATE/` (`feature.yml`, `bug.yml`), the one source;
-`.agents/tools/issue-check.py` labels an issue `needs-shape` when a required section is missing, a **Done when** item
+`.agents/tools/issue-check.py` comments on an issue when a required section is missing, a **Done when** item
 names no check, or a **Before work** box is unticked. `Before work` and `Related` are optional.
 
 For a bug:
@@ -88,7 +88,7 @@ server, install check, CI run). If only a unit test can cover it (for example it
 issue then gets `verified-partial` until someone runs the real check.
 
 **Before work** holds owner-only prerequisites (tokens, accounts, console clicks) with one checkbox (`- [ ]`) each.
-`.agents/tools/issue-check.py` adds `needs-shape` while any **Before work** box is unticked (or when a **Done when**
+`.agents/tools/issue-check.py` comments while any **Before work** box is unticked (or when a **Done when**
 item names no check), so Agent Keeper's Pick up sends the card to Inbox until the owner ticks the box and fixes the
 item.
 

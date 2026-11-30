@@ -85,8 +85,7 @@ It does **not** write product code (exception: skills, docs and small chores the
    reads or in a queued task file. Queue a task behind a running one with a small script that waits for the running
    process (take the process id from a precise pattern, never one that matches your own command line).
 5. **Status check** (short): which agents are alive and when each last worked; open PRs and their merge gate; `main`
-   green or red; the latest release and the version of each environment; issues labelled `agent:blocked` or
-   `agent:human-review`.
+   green or red; the latest release and the version of each environment; cards in Inbox with a question comment.
 6. **After each task:** read the handoff, check the evidence, re-queue gaps.
 
 ## Autonomous deploys (off by default)
