@@ -24,7 +24,8 @@ the area skills that `AGENTS.md` lists for the code you touch; this skill is onl
   Do the work itself in the foreground too: if you hand a part to a subagent, wait for its result before you end. A run
   that ends while a background subagent works finishes with nothing done, and the card still moves to Verify (#1625).
   **Exception for install-check PRs (#1932):** when a PR touches `scripts/ci/` or `.github/workflows/release-install-check.yml`,
-  dispatch `release-install-check.yml` on your `agent/*` branch, link the run URL on the PR, and stop immediately — never
+  dispatch `release-install-check.yml` on your `agent/*` branch, add the dispatched run URL under `**How verified:**` in
+  the PR description, and stop immediately — never
   poll, watch, or sleep for it. `.github/workflows/install-check-finish.yml` merges through the gate when it passes, or
   quotes the failing step and moves the card back to Ready for agents when it fails.
 - **Others work beside you.** Use your own worktree and branch. Touch only the files your issue needs. Do not upgrade

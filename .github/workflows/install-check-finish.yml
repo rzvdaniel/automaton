@@ -12,7 +12,12 @@ permissions:
 
 jobs:
   finish:
-    if: startsWith(github.event.workflow_run.head_branch, 'agent/') && github.event.workflow_run.event == 'workflow_dispatch'
+    if: >-
+      startsWith(github.event.workflow_run.head_branch, 'agent/')
+      && github.event.workflow_run.event == 'workflow_dispatch'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && contains(fromJSON('["rzvdaniel","rzvdaniel-bot"]'), github.actor)
+      && contains(fromJSON('["rzvdaniel","rzvdaniel-bot"]'), github.event.workflow_run.actor.login)
     runs-on: [self-hosted, agent]
     timeout-minutes: 10
     steps:
@@ -21,6 +26,7 @@ jobs:
           REPO: ${{ github.repository }}
           BRANCH: ${{ github.event.workflow_run.head_branch }}
           CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           RUN_URL: ${{ github.event.workflow_run.html_url }}
         run: |
@@ -28,5 +34,6 @@ jobs:
             --repo "$REPO" \
             --branch "$BRANCH" \
             --conclusion "$CONCLUSION" \
+            --head-sha "$HEAD_SHA" \
             --run-id "$RUN_ID" \
             --run-url "$RUN_URL"

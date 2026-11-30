@@ -47,6 +47,8 @@ def extract_failing_steps(jobs_data: dict) -> str:
 
 def _run_cmd(cmd: list[str]) -> tuple[int, str]:
     proc = subprocess.run(cmd, capture_output=True, text=True)
+    if "--json" in cmd:
+        return proc.returncode, proc.stdout.strip()
     return proc.returncode, (proc.stdout + proc.stderr).strip()
 
 
@@ -54,7 +56,7 @@ def find_open_pr(repo: str, branch: str, run_cmd=_run_cmd) -> dict | None:
     rc, out = run_cmd([
         "gh", "pr", "list", "-R", repo,
         "--head", branch, "--state", "open",
-        "--json", "number,body,author",
+        "--json", "number,body,author,headRefOid,isCrossRepository",
     ])
     if rc != 0 or not out:
         return None
@@ -63,6 +65,8 @@ def find_open_pr(repo: str, branch: str, run_cmd=_run_cmd) -> dict | None:
     except json.JSONDecodeError:
         return None
     for pr in prs:
+        if pr.get("isCrossRepository"):
+            continue
         login = (pr.get("author") or {}).get("login")
         if login in TRUSTED_AUTHORS:
             return pr
@@ -87,6 +91,7 @@ def finish_install_check(
     conclusion: str,
     run_id: str,
     run_url: str,
+    head_sha: str = "",
     run_cmd=_run_cmd,
     tools_dir: Path = TOOLS_DIR,
 ) -> int:
@@ -94,9 +99,18 @@ def finish_install_check(
         print(f"install-check-finish: branch {branch!r} is not an agent/* branch; ignoring.")
         return 0
 
+    if conclusion == "cancelled":
+        print(f"install-check-finish: run {run_id} on {branch!r} was cancelled; ignoring.")
+        return 0
+
     pr = find_open_pr(repo, branch, run_cmd=run_cmd)
     if not pr:
         print(f"install-check-finish: no open trusted PR for branch {branch!r}; nothing to do.")
+        return 0
+
+    pr_head_sha = pr.get("headRefOid") or ""
+    if head_sha and pr_head_sha and head_sha != pr_head_sha:
+        print(f"install-check-finish: stale run SHA {head_sha[:12]} != PR head {pr_head_sha[:12]}; ignoring.")
         return 0
 
     pr_num = str(pr["number"])
@@ -123,17 +137,22 @@ def finish_install_check(
         return 1
 
     failing = fetch_failing_steps(repo, run_id, run_cmd=run_cmd)
+    safe_failing = re.sub(r"\s+", " ", failing).replace("`", "'").strip()[:200]
     msg = (
         f"Branch install check failed ({conclusion}): {run_url}\n"
-        f"Failing step: {failing}\n"
+        f"Failing step (untrusted workflow metadata): `{safe_failing}`\n"
     )
+    board_rc = 0
     if issue_num:
-        msg += f"Moved #{issue_num} back to Ready for agents."
+        board_rc, _ = run_cmd(["bash", str(tools_dir / "agent-board.sh"), "move", repo, issue_num, "Ready for agents"])
+        if board_rc == 0:
+            msg += f"Moved #{issue_num} back to Ready for agents."
+        else:
+            msg += f"Failed to move #{issue_num} back to Ready for agents (exit {board_rc})."
         run_cmd(["gh", "issue", "comment", issue_num, "-R", repo, "--body", msg])
-        run_cmd(["bash", str(tools_dir / "agent-board.sh"), "move", repo, issue_num, "Ready for agents"])
     run_cmd(["gh", "pr", "comment", pr_num, "-R", repo, "--body", msg])
     print(msg)
-    return 0
+    return 0 if board_rc == 0 else 1
 
 
 def main(argv: list[str]) -> int:
@@ -141,6 +160,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--repo", required=True)
     ap.add_argument("--branch", required=True)
     ap.add_argument("--conclusion", required=True)
+    ap.add_argument("--head-sha", default="")
     ap.add_argument("--run-id", default="")
     ap.add_argument("--run-url", default="")
     a = ap.parse_args(argv)
@@ -148,6 +168,7 @@ def main(argv: list[str]) -> int:
         repo=a.repo,
         branch=a.branch,
         conclusion=a.conclusion,
+        head_sha=a.head_sha,
         run_id=a.run_id,
         run_url=a.run_url,
     )

@@ -10,7 +10,7 @@ spec.loader.exec_module(icf)
 
 
 class InstallCheckFinishTests(unittest.TestCase):
-    def _make_runner(self, pr_list, merge_rc=0, merge_out="MERGE GATE: PASS", jobs_data=None):
+    def _make_runner(self, pr_list, merge_rc=0, merge_out="MERGE GATE: PASS", jobs_data=None, board_rc=0):
         calls = []
 
         def run_cmd(cmd):
@@ -21,6 +21,8 @@ class InstallCheckFinishTests(unittest.TestCase):
                 return merge_rc, merge_out
             if cmd[:3] == ["gh", "run", "view"]:
                 return 0, json.dumps(jobs_data or {"jobs": []})
+            if any("agent-board.sh" in a for a in cmd):
+                return board_rc, ""
             return 0, ""
 
         return run_cmd, calls
@@ -138,6 +140,83 @@ class InstallCheckFinishTests(unittest.TestCase):
         )
         self.assertEqual(rc, 0)
         self.assertEqual(len(calls), 1)  # only gh pr list
+
+    def test_ignores_cancelled_run(self):
+        prs = [{"number": 42, "body": "Part of #1932", "author": {"login": "rzvdaniel"}, "headRefOid": "aaa111"}]
+        run_cmd, calls = self._make_runner(prs)
+        rc = icf.finish_install_check(
+            repo="rzvdaniel/automaton",
+            branch="agent/1932-async-install-check",
+            conclusion="cancelled",
+            head_sha="aaa111",
+            run_id="1004",
+            run_url="https://example.invalid/1004",
+            run_cmd=run_cmd,
+            tools_dir=TOOLS_DIR,
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls, [])
+
+    def test_ignores_stale_head_sha(self):
+        prs = [{"number": 42, "body": "Part of #1932", "author": {"login": "rzvdaniel"}, "headRefOid": "newsha222"}]
+        run_cmd, calls = self._make_runner(prs)
+        rc = icf.finish_install_check(
+            repo="rzvdaniel/automaton",
+            branch="agent/1932-async-install-check",
+            conclusion="failure",
+            head_sha="oldsha111",
+            run_id="1005",
+            run_url="https://example.invalid/1005",
+            run_cmd=run_cmd,
+            tools_dir=TOOLS_DIR,
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(calls), 1)  # only gh pr list
+
+    def test_ignores_cross_repository_pr(self):
+        prs = [{"number": 42, "body": "Part of #1932", "author": {"login": "rzvdaniel"}, "isCrossRepository": True}]
+        run_cmd, calls = self._make_runner(prs)
+        rc = icf.finish_install_check(
+            repo="rzvdaniel/automaton",
+            branch="agent/1932-async-install-check",
+            conclusion="success",
+            run_id="1006",
+            run_url="https://example.invalid/1006",
+            run_cmd=run_cmd,
+            tools_dir=TOOLS_DIR,
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(calls), 1)  # only gh pr list
+
+    def test_red_returns_error_when_board_move_fails_and_sanitizes_step(self):
+        prs = [{"number": 42, "body": "Part of #1932", "author": {"login": "rzvdaniel-bot"}, "headRefOid": "abc123"}]
+        jobs = {
+            "jobs": [
+                {
+                    "name": "check",
+                    "conclusion": "failure",
+                    "steps": [{"name": "Step\nwith `backticks`", "conclusion": "failure"}],
+                }
+            ]
+        }
+        run_cmd, calls = self._make_runner(prs, jobs_data=jobs, board_rc=2)
+        rc = icf.finish_install_check(
+            repo="rzvdaniel/automaton",
+            branch="agent/1932-async-install-check",
+            conclusion="failure",
+            head_sha="abc123",
+            run_id="1007",
+            run_url="https://example.invalid/1007",
+            run_cmd=run_cmd,
+            tools_dir=TOOLS_DIR,
+        )
+        self.assertEqual(rc, 1)
+        board_idx = next(i for i, c in enumerate(calls) if any("agent-board.sh" in a for a in c))
+        comment_idx = next(i for i, c in enumerate(calls) if c[:3] == ["gh", "issue", "comment"])
+        self.assertLess(board_idx, comment_idx)
+        comment_body = calls[comment_idx][-1]
+        self.assertIn("Failed to move #1932 back to Ready for agents (exit 2).", comment_body)
+        self.assertIn("`check: Step with 'backticks' (failure)`", comment_body)
 
 
 if __name__ == "__main__":
