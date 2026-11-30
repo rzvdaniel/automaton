@@ -10,19 +10,20 @@ case "$1 $2" in
  "project view") echo PID ;;
  "project field-list") printf 'FID\tOPT\n' ;;
  "project item-edit") ;;
- "issue list") ;;
- "issue view") case "$3" in
-    1) printf 'true\ttrue\tfalse\tnone\n' ;;
-    2) if [[ "$*" == *'"Agent run failed"'* || "$*" == *startswith* ]]; then echo 2026-01-02T00:00:00Z; else printf 'false\ttrue\ttrue\t2026-01-01T00:00:00Z\n'; fi ;;
-    3) printf 'false\ttrue\tfalse\tnone\n' ;; esac ;;
+ "run list") [[ -n ${BUSY:-} ]] && echo 99 ;;
+ "workflow run") ;;
+ "issue view") case "$3" in 1) echo false ;; *) echo true ;; esac ;;
 esac
 F
 chmod +x "$t/gh"; export T=$t AGENT_GH=$t/gh
 out=$(bash "$d/agent-board.sh" pick)
-[[ $out == "picked rzvdaniel/automaton#3" ]] || { echo "FAIL: $out"; exit 1; }
-grep -q 'issue comment 1 ' "$t/calls" || { echo "FAIL: unshaped card 1 not commented"; exit 1; }
-grep -q 'issue edit 3 .*--add-label agent:go' "$t/calls" || { echo "FAIL: card 3 not labelled"; exit 1; }
-! grep -q 'issue edit 2 \|issue edit 4 \|issue edit 5 ' "$t/calls" || { echo "FAIL: failed, apps or monster card touched"; exit 1; }
+[[ $out == "picked rzvdaniel/automaton#2" ]] || { echo "FAIL: $out"; exit 1; }
+grep -q 'issue comment 1 ' "$t/calls" || { echo "FAIL: card without Done when not commented"; exit 1; }
+grep -q 'workflow run agent-issue.yml .*repo=rzvdaniel/automaton -f number=2' "$t/calls" || { echo "FAIL: card 2 not dispatched"; exit 1; }
+! grep -q 'label' "$t/calls" || { echo "FAIL: a label was read or written"; exit 1; }
+! grep -q 'issue edit' "$t/calls" || { echo "FAIL: issue edited"; exit 1; }
+: > "$t/calls"; out=$(BUSY=1 bash "$d/agent-board.sh" pick)
+[[ $out == *"nothing to pick"* ]] && ! grep -q 'workflow run' "$t/calls" || { echo "FAIL: picked while a run is in flight: $out"; exit 1; }
 # move must succeed when the card is first in a long list (gh gets SIGPIPE if awk exits early, #1941)
 BIG=1 bash "$d/agent-board.sh" move rzvdaniel/automaton 7 Done || { echo "FAIL: move exited $? for a card first in a long list"; exit 1; }
 grep -q 'item-edit --id first ' "$t/calls" || { echo "FAIL: card not moved"; exit 1; }
@@ -32,8 +33,12 @@ cat > "$t/curl" <<'F'
 cat > /dev/null; echo "curl $*" >> "$T/calls"; printf '%s' "${FAKE_CODE:-200}"
 F
 chmod +x "$t/curl"; export AGENT_CURL=$t/curl AGENT_PICKUP_URL=http://x AGENT_PICKUP_APP_ID=app1 AGENT_PICKUP_KEY=secretkey AGENT_PICKUP_DELAY=0
+unset GITHUB_RUN_ID
 : > "$t/calls"; bash "$d/agent-board.sh" kick r/x 9 >/dev/null
 grep -q 'actions/pick/executions' "$t/calls" || { echo "FAIL: kick did not call the API"; exit 1; }
+grep -q -- '-d {"input":{}}' "$t/calls" || { echo "FAIL: kick body without a run id"; exit 1; }
+: > "$t/calls"; GITHUB_RUN_ID=77 bash "$d/agent-board.sh" kick r/x 9 >/dev/null
+grep -q -- '-d {"input":{"ignore_run":"77"}}' "$t/calls" || { echo "FAIL: kick body with a run id"; exit 1; }
 ! grep -q 'secretkey' "$t/calls" || { echo "FAIL: key on the command line"; exit 1; }
 ! grep -q 'issue comment' "$t/calls" || { echo "FAIL: comment on success"; exit 1; }
 : > "$t/calls"; FAKE_CODE=500 bash "$d/agent-board.sh" kick r/x 9 >/dev/null 2>&1 || { echo "FAIL: kick failure must not fail the caller"; exit 1; }

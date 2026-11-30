@@ -2,13 +2,13 @@
 # Board helper for agent workflows (board AGENT_BOARD, default rzvdaniel/17). Uses the runner's `gh` login.
 #   agent-board.sh move <owner/repo> <number> <Status>   move the card
 #   agent-board.sh kick [<owner/repo> <number>]          start Agent Keeper's Pick up now (#1953); comments on the issue if it fails
-#   agent-board.sh pick                                  label the top shaped Ready card agent:go and move it to Running
-# pick skips cards whose last run failed until the owner comments again (label agent:failed, removed by a newer comment),
-# sends needs-shape or no-"Done when" cards back to Inbox with one comment, and does nothing while an agent:go issue is open.
+#   agent-board.sh pick                                  start agent-issue.yml for the top Ready card with a Done when and move it to Running
+# pick does nothing while another agent-issue.yml run is in flight, and sends cards without "Done when" back to
+# Inbox with one comment. Flow state lives in the board Status only, never in labels.
 set -euo pipefail
 GH=${AGENT_GH:-gh}
 BOARD=${AGENT_BOARD:-rzvdaniel/17}
-# Repositories whose Ready cards are picked. The runner and agent-issue.yml live in automaton; other repos are started
+# Repositories whose Ready cards are picked. The runner and agent-issue.yml live in automaton; every repo is started
 # with a workflow_dispatch of agent-issue.yml there.
 REPOS=${AGENT_REPOS:-automaton automaton-apps automaton-monster}
 OWNER=${BOARD%%/*}; NUM=${BOARD##*/}
@@ -23,10 +23,12 @@ items() { "$GH" project item-list "$NUM" --owner "$OWNER" --format json -L 200 \
 kick() { # [repo number]
   # The key goes into a curl config line: it must not contain " or \ (Automaton-generated keys do not).
   [[ -n ${AGENT_PICKUP_URL:-} && -n ${AGENT_PICKUP_APP_ID:-} && -n ${AGENT_PICKUP_KEY:-} ]] || { echo "pickup not configured; the timer starts the next card" >&2; return 0; }
-  local n=${AGENT_PICKUP_TRIES:-3} i code
+  local n=${AGENT_PICKUP_TRIES:-3} i code body='{"input":{}}'
+  # The Action API requires an "input" object; ignore_run lets Pick up skip the run that is finishing.
+  [[ -n ${GITHUB_RUN_ID:-} ]] && body="{\"input\":{\"ignore_run\":\"$GITHUB_RUN_ID\"}}"
   for ((i=1; i<=n; i++)); do
     code=$(printf 'header = "X-API-Key: %s"\n' "$AGENT_PICKUP_KEY" | "${AGENT_CURL:-curl}" -s -o /dev/null -w '%{http_code}' -m 60 -K - \
-      -X POST -H 'Content-Type: application/json' -d '{}' \
+      -X POST -H 'Content-Type: application/json' -d "$body" \
       "${AGENT_PICKUP_URL%/}/api/apps/$AGENT_PICKUP_APP_ID/actions/pick/executions" 2>/dev/null) || code=000
     [[ $code == 2* ]] && { echo "pick up started"; return 0; }
     (( i < n )) && sleep "${AGENT_PICKUP_DELAY:-5}"
@@ -52,30 +54,24 @@ move() { # repo number status
 }
 
 pick() {
-  local id repo num st info nsl done_ failed last
-  local r; for r in $REPOS; do repo="$OWNER/$r"
-    [[ -n $("$GH" issue list -R "$repo" -l agent:go -s open --json number --jq '.[].number') ]] && { echo "an agent:go issue is open in $repo; nothing to pick"; return 0; }
+  local id repo num st done_ busy
+  # The lock against two runs is an in-flight agent-issue.yml run; no label is involved. The calling run
+  # (GITHUB_RUN_ID, set when the finish job kicks) is ignored: it is ending and must not block the next card.
+  for busy in in_progress queued waiting pending requested; do
+    [[ -n $("$GH" run list -R "$OWNER/automaton" -w agent-issue.yml -s "$busy" --json databaseId \
+      --jq "[.[].databaseId|select(tostring != \"${GITHUB_RUN_ID:-}\")]|.[]") ]] \
+      && { echo "an agent-issue.yml run is $busy; nothing to pick"; return 0; }
   done
   while IFS=$'\t' read -r id repo num st; do
     [[ $st == "Ready for agents" && " $REPOS " == *" ${repo#*/} "* ]] || continue
-    info=$("$GH" issue view "$num" -R "$repo" --json labels,body,comments --jq \
-      '[([.labels[].name]|index("needs-shape")!=null), (.body|test("(^|\\n)\\W*Done when";"i")), ([.labels[].name]|index("agent:failed")!=null), ((.comments|map(select(.author.login=="'"$OWNER"'"))|map(.createdAt)|last) // "none")]|@tsv') || continue
-    IFS=$'\t' read -r nsl done_ failed last <<< "$info"
-    if [[ $nsl == true || $done_ != true ]]; then
-      "$GH" issue comment "$num" -R "$repo" --body "Moved back to Inbox: the issue has the needs-shape label or no Done when section. Add a Done when, then move the card to Ready for agents." >/dev/null || true
+    done_=$("$GH" issue view "$num" -R "$repo" --json body --jq '.body|(test("(^|\\n)\\W*Done when";"i")) and ((test("(^|\\n)\\W*Before work[^\\n]*\\n+([^\\n#*]*\\n)*[ \\t]*[-*] \\[ \\]";"i"))|not)') || continue
+    if [[ $done_ != true ]]; then
+      "$GH" issue comment "$num" -R "$repo" --body "Moved back to Inbox: the issue has no Done when section or an unticked Before work box. Fix that, then move the card to Ready for agents." >/dev/null || true
       move "$repo" "$num" Inbox || true; continue
     fi
-    if [[ $failed == true ]]; then
-      # the failure comment is the last one the workflow posted; a newer comment from the owner reopens the card
-      local flast; flast=$("$GH" issue view "$num" -R "$repo" --json comments --jq '[.comments[]|select(.body|startswith("Agent run "))|.createdAt]|last // "none"')
-      if [[ $flast != none && $last != none && $last > $flast ]]; then "$GH" issue edit "$num" -R "$repo" --remove-label agent:failed >/dev/null || true; else continue; fi
-    fi
-    # agent:go starts agent-issue.yml only in automaton. Elsewhere dispatch the run first (the runner's login is the
-    # allowlisted bot); only then mark the issue taken, so a failed dispatch never leaves agent:go blocking the queue.
-    if [[ $repo != "$OWNER/automaton" ]]; then
-      "$GH" workflow run agent-issue.yml -R "$OWNER/automaton" -f repo="$repo" -f number="$num" >/dev/null         || { echo "could not start $repo#$num" >&2; return 1; }
-    fi
-    "$GH" issue edit "$num" -R "$repo" --add-label agent:go >/dev/null
+    # agent-issue.yml runs in automaton for every repository; the runner's login is the allowlisted actor.
+    "$GH" workflow run agent-issue.yml -R "$OWNER/automaton" -f repo="$repo" -f number="$num" >/dev/null \
+      || { echo "could not start $repo#$num" >&2; return 1; }
     move "$repo" "$num" Running || true
     echo "picked $repo#$num"; return 0
   done < <(items)

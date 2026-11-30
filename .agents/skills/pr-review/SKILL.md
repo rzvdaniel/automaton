@@ -18,8 +18,7 @@ The change sets how much review it gets, not its author.
 
 The reviewer may raise the tier, never lower it. No tier waits for the owner before merge: the safety stop is the
 production deploy, which needs the owner's approval (environment `production`). Every release carries a report
-(tiers, review, security pass, migrations, revert) that the owner reads before approving. `agent:human-review` on the
-issue means "waiting for the owner" on a product decision.
+(tiers, review, security pass, migrations, revert) that the owner reads before approving. A card in Inbox with a comment naming the question means "waiting for the owner" on a product decision.
 
 ## Review
 
@@ -86,7 +85,7 @@ the PR says why and the owner agreed.
 - A re-review covers only the commits pushed since the last one and does not repeat earlier findings. Any new commit
   needs it: the review must cover the final commit.
 - After two rounds, stop. More rounds mostly find old bugs or mean the approach is wrong. Write what is left on the
-  PR, label the issue `agent:blocked`, and take other work.
+  PR, move the card to Inbox, and take other work.
 
 ## Straight to `main`
 

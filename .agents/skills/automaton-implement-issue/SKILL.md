@@ -15,7 +15,7 @@ the area skills that `AGENTS.md` lists for the code you touch; this skill is onl
   ([PR review](../pr-review/SKILL.md)); the production deploy needs the owner. If running something would answer the question (behaviour, output, timing,
   layout), run it and decide from the result.
 - **When you do need the owner, do not stop.** Post the question on the issue with the options and the one you would
-  pick, label the issue `agent:blocked`, and continue with everything that does not depend on the answer. If nothing
+  pick, move the card to Inbox (`agent-board.sh move <repo> <N> Inbox`), and continue with everything that does not depend on the answer. If nothing
   is left, take the next issue.
 - **Spend tokens on the change, not on searching.** Start from the files and facts the task names; read files in
   parts; don't print large logs, whole transcripts or lock files into the conversation.
@@ -45,9 +45,8 @@ Create a to-do item for each step and tick them off.
 
 1. **Claim.** Find the issue, or create it first ([write-issue skill](../automaton-write-issue/SKILL.md)). With no
    task given, take the highest-priority open issue labelled `agent:ready` that is not `agent:in-progress`. If it has
-   the `needs-shape` label, stop before claiming: do not build or add `agent:in-progress`; comment what is missing (the
-   issue-check comment names it), report it in the handoff, and build only once the issue is fixed and the label is
-   gone. Otherwise add
+   a card in Inbox or an issue-check comment naming missing sections, stop before claiming: do not build or add `agent:in-progress`; comment what is missing (the
+   issue-check comment names it), report it in the handoff, and build only once the issue is fixed. Otherwise add
    `agent:in-progress`, set the board Status to In Progress, and comment your branch name; skip an issue another
    agent already claimed. Read its parent and blockers and restate its "Done when".
 2. **Build.** Branch from `main`. For a bug, reproduce it first on the surface where it shows (API, CLI or Studio)
@@ -94,7 +93,7 @@ Create a to-do item for each step and tick them off.
      the proof and label the issue.
    - *In a batch* (the orchestrator said so): stop after the merge. The verifier runs your list on the batch release.
      Your handoff says the PR is merged and waiting for the batch check.
-9. **Hand off.** Remove `agent:in-progress` when the issue is labelled `verified` or handed to the verifier. Open
+9. **Hand off.** Remove `agent:in-progress` when the issue is handed to the verifier. Open
    issues for gaps you found. If the issue completes a roadmap step or testing showed the docs are wrong, fix
    `docs/roadmap/README.md` or the docs (user pages in `src/automaton-vue/docs`) in a small follow-up PR.
 

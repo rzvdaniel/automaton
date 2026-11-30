@@ -87,11 +87,11 @@ class Run(unittest.TestCase):
     def event(self, body, labels=()):
         return {"issue": {"number": 7, "body": body, "labels": [{"name": n} for n in labels]}}
 
-    def test_flags_once_with_label_and_comment(self):
+    def test_flags_once_with_comment_only(self):
         self.assertTrue(ic.run(self.event("**Goal**\nx"), "o/r").startswith("flagged"))
         methods = [(m, p) for m, p, _ in self.calls]
         self.assertIn(("POST", "repos/o/r/issues/7/comments"), methods)
-        self.assertIn(("POST", "repos/o/r/issues/7/labels"), methods)
+        self.assertNotIn(("POST", "repos/o/r/issues/7/labels"), methods)
 
     def test_question_and_foreign_comment(self):
         self.assertEqual(ic.run(self.event("x", ["question"]), "o/r"), "skipped")
@@ -100,14 +100,14 @@ class Run(unittest.TestCase):
 
     def test_edits_same_comment(self):
         self.comments = [{"id": 5, "body": ic.MARKER + "\nold", "user": {"login": "github-actions[bot]"}}]
-        ic.run(self.event("**Goal**\nx", [ic.LABEL]), "o/r")
+        ic.run(self.event("**Goal**\nx", []), "o/r")
         self.assertEqual([(m, p) for m, p, _ in self.calls if m != "GET"], [("PATCH", "repos/o/r/issues/comments/5")])
 
-    def test_fixed_removes_label_and_comment(self):
+    def test_fixed_removes_comment(self):
         self.comments = [{"id": 5, "body": ic.MARKER + "\nold", "user": {"login": "github-actions[bot]"}}]
-        self.assertEqual(ic.run(self.event(FEATURE, [ic.LABEL]), "o/r"), "ok")
+        self.assertEqual(ic.run(self.event(FEATURE, []), "o/r"), "ok")
         self.assertEqual([(m, p) for m, p, _ in self.calls if m != "GET"],
-                         [("DELETE", "repos/o/r/issues/7/labels/needs-shape"), ("DELETE", "repos/o/r/issues/comments/5")])
+                         [("DELETE", "repos/o/r/issues/comments/5")])
 
     def test_valid_issue_without_label_does_nothing(self):
         ic.run(self.event(FEATURE), "o/r")

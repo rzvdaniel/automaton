@@ -6,7 +6,6 @@ it is only parsed here, never run or put in a shell command, and the comment onl
 """
 import json, os, re, sys, urllib.error, urllib.request
 
-LABEL = "needs-shape"
 MARKER = "<!-- issue-check -->"
 SKIP_LABELS = {"handover", "lessons", "dependencies", "dependency-advisory", "question"}
 BUG = ["Problem", "Steps", "Result", "Expected", "Done when"]
@@ -83,7 +82,7 @@ def comment_text(kind_, names):
     return (f"{MARKER}\nThis {kind_} issue needs attention before an agent can pick it up:\n\n{items}\n\n"
             "Fix these as the issue form and the write-issue skill describe (bold or `###` headings, a check and "
             "where to run it per Done when item, and ticked Before work boxes). "
-            "This comment and the `needs-shape` label go away once the issue is ready.")
+            "This comment goes away once the issue is ready.")
 
 
 def api(method, path, data=None):
@@ -122,8 +121,6 @@ def run(event, repo):
     number, names = issue["number"], missing(issue.get("body"), labels)
     existing = find_comment(repo, number)
     if not names:
-        if LABEL in labels:
-            api("DELETE", f"repos/{repo}/issues/{number}/labels/{LABEL}")
         if existing:
             api("DELETE", f"repos/{repo}/issues/comments/{existing['id']}")
         return "ok"
@@ -133,8 +130,6 @@ def run(event, repo):
             api("PATCH", f"repos/{repo}/issues/comments/{existing['id']}", {"body": text})
     else:
         api("POST", f"repos/{repo}/issues/{number}/comments", {"body": text})
-    if LABEL not in labels:
-        api("POST", f"repos/{repo}/issues/{number}/labels", {"labels": [LABEL]})
     return "flagged: " + ", ".join(names)
 
 

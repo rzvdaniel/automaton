@@ -5,13 +5,11 @@ timeout and logs in the Actions run. Replaces `scripts/agent-queue/` once the pi
 
 | Workflow | Trigger | What it does |
 | --- | --- | --- |
-| `agent-issue.yml` | issue labelled `agent:go` by `rzvdaniel` or `rzvdaniel-bot` | Runs `.agents/jobs/implement-issue.md` for the issue (90 min). Then it starts `agent-finish-pr.yml`, by default on a GitHub-hosted `ubuntu-latest` runner (secrets `AGENT_GH_TOKEN` and `AGENT_WARDEN_GH_TOKEN` give the two reviewer logins; `AGENT_FINISH_RUNNER` overrides; `AGENT_REVIEW_CLI=agy` needs a self-hosted one), so the next card can start at once: if an open PR of the issue lacks only the main review and/or security pass, `agent-finish-pr.sh` runs `.agents/jobs/finish-pr.md` (60 min): reviewers post with the runner's other logins and the gate merges. Success: card to **Verify**. Failure or timeout: `agent:failed`, a comment with the run link, card to **Inbox** (it needs the owner; Ready only holds work `pick` takes). Agent Keeper's **Pick up** Action starts the next card within 10 minutes. |
+| `agent-issue.yml` | `workflow_dispatch` by `rzvdaniel` or `rzvdaniel-bot` (Pick up, or by hand) | Runs `.agents/jobs/implement-issue.md` for the issue (90 min). Then it starts `agent-finish-pr.yml`, by default on a GitHub-hosted `ubuntu-latest` runner (secrets `AGENT_GH_TOKEN` and `AGENT_WARDEN_GH_TOKEN` give the two reviewer logins; `AGENT_FINISH_RUNNER` overrides; `AGENT_REVIEW_CLI=agy` needs a self-hosted one), so the next card can start at once: if an open PR of the issue lacks only the main review and/or security pass, `agent-finish-pr.sh` runs `.agents/jobs/finish-pr.md` (60 min): reviewers post with the runner's other logins and the gate merges. Success: card to **Verify**. Failure or timeout: a comment with the run link, card to **Inbox** (it needs the owner; Ready only holds work `pick` takes). Agent Keeper's **Pick up** Action starts the next card within 10 minutes. |
 | `verify-release.yml` | after test-server upgrade / daily 06:17 UTC / manual dispatch | Checks `/opt/automaton-server/version` (`verify-trigger.sh`), ensures the pinned `Release X.Y.Z` issue exists, runs `.agents/jobs/verify-release.md` once per new version, then posts one summary comment (`verified`, `verified-env-gap`, `verified-partial`, `failed`, `not spot-checked`, `ready to deploy: yes/no`) derived from the release's commits/PRs (`release-summary.py`). |
 | `auto-release.yml` | 06:00 and 14:00 UTC / manual dispatch | Checks `.agents/tools/auto-release.py`: when unreleased merged PRs wait on `main`, `main` is green, the install check on `main` passed, no release/upgrade/Verify run is active (including an unverified installed test-server version), and today's cadence (`RELEASE_CADENCE`, default `2`) has room, dispatches `server-release.yml` with the next patch version. |
 
-Picking (Agent Keeper's Pick up, board 17; `agent-board.sh pick` by hand): does nothing while an `agent:go` issue is open; takes the top **Ready for agents** card; a card with
-`needs-shape` or no **Done when** goes to **Inbox** with one comment; a card labelled `agent:failed` is skipped until the
-issue has a newer comment; otherwise it adds `agent:go` and moves the card to **Running**.
+Picking (Agent Keeper's Pick up, board 17; `agent-board.sh pick` by hand): state lives in the board Status only, never in labels. It does nothing while an `agent-issue.yml` run is queued or in progress; takes the top **Ready for agents** card; a card with no **Done when** or an unticked **Before work** box goes to **Inbox** with one comment; otherwise it dispatches `agent-issue.yml` and moves the card to **Running**. A failed run puts the card back in **Inbox** with the failure comment; moving it to Ready is the owner's "run again".
 
 Agent workflows never use `pull_request` triggers, and fork PRs must not be allowed to run on self-hosted runners
 (Settings → Actions → General → "Require approval for all outside collaborators"; do not enable self-hosted runners for forks).
@@ -21,8 +19,7 @@ the machine's `gh` login is rzvdaniel-bot. No production key is on the machine.
 Before registering a runner, the owner checks (nothing in the repo enforces it): Settings → Actions → General →
 "Require approval for all outside collaborators"; the runner sits in a runner group limited to the agent workflows
 (`agent-issue.yml`, `agent-finish-pr.yml`, `verify-release.yml`, `auto-release.yml`); no other workflow uses `runs-on: self-hosted`.
-The agent runs with permissions skipped as the bot: the prompt treats text from other logins as untrusted, and only the owner's
-comments reopen a failed card. `pick` serves `rzvdaniel/automaton`, `automaton-apps` and `automaton-monster` (others dispatch `agent-issue.yml` here; each needs a `~/<repo>` clone and `agent:go` and `agent:failed` labels).
+The agent runs with permissions skipped as the bot: the prompt treats text from other logins as untrusted, and `pick` serves `rzvdaniel/automaton`, `automaton-apps` and `automaton-monster` (each needs a `~/<repo>` clone).
 
 ## Add an agent machine
 
@@ -32,7 +29,7 @@ comments reopen a failed card. `pick` serves `rzvdaniel/automaton`, `automaton-a
    A second runner on the same host with `--labels self-hosted,agent-finish` (own folder and `--name`) runs `agent-finish-pr.yml`; one implementation run and one review run need about 2 GB each, so check free memory first.
 3. Install it as a service: `sudo ./svc.sh install agent && sudo ./svc.sh start`.
 4. Add the repository secret `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`; set it, never print it).
-5. Create the labels `agent:go` and `agent:failed`. Install Agent Keeper (automaton-apps) on the machine; its Pick up Action starts the queue.
+5. Install Agent Keeper (automaton-apps) on the machine; its Pick up Action starts the queue.
 6. Only one machine should carry the `agent` label unless you want jobs to spread; `concurrency: agent` queues per repository, not per machine.
 
 ## Which agent runs (#1864)
