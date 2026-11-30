@@ -58,7 +58,14 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/server-v$VERSION" -f "sha=$GITHUB_SHA" > /dev/null
+          # A rerun of this version after a failed run finds its tag already there; that is fine at the same commit.
+          existing=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/server-v$VERSION" --jq "[.[] | select(.ref == \"refs/tags/server-v$VERSION\")][0].object.sha // empty")
+          if [[ -z "$existing" ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/server-v$VERSION" -f "sha=$GITHUB_SHA" > /dev/null
+          elif [[ "$existing" != "$GITHUB_SHA" ]]; then
+            echo "::error::Tag server-v$VERSION already exists at $existing, not at $GITHUB_SHA. Pick a new version or delete the unreleased tag."
+            exit 1
+          fi
 
   # The release report: every pull request merged since the previous release, the risky ones first, then an AI
   # check. It never fails the release: without the token or on a usage limit the body says "AI check unavailable".
@@ -340,7 +347,7 @@ jobs:
           retention-days: 3
 
   # Runs the full install check (upgrade, fresh install, scans, Studio smoke check, backup/restore) on a throwaway
-  # Hetzner server against the candidate bundle before any release tag or GitHub release is published (#1888).
+  # Hetzner server against the candidate bundle before any GitHub release is published (#1888; the tag is pinned at the start, #1959).
   install-check:
     needs: [validate, bundle]
     if: needs.validate.outputs.skip_install_check != 'true'
@@ -443,26 +450,6 @@ jobs:
           notes=(--generate-notes)
           [[ -s release-body.md ]] && notes=(--notes-file release-body.md)
           gh release create "server-v$VERSION" --verify-tag --title "Automaton Server $VERSION" "${notes[@]}" automaton-server.tar.gz automaton-server.tar.gz.sha256 scripts/install-automaton.sh scripts/update-automaton.sh scripts/cli/install.sh scripts/cli/install.ps1
-
-  # A failed or cancelled run must not leave its tag behind: the next attempt at the same version would fail on it.
-  untag:
-    needs: [validate, publish]
-    if: ${{ always() && needs.validate.result == 'success' && needs.publish.result != 'success' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - name: Delete the unreleased tag
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ inputs.version }}
-        run: |
-          if gh release view "server-v$VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            echo "A release for server-v$VERSION exists; keeping its tag."
-          else
-            gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/server-v$VERSION" || echo "::warning::No tag server-v$VERSION to delete"
-          fi
 
   # Standalone CLI binaries (self-contained, no .NET needed), attached to the release the publish job created.
   # Each one is built on its own platform and must answer --help and --version before it is uploaded.
