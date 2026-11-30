@@ -191,6 +191,15 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
                                 env=self.environment | {'SUDO_USER': 'an-administrator'}, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_a_candidate_version_installs_the_bundle_under_its_real_version(self):
+        archive, checksum = self.bundle()
+        result = subprocess.run(['bash', str(REPO / 'scripts/update-automaton.sh'), '--version', 'server-v0.1.2-candidate',
+                                 '--install-dir', str(self.install), '--config-dir', str(self.config),
+                                 '--bundle', str(archive), '--checksum', str(checksum)],
+                                env=self.environment, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.install / 'version').read_text().strip(), 'server-v0.1.2')
+
     def test_a_fake_sudo_earlier_on_the_path_is_not_trusted(self):
         archive, checksum = self.bundle()
         stub = self.bin / 'sudo'
@@ -651,7 +660,7 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
         (self.bin / 'curl').write_text('''#!/bin/sh
 case "$*" in
   *'/token?'*) echo '{"token":"test-token"}' ;;
-  *'/tags/list'*) echo '{"tags":["server-v0.1.2","server-v0.2.0-beta.1","server-v0.1.10","other-v9.0.0"]}' ;;
+  *'/tags/list'*) echo '{"tags":["server-v0.1.2","server-v0.2.0-beta.1","server-v0.1.11-candidate","server-v0.1.10","other-v9.0.0"]}' ;;
   *) echo '{"installationComplete":true}' ;;
 esac
 ''')

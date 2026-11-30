@@ -1,7 +1,7 @@
 name: Verify release
 
 # Runs the release check once per new test-server version (#1800). Server release starts it right after it upgrades
-# the test server; the daily poll catches a manual or missed upgrade. The version check makes extra starts harmless.
+# the test server, which happens while the candidate install check still runs (#1906); the daily poll catches a manual or missed upgrade. The version check makes extra starts harmless.
 on:
   schedule:
     - cron: '17 6 * * *'

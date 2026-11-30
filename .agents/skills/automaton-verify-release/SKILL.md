@@ -19,7 +19,7 @@ The test server is shared. Only one agent at a time releases and upgrades it.
 
 ## The release check
 
-1. **Install check** passes for the release (CI, fresh throwaway server): covers upgrade, fresh install, restore, CLI, Runner, hello app, external scans, and the Playwright Studio smoke check (`npm run smoke` on both upgraded and fresh installs, with screenshots uploaded as an artifact).
+1. **Install check** passes for the release. It runs on a throwaway server in CI beside this check, not before it: the release is only a candidate image (`server-vX.Y.Z-candidate`) until the install check passes, and the test server installs that candidate at once (#1906). Do not wait for the install check before steps 2 and 3. The deploy needs both results (the install check passed and this check's summary says ready to deploy: yes); `deploy-production.yml` refuses otherwise. The install check covers upgrade, fresh install, restore, CLI, Runner, hello app, external scans, and the Playwright Studio smoke check (`npm run smoke` on both upgraded and fresh installs, with screenshots uploaded as an artifact).
 2. **Upgrade** the test server from the previous release; health, version and Runners are up.
 3. **Spot-checks** (1 spot-check per 5 issues in the release, rounded up, at least 1 and at most 5): the riskiest issues in the release (Runner, migrations, auth, install or update scripts first,
    otherwise picked at random). Each gets its **Done when** run in full and a proof (`proof.py`). The agent run does only the spot-checks (plus the full check of any issue whose PR lacks a proof line); it does not re-run the Studio smoke check unless the install check did not cover it.
@@ -27,8 +27,8 @@ The test server is shared. Only one agent at a time releases and upgrades it.
 Nothing else is re-checked. A merged PR without a proof line for a **Done when** item is a finding on the PR (the
 merge gate should have refused it), checked in full here.
 
-**Result:** one comment on the release summary issue: pass, or the findings. Pass means the release may go to
-production (owner says "deploy"). A spot-check that fails gets `verification-failed` on its issue and a fix-forward
+**Result:** one comment on the release summary issue: pass, or the findings. Pass means verification is done; the release may go to
+production (owner says "deploy") once the install check has passed too. A spot-check that fails gets `verification-failed` on its issue and a fix-forward
 issue in Ready for agents; it blocks the release only when it would harm production (data loss, security, users
 locked out, a broken upgrade). Anything else ships and is fixed in the next release.
 An install-check failure the previous release also had is not a regression: it does not block the deploy and becomes an issue.
