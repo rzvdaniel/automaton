@@ -28,6 +28,30 @@ class InstallationConfigurationTests(unittest.TestCase):
     def configure(self):
         module.configure(self.root, 'example.com', 'owner@example.com')
 
+    def hand_written(self, middlewares):
+        self.configure()
+        (self.root / 'dynamic/installation.yml').write_text(
+            'http:\n  routers:\n    studio:\n      rule: "Host(`studio.example.com`)"\n      service: studio\n' + middlewares +
+            '    website:\n      rule: "Host(`example.com`)"\n      service: website\n      middlewares:\n        - website-security-headers\n'
+            'tcp:\n  routers:\n    broker:\n      rule: x\n')
+        with patch('sys.stdout', new_callable=__import__('io').StringIO) as out:
+            module.ensure_security_headers(self.root)
+        return out.getvalue()
+
+    def test_hand_written_routes_without_header_middleware_warn_by_router(self):
+        output = self.hand_written('')
+        self.assertIn("router 'studio'", output)
+        self.assertNotIn("router 'website'", output)
+        self.assertNotIn("router 'broker'", output)
+
+    def test_hand_written_routes_with_header_middleware_do_not_warn(self):
+        self.assertEqual('', self.hand_written('      middlewares:\n        - security-headers@file\n'))
+
+    def test_website_edge_sends_a_content_security_policy(self):
+        text = (Path(__file__).resolve().parents[2] / 'docker/traefik/prod/api-edge.yml').read_text()
+        block = text.split('website-security-headers:\n', 1)[1].split('\n\n', 1)[0]
+        self.assertIn('contentSecurityPolicy:', block)
+
     def test_mysql_installation_is_refused_unchanged(self):
         self.configure()
         (self.root / 'secrets/mysql-password').write_text('legacy')

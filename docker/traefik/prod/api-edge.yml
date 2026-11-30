@@ -87,6 +87,7 @@ http:
         stsIncludeSubdomains: true
         contentTypeNosniff: true
         frameDeny: true
+        contentSecurityPolicy: "object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
 
     app-security-headers:
       headers:

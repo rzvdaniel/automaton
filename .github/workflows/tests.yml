@@ -68,6 +68,7 @@ jobs:
       - run: python3 scripts/tests/release-scan-report-test.py
       - run: python3 scripts/tests/server-install-dns-test.py
       - run: python3 scripts/tests/server-install-certificate-test.py
+      - run: python3 scripts/tests/server-install-config-test.py
       - run: bash -n docker/install/fail2ban.sh
       - run: python3 scripts/tests/server-watchdog-test.py
       - run: python3 scripts/tests/server-host-security-test.py
