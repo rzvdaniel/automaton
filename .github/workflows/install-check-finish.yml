@@ -1,6 +1,6 @@
 name: Finish install-check PR
 
-# When a branch Release install check finishes for an agent/* PR, merge through the gate if green,
+# When a branch Release install check finishes for a PR on any same-repository branch, merge through the gate if green,
 # or quote the failing step and move the card back to Ready for agents if red (#1932).
 on:
   workflow_run:
@@ -13,8 +13,7 @@ permissions:
 jobs:
   finish:
     if: >-
-      startsWith(github.event.workflow_run.head_branch, 'agent/')
-      && github.event.workflow_run.event == 'workflow_dispatch'
+      github.event.workflow_run.event == 'workflow_dispatch'
       && github.event.workflow_run.head_repository.full_name == github.repository
       && contains(fromJSON('["rzvdaniel","rzvdaniel-bot"]'), github.actor)
       && contains(fromJSON('["rzvdaniel","rzvdaniel-bot"]'), github.event.workflow_run.actor.login)
