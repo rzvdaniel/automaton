@@ -20,10 +20,6 @@ on:
         default: 'nbg1 fsn1 hel1'
 permissions:
   contents: read
-# Shares the group with the install check: both use the same Cloudflare zone, fixed CI names and hcloud project.
-concurrency:
-  group: release-install-check
-  cancel-in-progress: false
 env:
   HCLOUD_VERSION: '1.62.0'
 jobs:
@@ -99,6 +95,7 @@ jobs:
     permissions:
       contents: read
       issues: write
+      actions: read
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -119,6 +116,10 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
+      # One CI server at a time, in start order, shared with the install check (#1896).
+      - name: Wait for earlier runs
+        run: scripts/ci/wait-for-turn.sh
+        timeout-minutes: 125
       - name: Require the secrets
         run: |
           [[ -n "$HCLOUD_TOKEN" && -n "$CLOUDFLARE_DNS_TOKEN" ]] || { echo "::error::Set the HCLOUD_TOKEN and CLOUDFLARE_DNS_TOKEN repository secrets."; exit 1; }
