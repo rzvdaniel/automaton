@@ -101,10 +101,10 @@ for _ in $(seq 1 60); do
 done
 # Failures reach the jail from Traefik's log; give it a moment, then read the ban from the server.
 ban=no
+my_ip=$(remote 'echo ${SSH_CONNECTION%% *}' 2>/dev/null || true)   # this runner's address as the server sees it
 for _ in $(seq 1 12); do
     jail=$(remote 'fail2ban-client status automaton-signin' 2>/dev/null || true)
-    banned_ip=$(grep -oE 'Banned IP list:.*' <<< "$jail" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)
-    if [[ -n "$banned_ip" ]]; then ban=yes; break; fi
+    if [[ -n "$my_ip" ]] && grep -E 'Banned IP list:' <<< "$jail" | grep -qwF "$my_ip"; then ban=yes; banned_ip="$my_ip"; break; fi
     sleep 5
 done
 blocked=no
