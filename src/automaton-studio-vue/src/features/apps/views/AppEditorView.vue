@@ -38,6 +38,7 @@ import { accessLabel, appKindOf, getAppHealth, isActiveRun } from '../utils/app-
 import { useDeleteApp } from '../utils/use-delete-app'
 import { restartApp } from '../utils/restart-app'
 import { APP_START_PROGRESS, appActionErrorMessage } from '../utils/app-action-error'
+import { approvalWaitCount, noWaits, type ApprovalWaits } from '../utils/approval-waits'
 import { adminAppsService, type AdminAppPermissionStatus } from '@/features/admin/services/adminAppsService'
 import { notifyWaitingChanged } from '@/features/admin/composables/waitingApprovals'
 import { useAuthStore } from '@/features/auth/stores/auth.store'
@@ -62,6 +63,19 @@ const isAdministrator = roles.includes('SysAdmin') || roles.includes('Admin')
 const canApprove = roles.includes('SysAdmin')
 const waitingPermissions = ref<string[]>([])
 const approvingPermission = ref(false)
+// What waits for an administrator, for the Overview notice and the status pill; owners read it without being administrators.
+const approvalWaits = ref<ApprovalWaits>(noWaits)
+async function loadApprovalWaits() {
+  const id = appId.value
+  if (!id || app.value?.canUpdate === false) { approvalWaits.value = noWaits; return }
+  try {
+    const result = await appsService.getPermissions(id)
+    if (id === appId.value) approvalWaits.value = { permissions: result.waiting, suspendedMachines: result.suspendedHostAccess ?? [] }
+  } catch {
+    approvalWaits.value = noWaits
+  }
+}
+const needsApproval = computed(() => approvalWaitCount(approvalWaits.value) > 0)
 async function loadWaitingPermissions() {
   if (!canApprove || !appId.value) return
   try {
@@ -84,7 +98,7 @@ async function decidePermission(permission: string, approved: boolean) {
   }
 }
 async function permissionsChanged() {
-  await loadWaitingPermissions()
+  await Promise.all([loadWaitingPermissions(), loadApprovalWaits()])
   notifyWaitingChanged()
 }
 const deploymentTargets = ref<AppDeploymentTarget[]>([])
@@ -173,6 +187,8 @@ const publicHost = computed(() => (app.value?.publicUrl ? new URL(getPublishedAp
 const kind = computed(() => (app.value ? appKindOf(app.value) : 'web'))
 const liveTarget = computed(() => getLiveTarget(deploymentTargets.value))
 const lastRun = computed(() => [...executions.value].sort((a, b) => b.createdAtUtc.localeCompare(a.createdAtUtc))[0] ?? null)
+// Approving in the Admin tab changes what waits, so Overview and the pill read it again when it is shown.
+watch(shownView, (view) => { if (view === 'overview') void loadApprovalWaits() })
 const health = computed(() => getAppHealth(editorStore.applicationState, lastRun.value))
 
 /** The public address, once the app is published. */
@@ -214,7 +230,7 @@ async function copyAddress() {
 }
 
 // Another app's page reuses this view, so reload the waiting requests whenever the app changes.
-watch(appId, () => { waitingPermissions.value = []; void loadWaitingPermissions() }, { immediate: true })
+watch(appId, () => { waitingPermissions.value = []; approvalWaits.value = noWaits; void loadWaitingPermissions(); void loadApprovalWaits() }, { immediate: true })
 
 const homeStore = useHomeStore()
 onMounted(async () => {
@@ -432,6 +448,7 @@ async function handleSharingChanged() {
             <div class="title-line">
               <h1>{{ app.name }}</h1>
               <span v-if="transition" class="health health--busy" role="status" data-testid="app-health"><i class="pi pi-spin pi-spinner" aria-hidden="true"></i>{{ transition }}</span>
+              <span v-else-if="needsApproval && health === 'healthy'" class="health health--stopped" data-testid="app-health"><span class="dot" aria-hidden="true"></span>needs approval</span>
               <span v-else class="health" :class="`health--${health}`" data-testid="app-health"><span class="dot" aria-hidden="true"></span>{{ health }}</span>
               <button v-if="access && app.canUpdate !== false" type="button" class="pill--access" title="Change who can open it" data-testid="app-access" @click="showShareDialog = true">{{ access }}</button>
               <span v-else-if="access" class="pill--access" data-testid="app-access">{{ access }}</span>
@@ -494,6 +511,8 @@ async function handleSharingChanged() {
           :address="address"
           :sharing="sharing"
           :waiting-permissions="waitingPermissions"
+          :approval-waits="approvalWaits"
+          :is-administrator="isAdministrator"
           :deciding="approvingPermission"
           @decide-permission="decidePermission"
           @navigate="handleNavigation"

@@ -61,6 +61,6 @@ public sealed class AppPermissionsControllerTests
             .Build());
         var protector = new DataProtectionSecretProtector(new EphemeralDataProtectionProvider());
         return new AppPermissionsController(new AppPermissionService(db, protector),
-            new ResourceAuthorizationService(db, users), users, configuration);
+            new ResourceAuthorizationService(db, users), users, configuration, null!); // the test apps do not request runner:host-exec
     }
 }

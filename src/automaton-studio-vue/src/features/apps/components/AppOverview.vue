@@ -18,6 +18,8 @@ import {
 } from '../utils/app-overview'
 import AppDiskCard from './AppDiskCard.vue'
 import AppRunsOn from './AppRunsOn.vue'
+import AppApprovalNotice from './AppApprovalNotice.vue'
+import { noWaits, type ApprovalWaits } from '../utils/approval-waits'
 import { usePublishers } from '../composables/usePublishers'
 import { applyCatalogUpdate, isRetryOnly, shortReason } from '../utils/catalog-update'
 import { appActionErrorMessage } from '../utils/app-action-error'
@@ -35,6 +37,9 @@ const props = defineProps<{
   /** Permission requests waiting on this app; only given to system administrators, who can decide them. */
   waitingPermissions?: ReadonlyArray<string>
   deciding?: boolean
+  /** Permissions and host access that wait for an administrator (the notice at the top). */
+  approvalWaits?: ApprovalWaits
+  isAdministrator?: boolean
 }>()
 const emit = defineEmits<{
   navigate: [view: AppViewKey]
@@ -275,6 +280,8 @@ async function runScheduleNow(schedule: ActionSchedule) {
 
 <template>
   <div class="overview">
+    <AppApprovalNotice :waits="approvalWaits ?? noWaits" :is-administrator="isAdministrator === true" @review="emit('navigate', 'admin')" />
+
     <section v-if="update?.paused" class="strip" aria-label="Catalog updates stopped" data-testid="update-paused">
       <span><strong class="needs">Catalog updates are stopped</strong> <span class="hint">· you kept your version of this app, so no update is offered. Resume to see updates again.</span></span>
       <Button label="Resume catalog updates" :loading="keepBusy" severity="secondary" @click="setKeepVersion(false)" />
