@@ -54,6 +54,13 @@ jobs:
           AGENT_FALLBACK_MODEL: ${{ vars.AGENT_FALLBACK_MODEL }}
           AGENT_RECORD: '1'
         run: bash "$HOME/automaton/.agents/tools/agent-run.sh"
+      - name: Release the agent:go label
+        # The agent has handed its PR off: free Pick up now instead of after the finish step below (#1942).
+        # The finish job still moves the card; removing the label twice is harmless.
+        env:
+          REPO: ${{ inputs.repo || github.repository }}
+          NUMBER: ${{ github.event.issue.number || inputs.number }}
+        run: gh issue edit "$NUMBER" -R "$REPO" --remove-label agent:go || true
       - name: Finish an open pull request that only lacks reviews
         # Posts the missing main review / security pass with the runner's other logins and merges through the gate.
         continue-on-error: true
