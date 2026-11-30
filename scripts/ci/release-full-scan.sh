@@ -28,6 +28,24 @@ echo "::add-mask::$key"; echo "::add-mask::$password"
 # Destructive endpoints never reach ZAP: out of the spec and out of every context (ZAP's exclusion alone does not stop the import's first call).
 patterns=$(grep -vE '^[[:space:]]*(#|$)' "$here/api-scan-exclude.txt" | jq -R . | jq -s '. + [".*/logout.*"]')
 jq --argjson rx "$patterns" '.paths |= with_entries(select(.key as $k | all($rx[]; . as $r | ($k | test("^" + $r + "$")) | not)))' "$api_spec" > "$work/openapi.json"
+# ZAP's importer rejects schema names outside [a-zA-Z0-9._-] (generic types like PagedResult`1[[...]]) and stops the plan (#1928).
+python3 -I - "$work/openapi.json" <<'PY'
+import json, re, sys
+from urllib.parse import unquote
+fix = lambda n: re.sub(r"[^A-Za-z0-9._-]", "_", n)
+P = "#/components/schemas/"
+def walk(o):
+    if isinstance(o, dict):
+        return {k: (P + fix(unquote(v[len(P):])) if k == "$ref" and isinstance(v, str) and v.startswith(P) else walk(v)) for k, v in o.items()}
+    if isinstance(o, list):
+        return [walk(i) for i in o]
+    return o
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+d = walk(d)
+if "schemas" in d.get("components", {}):
+    d["components"]["schemas"] = {fix(k): v for k, v in d["components"]["schemas"].items()}
+json.dump(d, open(sys.argv[1], "w", encoding="utf-8"))
+PY
 endpoints=$(jq '[.paths[] | keys[] | select(. == ("get","post","put","patch","delete","head","options"))] | length' "$work/openapi.json")
 [[ "$endpoints" -gt 1 ]] || { echo "::error::The OpenAPI file lists $endpoints endpoints to scan; expected the whole API"; exit 1; }
 DOMAIN="$domain" EXCLUDES="$patterns" python3 -I - "$here/zap-full-plan.yaml" "$work/plan.yaml" <<'PY'
@@ -43,7 +61,7 @@ rc=0
 docker run --rm -v "$work:/zap/wrk:rw" -e CI_ADMIN_EMAIL="$email" -e CI_ADMIN_PASSWORD="$password" -e CI_API_KEY="$key" \
     "$zap_image" zap.sh -cmd -autorun /zap/wrk/plan.yaml >"$work/zap.log" 2>&1 || rc=$?
 sed -i -e "s/$key/***/g" -e "s/$password/***/g" "$work/zap.log" 2>/dev/null || true
-[[ -s "$work/full.json" && -s "$work/sites.yaml" ]] || { tail -n 30 "$work/zap.log"; echo "::error::The ZAP plan produced no report (exit $rc)"; exit 1; }
+[[ -s "$work/full.json" && -s "$work/sites.yaml" ]] || { sed -n '/Automation plan failures/,$p' "$work/zap.log" | cut -c1-400 | head -n 20; tail -n 30 "$work/zap.log" | cut -c1-400; echo "::error::The ZAP plan produced no report (exit $rc)"; exit 1; }
 [[ "$rc" == 0 ]] || { tail -n 30 "$work/zap.log"; echo "::error::The ZAP plan did not finish cleanly (exit $rc)"; exit 1; }
 
 # What the crawl reached: Studio pages other than the public ones need the signed-in user.
