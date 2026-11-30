@@ -21,9 +21,53 @@
 # lives only in a variable and a root-only file on the throwaway server.
 set -euo pipefail
 
-step() { printf '\n== %s\n' "$*"; }
+run_start=$SECONDS
+current_step=''
+current_step_start=0
+step_timings=()
+
+format_duration() {
+    local secs="$1"
+    if (( secs >= 60 )); then
+        printf '%dm %02ds' $((secs / 60)) $((secs % 60))
+    else
+        printf '%ds' "$secs"
+    fi
+}
+
+record_step_timing() {
+    if [[ -n "$current_step" ]]; then
+        local elapsed=$(( SECONDS - current_step_start ))
+        step_timings+=("$current_step|$(format_duration "$elapsed")")
+    fi
+}
+
+step() {
+    record_step_timing
+    current_step="$*"
+    current_step_start=$SECONDS
+    printf '\n== %s\n' "$*"
+}
 fail() { printf '::error::%s\n' "$*" >&2; exit 1; }
 summary() { if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then printf '%s\n' "$*" >> "$GITHUB_STEP_SUMMARY"; fi; }
+
+write_timing_summary() {
+    record_step_timing
+    current_step=''
+    (( ${#step_timings[@]} > 0 )) || return 0
+    local total=$(( SECONDS - run_start ))
+    summary ""
+    summary "#### Step timings ($mode)"
+    summary "| Step | Duration |"
+    summary "| --- | --- |"
+    local entry name dur
+    for entry in "${step_timings[@]}"; do
+        name="${entry%|*}"
+        dur="${entry##*|}"
+        summary "| $name | $dur |"
+    done
+    summary "| **Total** | **$(format_duration "$total")** |"
+}
 
 # step-selection:begin
 VALID_STEPS=(install upgrade smoke scan restore data runner email schedules secrets api)
@@ -286,7 +330,7 @@ fi
 
 [[ "$mode" == fresh || "$mode" == upgrade || "$mode" == restore || "$mode" == all || "$mode" == fullscan ]] || fail "Unknown mode $mode"
 
-work=$(mktemp -d); server_id=''; ssh_key_id=''; ip=''; zone_id=''; extra_domains=()
+work=$(mktemp -d); server_id=''; ssh_key_id=''; ip=''; zone_id=''; extra_domains=(); zap_pull_pid=''
 ssh_opts=(-i "$work/key" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=15)
 remote() { ssh "${ssh_opts[@]}" "root@$ip" "$@"; }
 
@@ -304,10 +348,12 @@ dns_delete() {
 cleanup() {
     set +e
     step 'Cleanup'
+    [[ -n "$zap_pull_pid" ]] && kill "$zap_pull_pid" 2>/dev/null || true
     [[ -n "$server_id" ]] && hcloud server delete "$server_id"
     [[ -n "$ssh_key_id" ]] && hcloud ssh-key delete "$ssh_key_id"
     dns_delete
     rm -rf "$work"
+    write_timing_summary
 }
 trap cleanup EXIT
 
@@ -342,6 +388,12 @@ runcmd:
   - bash /root/install-automaton.sh --version $1 --unattended --domain $2 --email $email --admin-email $email $tls_args
 YAML
 }
+
+# Pre-pull the ZAP image in the background while the throwaway server boots so the first scan starts immediately.
+if [[ "$mode" != restore ]] && command -v docker >/dev/null 2>&1; then
+    docker pull -q "${ZAP_IMAGE:-ghcr.io/zaproxy/zaproxy:stable}" >/dev/null 2>&1 &
+    zap_pull_pid=$!
+fi
 
 step "Create the server ($mode, install $tag)"
 ssh-keygen -q -t ed25519 -N '' -f "$work/key"
@@ -390,20 +442,20 @@ wait_healthy() { # until the API and Studio answer, the install log says finishe
     local deadline=$(( $(date +%s) + 2700 ))
     until [[ "$(curl -s -o /dev/null -w '%{http_code}' "https://api.$domain/health" || true)" == 200 ]]; do
         (( $(date +%s) < deadline )) || { on_failure; fail 'The server did not become healthy within 45 minutes after first boot'; }
-        sleep 20
+        sleep 5
     done
 }
 
 wait_ssh() {
     local n
-    for n in $(seq 1 30); do remote true 2>/dev/null && return 0; sleep 10; done
+    for n in $(seq 1 60); do remote true 2>/dev/null && return 0; sleep 5; done
     fail 'SSH to the new server never answered'
 }
 
 # restore-wait:begin
 wait_install_lock() { # wait until first boot's install finishes and releases /run/lock/automaton-install.lock
     local timeout="${INSTALL_LOCK_WAIT_SECONDS:-900}"
-    local poll="${INSTALL_LOCK_POLL_SECONDS:-10}"
+    local poll="${INSTALL_LOCK_POLL_SECONDS:-5}"
     local deadline=$(( $(date +%s) + timeout ))
     local rc=0
     while true; do
@@ -454,10 +506,10 @@ checks() { # checks LABEL [SMOKE_LABEL]
         step 'Set the administrator password from the one-time link'
         # The installer writes the link after the API turns healthy: wait for it (up to 5 minutes).
         link=''
-        for _ in $(seq 1 30); do
+        for _ in $(seq 1 60); do
             link=$(remote "sed -n 's#^\(https://[^ ]*\)\$#\1#p' /root/automaton-admin-link.txt 2>/dev/null | head -1" || true)
             [[ -n "$link" ]] && break
-            sleep 10
+            sleep 5
         done
         [[ -n "$link" ]] || { on_failure; fail "$1: /root/automaton-admin-link.txt has no link after 5 minutes"; }
         code_param=$(python3 -I -c 'import sys,urllib.parse as u; print(u.parse_qs(u.urlparse(sys.argv[1]).query).get("code",[""])[0])' "$link")
@@ -478,7 +530,7 @@ export PATH="\$HOME/.local/bin:\$PATH"
 command -v automaton >/dev/null || curl -fsSL https://github.com/rzvdaniel/automaton/releases/download/server-v$VERSION/install.sh | AUTOMATON_VERSION=server-v$VERSION sh
 automaton login --server https://api.$domain --email '$email' < /root/ci-password >/dev/null
 automaton whoami
-for i in \$(seq 1 30); do automaton runners | grep -qw connected && break; sleep 10; done
+for i in \$(seq 1 60); do automaton runners | grep -qw connected && break; sleep 5; done
 automaton runners | grep -w main | grep -qw connected
 rm -rf /root/hello && mkdir /root/hello && cd /root/hello
 automaton new "CI Hello $1" --template static
@@ -495,7 +547,7 @@ publish=\$(timeout 600 automaton publish --yes --slug "ci-hello-\$RANDOM") || {
 url=\$(grep -oE 'https://[^ ]+' <<< "\$publish" | head -1)
 test -n "\$url"
 echo "\$url" > /root/ci-app-url
-for i in \$(seq 1 30); do [ "\$(curl -s -o /dev/null -w '%{http_code}' "\$url")" = 200 ] && exit 0; sleep 10; done
+for i in \$(seq 1 60); do [ "\$(curl -s -o /dev/null -w '%{http_code}' "\$url")" = 200 ] && exit 0; sleep 5; done
 echo "The published app at \$url did not answer 200" >&2; exit 1
 REMOTE
     if [[ -n "$smoke_label" ]] && step_selected smoke; then
@@ -534,6 +586,10 @@ fi
 scan() { # scan LABEL [api]: "api" adds the signed-in scan of the whole API (fresh installs only)
     step_selected scan || return 0
     step "External scan ($1)"
+    if [[ -n "$zap_pull_pid" ]]; then
+        wait "$zap_pull_pid" 2>/dev/null || true
+        zap_pull_pid=''
+    fi
     app_url=$(remote 'cat /root/ci-app-url' 2>/dev/null || true)
     [[ -n "$app_url" ]] || app_url="https://apps.$domain/"
     local api_args=()

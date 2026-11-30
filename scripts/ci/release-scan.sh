@@ -29,21 +29,26 @@ zap_image="${ZAP_IMAGE:-ghcr.io/zaproxy/zaproxy:stable}"
 work=$(mktemp -d); chmod 777 "$work"
 trap 'rm -rf "$work"' EXIT
 
-nmap_args=()
+# Pull the image once before starting parallel containers so they do not race on docker pull.
+docker image inspect "$zap_image" >/dev/null 2>&1 || docker pull -q "$zap_image" >/dev/null
+
+nmap_args=(); nmap_pid=''
 if [[ -z "$zap_only" ]]; then
-    nmap -Pn -p- --open -T4 -oG "$work/nmap.gnmap" "$ip" >/dev/null
+    nmap -Pn -p- --open -T4 -oG "$work/nmap.gnmap" "$ip" >/dev/null &
+    nmap_pid=$!
     nmap_args=(--nmap "$work/nmap.gnmap")
 fi
-zap_args=()
-i=0
-for target in "https://studio.$domain/" "https://api.$domain/health" "https://store.$domain/" "$app_url"; do
-    i=$((i + 1))
+
+zap_args=(); zap_targets=("https://studio.$domain/" "https://api.$domain/health" "https://store.$domain/" "$app_url"); zap_pids=()
+for idx in "${!zap_targets[@]}"; do
+    i=$((idx + 1))
+    target="${zap_targets[$idx]}"
     # Exit codes 1 and 2 only mean alerts were raised; the report decides. Anything else is a scan error.
-    rc=0
-    docker run --rm -v "$work:/zap/wrk:rw" "$zap_image" zap-baseline.py -t "$target" -J "z$i.json" -m 2 -I >"$work/z$i.log" 2>&1 || rc=$?
-    [[ -s "$work/z$i.json" ]] || { tail -n 20 "$work/z$i.log"; echo "::error::ZAP produced no report for $target (exit $rc)"; exit 1; }
-    zap_args+=(--zap "$target=$work/z$i.json")
+    docker run --rm -v "$work:/zap/wrk:rw" "$zap_image" zap-baseline.py -t "$target" -J "z$i.json" -m 2 -I >"$work/z$i.log" 2>&1 &
+    zap_pids+=($!)
 done
+
+api_pid=''; api_note=''; key=''
 if [[ -n "$api_spec" ]]; then
     # Destructive endpoints never reach ZAP: drop them from the spec (ZAP's own exclude list does not stop the import's first call).
     patterns=$(grep -vE '^[[:space:]]*(#|$)' "$here/api-scan-exclude.txt" | jq -R . | jq -s .)
@@ -63,16 +68,44 @@ if [[ -n "$api_spec" ]]; then
         [[ -z "$rx" || "$rx" == \#* ]] && continue
         zopts+=(-config "globalexcludeurl.url_list.url($n).regex=$rx" -config "globalexcludeurl.url_list.url($n).enabled=true"); n=$((n + 1))
     done < "$here/api-scan-exclude.txt"
-    rc=0
     # -T: at most 15 minutes of scanning; -I: alerts do not fail the script, the report decides.
     docker run --rm -v "$work:/zap/wrk:rw" "$zap_image" zap-api-scan.py -t /zap/wrk/openapi.json -f openapi -O "https://api.$domain" \
-        -J zapi.json -T 15 -I -z "$(printf '%q ' "${zopts[@]}")" >"$work/zapi.log" 2>&1 || rc=$?
-    sed -i "s/$key/***/g" "$work/zapi.log"
-    [[ -s "$work/zapi.json" ]] || { tail -n 20 "$work/zapi.log"; echo "::error::ZAP API scan produced no report (exit $rc)"; exit 1; }
-    zap_args+=(--zap "api-spec=$work/zapi.json")
+        -J zapi.json -T 15 -I -z "$(printf '%q ' "${zopts[@]}")" >"$work/zapi.log" 2>&1 &
+    api_pid=$!
     api_note="API scan: $endpoints of $all_endpoints endpoints in the OpenAPI file scanned signed in with a CLI key (the rest are destructive, see api-scan-exclude.txt)"
-    echo "$api_note"
-    [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || printf -- '- %s\n' "$api_note" >> "$GITHUB_STEP_SUMMARY"
 fi
+
+scan_failed=0
+if [[ -n "$nmap_pid" ]]; then
+    wait "$nmap_pid" || { echo "::error::nmap scan failed"; scan_failed=1; }
+fi
+for idx in "${!zap_targets[@]}"; do
+    i=$((idx + 1))
+    target="${zap_targets[$idx]}"
+    rc=0
+    wait "${zap_pids[$idx]}" || rc=$?
+    if [[ ! -s "$work/z$i.json" ]]; then
+        tail -n 20 "$work/z$i.log"
+        echo "::error::ZAP produced no report for $target (exit $rc)"
+        scan_failed=1
+    else
+        zap_args+=(--zap "$target=$work/z$i.json")
+    fi
+done
+if [[ -n "$api_pid" ]]; then
+    rc=0
+    wait "$api_pid" || rc=$?
+    sed -i "s/$key/***/g" "$work/zapi.log"
+    if [[ ! -s "$work/zapi.json" ]]; then
+        tail -n 20 "$work/zapi.log"
+        echo "::error::ZAP API scan produced no report (exit $rc)"
+        scan_failed=1
+    else
+        zap_args+=(--zap "api-spec=$work/zapi.json")
+        echo "$api_note"
+        [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || printf -- '- %s\n' "$api_note" >> "$GITHUB_STEP_SUMMARY"
+    fi
+fi
+(( scan_failed == 0 )) || exit 1
 python3 -I "$here/scan-report.py" --allowlist "$here/scan-allowlist.txt" "${nmap_args[@]}" "${zap_args[@]}" "${warn_args[@]}" \
     ${GITHUB_STEP_SUMMARY:+--summary "$GITHUB_STEP_SUMMARY"}
