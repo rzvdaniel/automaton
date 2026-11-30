@@ -92,6 +92,8 @@ dns_delete() {
     done
 }
 ssh_opts=(-i "$work/ssh" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=10)
+# Same compose command restore.sh uses (a bare `docker compose` lacks release.env and fails on missing image variables).
+dc='docker compose --project-directory /opt/automaton-server --env-file /opt/automaton-server/release.env --env-file /opt/automaton-server/.env -f /opt/automaton-server/compose.yaml'
 remote() { ssh "${ssh_opts[@]}" "root@$ip" "$@"; }
 
 version="${VERSION:-}"
@@ -164,18 +166,18 @@ remote 'install -m 0600 /dev/stdin /root/backup-key' < "$work/backup-key"
 age --decrypt -i "$work/backup-key" "$work/backup.tar.age" 2>/dev/null | tar -xOf - --wildcards '*/app-data/manifest.tsv' > "$work/manifest.tsv" 2>/dev/null || true
 # The worker must never start with production's data: a compose override hides it from restore.sh (it only restarts the
 # services compose lists), and the fresh-install worker is stopped before the restore.
-remote 'cd /opt/automaton-server && docker compose stop worker && printf "services:\n  worker:\n    profiles: [never]\n" > compose.override.yaml' >/dev/null 2>&1 || fail 'Could not keep the worker from starting'
+remote "$dc stop worker && printf 'services:\\n  worker:\\n    profiles: [never]\\n' > /opt/automaton-server/compose.override.yaml" >/dev/null 2>&1 || fail 'Could not keep the worker from starting'
 if ! remote "bash /opt/automaton-server/restore.sh --archive /root/backup.tar.age --key /root/backup-key --confirm $domain" > "$work/restore.log" 2>&1; then
     echo '--- restore output (secrets filtered)'; tail -n 25 "$work/restore.log" | grep -viE 'token|secret|password|AGE-SECRET' || true
     fail 'restore.sh failed with the real archive and key'
 fi
 remote 'rm -f /root/backup-key /root/backup.tar.age'
 # Prove both: only the runner can reach the server, and the worker never ran after the restore.
-[[ "$(remote "docker inspect --format '{{.State.Running}} {{.State.StartedAt}}' \$(cd /opt/automaton-server && docker compose ps -aq worker)" | awk '{print $1}')" == false ]] || fail 'The restored worker is running'
-started=$(remote "docker inspect --format '{{.State.StartedAt}}' \$(cd /opt/automaton-server && docker compose ps -aq worker)")
+[[ "$(remote "docker inspect --format '{{.State.Running}} {{.State.StartedAt}}' \$($dc ps -aq worker)" | awk '{print $1}')" == false ]] || fail 'The restored worker is running'
+started=$(remote "docker inspect --format '{{.State.StartedAt}}' \$($dc ps -aq worker)")
 fw_rules=$(hcloud firewall describe "$firewall_id" -o json | jq -c '[.rules[] | .source_ips[]] | unique')
 [[ "$fw_rules" == "[\"$runner_ip/32\"]" ]] || fail 'The firewall allows more than the runner'
-ok "firewall allows only the runner ($runner_ip/32); worker is not running (last started $started, in the fresh install before the restore)"
+ok "firewall allows only the runner ($runner_ip/32); worker is not running (it last started at $started)"
 wait_healthy
 ok 'restore.sh --archive --key --confirm finished with the real archive'
 
@@ -184,7 +186,7 @@ ok 'Studio answers 200'
 
 # Apps: every app id with data in the archive's manifest has a row in the restored database, and its data is in the volume.
 mapfile -t app_ids < <(awk -F'\t' '$1=="web"{print $2}' "$work/manifest.tsv" | sort -u)
-db_apps=$(remote 'cd /opt/automaton-server && docker compose exec -T postgres psql -U automaton -d automaton -Atc "select \"Id\" from \"WebApps\""' 2>/dev/null || true)
+db_apps=$(remote "$dc exec -T postgres psql -U automaton -d automaton -Atc 'select \"Id\" from \"WebApps\"'" 2>/dev/null || true)
 (( ${#app_ids[@]} > 0 )) || fail 'The archive manifest lists no app data (needs Release A on production, #1834)'
 for id in "${app_ids[@]}"; do
     grep -qix "$id" <<< "$db_apps" || fail "App $id has data in the archive but is not in the restored app list"
@@ -201,6 +203,6 @@ REMOTE
 ok "app data of $sample is present in its volume"
 
 # API key from the backup: check a stored key row exists in the restored database (not that the API accepts one).
-keys=$(remote 'cd /opt/automaton-server && docker compose exec -T postgres psql -U automaton -d automaton -Atc "select count(*) from \"ApiKeys\""' 2>/dev/null | tr -d '[:space:]')
+keys=$(remote "$dc exec -T postgres psql -U automaton -d automaton -Atc 'select count(*) from \"ApiKeys\"'" 2>/dev/null | tr -d '[:space:]')
 [[ "$keys" =~ ^[0-9]+$ && "$keys" -gt 0 ]] || fail 'The restored database has no API keys'
 ok "restored database holds $keys API keys"

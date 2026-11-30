@@ -122,6 +122,7 @@ jobs:
         run: |
           for id in $(hcloud server list -l "automaton-ci=true,run=$RUN_ID" -o json | jq -r '.[].id'); do hcloud server delete "$id"; done
           for id in $(hcloud ssh-key list -l automaton-ci=true -o json | jq -r --arg r "automaton-ci-$RUN_ID-" '.[] | select(.name | startswith($r)) | .id'); do hcloud ssh-key delete "$id"; done
+          for id in $(hcloud firewall list -l "automaton-ci=true,run=$RUN_ID" -o json | jq -r ".[].id"); do hcloud firewall delete "$id" || true; done
   report:
     needs: [archive, drill]
     if: always() && (needs.archive.result != 'skipped' || needs.drill.result != 'skipped')
