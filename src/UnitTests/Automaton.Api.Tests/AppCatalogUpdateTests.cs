@@ -133,6 +133,14 @@ public class AppCatalogUpdateTests
     }
 
     [Test]
+    public void WithoutDiffs_KeepsFileNamesButNoSourceForMembersWhoCannotUpdate()
+    {
+        var files = new[] { new CatalogEditedFile("a.js", "changed", false, "+ key=secret") };
+        var model = AppCatalogUpdateService.WithoutDiffs(new AppCatalogUpdateModel(true, "a", "b", null, true, [], [], [], EditedFiles: files));
+        Assert.That(model.EditedFiles!.Single(), Has.Property("Path").EqualTo("a.js").And.Property("Diff").Null);
+    }
+
+    [Test]
     public void EditedFiles_SaysBinaryFileChangedWithoutADiff()
     {
         var dir = Folder(("automaton.json", "{}"));

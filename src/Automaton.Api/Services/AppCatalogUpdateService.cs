@@ -72,8 +72,16 @@ public sealed class AppCatalogUpdateService(
     private static readonly TimeSpan CacheFor = TimeSpan.FromMinutes(10);
 
     /// <exception cref="KeyNotFoundException">The app does not exist for this user.</exception>
-    public Task<AppCatalogUpdateModel> GetAsync(Guid appId, CancellationToken cancellationToken, bool refresh = false) =>
-        GetAsync(appId, fresh: false, cancellationToken, refresh);
+    public async Task<AppCatalogUpdateModel> GetAsync(Guid appId, CancellationToken cancellationToken, bool refresh = false)
+    {
+        var model = await GetAsync(appId, fresh: false, cancellationToken, refresh);
+        if (model.EditedFiles is not { Count: > 0 }) return model;
+        // Diffs show the owner's source (it may hold pasted keys): only people who can update the app see them, like the source viewer.
+        var userId = userContextService.GetUserId();
+        if (await authorizationService.CanUpdateAppAsync(appId, userId, cancellationToken) || await authorizationService.IsAdministratorAsync(userId, cancellationToken))
+            return model;
+        return WithoutDiffs(model);
+    }
 
     /// <summary>With refresh, the catalog is read again first (at most once a minute per source) so a pin changed minutes ago is seen.</summary>
     private async Task<AppCatalogUpdateModel> GetAsync(Guid appId, bool fresh, CancellationToken cancellationToken, bool refresh = false)
@@ -372,6 +380,9 @@ public sealed class AppCatalogUpdateService(
         }
         return result;
     }
+
+    internal static AppCatalogUpdateModel WithoutDiffs(AppCatalogUpdateModel model) =>
+        model with { EditedFiles = model.EditedFiles?.Select(file => file with { Diff = null }).ToList() };
 
     private static byte[] ReadEntry(System.IO.Compression.ZipArchiveEntry entry)
     {
