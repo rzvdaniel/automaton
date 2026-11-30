@@ -54,6 +54,22 @@ class InstallCheckFinishTests(unittest.TestCase):
         self.assertEqual(len(issue_comments), 1)
         self.assertIn("merged through the gate", issue_comments[0][-1])
 
+    def test_green_waiting_only_on_reviews_returns_zero_with_comment(self):
+        prs = [{"number": 42, "body": "Part of #1932", "author": {"login": "rzvdaniel"}}]
+        out = ("FAIL  security: a high-tier change needs a separate review\n"
+               "PASS  install-check: branch run 1 passed on the final commit\n"
+               "MERGE GATE: FAIL (tier high, PR 42)")
+        run_cmd, calls = self._make_runner(prs, merge_rc=1, merge_out=out)
+        rc = icf.finish_install_check(
+            repo="rzvdaniel/automaton", branch="agent/1932-x", conclusion="success",
+            run_id="999", run_url="https://example/runs/999", run_cmd=run_cmd, tools_dir=TOOLS_DIR)
+        self.assertEqual(rc, 0)
+        self.assertEqual([c for c in calls if any("agent-board.sh" in a for a in c)], [])
+        pr_comments = [c for c in calls if c[:3] == ["gh", "pr", "comment"]]
+        self.assertEqual(len(pr_comments), 1)
+        self.assertIn("still waiting for", pr_comments[0][-1])
+        self.assertIn("security", pr_comments[0][-1])
+
     def test_green_when_gate_fails_does_not_requeue(self):
         prs = [{"number": 42, "body": "Part of #1932", "author": {"login": "rzvdaniel"}}]
         run_cmd, calls = self._make_runner(prs, merge_rc=1, merge_out="FAIL  review: none")
