@@ -108,6 +108,7 @@ jobs:
       - run: python3 .agents/tools/test_auto_release.py
       - run: python3 .agents/tools/test_release_summary.py
       - run: bash .agents/tools/test-agent-board.sh
+      - run: bash .agents/tools/test-agent-run.sh
       - run: python3 .agents/tools/check-action-pins.py
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
