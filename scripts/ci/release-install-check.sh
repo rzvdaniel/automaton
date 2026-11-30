@@ -9,6 +9,10 @@
 #   release-install-check.sh fullscan        install $VERSION, run the checks, then the weekly signed-in full ZAP scan (release-full-scan.sh,
 #                                             active scan: junk data, so only here on a throwaway server); needs API_SPEC
 #   release-install-check.sh sweep            delete automaton-ci servers older than $MAX_AGE_MINUTES (default 180)
+#   release-install-check.sh --only <steps> --target <domain>
+#                                             run only the named steps against an already installed test server
+#                                             (skips install and teardown; never runs install, upgrade or restore).
+#                                             Steps: install, upgrade, smoke, scan, restore, data, runner, email, schedules, secrets, api
 # Environment: HCLOUD_TOKEN (project "automaton-ci" only), CLOUDFLARE_DNS_TOKEN (Zone.DNS edit on the test domain only),
 # API_SPEC (path of the release's openapi.json: the fresh scan also scans the whole API signed in), VERSION / PREVIOUS (X.Y.Z), optional CI_DOMAIN (automatontest.fyi), CI_EMAIL, SERVER_TYPES ("cx23 cpx12"),
 # LOCATIONS ("nbg1 fsn1 hel1"), CI_TLS_CERT / CI_TLS_KEY (PEM of the wildcard for *.ci.$CI_DOMAIN and *.apps.ci.$CI_DOMAIN, from
@@ -17,7 +21,144 @@
 # lives only in a variable and a root-only file on the throwaway server.
 set -euo pipefail
 
-mode="${1:?Usage: release-install-check.sh fresh|upgrade|restore|all|fullscan|sweep}"
+step() { printf '\n== %s\n' "$*"; }
+fail() { printf '::error::%s\n' "$*" >&2; exit 1; }
+summary() { if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then printf '%s\n' "$*" >> "$GITHUB_STEP_SUMMARY"; fi; }
+
+# step-selection:begin
+VALID_STEPS=(install upgrade smoke scan restore data runner email schedules secrets api)
+TARGET_FORBIDDEN_STEPS=(install upgrade restore)
+ONLY_STEPS=()
+TARGET_DOMAIN=''
+
+normalize_target() {
+    local t="${1,,}"
+    t="${t#https://}"
+    t="${t#http://}"
+    t="${t%%/*}"
+    t="${t#studio.}"
+    t="${t#api.}"
+    printf '%s\n' "$t"
+}
+
+is_valid_step() {
+    local needle="$1" s
+    for s in "${VALID_STEPS[@]}"; do
+        [[ "$s" == "$needle" ]] && return 0
+    done
+    return 1
+}
+
+step_selected() {
+    local needle="$1" s
+    (( ${#ONLY_STEPS[@]} == 0 )) && return 0
+    for s in "${ONLY_STEPS[@]}"; do
+        [[ "$s" == "$needle" ]] && return 0
+    done
+    return 1
+}
+
+parse_step_selection() {
+    local only_csv="$1" target="$2" only_seen="${3:-0}" target_seen="${4:-0}"
+    ONLY_STEPS=()
+    TARGET_DOMAIN=''
+    if [[ -n "$target" || "$target_seen" == 1 ]]; then
+        TARGET_DOMAIN=$(normalize_target "$target")
+        [[ -n "$TARGET_DOMAIN" ]] || { fail "Empty --target value"; return 1; }
+    fi
+    if [[ -n "$only_csv" || "$only_seen" == 1 ]]; then
+        local IFS=',' raw step_name
+        local -a parts=()
+        read -r -a parts <<< "$only_csv"
+        for raw in "${parts[@]}"; do
+            step_name="${raw// /}"
+            [[ -n "$step_name" ]] || continue
+            if ! is_valid_step "$step_name"; then
+                fail "Unknown step '$step_name'. Valid steps: ${VALID_STEPS[*]}" || return 1
+                return 1
+            fi
+            ONLY_STEPS+=("$step_name")
+        done
+        if (( ${#ONLY_STEPS[@]} == 0 )); then
+            fail "--only requires at least one step name. Valid steps: ${VALID_STEPS[*]}" || return 1
+            return 1
+        fi
+    fi
+    if [[ -n "$TARGET_DOMAIN" ]]; then
+        if (( ${#ONLY_STEPS[@]} == 0 )); then
+            fail "--target requires --only <steps> (e.g. --only smoke --target $TARGET_DOMAIN)" || return 1
+            return 1
+        fi
+        local forbidden s
+        for s in "${ONLY_STEPS[@]}"; do
+            for forbidden in "${TARGET_FORBIDDEN_STEPS[@]}"; do
+                if [[ "$s" == "$forbidden" ]]; then
+                    fail "Step '$s' is refused with --target (never run $s against an existing server)" || return 1
+                    return 1
+                fi
+            done
+        done
+    elif (( ${#ONLY_STEPS[@]} > 0 )); then
+        fail "--only requires --target <domain> (throwaway modes run the full check)" || return 1
+        return 1
+    fi
+    return 0
+}
+# step-selection:end
+
+mode=''
+only_arg=''
+target_arg=''
+only_seen=0
+target_seen=0
+while (( $# > 0 )); do
+    case "$1" in
+        --only)
+            (( $# >= 2 )) || fail '--only requires a comma-separated list of step names'
+            only_arg="$2"
+            only_seen=1
+            shift 2
+            ;;
+        --only=*)
+            only_arg="${1#--only=}"
+            only_seen=1
+            shift
+            ;;
+        --target)
+            (( $# >= 2 )) || fail '--target requires a server domain'
+            target_arg="$2"
+            target_seen=1
+            shift 2
+            ;;
+        --target=*)
+            target_arg="${1#--target=}"
+            target_seen=1
+            shift
+            ;;
+        -h|--help)
+            echo "Usage: release-install-check.sh [fresh|upgrade|restore|all|fullscan|sweep] [--only <steps> --target <domain>]"
+            echo "Valid steps: ${VALID_STEPS[*]}"
+            exit 0
+            ;;
+        -*)
+            fail "Unknown option: $1"
+            ;;
+        *)
+            [[ -z "$mode" ]] || fail "Unexpected argument: $1"
+            mode="$1"
+            shift
+            ;;
+    esac
+done
+
+parse_step_selection "$only_arg" "$target_arg" "$only_seen" "$target_seen"
+if [[ -n "$TARGET_DOMAIN" ]]; then
+    [[ -z "$mode" ]] || fail "Cannot combine mode '$mode' with --target (use --only <steps> --target <domain>)"
+    mode='target'
+elif [[ -z "$mode" ]]; then
+    fail 'Usage: release-install-check.sh fresh|upgrade|restore|all|fullscan|sweep | --only <steps> --target <domain>'
+fi
+
 zone_name="${CI_DOMAIN:-automatontest.fyi}"
 # One sub-domain per run and mode: Let's Encrypt allows five certificates a week for the same set of names, and every
 # throwaway install asks for new ones.
@@ -29,10 +170,6 @@ locations="${LOCATIONS:-nbg1 fsn1 hel1}"
 run_id="${RUN_ID:-local-$$}"
 label='automaton-ci=true'
 names=(api studio store apps '*.apps')
-
-step() { printf '\n== %s\n' "$*"; }
-fail() { printf '::error::%s\n' "$*" >&2; exit 1; }
-summary() { if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then printf '%s\n' "$*" >> "$GITHUB_STEP_SUMMARY"; fi; }
 
 # report_download FILE VERSION: tell Head Counter about one release download of ours (automaton#1802), so GitHub's public
 # count minus ours is other people's. Silent when HEAD_COUNTER_URL or HEAD_COUNTER_TOKEN is unset; never fails the run.
@@ -61,6 +198,92 @@ sweep() {
     done
 }
 if [[ "$mode" == sweep ]]; then sweep; exit 0; fi
+
+read_account_env_var() {
+    local file="$1" key="$2" line=''
+    [[ -f "$file" ]] || return 1
+    line=$(grep -m1 "^${key}=" "$file" 2>/dev/null || true)
+    [[ -n "$line" ]] || return 1
+    line="${line#*=}"
+    line="${line%$'\r'}"
+    printf '%s' "$line"
+}
+
+run_target_steps() {
+    domain="$TARGET_DOMAIN"
+    work=$(mktemp -d)
+    trap 'rm -rf -- "${work:-}"' EXIT
+    local repo_root s accounts_file smoke_email smoke_password smoke_out target_ip
+    repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+    accounts_file="${AUTOMATON_TEST_ACCOUNTS:-$HOME/.config/automaton-test/accounts.env}"
+    code() { curl -s -o /dev/null -w '%{http_code}' "$1" || true; }
+
+    for s in "${ONLY_STEPS[@]}"; do
+        case "$s" in
+            smoke)
+                step "Checks (target $domain)"
+                [[ "$(code "https://api.$domain/health")" == 200 ]] || fail "target $domain: API health is not 200"
+                [[ "$(code "https://api.$domain/api/install/status")" == 200 ]] || fail "target $domain: API install status is not 200"
+                [[ "$(code "https://studio.$domain/")" == 200 ]] || fail "target $domain: Studio is not 200"
+                smoke_email="${AUTOMATON_TEST_ADMIN_EMAIL:-$(read_account_env_var "$accounts_file" AUTOMATON_TEST_ADMIN_EMAIL || true)}"
+                smoke_password="${AUTOMATON_TEST_ADMIN_PASSWORD:-$(read_account_env_var "$accounts_file" AUTOMATON_TEST_ADMIN_PASSWORD || true)}"
+                [[ -n "$smoke_email" && -n "$smoke_password" ]] \
+                    || fail "target $domain: set AUTOMATON_TEST_ADMIN_EMAIL and AUTOMATON_TEST_ADMIN_PASSWORD or provide $accounts_file"
+                step "Studio browser smoke check (target $domain)"
+                smoke_out="${STUDIO_SMOKE_DIR:-$work/studio-smoke}/target"
+                mkdir -p "$smoke_out"
+                (
+                    cd "$repo_root/src/automaton-studio-vue"
+                    AUTOMATON_TEST_ACCOUNTS="$accounts_file" \
+                    AUTOMATON_TEST_STUDIO_URL="https://studio.$domain" \
+                    AUTOMATON_TEST_ADMIN_EMAIL="$smoke_email" \
+                    AUTOMATON_TEST_ADMIN_PASSWORD="$smoke_password" \
+                    AUTOMATON_SMOKE_DIR="$smoke_out" \
+                    STUDIO_SMOKE_BREAK_APPS="${STUDIO_SMOKE_BREAK_APPS:-}" \
+                        npm run smoke
+                ) || fail "target $domain: Studio browser smoke check failed (see the lines above)"
+                summary "- target $domain: Studio browser smoke check passed"
+                echo "Checks passed (target $domain)"
+                ;;
+            scan)
+                step "External scan (target $domain)"
+                target_ip=$(getent ahostsv4 "studio.$domain" 2>/dev/null | awk 'NR==1{print $1}' || true)
+                [[ -n "$target_ip" ]] || fail "target $domain: could not resolve IPv4 address for studio.$domain"
+                bash "$(dirname "${BASH_SOURCE[0]}")/release-scan.sh" --warn-rule 40018 "$domain" "$target_ip" "https://apps.$domain/" \
+                    || fail "The external scan found problems (see the summary above)"
+                summary "- target $domain: scan passed"
+                ;;
+            api)
+                step "Probe (api)"
+                [[ "$(code "https://api.$domain/health")" == 200 ]] || fail "target $domain: API health is not 200"
+                [[ "$(code "https://api.$domain/api/install/status")" == 200 ]] || fail "target $domain: API install status is not 200"
+                [[ -f "$repo_root/scripts/ci/probes/api.sh" ]] \
+                    || fail "target $domain: probe script scripts/ci/probes/api.sh not found"
+                TARGET_DOMAIN="$domain" bash "$repo_root/scripts/ci/probes/api.sh" \
+                    || fail "target $domain: api probe failed"
+                summary "- target $domain: api probe passed"
+                echo "Checks passed (api)"
+                ;;
+            data|runner|email|schedules|secrets)
+                step "Probe ($s)"
+                [[ -f "$repo_root/scripts/ci/probes/$s.sh" ]] \
+                    || fail "target $domain: probe script scripts/ci/probes/$s.sh not found"
+                TARGET_DOMAIN="$domain" bash "$repo_root/scripts/ci/probes/$s.sh" \
+                    || fail "target $domain: $s probe failed"
+                summary "- target $domain: $s probe passed"
+                echo "Checks passed ($s)"
+                ;;
+        esac
+    done
+    summary "- target ($domain): passed"
+    echo "All checks passed (target $domain)"
+}
+
+if [[ -n "$TARGET_DOMAIN" ]]; then
+    run_target_steps
+    exit 0
+fi
+
 [[ "$mode" == fresh || "$mode" == upgrade || "$mode" == restore || "$mode" == all || "$mode" == fullscan ]] || fail "Unknown mode $mode"
 
 work=$(mktemp -d); server_id=''; ssh_key_id=''; ip=''; zone_id=''; extra_domains=()
@@ -275,7 +498,7 @@ echo "\$url" > /root/ci-app-url
 for i in \$(seq 1 30); do [ "\$(curl -s -o /dev/null -w '%{http_code}' "\$url")" = 200 ] && exit 0; sleep 10; done
 echo "The published app at \$url did not answer 200" >&2; exit 1
 REMOTE
-    if [[ -n "$smoke_label" ]]; then
+    if [[ -n "$smoke_label" ]] && step_selected smoke; then
         step "Studio browser smoke check ($1)"
         local repo_root smoke_app_id smoke_out
         repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -309,6 +532,7 @@ else
 fi
 
 scan() { # scan LABEL [api]: "api" adds the signed-in scan of the whole API (fresh installs only)
+    step_selected scan || return 0
     step "External scan ($1)"
     app_url=$(remote 'cat /root/ci-app-url' 2>/dev/null || true)
     [[ -n "$app_url" ]] || app_url="https://apps.$domain/"

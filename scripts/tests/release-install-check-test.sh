@@ -80,4 +80,103 @@ msg=$(restore_failure_message "$work/other.log")
 [[ "$msg" == *'did not finish'* && "$msg" != *key* && "$msg" != *decryption* ]] \
     || fail_test "unexpected generic failure message: $msg"
 
+echo 'release-install-check-test: restore-wait ok'
+
+# 5. Step selection (--only / --target).
+source <(sed -n '/^# step-selection:begin/,/^# step-selection:end/p' "$repo/scripts/ci/release-install-check.sh")
+
+# Valid --only with --target normalizes the domain and selects only requested steps.
+last_fail=''
+parse_step_selection 'smoke,schedules,secrets' 'https://studio.runner-01.automaton.monster/' \
+    || fail_test "valid --only/--target failed: $last_fail"
+[[ "$TARGET_DOMAIN" == 'runner-01.automaton.monster' ]] \
+    || fail_test "expected normalized target runner-01.automaton.monster, got '$TARGET_DOMAIN'"
+step_selected smoke || fail_test 'expected smoke to be selected'
+step_selected schedules || fail_test 'expected schedules to be selected'
+step_selected secrets || fail_test 'expected secrets to be selected'
+if step_selected scan; then fail_test 'expected scan not to be selected'; fi
+
+# Unknown step name fails.
+last_fail=''
+if parse_step_selection 'smoke,notastep' 'runner-01.automaton.monster'; then
+    fail_test 'expected unknown step name to fail'
+fi
+[[ "$last_fail" == *"Unknown step 'notastep'"* ]] \
+    || fail_test "unexpected unknown-step message: $last_fail"
+
+# restore is refused with --target.
+last_fail=''
+if parse_step_selection 'restore' 'runner-01.automaton.monster'; then
+    fail_test 'expected restore with --target to be refused'
+fi
+[[ "$last_fail" == *"Step 'restore' is refused with --target"* ]] \
+    || fail_test "unexpected restore-with-target message: $last_fail"
+
+# restore combined with another step is still refused with --target.
+last_fail=''
+if parse_step_selection 'smoke,restore' 'runner-01.automaton.monster'; then
+    fail_test 'expected smoke,restore with --target to be refused'
+fi
+[[ "$last_fail" == *"Step 'restore' is refused with --target"* ]] \
+    || fail_test "unexpected smoke,restore-with-target message: $last_fail"
+
+# install and upgrade are also refused with --target.
+for forbidden in install upgrade; do
+    last_fail=''
+    if parse_step_selection "$forbidden" 'runner-01.automaton.monster'; then
+        fail_test "expected $forbidden with --target to be refused"
+    fi
+    [[ "$last_fail" == *"Step '$forbidden' is refused with --target"* ]] \
+        || fail_test "unexpected $forbidden-with-target message: $last_fail"
+done
+
+# --target without --only fails.
+last_fail=''
+if parse_step_selection '' 'runner-01.automaton.monster'; then
+    fail_test 'expected --target without --only to fail'
+fi
+[[ "$last_fail" == *'--target requires --only'* ]] \
+    || fail_test "unexpected target-without-only message: $last_fail"
+
+# Uppercase URL/host normalization strips scheme and studio. prefix after lowercasing.
+[[ "$(normalize_target 'HTTPS://STUDIO.RUNNER-01.AUTOMATON.MONSTER/')" == 'runner-01.automaton.monster' ]] \
+    || fail_test "expected normalized uppercase target runner-01.automaton.monster, got '$(normalize_target 'HTTPS://STUDIO.RUNNER-01.AUTOMATON.MONSTER/')'"
+
+# --only without --target fails.
+last_fail=''
+if parse_step_selection 'smoke' ''; then
+    fail_test 'expected --only without --target to fail'
+fi
+[[ "$last_fail" == *'--only requires --target'* ]] \
+    || fail_test "unexpected only-without-target message: $last_fail"
+
+# CLI invocation checks: unknown step, restore-with-target, empty flags, conflicting modes, and missing probes exit non-zero.
+out=$(bash "$repo/scripts/ci/release-install-check.sh" --only bogus --target runner-01.automaton.monster 2>&1) && \
+    fail_test 'expected CLI --only bogus to exit non-zero'
+[[ "$out" == *"Unknown step 'bogus'"* ]] || fail_test "unexpected CLI unknown-step output: $out"
+
+out=$(bash "$repo/scripts/ci/release-install-check.sh" --only restore --target runner-01.automaton.monster 2>&1) && \
+    fail_test 'expected CLI --only restore --target to exit non-zero'
+[[ "$out" == *"Step 'restore' is refused with --target"* ]] || fail_test "unexpected CLI restore-with-target output: $out"
+
+out=$(bash "$repo/scripts/ci/release-install-check.sh" --only restore --target '' 2>&1) && \
+    fail_test 'expected CLI --target "" to exit non-zero'
+[[ "$out" == *'Empty --target value'* ]] || fail_test "unexpected CLI empty-target output: $out"
+
+out=$(bash "$repo/scripts/ci/release-install-check.sh" --only '' --target runner-01.automaton.monster 2>&1) && \
+    fail_test 'expected CLI --only "" to exit non-zero'
+[[ "$out" == *'--only requires at least one step name'* ]] || fail_test "unexpected CLI empty-only output: $out"
+
+out=$(bash "$repo/scripts/ci/release-install-check.sh" sweep --only smoke --target runner-01.automaton.monster 2>&1) && \
+    fail_test 'expected CLI sweep with --target to exit non-zero'
+[[ "$out" == *"Cannot combine mode 'sweep' with --target"* ]] || fail_test "unexpected CLI sweep-with-target output: $out"
+
+out=$(bash "$repo/scripts/ci/release-install-check.sh" --only upgrade 2>&1) && \
+    fail_test 'expected CLI --only without --target to exit non-zero'
+[[ "$out" == *'--only requires --target'* ]] || fail_test "unexpected CLI only-without-target output: $out"
+
+out=$(bash "$repo/scripts/ci/release-install-check.sh" --only schedules --target runner-01.automaton.monster 2>&1) && \
+    fail_test 'expected CLI missing probe script to exit non-zero'
+[[ "$out" == *'probe script scripts/ci/probes/schedules.sh not found'* ]] || fail_test "unexpected CLI missing-probe output: $out"
+
 echo 'release-install-check-test: ok'
