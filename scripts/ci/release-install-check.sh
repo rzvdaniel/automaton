@@ -32,13 +32,13 @@ ONLY_STEPS=()
 TARGET_DOMAIN=''
 
 normalize_target() {
-    local t="$1"
+    local t="${1,,}"
     t="${t#https://}"
     t="${t#http://}"
     t="${t%%/*}"
     t="${t#studio.}"
     t="${t#api.}"
-    printf '%s\n' "${t,,}"
+    printf '%s\n' "$t"
 }
 
 is_valid_step() {
@@ -59,14 +59,14 @@ step_selected() {
 }
 
 parse_step_selection() {
-    local only_csv="$1" target="$2"
+    local only_csv="$1" target="$2" only_seen="${3:-0}" target_seen="${4:-0}"
     ONLY_STEPS=()
     TARGET_DOMAIN=''
-    if [[ -n "$target" ]]; then
+    if [[ -n "$target" || "$target_seen" == 1 ]]; then
         TARGET_DOMAIN=$(normalize_target "$target")
         [[ -n "$TARGET_DOMAIN" ]] || { fail "Empty --target value"; return 1; }
     fi
-    if [[ -n "$only_csv" ]]; then
+    if [[ -n "$only_csv" || "$only_seen" == 1 ]]; then
         local IFS=',' raw step_name
         local -a parts=()
         read -r -a parts <<< "$only_csv"
@@ -98,6 +98,9 @@ parse_step_selection() {
                 fi
             done
         done
+    elif (( ${#ONLY_STEPS[@]} > 0 )); then
+        fail "--only requires --target <domain> (throwaway modes run the full check)" || return 1
+        return 1
     fi
     return 0
 }
@@ -106,28 +109,34 @@ parse_step_selection() {
 mode=''
 only_arg=''
 target_arg=''
+only_seen=0
+target_seen=0
 while (( $# > 0 )); do
     case "$1" in
         --only)
             (( $# >= 2 )) || fail '--only requires a comma-separated list of step names'
             only_arg="$2"
+            only_seen=1
             shift 2
             ;;
         --only=*)
             only_arg="${1#--only=}"
+            only_seen=1
             shift
             ;;
         --target)
             (( $# >= 2 )) || fail '--target requires a server domain'
             target_arg="$2"
+            target_seen=1
             shift 2
             ;;
         --target=*)
             target_arg="${1#--target=}"
+            target_seen=1
             shift
             ;;
         -h|--help)
-            echo "Usage: release-install-check.sh [fresh|upgrade|restore|all|fullscan|sweep] [--only <steps>] [--target <domain>]"
+            echo "Usage: release-install-check.sh [fresh|upgrade|restore|all|fullscan|sweep] [--only <steps> --target <domain>]"
             echo "Valid steps: ${VALID_STEPS[*]}"
             exit 0
             ;;
@@ -142,15 +151,12 @@ while (( $# > 0 )); do
     esac
 done
 
-parse_step_selection "$only_arg" "$target_arg"
-if [[ -z "$mode" ]]; then
-    if [[ -n "$TARGET_DOMAIN" ]]; then
-        mode='target'
-    elif (( ${#ONLY_STEPS[@]} > 0 )); then
-        mode='fresh'
-    else
-        fail 'Usage: release-install-check.sh fresh|upgrade|restore|all|fullscan|sweep [--only <steps>] [--target <domain>]'
-    fi
+parse_step_selection "$only_arg" "$target_arg" "$only_seen" "$target_seen"
+if [[ -n "$TARGET_DOMAIN" ]]; then
+    [[ -z "$mode" ]] || fail "Cannot combine mode '$mode' with --target (use --only <steps> --target <domain>)"
+    mode='target'
+elif [[ -z "$mode" ]]; then
+    fail 'Usage: release-install-check.sh fresh|upgrade|restore|all|fullscan|sweep | --only <steps> --target <domain>'
 fi
 
 zone_name="${CI_DOMAIN:-automatontest.fyi}"
@@ -209,7 +215,7 @@ run_target_steps() {
     trap 'rm -rf -- "${work:-}"' EXIT
     local repo_root s accounts_file smoke_email smoke_password smoke_out target_ip
     repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-    accounts_file="${AUTOMATON_TEST_ACCOUNTS_FILE:-$HOME/.config/automaton-test/accounts.env}"
+    accounts_file="${AUTOMATON_TEST_ACCOUNTS:-$HOME/.config/automaton-test/accounts.env}"
     code() { curl -s -o /dev/null -w '%{http_code}' "$1" || true; }
 
     for s in "${ONLY_STEPS[@]}"; do
@@ -228,6 +234,7 @@ run_target_steps() {
                 mkdir -p "$smoke_out"
                 (
                     cd "$repo_root/src/automaton-studio-vue"
+                    AUTOMATON_TEST_ACCOUNTS="$accounts_file" \
                     AUTOMATON_TEST_STUDIO_URL="https://studio.$domain" \
                     AUTOMATON_TEST_ADMIN_EMAIL="$smoke_email" \
                     AUTOMATON_TEST_ADMIN_PASSWORD="$smoke_password" \
@@ -250,23 +257,21 @@ run_target_steps() {
                 step "Probe (api)"
                 [[ "$(code "https://api.$domain/health")" == 200 ]] || fail "target $domain: API health is not 200"
                 [[ "$(code "https://api.$domain/api/install/status")" == 200 ]] || fail "target $domain: API install status is not 200"
-                if [[ -f "$repo_root/scripts/ci/probes/api.sh" ]]; then
-                    TARGET_DOMAIN="$domain" bash "$repo_root/scripts/ci/probes/api.sh" \
-                        || fail "target $domain: api probe failed"
-                fi
+                [[ -f "$repo_root/scripts/ci/probes/api.sh" ]] \
+                    || fail "target $domain: probe script scripts/ci/probes/api.sh not found"
+                TARGET_DOMAIN="$domain" bash "$repo_root/scripts/ci/probes/api.sh" \
+                    || fail "target $domain: api probe failed"
                 summary "- target $domain: api probe passed"
                 echo "Checks passed (api)"
                 ;;
             data|runner|email|schedules|secrets)
                 step "Probe ($s)"
-                if [[ -f "$repo_root/scripts/ci/probes/$s.sh" ]]; then
-                    TARGET_DOMAIN="$domain" bash "$repo_root/scripts/ci/probes/$s.sh" \
-                        || fail "target $domain: $s probe failed"
-                    summary "- target $domain: $s probe passed"
-                    echo "Checks passed ($s)"
-                else
-                    echo "Probe '$s' is not yet present in scripts/ci/probes/ (skipping)"
-                fi
+                [[ -f "$repo_root/scripts/ci/probes/$s.sh" ]] \
+                    || fail "target $domain: probe script scripts/ci/probes/$s.sh not found"
+                TARGET_DOMAIN="$domain" bash "$repo_root/scripts/ci/probes/$s.sh" \
+                    || fail "target $domain: $s probe failed"
+                summary "- target $domain: $s probe passed"
+                echo "Checks passed ($s)"
                 ;;
         esac
     done

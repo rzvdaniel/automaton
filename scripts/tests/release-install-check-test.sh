@@ -138,7 +138,19 @@ fi
 [[ "$last_fail" == *'--target requires --only'* ]] \
     || fail_test "unexpected target-without-only message: $last_fail"
 
-# CLI invocation checks: unknown step and restore-with-target exit non-zero before touching any server.
+# Uppercase URL/host normalization strips scheme and studio. prefix after lowercasing.
+[[ "$(normalize_target 'HTTPS://STUDIO.RUNNER-01.AUTOMATON.MONSTER/')" == 'runner-01.automaton.monster' ]] \
+    || fail_test "expected normalized uppercase target runner-01.automaton.monster, got '$(normalize_target 'HTTPS://STUDIO.RUNNER-01.AUTOMATON.MONSTER/')'"
+
+# --only without --target fails.
+last_fail=''
+if parse_step_selection 'smoke' ''; then
+    fail_test 'expected --only without --target to fail'
+fi
+[[ "$last_fail" == *'--only requires --target'* ]] \
+    || fail_test "unexpected only-without-target message: $last_fail"
+
+# CLI invocation checks: unknown step, restore-with-target, empty flags, conflicting modes, and missing probes exit non-zero.
 out=$(bash "$repo/scripts/ci/release-install-check.sh" --only bogus --target runner-01.automaton.monster 2>&1) && \
     fail_test 'expected CLI --only bogus to exit non-zero'
 [[ "$out" == *"Unknown step 'bogus'"* ]] || fail_test "unexpected CLI unknown-step output: $out"
@@ -146,5 +158,25 @@ out=$(bash "$repo/scripts/ci/release-install-check.sh" --only bogus --target run
 out=$(bash "$repo/scripts/ci/release-install-check.sh" --only restore --target runner-01.automaton.monster 2>&1) && \
     fail_test 'expected CLI --only restore --target to exit non-zero'
 [[ "$out" == *"Step 'restore' is refused with --target"* ]] || fail_test "unexpected CLI restore-with-target output: $out"
+
+out=$(bash "$repo/scripts/ci/release-install-check.sh" --only restore --target '' 2>&1) && \
+    fail_test 'expected CLI --target "" to exit non-zero'
+[[ "$out" == *'Empty --target value'* ]] || fail_test "unexpected CLI empty-target output: $out"
+
+out=$(bash "$repo/scripts/ci/release-install-check.sh" --only '' --target runner-01.automaton.monster 2>&1) && \
+    fail_test 'expected CLI --only "" to exit non-zero'
+[[ "$out" == *'--only requires at least one step name'* ]] || fail_test "unexpected CLI empty-only output: $out"
+
+out=$(bash "$repo/scripts/ci/release-install-check.sh" sweep --only smoke --target runner-01.automaton.monster 2>&1) && \
+    fail_test 'expected CLI sweep with --target to exit non-zero'
+[[ "$out" == *"Cannot combine mode 'sweep' with --target"* ]] || fail_test "unexpected CLI sweep-with-target output: $out"
+
+out=$(bash "$repo/scripts/ci/release-install-check.sh" --only upgrade 2>&1) && \
+    fail_test 'expected CLI --only without --target to exit non-zero'
+[[ "$out" == *'--only requires --target'* ]] || fail_test "unexpected CLI only-without-target output: $out"
+
+out=$(bash "$repo/scripts/ci/release-install-check.sh" --only schedules --target runner-01.automaton.monster 2>&1) && \
+    fail_test 'expected CLI missing probe script to exit non-zero'
+[[ "$out" == *'probe script scripts/ci/probes/schedules.sh not found'* ]] || fail_test "unexpected CLI missing-probe output: $out"
 
 echo 'release-install-check-test: ok'
