@@ -318,7 +318,7 @@ async function runScheduleNow(schedule: ActionSchedule) {
           <template v-if="update.newSecrets.length"> New secrets: {{ update.newSecrets.join(', ') }}.</template>
           <template v-if="update.newPermissions.length"> New permissions: {{ update.newPermissions.join(', ') }} (an administrator approves them again).</template>
           <template v-if="update.editsMatchLatest"><span data-testid="update-edits-match"> Your edits are already in this version.</span></template>
-          <template v-else-if="update.edited"> <span data-testid="update-edited">You changed {{ update.editedFiles?.length ?? 0 }} {{ update.editedFiles?.length === 1 ? 'file' : 'files' }}<template v-if="update.editedFiles?.length">: <code v-for="(file, index) in update.editedFiles" :key="file.path">{{ file.path }}<template v-if="index < update.editedFiles.length - 1">, </template></code></template>. Updating replaces them; they are saved first as a version you can restore.</span></template>
+          <template v-else-if="update.edited"> <span data-testid="update-edited">You changed {{ update.editedFiles?.length ?? 0 }} {{ update.editedFiles?.length === 1 ? 'file' : 'files' }}<template v-if="update.editedFiles?.length">: <code v-for="(file, index) in update.editedFiles" :key="file.path">{{ file.path }}<template v-if="index < update.editedFiles.length - 1">, </template></code></template>. Updating replaces them; they are saved first as a version.</span></template>
           Data, settings, secrets, sharing and schedules are kept.
           <a v-if="update.compareUrl" class="link" :href="update.compareUrl" target="_blank" rel="noopener noreferrer">What changed</a>
         </div>
