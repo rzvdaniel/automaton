@@ -22,7 +22,7 @@ _spec.loader.exec_module(ar)
 
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(?:[.-][A-Za-z0-9.-]+)?$")
 MARKER_PREFIX = "<!-- release-summary:"
-PINNED_QUERY = """query($o:String!,$r:String!){repository(owner:$o,name:$r){pinnedIssues(first:10){nodes{issue{number title state}}}}}"""
+PINNED_QUERY = """query($o:String!,$r:String!){repository(owner:$o,name:$r){pinnedIssues(first:10){nodes{issue{number title state url author{login}}}}}}"""
 
 
 TRUSTED_LOGINS = {"rzvdaniel", "rzvdaniel-bot"}
@@ -70,17 +70,38 @@ class SummaryClient(ar.GitHubClient):
         return out
 
     def find_issue_by_title(self, repo: str, title: str) -> dict | None:
-        out = ar.run_cmd([
-            self.gh_bin, "issue", "list", "-R", repo, "--state", "all",
-            "--search", f'"{title}" in:title', "--limit", "20",
-            "--json", "number,title,state,url,author,authorAssociation",
-        ])
-        for item in json.loads(out or "[]"):
-            if item.get("title") != title:
-                continue
-            author_login = (item.get("author") or {}).get("login")
-            if _is_trusted_author(author_login, item.get("authorAssociation")):
-                return item
+        owner, name = repo.split("/", 1)
+        try:
+            pinned_data = self.graphql(PINNED_QUERY, o=owner, r=name)
+            pinned_nodes = (
+                pinned_data.get("data", {})
+                .get("repository", {})
+                .get("pinnedIssues", {})
+                .get("nodes", [])
+            )
+            for node in pinned_nodes:
+                pi = (node or {}).get("issue") or {}
+                if pi.get("title") != title:
+                    continue
+                author_login = (pi.get("author") or {}).get("login")
+                if _is_trusted_author(author_login, None):
+                    return pi
+        except RuntimeError:
+            pass
+
+        for login in sorted(TRUSTED_LOGINS):
+            out = ar.run_cmd([
+                self.gh_bin, "issue", "list", "-R", repo, "--state", "all",
+                "--author", login,
+                "--search", f'"{title}" in:title', "--limit", "20",
+                "--json", "number,title,state,url,author",
+            ])
+            for item in json.loads(out or "[]"):
+                if item.get("title") != title:
+                    continue
+                author_login = (item.get("author") or {}).get("login")
+                if _is_trusted_author(author_login, None):
+                    return item
         return None
 
     def create_issue(self, repo: str, title: str, body: str) -> dict:
@@ -179,6 +200,23 @@ def inspect_install_check(client: SummaryClient, repo: str, tag_sha: str | None)
     return (conclusion or "failed", url)
 
 
+def find_previous_release_tag(client: SummaryClient, repo: str, target_tag: str) -> str | None:
+    """Return the highest published server-v* release tag strictly older than target_tag."""
+    target_ver = ar.parse_semver_tag(target_tag)
+    if not target_ver:
+        return None
+    releases = client.api(f"repos/{repo}/releases?per_page=50") or []
+    candidates: list[tuple[tuple[int, int, int], str]] = []
+    for rel in releases:
+        if rel.get("draft") or rel.get("prerelease"):
+            continue
+        tag = rel.get("tag_name") or ""
+        ver = ar.parse_semver_tag(tag)
+        if ver and ver < target_ver:
+            candidates.append((ver, tag))
+    return max(candidates, key=lambda pair: pair[0])[1] if candidates else None
+
+
 def collect_release_status(
     client: SummaryClient,
     repo: str,
@@ -187,60 +225,59 @@ def collect_release_status(
     verify_outcome: str = "success",
     run_url: str = "",
 ) -> dict:
-    """Gather verification outcomes for all Verify cards belonging to this release."""
+    """Gather verification outcomes for all issues shipped in this release (from commits/PRs since the previous tag)."""
     clean, tag = normalize_version(version)
     tag_sha = resolve_tag_sha(client, repo, tag)
-    owner, board_num = board.split("/", 1)
-    items = client.project_items(owner, board_num)
-    verify_items = [
-        item for item in items
-        if (item.get("content") or {}).get("type") == "Issue" and item.get("status") == "Verify"
-    ]
+    prev_tag = find_previous_release_tag(client, repo, tag)
 
-    recent_prs = client.api(f"repos/{repo}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100") or []
-    prs_by_issue: dict[int, list[dict]] = {}
-    for pr in recent_prs:
-        if not pr.get("merged_at"):
-            continue
-        for num in ar.referenced_issues(pr, repo):
-            prs_by_issue.setdefault(num, []).append(pr)
+    release_prs: dict[int, dict] = {}
+    if prev_tag:
+        compare = client.api(f"repos/{repo}/compare/{prev_tag}...{tag}") or {}
+        commits = compare.get("commits", [])
+        commit_shas = {c["sha"] for c in commits if c.get("sha")}
+        commit_pr_nums: set[int] = set()
+        for c in commits:
+            subj = ((c.get("commit") or {}).get("message") or "").splitlines()[0]
+            m = ar.PR_SUBJECT_NUM.search(subj)
+            if m:
+                commit_pr_nums.add(int(m.group(1)))
+
+        recent_prs = client.api(f"repos/{repo}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100") or []
+        for pr in recent_prs:
+            if not pr.get("merged_at"):
+                continue
+            pr_num = pr.get("number")
+            if pr.get("merge_commit_sha") in commit_shas or pr_num in commit_pr_nums:
+                release_prs[pr_num] = pr
+
+        for pr_num in sorted(commit_pr_nums - set(release_prs)):
+            try:
+                pr = client.api(f"repos/{repo}/pulls/{pr_num}")
+                if pr and pr.get("merged_at"):
+                    release_prs[pr_num] = pr
+            except RuntimeError:
+                pass
+
+    issue_nums: set[int] = set()
+    for pr in release_prs.values():
+        issue_nums.update(ar.referenced_issues(pr, repo))
 
     verified: list[dict] = []
+    verified_env_gap: list[dict] = []
     verified_partial: list[dict] = []
     failed: list[dict] = []
-    skipped: list[dict] = []
-    contain_cache: dict[str, bool | None] = {}
+    not_spot_checked: list[dict] = []
 
-    for item in verify_items:
-        content = item["content"]
-        item_repo = content.get("repository", "")
-        num = content["number"]
-        title = content.get("title", "")
-        if item_repo != repo:
-            skipped.append({"repo": item_repo, "number": num, "title": title, "reason": f"other repository ({item_repo})"})
+    for num in sorted(issue_nums):
+        try:
+            issue = client.api(f"repos/{repo}/issues/{num}") or {}
+        except RuntimeError:
             continue
-
-        issue = client.api(f"repos/{repo}/issues/{num}") or {}
+        if issue.get("pull_request"):
+            continue
         labels = {lbl["name"] for lbl in issue.get("labels", [])}
         issue_url = issue.get("html_url") or f"https://github.com/{repo}/issues/{num}"
-
-        candidate_prs = prs_by_issue.get(num)
-        if candidate_prs is None:
-            candidate_prs = [pr for pr in client.search_merged_prs(repo, num) if num in ar.referenced_issues(pr, repo)]
-
-        if not candidate_prs:
-            skipped.append({"repo": item_repo, "number": num, "title": title, "url": issue_url, "reason": "no merged PR"})
-            continue
-
-        contained_results = [
-            is_contained(client, repo, tag, pr["merge_commit_sha"], contain_cache)
-            for pr in candidate_prs if pr.get("merge_commit_sha")
-        ]
-        if not any(r is True for r in contained_results):
-            reason = "compare failed" if any(r is None for r in contained_results) else f"merged after {tag}"
-            skipped.append({"repo": item_repo, "number": num, "title": title, "url": issue_url, "reason": reason})
-            continue
-
+        title = issue.get("title") or ""
         has_proof = has_proof_artifact(client, repo, num)
         entry = {"number": num, "title": title, "url": issue_url, "has_proof": has_proof}
         if "verification-failed" in labels:
@@ -248,11 +285,12 @@ def collect_release_status(
             failed.append(entry)
         elif "verified-partial" in labels:
             verified_partial.append(entry)
+        elif "verified-env-gap" in labels:
+            verified_env_gap.append(entry)
         elif "verified" in labels:
             verified.append(entry)
         else:
-            entry["reason"] = "unverified (no verification label)"
-            failed.append(entry)
+            not_spot_checked.append(entry)
 
     install_check = inspect_install_check(client, repo, tag_sha)
     blockers: list[str] = []
@@ -269,12 +307,15 @@ def collect_release_status(
     return {
         "version": clean,
         "tag": tag,
+        "previous_tag": prev_tag,
         "ready": ready,
         "ready_reason": "" if ready else "; ".join(blockers),
         "verified": verified,
+        "verified_env_gap": verified_env_gap,
         "verified_partial": verified_partial,
         "failed": failed,
-        "skipped": skipped,
+        "not_spot_checked": not_spot_checked,
+        "skipped": [],
         "install_check": install_check,
         "verify_outcome": verify_outcome,
         "run_url": run_url,
@@ -301,10 +342,16 @@ def render_summary_comment(summary: dict, repo: str) -> str:
         f"### verified ({len(summary['verified'])})",
     ]
     lines += [format_issue_line(e) for e in summary["verified"]] or ["- none"]
+    if summary.get("verified_env_gap"):
+        lines += ["", f"### verified-env-gap ({len(summary['verified_env_gap'])})"]
+        lines += [format_issue_line(e) for e in summary["verified_env_gap"]]
     lines += ["", f"### verified-partial ({len(summary['verified_partial'])})"]
     lines += [format_issue_line(e) for e in summary["verified_partial"]] or ["- none"]
     lines += ["", f"### failed ({len(summary['failed'])})"]
     lines += [format_issue_line(e, include_reason=True) for e in summary["failed"]] or ["- none"]
+    if summary.get("not_spot_checked"):
+        lines += ["", f"### not spot-checked ({len(summary['not_spot_checked'])})"]
+        lines += [format_issue_line(e) for e in summary["not_spot_checked"]]
     if summary["skipped"]:
         lines += ["", f"### skipped ({len(summary['skipped'])})"]
         for s in summary["skipped"]:
@@ -410,10 +457,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--verify-outcome", default="success")
     ap.add_argument("--run-url", default="")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--ensure-issue", action="store_true", help="Create/pin the Release X.Y.Z issue without posting a summary comment")
     ap.add_argument("--summary-file", default=os.environ.get("GITHUB_STEP_SUMMARY", ""))
     args = ap.parse_args(argv)
 
     client = SummaryClient(os.environ.get("AGENT_GH", "gh"))
+    if args.ensure_issue:
+        clean, _ = normalize_version(args.version)
+        issue = ensure_pinned_release_issue(client, args.repo, clean, dry_run=args.dry_run)
+        sys.stdout.write(f"Summary issue: {issue.get('url') or issue.get('title')}\n")
+        return 0
     _, issue, comment_body = publish_summary(
         client,
         repo=args.repo,

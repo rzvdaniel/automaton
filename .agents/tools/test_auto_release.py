@@ -87,8 +87,10 @@ class FakeClient:
             return {"ahead_by": self.ahead_by, "commits": self.ahead_commits}
         if path.startswith(f"repos/{REPO}/pulls?"):
             return self.closed_prs
-        if path.startswith(f"repos/{REPO}/actions/runs?branch=main"):
-            return {"workflow_runs": self.main_runs}
+        if path.startswith(f"repos/{REPO}/actions/runs?head_sha="):
+            return {"workflow_runs": [r for r in self.main_runs if r.get("head_sha") == MAIN_SHA]}
+        if path.startswith(f"repos/{REPO}/actions/runs?branch=main&event=push"):
+            return {"workflow_runs": [r for r in self.main_runs if r.get("event") == "push"]}
         if path.startswith(f"repos/{REPO}/actions/workflows/release-install-check.yml/runs"):
             return {"workflow_runs": self.install_runs}
         raise AssertionError(f"Unexpected api call: {path}")
@@ -115,11 +117,12 @@ class AutoReleaseTests(unittest.TestCase):
 
     def test_dispatches_next_patch_when_ready(self):
         c = FakeClient()
+        c.items = []  # Normal Closes #N merges leave no Verify cards on the board.
         res = self.run_eval(c)
         self.assertEqual(res["action"], "released")
         self.assertEqual(res["version"], "0.2.201")
         self.assertEqual(c.dispatched, [(REPO, "0.2.201")])
-        self.assertEqual(res["waiting"], [{"issue": 1884, "title": "Security headers", "pr": 1885}])
+        self.assertEqual(res["waiting"], [{"pr": 1885, "title": "Fix headers (#1884)", "issues": [1884]}])
         # Ignores failed Agent issue run on main SHA
         self.assertIn("Dispatched `server-v0.2.201`", ar.format_summary(res))
 
@@ -163,13 +166,13 @@ class AutoReleaseTests(unittest.TestCase):
         self.assertEqual(res_zero["action"], "skip")
         self.assertIn("cadence is 0", res_zero["reason"])
 
-    def test_skips_when_no_verify_cards_have_unreleased_merged_prs(self):
+    def test_skips_when_no_merged_prs_since_latest_tag(self):
         c = FakeClient()
         c.closed_prs[0]["merge_commit_sha"] = "old0000"
         c.ahead_commits = [{"sha": MAIN_SHA, "commit": {"message": "Docs tweak (#9999)"}}]
         res = self.run_eval(c)
         self.assertEqual(res["action"], "skip")
-        self.assertIn("no Verify cards have merged PRs outside", res["reason"])
+        self.assertIn("no merged PRs on main since", res["reason"])
 
     def test_skips_when_main_is_red_or_running(self):
         c = FakeClient()

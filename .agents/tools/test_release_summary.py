@@ -7,6 +7,7 @@ rs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rs)
 
 REPO = "rzvdaniel/automaton"
+PREV_TAG = "server-v0.2.199"
 TAG = "server-v0.2.200"
 TAG_SHA = "8c4b0163d1f5c533a6125731175bf169264897a3"
 AFTER_SHA = "f4bc3ba861f91ef80992b1c3b56da36cece415cd"
@@ -14,24 +15,26 @@ AFTER_SHA = "f4bc3ba861f91ef80992b1c3b56da36cece415cd"
 
 class FakeSummaryClient:
     def __init__(self):
-        self.items = [
-            {"status": "Verify", "content": {"type": "Issue", "repository": REPO, "number": 1871, "title": "Refresh checkout"}},
-            {"status": "Verify", "content": {"type": "Issue", "repository": REPO, "number": 1884, "title": "Security headers"}},
-            {"status": "Verify", "content": {"type": "Issue", "repository": "rzvdaniel/automaton-apps", "number": 526, "title": "Apps card"}},
+        self.releases = [
+            {"tag_name": TAG, "draft": False, "prerelease": False},
+            {"tag_name": PREV_TAG, "draft": False, "prerelease": False},
+        ]
+        self.compare_commits = [
+            {"sha": TAG_SHA, "commit": {"message": "Refresh checkout (#1871) (#1872)"}},
         ]
         self.issues = {
-            1871: {"number": 1871, "title": "Refresh checkout", "html_url": f"https://github.com/{REPO}/issues/1871", "labels": [{"name": "verified"}]},
-            1884: {"number": 1884, "title": "Security headers", "html_url": f"https://github.com/{REPO}/issues/1884", "labels": []},
+            1871: {"number": 1871, "title": "Refresh checkout", "state": "closed", "html_url": f"https://github.com/{REPO}/issues/1871", "labels": [{"name": "verified"}]},
+            1884: {"number": 1884, "title": "Security headers", "state": "closed", "html_url": f"https://github.com/{REPO}/issues/1884", "labels": []},
         }
         self.prs = [
-            {"number": 1872, "title": "Refresh checkout (#1871)", "body": "Refs #1871.", "merged_at": "2026-11-28T05:00:00Z", "merge_commit_sha": TAG_SHA},
-            {"number": 1885, "title": "Security headers (#1884)", "body": "Refs #1884.", "merged_at": "2026-11-28T09:00:00Z", "merge_commit_sha": AFTER_SHA},
+            {"number": 1872, "title": "Refresh checkout (#1871)", "body": "Closes #1871.", "merged_at": "2026-11-28T05:00:00Z", "merge_commit_sha": TAG_SHA},
+            {"number": 1885, "title": "Security headers (#1884)", "body": "Closes #1884.", "merged_at": "2026-11-28T09:00:00Z", "merge_commit_sha": AFTER_SHA},
         ]
         self.artifacts = {1871: [{"name": "proof", "number": 1}], 1884: []}
         self.install_runs = [{"head_sha": TAG_SHA, "status": "completed", "conclusion": "success", "html_url": "https://run/ic"}]
         self.pinned = [
-            {"issue": {"number": 1236, "title": "Plan", "state": "CLOSED"}},
-            {"issue": {"number": 1900, "title": "Release 0.2.199", "state": "OPEN"}},
+            {"issue": {"number": 1236, "title": "Plan", "state": "CLOSED", "url": "u0", "author": {"login": "rzvdaniel"}}},
+            {"issue": {"number": 1900, "title": "Release 0.2.199", "state": "OPEN", "url": "u1900", "author": {"login": "rzvdaniel-bot"}}},
         ]
         self.existing_release_issue = None
         self.created = []
@@ -44,6 +47,10 @@ class FakeSummaryClient:
     def api(self, path: str):
         if path == f"repos/{REPO}/git/ref/tags/{TAG}":
             return {"object": {"type": "commit", "sha": TAG_SHA}}
+        if path.startswith(f"repos/{REPO}/releases"):
+            return self.releases
+        if path == f"repos/{REPO}/compare/{PREV_TAG}...{TAG}":
+            return {"commits": self.compare_commits}
         if path.startswith(f"repos/{REPO}/pulls?"):
             return self.prs
         if path.startswith(f"repos/{REPO}/issues/"):
@@ -52,10 +59,6 @@ class FakeSummaryClient:
             if "/artifacts" in rest:
                 return self.artifacts.get(num, [])
             return self.issues[num]
-        if path == f"repos/{REPO}/compare/{TAG}...{TAG_SHA}?per_page=1":
-            return {"status": "identical"}
-        if path == f"repos/{REPO}/compare/{TAG}...{AFTER_SHA}?per_page=1":
-            return {"status": "ahead"}
         if path.startswith(f"repos/{REPO}/actions/workflows/release-install-check.yml/runs"):
             return {"workflow_runs": self.install_runs}
         raise AssertionError(f"Unexpected api path: {path}")
@@ -101,7 +104,6 @@ class ReleaseSummaryTests(unittest.TestCase):
         summary, issue, body = rs.publish_summary(c, REPO, "rzvdaniel/17", "server-v0.2.200", run_url="https://run/v")
         self.assertTrue(summary["ready"])
         self.assertEqual(len(summary["verified"]), 1)
-        self.assertEqual(len(summary["skipped"]), 2)
         self.assertEqual(issue["number"], 1901)
         self.assertEqual(c.unpinned_calls, [1900])
         self.assertEqual(c.pinned_calls, [1901])
@@ -112,19 +114,33 @@ class ReleaseSummaryTests(unittest.TestCase):
         self.assertIn("### failed (0)", body)
         self.assertIn("[proof](https://github.com/rzvdaniel/automaton/issues/1871)", body)
 
-    def test_ready_to_deploy_no_when_partial_failed_or_unlabeled(self):
+    def test_env_gap_and_not_spot_checked_are_non_blocking(self):
         c = FakeSummaryClient()
-        c.issues[1871]["labels"] = [{"name": "verified-partial"}]
-        summary, _, body = rs.collect_release_status(c, REPO, "rzvdaniel/17", "0.2.200"), None, ""
-        self.assertFalse(summary["ready"])
-        self.assertIn("1 verified-partial", summary["ready_reason"])
+        c.issues[1871]["labels"] = [{"name": "verified-env-gap"}]
+        summary = rs.collect_release_status(c, REPO, "rzvdaniel/17", "0.2.200")
+        self.assertTrue(summary["ready"])
+        self.assertEqual(len(summary["verified_env_gap"]), 1)
 
         c2 = FakeSummaryClient()
         c2.issues[1871]["labels"] = []
         summary2 = rs.collect_release_status(c2, REPO, "rzvdaniel/17", "0.2.200")
+        self.assertTrue(summary2["ready"])
+        self.assertEqual(len(summary2["not_spot_checked"]), 1)
+        self.assertEqual(summary2["failed"], [])
+
+    def test_ready_to_deploy_no_when_partial_failed_or_install_check_failed(self):
+        c = FakeSummaryClient()
+        c.issues[1871]["labels"] = [{"name": "verified-partial"}]
+        summary = rs.collect_release_status(c, REPO, "rzvdaniel/17", "0.2.200")
+        self.assertFalse(summary["ready"])
+        self.assertIn("1 verified-partial", summary["ready_reason"])
+
+        c2 = FakeSummaryClient()
+        c2.issues[1871]["labels"] = [{"name": "verification-failed"}]
+        summary2 = rs.collect_release_status(c2, REPO, "rzvdaniel/17", "0.2.200")
         self.assertFalse(summary2["ready"])
         self.assertEqual(len(summary2["failed"]), 1)
-        self.assertIn("unverified", summary2["failed"][0]["reason"])
+        self.assertEqual(summary2["failed"][0]["reason"], "verification-failed")
 
         c3 = FakeSummaryClient()
         c3.install_runs[0]["conclusion"] = "failure"
@@ -156,11 +172,23 @@ class ReleaseSummaryTests(unittest.TestCase):
         self.assertEqual(len(c.posted_comments), 1)
 
         orig_run_cmd = rs.ar.run_cmd
+        calls = []
+
+        def fake_run_cmd(args):
+            calls.append(args)
+            if "graphql" in args:
+                return '{"data": {"repository": {"pinnedIssues": {"nodes": []}}}}'
+            self.assertIn("--author", args)
+            self.assertNotIn("authorAssociation", " ".join(args))
+            if "rzvdaniel-bot" in args:
+                return (
+                    '[{"number": 2001, "title": "Release 0.2.200", "state": "OPEN", "url": "u1", "author": {"login": "random-user"}}, '
+                    '{"number": 2002, "title": "Release 0.2.200", "state": "OPEN", "url": "u2", "author": {"login": "rzvdaniel-bot"}}]'
+                )
+            return "[]"
+
         try:
-            rs.ar.run_cmd = lambda args: (
-                '[{"number": 2001, "title": "Release 0.2.200", "state": "OPEN", "url": "u1", "author": {"login": "random-user"}, "authorAssociation": "NONE"}, '
-                '{"number": 2002, "title": "Release 0.2.200", "state": "OPEN", "url": "u2", "author": {"login": "rzvdaniel-bot"}, "authorAssociation": "COLLABORATOR"}]'
-            )
+            rs.ar.run_cmd = fake_run_cmd
             found = rs.SummaryClient("gh").find_issue_by_title(REPO, "Release 0.2.200")
             self.assertIsNotNone(found)
             self.assertEqual(found["number"], 2002)

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Cut a server release automatically when merged work waits in Verify and main is ready (issue #1889).
+"""Cut a server release automatically when merged work waits on main and main is ready (issue #1889).
 
 Usage:
-  python3 .agents/tools/auto-release.py [--repo owner/name] [--board owner/num]
-                                        [--max-per-day N] [--dry-run] [--summary-file PATH]
+  python3 .agents/tools/auto-release.py [--repo owner/name] [--max-per-day N]
+                                        [--dry-run] [--summary-file PATH]
 
 Exits 0 when a release is dispatched (or dry-run succeeds) and when cleanly skipped with a reason.
 Exits non-zero only on invalid configuration or unexpected GitHub/command failures.
@@ -91,9 +91,9 @@ def local_upgrade_running(proc_root: Path = Path("/proc")) -> bool:
     return False
 
 
-def local_verify_pending(version_file: Path | None, state_file: Path | None, verify_count: int) -> str | None:
-    """If the test server already holds an unverified version and Verify has items, return a skip reason."""
-    if not version_file or not version_file.is_file() or verify_count <= 0:
+def local_verify_pending(version_file: Path | None, state_file: Path | None) -> str | None:
+    """If the test server already holds an unverified version, return a skip reason."""
+    if not version_file or not version_file.is_file():
         return None
     installed = version_file.read_text(encoding="utf-8").strip()
     if not installed:
@@ -261,25 +261,13 @@ def evaluate(
             existing_tags.add(ref.removeprefix("refs/tags/"))
     next_version = next_patch_version(latest_tag, existing_tags)
 
-    # 3. Check Verify cards on the board.
-    owner, board_num = board.split("/", 1)
-    items = client.project_items(owner, board_num)
-    verify_issues = {
-        item["content"]["number"]: item["content"].get("title", "")
-        for item in items
-        if (item.get("content") or {}).get("type") == "Issue"
-        and item.get("status") == "Verify"
-        and item["content"].get("repository") == repo
-    }
-    if not verify_issues:
-        return {"action": "skip", "reason": f"no Verify cards in {repo}"}
-
+    # 3. Block if the test server already holds an unverified version.
     if check_local:
-        pending_verify = local_verify_pending(version_file, state_file, len(verify_issues))
+        pending_verify = local_verify_pending(version_file, state_file)
         if pending_verify:
             return {"action": "skip", "reason": pending_verify}
 
-    # 4. Check commits on main since latest_tag and match Verify cards with unreleased merged PRs.
+    # 4. Check commits on main since latest_tag and find unreleased merged PRs.
     main_commit = client.api(f"repos/{repo}/commits/main")
     main_sha = main_commit["sha"]
     compare = client.api(f"repos/{repo}/compare/{latest_tag}...{main_sha}")
@@ -296,21 +284,35 @@ def evaluate(
             commit_pr_nums.add(int(m.group(1)))
 
     closed_prs = client.api(f"repos/{repo}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100")
-    waiting_issues: dict[int, dict] = {}
+    waiting_prs: dict[int, dict] = {}
     for pr in closed_prs:
         if not pr.get("merged_at"):
             continue
         if pr.get("merge_commit_sha") not in ahead_shas and pr.get("number") not in commit_pr_nums:
             continue
-        for num in referenced_issues(pr, repo):
-            if num in verify_issues and num not in waiting_issues:
-                waiting_issues[num] = {"issue": num, "title": verify_issues[num], "pr": pr["number"]}
+        pr_num = pr["number"]
+        if pr_num not in waiting_prs:
+            waiting_prs[pr_num] = {
+                "pr": pr_num,
+                "title": pr.get("title") or "",
+                "issues": sorted(referenced_issues(pr, repo)),
+            }
 
-    if not waiting_issues:
-        return {"action": "skip", "reason": f"no Verify cards have merged PRs outside {latest_tag}"}
+    if not waiting_prs:
+        return {"action": "skip", "reason": f"no merged PRs on main since {latest_tag}"}
 
-    # 5. Check main CI is green.
-    main_runs = client.api(f"repos/{repo}/actions/runs?branch=main&per_page=50").get("workflow_runs", [])
+    # 5. Check main CI is green (query head_sha and push runs separately so non-push runs cannot crowd them out).
+    head_runs = client.api(f"repos/{repo}/actions/runs?head_sha={main_sha}&per_page=50").get("workflow_runs", [])
+    push_runs = client.api(f"repos/{repo}/actions/runs?branch=main&event=push&per_page=50").get("workflow_runs", [])
+    seen_ids: set = set()
+    main_runs: list[dict] = []
+    for run in head_runs + push_runs:
+        rid = run.get("id")
+        if rid is not None:
+            if rid in seen_ids:
+                continue
+            seen_ids.add(rid)
+        main_runs.append(run)
     ci_reason = check_main_ci(main_runs, main_sha)
     if ci_reason:
         return {"action": "skip", "reason": ci_reason}
@@ -323,7 +325,7 @@ def evaluate(
     if ic_reason:
         return {"action": "skip", "reason": ic_reason}
 
-    waiting_list = [waiting_issues[k] for k in sorted(waiting_issues)]
+    waiting_list = [waiting_prs[k] for k in sorted(waiting_prs)]
     if dry_run:
         return {
             "action": "dry-run",
@@ -359,10 +361,12 @@ def format_summary(result: dict) -> str:
         f"- **Previous release:** `{result['previous']}`",
         f"- **Main commit:** `{result['main_sha'][:8]}`",
         f"- **Cadence today:** {result['published_today']}/{result['max_per_day']} (UTC)",
-        f"- **Waiting Verify issues ({len(result['waiting'])}):**",
+        f"- **Waiting merged PRs ({len(result['waiting'])}):**",
     ]
     for w in result["waiting"]:
-        lines.append(f"  - #{w['issue']} {w['title']} (PR #{w['pr']})")
+        issues = w.get("issues") or []
+        refs = f" (issues: {', '.join(f'#{n}' for n in issues)})" if issues else ""
+        lines.append(f"  - PR #{w['pr']} {w['title']}{refs}")
     return "\n".join(lines) + "\n"
 
 

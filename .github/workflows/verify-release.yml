@@ -54,6 +54,11 @@ jobs:
         if: steps.claim.outputs.claimed == 'true'
         with:
           persist-credentials: false
+      - name: Ensure Release summary issue exists
+        if: steps.claim.outputs.claimed == 'true'
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: python3 .agents/tools/release-summary.py --version "$VERSION" --ensure-issue
       - name: Run the verifier
         id: agent
         if: steps.claim.outputs.claimed == 'true'

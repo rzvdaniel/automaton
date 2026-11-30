@@ -1,6 +1,6 @@
 name: Auto release
 
-# Cuts a server release on schedule when Verify cards wait on unreleased merged PRs, main is green, and the install
+# Cuts a server release on schedule when unreleased merged PRs wait on main, main is green, and the install
 # check passed (#1889). Respects RELEASE_CADENCE (max releases per day, default 2) and skips while a release,
 # test-server upgrade, or Verify run is in progress. Never deploys to production.
 on:
