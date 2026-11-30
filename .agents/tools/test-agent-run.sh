@@ -190,18 +190,20 @@ run_muse() {
     AGENT_CLI=muse CLAUDE_CODE_OAUTH_TOKEN=muse-must-not-see-this "$@" GITHUB_RUN_ID=17 bash "$tools/agent-run.sh" || true
 }
 run_muse env AGENT_EFFORT=medium
-grep -q -- "^muse exec --model muse-spark-1.3 --approval-mode never --reasoning-effort medium " "$t/calls" || { echo "FAIL: muse call: $(cat "$t/calls")"; exit 1; }
+grep -q -- "^muse exec --model muse-spark-1.3 --contributor-mode off --approval-mode never --reasoning-effort medium " "$t/calls" || { echo "FAIL: muse call: $(cat "$t/calls")"; exit 1; }
 grep -q "cannot start subagents" "$t/calls" || { echo "FAIL: muse implement prompt lost the skip-reviews note"; exit 1; }
 [ ! -s "$t/muse-token" ] || { echo "FAIL: muse saw the Claude token"; exit 1; }
 run_muse env AGENT_MODEL=muse-wonder-1.0
-grep -q -- "--model muse-wonder-1.0 --approval-mode never [^-]" "$t/calls" && ! grep -q -- "--reasoning-effort" "$t/calls" || { echo "FAIL: muse without AGENT_EFFORT: $(cat "$t/calls")"; exit 1; }
+grep -q -- "--model muse-wonder-1.0 --contributor-mode off --approval-mode never [^-]" "$t/calls" && ! grep -q -- "--reasoning-effort" "$t/calls" || { echo "FAIL: muse without AGENT_EFFORT: $(cat "$t/calls")"; exit 1; }
+run_muse env AGENT_MODEL=muse-spark-1.3-contributor
+grep -q -- "^muse exec --model muse-spark-1.3 --contributor-mode on --approval-mode never " "$t/calls" || { echo "FAIL: contributor model: $(cat "$t/calls")"; exit 1; }
 PF=review-main.md run_muse env
 ! grep -q "cannot start subagents" "$t/calls" || { echo "FAIL: muse review prompt got the skip-reviews note"; exit 1; }
 run_muse env FAKE_MUSE_RC=1
 grep -q '^claude' "$t/calls" || { echo "FAIL: no claude fallback after muse failed: $(cat "$t/calls")"; exit 1; }
 # the adapter's own models and check, with a fake muse and a fake sign-in file
 printf '#!/bin/sh\nprintf "muse-wonder-1.0  Wonder\nmuse-spark-1.3\n"\n' > "$t/bin/muse"
-[ "$(PATH="$t/bin:$PATH" HOME="$t/home" bash "$tools/agents/muse.sh" models | tr '\t\n' ' ')" = "muse-wonder-1.0 muse-wonder-1.0 muse-spark-1.3 muse-spark-1.3 " ] || { echo "FAIL: muse models"; exit 1; }
+[ "$(PATH="$t/bin:$PATH" HOME="$t/home" bash "$tools/agents/muse.sh" models | tr '\t\n' ' ')" = "muse-wonder-1.0 muse-wonder-1.0 muse-spark-1.3 muse-spark-1.3 muse-spark-1.3-contributor muse-spark-1.3-contributor muse-spark-1.2-contributor muse-spark-1.2-contributor " ] || { echo "FAIL: muse models"; exit 1; }
 ! PATH="$t/bin:$PATH" HOME="$t/home" bash "$tools/agents/muse.sh" check || { echo "FAIL: muse check passed without a sign-in"; exit 1; }
 mkdir -p "$t/home/.config/muse"; echo '{}' > "$t/home/.config/muse/auth.json"
 PATH="$t/bin:$PATH" HOME="$t/home" bash "$tools/agents/muse.sh" check || { echo "FAIL: muse check failed when signed in"; exit 1; }
