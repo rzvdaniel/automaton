@@ -48,6 +48,13 @@ public sealed class AppVersionRestoreService(
     /// <exception cref="InvalidOperationException">The version's files are no longer stored.</exception>
     public async Task<DeploymentOperationResponse> RestoreAsync(Guid appId, int versionNumber, Guid userId, CancellationToken cancellationToken)
     {
+        var ownerId = await RestoreFilesAsync(appId, versionNumber, userId, cancellationToken);
+        return await deployment.AcceptAsync(appId, userId, ownerId, null, false, cancellationToken);
+    }
+
+    /// <summary>Puts the saved files in place (after saving the current ones) and returns the app owner's id.</summary>
+    internal async Task<Guid> RestoreFilesAsync(Guid appId, int versionNumber, Guid userId, CancellationToken cancellationToken)
+    {
         if (!await authorizationService.CanAccessAppAsync(appId, userId, cancellationToken))
             throw new KeyNotFoundException("App not found.");
         if (!await authorizationService.CanUpdateAppAsync(appId, userId, cancellationToken))
@@ -74,7 +81,7 @@ public sealed class AppVersionRestoreService(
             throw;
         }
 
-        return await deployment.AcceptAsync(appId, userId, ownerId, null, false, cancellationToken);
+        return ownerId;
     }
 
     private async Task<Guid> OwnerIdAsync(Guid appId, Guid userId, CancellationToken cancellationToken) =>
