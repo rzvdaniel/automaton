@@ -10,6 +10,7 @@
 #   UPGRADE_CANDIDATE       (true: install the not yet promoted candidate image server-vX.Y.Z-candidate, #1906)
 #   UPGRADE_UPDATER         (default: /opt/automaton-server/update.sh; checked for candidate support)
 #   UPGRADE_FINAL_CHECK_CMD (default: docker manifest inspect <public image>:server-vX.Y.Z; succeeds once promoted)
+#     It is word-split and run as a command, so treat it as trusted input: set it only from your own environment, never from issue text or other untrusted data.
 #   UPGRADE_PROMOTE_WAIT    (default: 6000 seconds an updater without candidate support waits for the promotion)
 #   UPGRADE_RUNNER_TIMEOUT  (default: 600)
 #   UPGRADE_POLL_INTERVAL   (default: 10)

@@ -419,6 +419,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -433,12 +435,16 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/setup-buildx-action@v3
       - name: Publish the candidate distribution image
+        id: push
         env:
           VERSION: ${{ inputs.version }}
           REPOSITORY: ${{ github.repository }}
         run: |
           image="ghcr.io/${REPOSITORY,,}-server-distribution:server-v$VERSION-candidate"
-          docker buildx build --platform linux/amd64 -f docker/Dockerfile.server-distribution -t "$image" --push .
+          docker buildx build --platform linux/amd64 -f docker/Dockerfile.server-distribution -t "$image" --push --metadata-file "$RUNNER_TEMP/push-metadata.json" .
+          digest=$(jq -r '."containerimage.digest" // empty' "$RUNNER_TEMP/push-metadata.json")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::No image digest in the push metadata"; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
   # The candidate install check passed (or was skipped with a written reason): the candidate image gets the stable tag
   # and the GitHub release is published.
@@ -471,12 +477,18 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
           REPOSITORY: ${{ github.repository }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
         run: |
           image="ghcr.io/${REPOSITORY,,}-server-distribution"
-          docker buildx imagetools create -t "$image:server-v$VERSION" "$image:server-v$VERSION-candidate"
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::The publish job returned no image digest"; exit 1; }
+          # Retag exactly the image the install check tested, not whatever the candidate tag points at now.
+          docker buildx imagetools create -t "$image:server-v$VERSION" "$image@$DIGEST"
           public_config=$(mktemp -d)
           trap 'rm -rf "$public_config"' EXIT
           docker --config "$public_config" pull "$image:server-v$VERSION"
+          stable=$(docker buildx imagetools inspect "$image:server-v$VERSION" --format '{{json .Manifest.Digest}}' | tr -d '"')
+          [[ "$stable" == "$DIGEST" ]] || { echo "::error::Stable tag digest $stable differs from the candidate $DIGEST"; exit 1; }
+          echo "Promoted $DIGEST as server-v$VERSION."
       - name: Publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

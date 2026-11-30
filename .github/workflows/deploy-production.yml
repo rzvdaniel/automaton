@@ -74,10 +74,10 @@ jobs:
           # Only the repository's own automation accounts count: anyone else can open an issue or comment.
           trusted="$TRUSTED_AUTHORS"
           num=$(gh issue list --repo "$GITHUB_REPOSITORY" --state all --search "\"Release $VERSION\" in:title" --json number,title,author \
-            --jq "[.[] | select(.title == \"Release $VERSION\" and ((\" $trusted \") | contains(\" \" + .author.login + \" \")))][0].number // empty")
+            --jq "[.[] | select(.title == \"Release $VERSION\" and (.author.login as \$l | (\" \" + env.TRUSTED_AUTHORS + \" \") | contains(\" \" + \$l + \" \")))][0].number // empty")
           [[ -n "$num" ]] || { echo "No 'Release $VERSION' summary issue by a trusted author ($trusted): verification has not run. Not deploying."; exit 1; }
           last=$(gh issue view "$num" --repo "$GITHUB_REPOSITORY" --json comments \
-            --jq '[.comments[] | select((" '"$trusted"' " | contains(" " + .author.login + " ")) and (.body | contains("<!-- release-summary: '"$VERSION"' -->"))] | last.body // ""')
+            --jq '[.comments[] | select((.author.login as $l | (" " + env.TRUSTED_AUTHORS + " ") | contains(" " + $l + " ")) and (.body | contains("<!-- release-summary: '"$VERSION"' -->"))] | last.body // ""')
           grep -q 'ready to deploy: yes' <<< "$last" || { echo "Release $VERSION verification summary (issue #$num, trusted authors only) does not say 'ready to deploy: yes'. Not deploying."; exit 1; }
           echo "Deploying $VERSION, approved by the environment reviewer, started by $GITHUB_ACTOR."
 
