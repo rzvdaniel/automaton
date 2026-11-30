@@ -4,8 +4,7 @@ namespace Automaton.Mcp.Modes;
 
 /// <summary>
 /// Defines the tool filtering and system prompt rules for a conversation mode.
-/// Implement this interface to add new modes — no changes needed in AutomatonMcpClient
-/// or AiConversationControllerBase.
+/// Implement this interface to add new modes — no changes needed in AutomatonMcpClient.
 /// </summary>
 public interface IConversationMode
 {
