@@ -154,10 +154,12 @@ async function workEnded(succeeded: boolean) {
   try {
     for (let attempt = 0; attempt < 150; attempt++) {
       await Promise.all([editorStore.refreshApp(appId.value), refreshTargets(), refreshExecutions()])
-      if (health.value === 'healthy') break
+      if (health.value === 'healthy') {
+        toast.add({ severity: 'success', summary: 'Updated', detail: 'The app is healthy.', life: 4000 })
+        break
+      }
       await new Promise((resolve) => setTimeout(resolve, 2000))
     }
-    toast.add({ severity: 'success', summary: 'Updated', detail: 'The app is healthy.', life: 4000 })
   } finally {
     transition.value = ''
   }
