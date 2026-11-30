@@ -27,7 +27,9 @@ jobs:
     concurrency:
       group: agent-finish
       cancel-in-progress: false
-    runs-on: [self-hosted, agent-finish]
+    # Repo variable AGENT_FINISH_RUNNER (JSON labels) is set to ["self-hosted","agent-finish"] once that runner is registered;
+    # until then finishing shares the agent runner, as before (#1942). 90 min = 60m review task plus the CI wait.
+    runs-on: ${{ fromJSON(vars.AGENT_FINISH_RUNNER || '["self-hosted","agent"]') }}
     timeout-minutes: 90
     steps:
       - name: Finish an open pull request that only lacks reviews
