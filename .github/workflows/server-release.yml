@@ -407,16 +407,46 @@ jobs:
           fi
           FAILED_STEP="$failed_step" bash scripts/ci/report-install-check-failure.sh
 
-  # Publishes the release as a pre-release while the candidate install check still runs (#1906): installers, "latest"
-  # and the install check's release lists ignore pre-releases, but the distribution image below carries the final tag
-  # at once (the updater has no other way to fetch an explicit version), so an update run without --version during the
-  # install check could pick it up; production only updates with an explicit version. The test server upgrades
-  # to the explicit tag and Verify release can start at once. `promote` makes it the latest release only
-  # after the install check passed; `withdraw` deletes it when the check failed.
+  # Publishes only a candidate image (server-vX.Y.Z-candidate) while the candidate install check runs (#1906). The
+  # updater's newest-stable pick and the installers never match that tag, so nobody gets an unchecked release, but the
+  # test server can install it at once and Verify release starts beside the install check. `promote` gives the image its
+  # stable tag and creates the GitHub release only after the install check passed; `withdraw` removes the candidate
+  # when it failed.
   publish:
     needs: [validate, bundle]
     if: ${{ !cancelled() && needs.bundle.result == 'success' }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate-bundle
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v3
+      - name: Publish the candidate distribution image
+        env:
+          VERSION: ${{ inputs.version }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          image="ghcr.io/${REPOSITORY,,}-server-distribution:server-v$VERSION-candidate"
+          docker buildx build --platform linux/amd64 -f docker/Dockerfile.server-distribution -t "$image" --push .
+
+  # The candidate install check passed (or was skipped with a written reason): the candidate image gets the stable tag
+  # and the GitHub release is published.
+  promote:
+    needs: [validate, publish, install-check]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && (needs.install-check.result == 'success' || needs.validate.outputs.skip_install_check == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: write
       packages: write
@@ -437,62 +467,51 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/setup-buildx-action@v3
-      - name: Publish public distribution image
+      - name: Give the image its stable tag
         env:
           VERSION: ${{ inputs.version }}
           REPOSITORY: ${{ github.repository }}
         run: |
-          image="ghcr.io/${REPOSITORY,,}-server-distribution:server-v$VERSION"
-          docker buildx build --platform linux/amd64 -f docker/Dockerfile.server-distribution -t "$image" --push .
+          image="ghcr.io/${REPOSITORY,,}-server-distribution"
+          docker buildx imagetools create -t "$image:server-v$VERSION" "$image:server-v$VERSION-candidate"
           public_config=$(mktemp -d)
           trap 'rm -rf "$public_config"' EXIT
-          docker --config "$public_config" pull "$image"
+          docker --config "$public_config" pull "$image:server-v$VERSION"
       - name: Publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ inputs.version }}
-          SKIP_INSTALL_CHECK: ${{ needs.validate.outputs.skip_install_check }}
         run: |
           # The body is the release report; fall back to generated notes if the report job produced nothing.
           notes=(--generate-notes)
           [[ -s release-body.md ]] && notes=(--notes-file release-body.md)
-          pre=(--prerelease)
-          [[ "$SKIP_INSTALL_CHECK" == true ]] && pre=()
-          gh release create "server-v$VERSION" --verify-tag "${pre[@]}" --title "Automaton Server $VERSION" "${notes[@]}" automaton-server.tar.gz automaton-server.tar.gz.sha256 scripts/install-automaton.sh scripts/update-automaton.sh scripts/cli/install.sh scripts/cli/install.ps1
+          gh release create "server-v$VERSION" --verify-tag --title "Automaton Server $VERSION" "${notes[@]}" automaton-server.tar.gz automaton-server.tar.gz.sha256 scripts/install-automaton.sh scripts/update-automaton.sh scripts/cli/install.sh scripts/cli/install.ps1
 
-  # The candidate install check passed (or was skipped with a written reason): the pre-release becomes the latest release.
-  promote:
-    needs: [validate, publish, install-check]
-    if: ${{ !cancelled() && needs.publish.result == 'success' && (needs.install-check.result == 'success' || needs.validate.outputs.skip_install_check == 'true') }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - name: Make the release the latest
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ inputs.version }}
-        run: gh release edit "server-v$VERSION" --prerelease=false --latest
-
-  # The install check failed: take the pre-release away so it is never installable. The tag stays (a rerun reuses it).
+  # The install check failed or was cancelled: remove the candidate image (best effort). No stable tag or GitHub
+  # release was ever created. The git tag stays (a rerun reuses it).
   withdraw:
     needs: [validate, publish, install-check]
     if: ${{ !cancelled() && needs.publish.result == 'success' && (needs.install-check.result == 'failure' || needs.install-check.result == 'cancelled') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      contents: write
+      packages: write
     steps:
-      - name: Delete the pre-release
+      - name: Delete the candidate image
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
           VERSION: ${{ inputs.version }}
+          OWNER: ${{ github.repository_owner }}
+          REPOSITORY: ${{ github.repository }}
         run: |
-          gh release delete "server-v$VERSION" --yes
-          echo "::error::The install check failed, so server-v$VERSION was withdrawn. If the test server already upgraded to it, treat that version as failed."
+          pkg="${REPOSITORY#*/}-server-distribution"; pkg=${pkg,,}
+          id=$(gh api --paginate "users/$OWNER/packages/container/$pkg/versions" --jq ".[] | select(.metadata.container.tags | index(\"server-v$VERSION-candidate\")) | .id" 2>/dev/null | head -1 || true)
+          if [[ -n "$id" ]] && gh api -X DELETE "users/$OWNER/packages/container/$pkg/versions/$id" > /dev/null 2>&1; then
+            echo "Deleted the candidate image."
+          else
+            echo "::warning::Could not delete the candidate image server-v$VERSION-candidate; it is never matched as a stable release."
+          fi
+          echo "::error::The install check did not pass, so server-v$VERSION was not released. If the test server already installed the candidate, treat that version as failed."
 
   # Standalone CLI binaries (self-contained, no .NET needed), attached to the release the publish job created.
   # Each one is built on its own platform and must answer --help and --version before it is uploaded.
@@ -624,7 +643,7 @@ jobs:
     needs: publish
     if: github.ref == 'refs/heads/main'
     runs-on: [self-hosted, agent]
-    timeout-minutes: 30
+    timeout-minutes: 130
     permissions:
       contents: read
       actions: write
@@ -638,6 +657,8 @@ jobs:
       - name: Upgrade test server and Runners
         env:
           VERSION: ${{ inputs.version }}
+          UPGRADE_CANDIDATE: 'true'
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: bash .agents/tools/upgrade-test-server.sh "$VERSION"
       # Start the release check right after the upgrade; Verify release's daily poll only catches missed or manual upgrades.
       - name: Start the release check

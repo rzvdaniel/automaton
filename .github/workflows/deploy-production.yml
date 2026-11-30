@@ -62,17 +62,23 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
+          # Accounts whose Release summary issue and comment count; set the repository variable to change them.
+          TRUSTED_AUTHORS: ${{ vars.RELEASE_TRUSTED_AUTHORS || 'rzvdaniel rzvdaniel-bot github-actions' }}
         run: |
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Version must look like 0.2.103."; exit 1; }
           # Install check and verification run side by side (#1906); production needs both results.
-          # The install check passed when the release is no longer a pre-release (server-release.yml promotes it only then).
-          pre=$(gh release view "server-v$VERSION" --repo "$GITHUB_REPOSITORY" --json isPrerelease --jq .isPrerelease 2>/dev/null || echo missing)
-          [[ "$pre" == false ]] || { echo "server-v$VERSION is $([[ $pre == true ]] && echo 'still a pre-release: the install check has not passed' || echo 'not published'). Not deploying."; exit 1; }
-          # Verification passed when the Release summary issue's latest summary comment says ready to deploy: yes.
-          num=$(gh issue list --repo "$GITHUB_REPOSITORY" --state all --search "\"Release $VERSION\" in:title" --json number,title --jq "[.[] | select(.title == \"Release $VERSION\")][0].number // empty")
-          [[ -n "$num" ]] || { echo "No 'Release $VERSION' summary issue: verification has not run. Not deploying."; exit 1; }
-          last=$(gh issue view "$num" --repo "$GITHUB_REPOSITORY" --json comments --jq '[.comments[].body | select(contains("<!-- release-summary: '"$VERSION"' -->"))] | last // ""')
-          grep -q 'ready to deploy: yes' <<< "$last" || { echo "Release $VERSION verification summary (issue #$num) does not say 'ready to deploy: yes'. Not deploying."; exit 1; }
+          # The install check passed when the GitHub release exists: server-release.yml publishes it only after the check.
+          pre=$(gh release view "server-v$VERSION" --repo "$GITHUB_REPOSITORY" --json isPrerelease,isDraft --jq '.isPrerelease or .isDraft' 2>/dev/null || echo missing)
+          [[ "$pre" == false ]] || { echo "server-v$VERSION has no published release: the install check has not passed. Not deploying."; exit 1; }
+          # Verification passed when the latest summary comment on the Release summary issue says ready to deploy: yes.
+          # Only the repository's own automation accounts count: anyone else can open an issue or comment.
+          trusted="$TRUSTED_AUTHORS"
+          num=$(gh issue list --repo "$GITHUB_REPOSITORY" --state all --search "\"Release $VERSION\" in:title" --json number,title,author \
+            --jq "[.[] | select(.title == \"Release $VERSION\" and ((\" $trusted \") | contains(\" \" + .author.login + \" \")))][0].number // empty")
+          [[ -n "$num" ]] || { echo "No 'Release $VERSION' summary issue by a trusted author ($trusted): verification has not run. Not deploying."; exit 1; }
+          last=$(gh issue view "$num" --repo "$GITHUB_REPOSITORY" --json comments \
+            --jq '[.comments[] | select((" '"$trusted"' " | contains(" " + .author.login + " ")) and (.body | contains("<!-- release-summary: '"$VERSION"' -->"))] | last.body // ""')
+          grep -q 'ready to deploy: yes' <<< "$last" || { echo "Release $VERSION verification summary (issue #$num, trusted authors only) does not say 'ready to deploy: yes'. Not deploying."; exit 1; }
           echo "Deploying $VERSION, approved by the environment reviewer, started by $GITHUB_ACTOR."
 
       - name: Update production

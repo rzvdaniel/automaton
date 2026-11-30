@@ -113,6 +113,9 @@ with tarfile.open(sys.argv[1], 'r:gz') as archive:
 PY
 bundle="$working/automaton-server"
 [[ -f "$bundle/release.env" && -f "$bundle/compose.yaml" && -f "$bundle/version" && -f "$bundle/update.sh" && -f "$bundle/install.sh" ]] || { echo 'The release bundle is incomplete.' >&2; exit 1; }
+# A candidate (server-vX.Y.Z-candidate) is the same bundle published under a tag the newest-stable pick never matches,
+# so a release can be installed and checked before it becomes the stable one (#1906). The bundle names the real version.
+version=${version%-candidate}
 [[ "$(cat "$bundle/version")" == "$version" ]] || { echo 'Release version does not match the bundle.' >&2; exit 1; }
 # Continue with the verified release's own updater, so changes to the update procedure itself
 # apply in this update instead of the next one. It reuses this verified bundle offline.
