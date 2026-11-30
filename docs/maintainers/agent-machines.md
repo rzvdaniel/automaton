@@ -5,7 +5,7 @@ timeout and logs in the Actions run. Replaces `scripts/agent-queue/` once the pi
 
 | Workflow | Trigger | What it does |
 | --- | --- | --- |
-| `agent-issue.yml` | issue labelled `agent:go` by `rzvdaniel` or `rzvdaniel-bot` | Runs `.agents/jobs/implement-issue.md` for the issue (180 min). Then, if an open PR of the issue lacks only the main review and/or security pass, `agent-finish-pr.sh` runs `.agents/jobs/finish-pr.md` (60 min): reviewers post with the runner's other logins and the gate merges. Success: card to **Verify**. Failure or timeout: `agent:failed`, a comment with the run link, card to **Inbox** (it needs the owner; Ready only holds work `pick` takes). Agent Keeper's **Pick up** Action starts the next card within 10 minutes. |
+| `agent-issue.yml` | issue labelled `agent:go` by `rzvdaniel` or `rzvdaniel-bot` | Runs `.agents/jobs/implement-issue.md` for the issue (90 min). Then, if an open PR of the issue lacks only the main review and/or security pass, `agent-finish-pr.sh` runs `.agents/jobs/finish-pr.md` (60 min): reviewers post with the runner's other logins and the gate merges. Success: card to **Verify**. Failure or timeout: `agent:failed`, a comment with the run link, card to **Inbox** (it needs the owner; Ready only holds work `pick` takes). Agent Keeper's **Pick up** Action starts the next card within 10 minutes. |
 
 Picking (Agent Keeper's Pick up, board 17; `agent-board.sh pick` by hand): does nothing while an `agent:go` issue is open; takes the top **Ready for agents** card; a card with
 `needs-shape` or no **Done when** goes to **Inbox** with one comment; a card labelled `agent:failed` is skipped until the

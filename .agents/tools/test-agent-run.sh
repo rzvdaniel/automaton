@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Test agent-run.sh with fake claude/agy/gh and a temp repo: shared checkout stays on main, worktree removed after the run.
 set -euo pipefail
-unset AGENT_CLI AGENT_MODEL AGENT_REPO AGENT_RECORD AGENT_EFFORT AGENT_FALLBACK_CLI AGENT_FALLBACK_MODEL AGENT_TASK_TIMEOUT AGENT_AGY_TIMEOUT ISSUE_URL PR_URL
+unset AGENT_CLI AGENT_MODEL AGENT_REPO AGENT_RECORD AGENT_EFFORT AGENT_FALLBACK_CLI AGENT_FALLBACK_MODEL AGENT_TASK_TIMEOUT AGENT_AGY_TIMEOUT AGENT_TIMEOUT_KILL_AFTER ISSUE_URL PR_URL
 tools=$(cd "$(dirname "$0")" && pwd)
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 git init -q --bare "$t/origin.git"
@@ -84,18 +84,78 @@ exit 0
 ' "$t" "$t" > "$t/bin/claude"
 run_agy env FAKE_AGY_RC=1 FAKE_PRS=1 AGENT_REPO=o/other
 grep -q agents-ok "$t/calls" || { echo "FAIL: fallback in another repo lost the agents: $(cat "$t/calls")"; exit 1; }
-# #1933: a run that sleeps past AGENT_TASK_TIMEOUT is stopped at the cap (exit 124) and posts a hand-off comment with the tail of the log;
+# #1933: a run that sleeps past AGENT_TASK_TIMEOUT is stopped at the cap (exit 124) and posts a sanitized, bounded, indented hand-off comment;
 # the fallback gets only what is left of the cap, not a new budget.
-printf '#!/bin/sh\necho "step 1 done"\necho "last error: stuck waiting"\nsleep 10\n' > "$t/bin/agy"
+printf '#!/bin/sh
+echo "step 1 done"
+echo "Authorization: Bearer FAKE_BEARER_12345"
+echo "token=ghp_FAKEGITHUBTOKEN"
+echo "sk-ant-oat01-FAKE_CLAUDE_OAUTH"
+echo "AGE-SECRET-KEY-1FAKEAGEKEY"
+echo "literal-oauth-secret-value"
+echo "\`\`\`"
+echo "INJECTED_TOP_LEVEL_TEXT"
+echo "\`\`\`"
+echo "last error: stuck waiting"
+sleep 10
+' > "$t/bin/agy"
 printf '#!/bin/sh\necho "claude-fallback-ran" >> "%s/calls"\nsleep 10\n' "$t" > "$t/bin/claude"
 chmod +x "$t/bin/agy" "$t/bin/claude"
 rm -f "$t/calls" "$t/comments"
 rc=0
 HOME="$t/home" PATH="$t/bin:$PATH" AGENT_WORKDIR="$t/base" AGENT_WORK_ROOT="$t/work" PROMPT_FILE=prompt.md \
-  AGENT_CLI=agy AGENT_TASK_TIMEOUT=2s ISSUE_URL=https://github.com/o/automaton/issues/42 GITHUB_RUN_ID=11 \
+  AGENT_CLI=agy AGENT_TASK_TIMEOUT=2s CLAUDE_CODE_OAUTH_TOKEN="literal-oauth-secret-value" \
+  ISSUE_URL=https://github.com/o/automaton/issues/42 GITHUB_RUN_ID=11 \
   bash "$tools/agent-run.sh" || rc=$?
 [ "$rc" = 124 ] || { echo "FAIL: expected exit 124 on cap, got $rc"; exit 1; }
 [ ! -f "$t/calls" ] || { echo "FAIL: fallback ran after cap was already exhausted: $(cat "$t/calls")"; exit 1; }
 grep -q "hit the 2s time cap" "$t/comments" || { echo "FAIL: missing cap hand-off comment: $(cat "$t/comments")"; exit 1; }
-grep -q "last error: stuck waiting" "$t/comments" || { echo "FAIL: cap hand-off comment missing log tail: $(cat "$t/comments")"; exit 1; }
+grep -q "untrusted raw tool output" "$t/comments" || { echo "FAIL: missing untrusted data label: $(cat "$t/comments")"; exit 1; }
+grep -q "    last error: stuck waiting" "$t/comments" || { echo "FAIL: cap hand-off comment missing indented log tail: $(cat "$t/comments")"; exit 1; }
+! grep -qE "FAKE_BEARER_12345|ghp_FAKEGITHUBTOKEN|sk-ant-oat01|AGE-SECRET-KEY|literal-oauth-secret-value" "$t/comments" \
+  || { echo "FAIL: secret leaked into hand-off comment: $(cat "$t/comments")"; exit 1; }
+! grep -q '^```' "$t/comments" || { echo "FAIL: unindented code fence in hand-off comment: $(cat "$t/comments")"; exit 1; }
+grep -q '    INJECTED_TOP_LEVEL_TEXT' "$t/comments" || { echo "FAIL: fence breakout not neutralized: $(cat "$t/comments")"; exit 1; }
+# #1933: byte cap keeps comment well under GitHub's 65,536-char limit even with 40 huge lines
+printf '#!/bin/sh\ni=0; while [ "$i" -lt 45 ]; do printf "%%02000d\\n" "$i"; i=$((i+1)); done\nsleep 10\n' > "$t/bin/claude"
+chmod +x "$t/bin/claude"
+rm -f "$t/comments"
+rc=0
+HOME="$t/home" PATH="$t/bin:$PATH" AGENT_WORKDIR="$t/base" AGENT_WORK_ROOT="$t/work" PROMPT_FILE=prompt.md \
+  AGENT_CLI=claude AGENT_TASK_TIMEOUT=1s ISSUE_URL=https://github.com/o/automaton/issues/42 GITHUB_RUN_ID=12 \
+  bash "$tools/agent-run.sh" || rc=$?
+[ "$rc" = 124 ] || { echo "FAIL: expected exit 124 on large-log cap, got $rc"; exit 1; }
+comment_bytes=$(wc -c < "$t/comments")
+[ "$comment_bytes" -gt 100 ] && [ "$comment_bytes" -lt 10000 ] || { echo "FAIL: hand-off comment size out of bounds: $comment_bytes"; exit 1; }
+# #1933: exit 137 (SIGKILL after ignoring SIGTERM) also posts the hand-off comment
+printf '#!/bin/sh\ntrap "" TERM\necho "hung ignoring sigterm"\nwhile true; do sleep 1; done\n' > "$t/bin/claude"
+chmod +x "$t/bin/claude"
+rm -f "$t/comments"
+rc=0
+HOME="$t/home" PATH="$t/bin:$PATH" AGENT_WORKDIR="$t/base" AGENT_WORK_ROOT="$t/work" PROMPT_FILE=prompt.md \
+  AGENT_CLI=claude AGENT_TASK_TIMEOUT=1s AGENT_TIMEOUT_KILL_AFTER=1 ISSUE_URL=https://github.com/o/automaton/issues/42 GITHUB_RUN_ID=13 \
+  bash "$tools/agent-run.sh" || rc=$?
+[ "$rc" = 137 ] || { echo "FAIL: expected exit 137 on SIGKILL cap, got $rc"; exit 1; }
+grep -q "    hung ignoring sigterm" "$t/comments" || { echo "FAIL: exit 137 did not post hand-off comment: $(cat "$t/comments")"; exit 1; }
+# #1933: split budget gives fallback only the remaining time in the shared cap
+printf '#!/bin/sh\necho "agy-ran" >> "%s/calls"\nsleep 10\n' "$t" > "$t/bin/agy"
+printf '#!/bin/sh\necho "claude-fallback-ran" >> "%s/calls"\necho "fallback tail"\nsleep 10\n' "$t" > "$t/bin/claude"
+chmod +x "$t/bin/agy" "$t/bin/claude"
+rm -f "$t/calls" "$t/comments"
+rc=0
+HOME="$t/home" PATH="$t/bin:$PATH" AGENT_WORKDIR="$t/base" AGENT_WORK_ROOT="$t/work" PROMPT_FILE=prompt.md \
+  AGENT_CLI=agy AGENT_AGY_TIMEOUT=1s AGENT_TASK_TIMEOUT=3s ISSUE_URL=https://github.com/o/automaton/issues/42 GITHUB_RUN_ID=14 \
+  bash "$tools/agent-run.sh" || rc=$?
+[ "$rc" = 124 ] || { echo "FAIL: expected exit 124 on split-budget cap, got $rc"; exit 1; }
+grep -q "claude-fallback-ran" "$t/calls" || { echo "FAIL: fallback did not run with remaining budget: $(cat "$t/calls")"; exit 1; }
+grep -q "fallback: yes" "$t/comments" || { echo "FAIL: split-budget hand-off comment missing fallback: yes: $(cat "$t/comments")"; exit 1; }
+# #1933: review runs do not post raw reviewer transcripts on timeout
+cp "$t/base/prompt.md" "$t/base/review-main.md"
+rm -f "$t/comments"
+rc=0
+HOME="$t/home" PATH="$t/bin:$PATH" AGENT_WORKDIR="$t/base" AGENT_WORK_ROOT="$t/work" PROMPT_FILE=review-main.md \
+  AGENT_CLI=claude AGENT_TASK_TIMEOUT=1s ISSUE_URL=https://github.com/o/automaton/issues/42 GITHUB_RUN_ID=15 \
+  bash "$tools/agent-run.sh" || rc=$?
+[ "$rc" = 124 ] || { echo "FAIL: expected exit 124 on review cap, got $rc"; exit 1; }
+[ ! -f "$t/comments" ] || { echo "FAIL: review run posted raw transcript comment: $(cat "$t/comments")"; exit 1; }
 echo "PASS"
