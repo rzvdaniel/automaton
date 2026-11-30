@@ -28,6 +28,9 @@ jobs:
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           RUN_URL: ${{ github.event.workflow_run.html_url }}
+          AGENT_PICKUP_URL: ${{ vars.AGENT_PICKUP_URL }}
+          AGENT_PICKUP_APP_ID: ${{ vars.AGENT_PICKUP_APP_ID }}
+          AGENT_PICKUP_KEY: ${{ secrets.AGENT_PICKUP_KEY }}
         run: |
           python3 "$HOME/automaton/.agents/tools/install-check-finish.py" \
             --repo "$REPO" \

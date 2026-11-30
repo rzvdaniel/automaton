@@ -26,4 +26,22 @@ grep -q 'issue edit 3 .*--add-label agent:go' "$t/calls" || { echo "FAIL: card 3
 # move must succeed when the card is first in a long list (gh gets SIGPIPE if awk exits early, #1941)
 BIG=1 bash "$d/agent-board.sh" move rzvdaniel/automaton 7 Done || { echo "FAIL: move exited $? for a card first in a long list"; exit 1; }
 grep -q 'item-edit --id first ' "$t/calls" || { echo "FAIL: card not moved"; exit 1; }
+# kick (#1953): success on first try, retries then comment on final failure, no-op when unconfigured
+cat > "$t/curl" <<'F'
+#!/usr/bin/env bash
+cat > /dev/null; echo "curl $*" >> "$T/calls"; printf '%s' "${FAKE_CODE:-200}"
+F
+chmod +x "$t/curl"; export AGENT_CURL=$t/curl AGENT_PICKUP_URL=http://x AGENT_PICKUP_APP_ID=app1 AGENT_PICKUP_KEY=secretkey AGENT_PICKUP_DELAY=0
+: > "$t/calls"; bash "$d/agent-board.sh" kick r/x 9 >/dev/null
+grep -q 'actions/pick/executions' "$t/calls" || { echo "FAIL: kick did not call the API"; exit 1; }
+! grep -q 'secretkey' "$t/calls" || { echo "FAIL: key on the command line"; exit 1; }
+! grep -q 'issue comment' "$t/calls" || { echo "FAIL: comment on success"; exit 1; }
+: > "$t/calls"; FAKE_CODE=500 bash "$d/agent-board.sh" kick r/x 9 >/dev/null 2>&1 || { echo "FAIL: kick failure must not fail the caller"; exit 1; }
+[[ $(grep -c '^curl' "$t/calls") == 3 ]] || { echo "FAIL: expected 3 tries"; exit 1; }
+grep -q 'issue comment 9 -R r/x' "$t/calls" || { echo "FAIL: no failure comment"; exit 1; }
+: > "$t/calls"; bash "$d/agent-board.sh" move rzvdaniel/automaton 1 "Ready for agents" >/dev/null
+grep -q '^curl' "$t/calls" || { echo "FAIL: move to Ready did not kick"; exit 1; }
+: > "$t/calls"; bash "$d/agent-board.sh" move rzvdaniel/automaton 1 Verify >/dev/null
+! grep -q '^curl' "$t/calls" || { echo "FAIL: move to Verify kicked"; exit 1; }
+: > "$t/calls"; AGENT_PICKUP_KEY= bash "$d/agent-board.sh" kick >/dev/null 2>&1; ! grep -q '^curl' "$t/calls" || { echo "FAIL: unconfigured kick called API"; exit 1; }
 echo "ok"

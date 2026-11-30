@@ -93,6 +93,9 @@ jobs:
       NUMBER: ${{ github.event.issue.number || inputs.number }}
       RESULT: ${{ needs.run.result }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      AGENT_PICKUP_URL: ${{ vars.AGENT_PICKUP_URL }}
+      AGENT_PICKUP_APP_ID: ${{ vars.AGENT_PICKUP_APP_ID }}
+      AGENT_PICKUP_KEY: ${{ secrets.AGENT_PICKUP_KEY }}
     steps:
       - name: Move the card
         run: |
@@ -121,7 +124,8 @@ jobs:
             gh issue comment "$NUMBER" -R "$REPO" --body "Agent run failed ($RESULT): $RUN_URL. Moved to Inbox, it needs the owner. Comment here and move the card to Ready for agents to let it run again." || true
             "$B" move "$REPO" "$NUMBER" "Inbox" || true
           fi
-          # Agent Keeper's Pick up Action (every 10 minutes) starts the next card.
+          # Start Agent Keeper's Pick up now (#1953); the 10-minute timer stays as the safety net.
+          "$B" kick "$REPO" "$NUMBER" || true
 
   refuse:
     # agent:go added by anyone else: take it off again so the queue is not blocked
