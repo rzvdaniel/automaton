@@ -25,6 +25,8 @@ function app(requiresAuthentication: boolean) {
   return { id: 'app-id', isPublished: false, requiresAuthentication } as never
 }
 
+const mounted: { unmount: () => void }[] = []
+
 async function mountView(requiresAuthentication: boolean, framable = true) {
   mocks.canBeFramed.mockResolvedValue(framable)
   mocks.get.mockResolvedValue(app(requiresAuthentication))
@@ -35,12 +37,17 @@ async function mountView(requiresAuthentication: boolean, framable = true) {
   await router.push('/apps/app-id/application')
   await router.isReady()
   const wrapper = mount(AppRuntimeView, { global: { plugins: [router, ToastService], stubs: { ProgressSpinner: true } } })
+  mounted.push(wrapper)
   await flushPromises()
   return wrapper
 }
 
 describe('AppRuntimeView runtime bootstrap', () => {
-  afterEach(() => vi.clearAllMocks())
+  afterEach(() => {
+    mounted.splice(0).forEach((w) => w.unmount())
+    vi.clearAllMocks()
+    localStorage.clear()
+  })
 
   it('bootstraps authenticated runtime access before loading the canonical iframe URL', async () => {
     const wrapper = await mountView(true)
@@ -78,6 +85,39 @@ describe('AppRuntimeView runtime bootstrap', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('renews the app session when the tab becomes visible or focused again', async () => {
+    await mountView(true)
+    mocks.createRuntimeLaunch.mockClear()
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(mocks.createRuntimeLaunch).toHaveBeenCalledTimes(1)
+    window.dispatchEvent(new Event('focus'))
+    await flushPromises()
+    expect(mocks.createRuntimeLaunch).toHaveBeenCalledTimes(2)
+  })
+
+  it('retries once after the Studio session is refreshed when a renewal fails', async () => {
+    await mountView(true)
+    mocks.createRuntimeLaunch.mockClear()
+    authMocks.refreshToken.mockClear()
+    mocks.createRuntimeLaunch.mockRejectedValueOnce({ response: { status: 401 } }).mockResolvedValue({ runtimeToken: '' })
+    window.dispatchEvent(new Event('focus'))
+    await flushPromises()
+    expect(mocks.createRuntimeLaunch).toHaveBeenCalledTimes(2)
+    expect(authMocks.refreshToken).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not refresh the Studio session again when another tab just did', async () => {
+    await mountView(true)
+    mocks.createRuntimeLaunch.mockClear()
+    authMocks.refreshToken.mockClear()
+    localStorage.setItem('automaton-studio-session-refreshed-at', String(Date.now()))
+    window.dispatchEvent(new Event('focus'))
+    await flushPromises()
+    expect(authMocks.refreshToken).not.toHaveBeenCalled()
+    expect(mocks.createRuntimeLaunch).toHaveBeenCalledTimes(1)
   })
 
   it('shows a note and an Open in a new tab button instead of a blank frame when the app forbids framing', async () => {
