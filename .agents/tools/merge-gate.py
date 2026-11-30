@@ -239,7 +239,7 @@ def changed_lines(patch: str) -> list[int]:
             lines.append(new)
             new += 1
         elif row.startswith("-"):
-            lines.append(new)
+            lines += [max(new - 1, 1), new]  # a deleted line belongs to the area above it and to the one below it
         else:
             new += 1
     return lines
@@ -254,6 +254,9 @@ def script_modes(text: str, patch: str) -> set[str]:
             area = marker.group(1)
         area_at[number] = area
     last = max(area_at, default=0)
+    # Adding, moving or removing a marker can relabel code: that needs the whole check.
+    if any(AREA_MARKER.match(row[1:]) for row in (patch or "").splitlines() if row[:1] in "+-" and not row.startswith(("+++", "---"))):
+        return {"all"}
     return {AREA_MODES.get(area_at.get(min(n, last), "shared"), "all") for n in changed_lines(patch)} or {"all"}
 
 

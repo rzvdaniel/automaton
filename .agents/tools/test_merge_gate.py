@@ -277,6 +277,17 @@ class InstallCheck(unittest.TestCase):
             self.assertIn("install-check", failed(gate.check(self.script_item(patch, [self.titled("fresh")]), PATTERNS)))
             self.assertNotIn("install-check", failed(gate.check(self.script_item(patch, [self.titled("all")]), PATTERNS)))
 
+    def test_moving_a_marker_or_deleting_above_one_needs_all(self):
+        marker = "@@ -7,1 +7,1 @@\n-up_a\n+# install-check-area: scan"
+        deletion = "@@ -6,2 +6,1 @@\n # install-check-area: upgrade\n-up_a"
+        above = "@@ -6,1 +5,0 @@\n-# install-check-area: upgrade"
+        for patch in (marker, above):
+            self.assertIn("install-check", failed(gate.check(self.script_item(patch, [self.titled("fresh")]), PATTERNS)))
+        # A deletion on the last line of the scan block also belongs to the area below it (upgrade).
+        gone = "@@ -5,2 +5,1 @@\n }\n-fi"
+        self.assertIn("install-check", failed(gate.check(self.script_item(gone, [self.titled("fresh")]), PATTERNS)))
+        self.assertNotIn("install-check", failed(gate.check(self.script_item(gone, [self.titled("all")]), PATTERNS)))
+
     def test_run_without_mode_in_title_counts_as_all(self):
         self.assertEqual(gate.run_mode("Release install check"), "all")
         self.assertEqual(gate.run_mode("Release install check [mode=restore]"), "restore")

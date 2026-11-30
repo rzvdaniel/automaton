@@ -1005,7 +1005,7 @@ REMOTE
     echo "All checks passed ($mode)"
     exit 0
 fi
-# install-check-area: scan
+# install-check-area: shared
 if [[ "$mode" == fullscan ]]; then
     step 'Signed-in full scan'
     [[ -n "${API_SPEC:-}" ]] || fail 'fullscan needs API_SPEC (the release openapi.json)'
