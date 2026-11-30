@@ -225,7 +225,13 @@ jobs:
             --jq '[.[] | select((.isDraft or .isPrerelease) | not) | select(.tagName | startswith("server-v"))] | sort_by(.createdAt) | reverse | .[].tagName')
           current="server-v${{ needs.openapi.outputs.version }}"
           previous=''
-          for t in "${tags[@]}"; do [[ "$t" != "$current" ]] && { previous="$t"; break; }; done
+          # The release just older than the one under test (newest first), so an explicit older version never "upgrades" down.
+          seen=0
+          for t in "${tags[@]}"; do
+            if [[ $seen == 1 ]]; then previous="$t"; break; fi
+            [[ "$t" == "$current" ]] && seen=1
+          done
+          [[ $seen == 1 ]] || previous="${tags[0]}"
           [[ -n "$previous" ]] || { echo "::error::No previous server release to upgrade from."; exit 1; }
           echo "version=${current#server-v}" >> "$GITHUB_OUTPUT"
           echo "previous=${previous#server-v}" >> "$GITHUB_OUTPUT"
