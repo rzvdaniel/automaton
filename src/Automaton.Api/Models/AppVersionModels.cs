@@ -17,6 +17,8 @@ public class AppVersionDto
     public Guid? AiSessionId { get; set; }
     public string? AiModel { get; set; }
     public bool SnapshotCreated { get; set; } = true;
+    /// <summary>The version's files are still stored (old ones are pruned), so it can be restored.</summary>
+    public bool Restorable { get; set; }
 }
 
 /// <summary>
