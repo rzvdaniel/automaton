@@ -12,12 +12,12 @@
 #   release-install-check.sh --only <steps> --target <domain>
 #                                             run only the named steps against an already installed test server
 #                                             (skips install and teardown; never runs install, upgrade or restore).
-#                                             Steps: install, upgrade, smoke, scan, restore, data, runner, email, schedules, secrets, api
+#                                             Steps: install, upgrade, smoke, scan, restore, data, runner, email, api
 # Environment: HCLOUD_TOKEN (project "automaton-ci" only), CLOUDFLARE_DNS_TOKEN (Zone.DNS edit on the test domain only),
 # API_SPEC (path of the release's openapi.json: the fresh scan also scans the whole API signed in), VERSION / PREVIOUS (X.Y.Z), optional CI_DOMAIN (automatontest.fyi), CI_EMAIL, SERVER_TYPES ("cx23 cpx12"),
 # LOCATIONS ("nbg1 fsn1 hel1"), CI_TLS_CERT / CI_TLS_KEY (PEM of the wildcard for *.ci.$CI_DOMAIN and *.apps.ci.$CI_DOMAIN, from
 # ci-certificate.yml: installs with --tls-mode custom on the fixed ci names and asks Let's Encrypt for nothing; an installer
-# that predates custom mode, or no certificate, falls back to one Let's Encrypt sub-domain per run), RUN_ID, RESTORE_WRONG_KEY=1 (restore mode: use a wrong key, the job must fail). Secrets are never printed; the administrator password is generated here and
+# that predates custom mode, or no certificate, falls back to one Let's Encrypt sub-domain per run), RUN_ID, RESTORE_WRONG_KEY=1 (restore mode: use a wrong key, the job must fail), UPGRADE_REMOVE_MARKER=1 (upgrade/all mode: remove the upgrade marker before reading it back, the job must fail). Secrets are never printed; the administrator password is generated here and
 # lives only in a variable and a root-only file on the throwaway server.
 set -euo pipefail
 
@@ -605,7 +605,103 @@ scan() { # scan LABEL [api]: "api" adds the signed-in scan of the whole API (fre
     summary "- $1: scan passed"
 }
 
+check_email_delivery() {
+    step 'Email delivery (Mailpit: invite and password reset)'
+    remote "bash -s" <<REMOTE || { on_failure; fail 'Email delivery check failed (see the lines above)'; }
+set -euo pipefail
+api_container=\$(docker ps -q --filter label=com.docker.compose.service=api | head -1)
+test -n "\$api_container"
+net=\$(docker inspect --format '{{range \$k,\$v := .NetworkSettings.Networks}}{{\$k}}{{"\n"}}{{end}}' "\$api_container" | head -1)
+test -n "\$net"
+docker rm -f ci-mailpit >/dev/null 2>&1 || true
+trap 'docker rm -f ci-mailpit >/dev/null 2>&1 || true' EXIT
+docker run -d --name ci-mailpit --network "\$net" -p 127.0.0.1:8025:8025 \
+    -e MP_SMTP_AUTH_ACCEPT_ANY=1 -e MP_SMTP_AUTH_ALLOW_INSECURE=1 \
+    axllent/mailpit:latest >/dev/null
+for i in \$(seq 1 30); do
+    curl -fsS http://127.0.0.1:8025/api/v1/messages >/dev/null 2>&1 && break
+    sleep 2
+done
+curl -fsS http://127.0.0.1:8025/api/v1/messages >/dev/null
+
+pw=\$(cat /root/ci-password)
+token=\$(python3 -c 'import json, sys; print(json.dumps({"email": sys.argv[1], "password": sys.argv[2]}))' '$email' "\$pw" |
+    curl -fsS -X POST "https://api.$domain/api/Account/LoginUser" -H 'Content-Type: application/json' --data-binary @- |
+    python3 -c 'import json, sys; print(json.load(sys.stdin).get("accessToken") or "")')
+test -n "\$token"
+
+smtp_status=\$(python3 -c 'import json, sys; print(json.dumps({"emailHost": sys.argv[1], "emailPort": 1025, "emailUseSsl": False, "emailAccount": sys.argv[2], "emailPassword": sys.argv[3], "fromEmail": sys.argv[4], "supportEmail": sys.argv[5]}))' \
+    "ci-mailpit" "ci@$zone_name" "ci-mailpit-password" "noreply@$zone_name" "support@$zone_name" |
+    curl -s -o /dev/null -w '%{http_code}' -X PUT "https://api.$domain/api/admin/installation/smtp" \
+        -H "Authorization: Bearer \$token" -H 'Content-Type: application/json' --data-binary @-)
+[ "\$smtp_status" = 204 ] || { echo "Saving SMTP settings returned HTTP \$smtp_status" >&2; exit 1; }
+
+invite_email="ci-invite-$run_id@example.test"
+invite_status=\$(python3 -c 'import json, sys; print(json.dumps({"email": sys.argv[1], "name": sys.argv[2]}))' "\$invite_email" "CI Invite" |
+    curl -s -o /dev/null -w '%{http_code}' -X POST "https://api.$domain/api/admin/users/invite" \
+        -H "Authorization: Bearer \$token" -H 'Content-Type: application/json' --data-binary @-)
+[ "\$invite_status" = 200 ] || { echo "Invite user returned HTTP \$invite_status" >&2; exit 1; }
+
+reset_status=\$(python3 -c 'import json, sys; print(json.dumps({"email": sys.argv[1]}))' '$email' |
+    curl -s -o /dev/null -w '%{http_code}' -X POST "https://api.$domain/api/Account/ForgotUserPassword" \
+        -H 'Content-Type: application/json' --data-binary @-)
+[ "\$reset_status" = 204 ] || [ "\$reset_status" = 200 ] || { echo "ForgotUserPassword returned HTTP \$reset_status" >&2; exit 1; }
+
+invite_ok=0; reset_ok=0
+for i in \$(seq 1 30); do
+    msgs=\$(curl -fsS http://127.0.0.1:8025/api/v1/messages)
+    if [ "\$invite_ok" = 0 ] && python3 -c '
+import json, sys
+to_want = sys.argv[1].lower()
+data = json.load(sys.stdin)
+ok = any(
+    any((t.get("Address") or "").lower() == to_want for t in (m.get("To") or []))
+    and bool(m.get("Subject"))
+    for m in (data.get("messages") or [])
+)
+sys.exit(0 if ok else 1)
+' "\$invite_email" <<< "\$msgs"; then
+        invite_ok=1
+        echo "Invite mail arrived for \$invite_email"
+    fi
+    if [ "\$reset_ok" = 0 ] && python3 -c '
+import json, re, sys
+to_want = sys.argv[1].lower()
+data = json.load(sys.stdin)
+ok = any(
+    any((t.get("Address") or "").lower() == to_want for t in (m.get("To") or []))
+    and bool(re.search(r"reset|password", m.get("Subject") or "", re.I))
+    for m in (data.get("messages") or [])
+)
+sys.exit(0 if ok else 1)
+' '$email' <<< "\$msgs"; then
+        reset_ok=1
+        echo "Password reset mail arrived for $email"
+    fi
+    [ "\$invite_ok" = 1 ] && [ "\$reset_ok" = 1 ] && break
+    sleep 2
+done
+[ "\$invite_ok" = 1 ] || { echo "Invite mail did not arrive in Mailpit for \$invite_email" >&2; exit 1; }
+[ "\$reset_ok" = 1 ] || { echo "Password reset mail did not arrive in Mailpit for $email" >&2; exit 1; }
+REMOTE
+    summary "- invite mail: passed"
+    summary "- reset mail: passed"
+}
+
 if [[ "$mode" == upgrade || "$mode" == all ]]; then
+    step "Write app data marker before upgrade"
+    upgrade_app_id=$(remote 'export PATH="$HOME/.local/bin:$PATH"; automaton apps --json' | jq -r '[.apps[] | select((.name // .Name) | startswith("CI Hello"))][0] | (.id // .Id) // empty')
+    [[ -n "$upgrade_app_id" ]] || fail 'Upgrade data check: the CI Hello app is not on the first install'
+    first_app_url=$(remote 'cat /root/ci-app-url')
+    [[ -n "$first_app_url" ]] || fail 'Runner upgrade check: /root/ci-app-url is empty on the first install'
+    remote "bash -s" <<REMOTE || { on_failure; fail 'Upgrade data check: could not write the app marker before upgrade'; }
+set -euo pipefail
+helper=\$(docker inspect --format '{{.Config.Image}}' \$(docker ps -aq --filter label=com.docker.compose.service=api | head -1))
+volume=\$(docker volume ls -q --filter label=automaton.resource=machine-workspace-volume | head -1)
+test -n "\$volume"
+docker run --rm --user 0:0 --entrypoint sh -v "\$volume:/v" "\$helper" -c 'mkdir -p /v/workspace/data/$upgrade_app_id && echo upgrade-marker-$run_id > /v/workspace/data/$upgrade_app_id/ci-upgrade-marker'
+REMOTE
+
     step "Upgrade $first to $VERSION"
     remote "bash -s" <<REMOTE || { on_failure; fail "Upgrade to $VERSION failed"; }
 set -euo pipefail
@@ -613,6 +709,39 @@ export PATH="\$HOME/.local/bin:\$PATH"
 automaton server update --version $VERSION --wait --timeout 1800
 REMOTE
     wait_healthy
+
+    step "Verify app data survived upgrade"
+    if [[ "${UPGRADE_REMOVE_MARKER:-}" == 1 ]]; then
+        echo 'UPGRADE_REMOVE_MARKER=1: removing the upgrade marker before reading it back.'
+        remote "bash -s" <<REMOTE
+set -euo pipefail
+helper=\$(docker inspect --format '{{.Config.Image}}' \$(docker ps -aq --filter label=com.docker.compose.service=api | head -1))
+volume=\$(docker volume ls -q --filter label=automaton.resource=machine-workspace-volume | head -1)
+docker run --rm --user 0:0 --entrypoint sh -v "\$volume:/v" "\$helper" -c 'rm -f /v/workspace/data/$upgrade_app_id/ci-upgrade-marker'
+REMOTE
+    fi
+    remote "bash -s" <<REMOTE || { on_failure; fail 'Upgrade data check: app marker did not survive the upgrade'; }
+set -euo pipefail
+helper=\$(docker inspect --format '{{.Config.Image}}' \$(docker ps -aq --filter label=com.docker.compose.service=api | head -1))
+volume=\$(docker volume ls -q --filter label=automaton.resource=machine-workspace-volume | head -1)
+test -n "\$volume"
+docker run --rm --entrypoint cat -v "\$volume:/v:ro" "\$helper" /v/workspace/data/$upgrade_app_id/ci-upgrade-marker | grep -q "upgrade-marker-$run_id"
+REMOTE
+    summary "- data survives upgrade: passed"
+
+    step "Upgrade Runner and verify hello app still answers 200"
+    remote "bash -s" <<REMOTE || { on_failure; fail 'Runner upgrade check failed (see the lines above)'; }
+set -euo pipefail
+export PATH="\$HOME/.local/bin:\$PATH"
+automaton runners upgrade main --wait --timeout 600
+for i in \$(seq 1 30); do
+    [ "\$(curl -s -o /dev/null -w '%{http_code}' '$first_app_url')" = 200 ] && exit 0
+    sleep 5
+done
+echo "The hello app at $first_app_url did not answer 200 after Runner upgrade" >&2; exit 1
+REMOTE
+    summary "- Runner upgrade: passed"
+
     remote 'rm -rf /root/hello'
     checks "after the upgrade to $VERSION" upgrade
 fi
@@ -658,6 +787,7 @@ REMOTE
         password=''
         checks "fresh install of $VERSION" fresh
         scan "fresh install" api
+        check_email_delivery
     fi
 
     step 'Restore the backup with the key'
@@ -708,5 +838,8 @@ if [[ "$mode" == fullscan ]]; then
     exit 0
 fi
 scan "$mode" "$([[ "$mode" == fresh ]] && echo api)"
+if [[ "$mode" == fresh || "$mode" == upgrade ]]; then
+    check_email_delivery
+fi
 summary "- $mode: passed"
 echo "All checks passed ($mode)"

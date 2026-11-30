@@ -39,6 +39,10 @@ on:
         description: 'Test the failure path: inject HTTP 500 on /api/apps during the Studio smoke check'
         type: boolean
         default: false
+      upgrade_remove_marker:
+        description: 'Test the failure path: remove the upgrade data marker before reading it back (the run must fail)'
+        type: boolean
+        default: false
 permissions:
   contents: read
 # One server at a time: both runs share the Cloudflare zone and the hcloud project.
@@ -201,6 +205,7 @@ jobs:
           RESTORE_WRONG_KEY: ${{ inputs.restore_wrong_key && '1' || '' }}
           STUDIO_SMOKE_DIR: ${{ runner.temp }}/studio-smoke
           STUDIO_SMOKE_BREAK_APPS: ${{ inputs.smoke_break_apps && '1' || '' }}
+          UPGRADE_REMOVE_MARKER: ${{ inputs.upgrade_remove_marker && '1' || '' }}
           # The weekly run is fresh only: the upgrade and restore paths do not depend on the certificate.
           MODE: ${{ github.event_name == 'schedule' && 'fresh' || inputs.mode || 'all' }}
           TLS_MODE: ${{ (github.event_name == 'schedule' || inputs.tls == 'letsencrypt') && 'letsencrypt' || 'custom' }}
