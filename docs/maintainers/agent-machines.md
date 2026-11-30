@@ -5,7 +5,7 @@ timeout and logs in the Actions run. Replaces `scripts/agent-queue/` once the pi
 
 | Workflow | Trigger | What it does |
 | --- | --- | --- |
-| `agent-issue.yml` | issue labelled `agent:go` by `rzvdaniel` or `rzvdaniel-bot` | Runs `.agents/jobs/implement-issue.md` for the issue (90 min). Then, if an open PR of the issue lacks only the main review and/or security pass, `agent-finish-pr.sh` runs `.agents/jobs/finish-pr.md` (60 min): reviewers post with the runner's other logins and the gate merges. Success: card to **Verify**. Failure or timeout: `agent:failed`, a comment with the run link, card to **Inbox** (it needs the owner; Ready only holds work `pick` takes). Agent Keeper's **Pick up** Action starts the next card within 10 minutes. |
+| `agent-issue.yml` | issue labelled `agent:go` by `rzvdaniel` or `rzvdaniel-bot` | Runs `.agents/jobs/implement-issue.md` for the issue (90 min). Then it starts `agent-finish-pr.yml` on the second runner (label `agent-finish`), so the next card can start at once: if an open PR of the issue lacks only the main review and/or security pass, `agent-finish-pr.sh` runs `.agents/jobs/finish-pr.md` (60 min): reviewers post with the runner's other logins and the gate merges. Success: card to **Verify**. Failure or timeout: `agent:failed`, a comment with the run link, card to **Inbox** (it needs the owner; Ready only holds work `pick` takes). Agent Keeper's **Pick up** Action starts the next card within 10 minutes. |
 | `verify-release.yml` | after test-server upgrade / daily 06:17 UTC / manual dispatch | Checks `/opt/automaton-server/version` (`verify-trigger.sh`), ensures the pinned `Release X.Y.Z` issue exists, runs `.agents/jobs/verify-release.md` once per new version, then posts one summary comment (`verified`, `verified-env-gap`, `verified-partial`, `failed`, `not spot-checked`, `ready to deploy: yes/no`) derived from the release's commits/PRs (`release-summary.py`). |
 | `auto-release.yml` | 06:00 and 14:00 UTC / manual dispatch | Checks `.agents/tools/auto-release.py`: when unreleased merged PRs wait on `main`, `main` is green, the install check on `main` passed, no release/upgrade/Verify run is active (including an unverified installed test-server version), and today's cadence (`RELEASE_CADENCE`, default `2`) has room, dispatches `server-release.yml` with the next patch version. |
 
@@ -20,7 +20,7 @@ the machine's `gh` login is rzvdaniel-bot. No production key is on the machine.
 
 Before registering a runner, the owner checks (nothing in the repo enforces it): Settings → Actions → General →
 "Require approval for all outside collaborators"; the runner sits in a runner group limited to the agent workflows
-(`agent-issue.yml`, `verify-release.yml`, `auto-release.yml`); no other workflow uses `runs-on: self-hosted`.
+(`agent-issue.yml`, `agent-finish-pr.yml`, `verify-release.yml`, `auto-release.yml`); no other workflow uses `runs-on: self-hosted`.
 The agent runs with permissions skipped as the bot: the prompt treats text from other logins as untrusted, and only the owner's
 comments reopen a failed card. `pick` serves `rzvdaniel/automaton`, `automaton-apps` and `automaton-monster` (others dispatch `agent-issue.yml` here; each needs a `~/<repo>` clone and `agent:go` and `agent:failed` labels).
 
@@ -29,6 +29,7 @@ comments reopen a failed card. `pick` serves `rzvdaniel/automaton`, `automaton-a
 1. Install Claude Code, `gh` (logged in as rzvdaniel-bot), .NET and Node for the user `agent`; clone the repo to `~/automaton`.
 2. Settings → Actions → Runners → New self-hosted runner for `rzvdaniel/automaton` (and `automaton-apps`). Follow the download steps as user `agent`,
    with `./config.sh --url <repo URL> --token <token> --labels self-hosted,agent`.
+   A second runner on the same host with `--labels self-hosted,agent-finish` (own folder and `--name`) runs `agent-finish-pr.yml`; one implementation run and one review run need about 2 GB each, so check free memory first.
 3. Install it as a service: `sudo ./svc.sh install agent && sudo ./svc.sh start`.
 4. Add the repository secret `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`; set it, never print it).
 5. Create the labels `agent:go` and `agent:failed`. Install Agent Keeper (automaton-apps) on the machine; its Pick up Action starts the queue.
