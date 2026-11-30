@@ -136,6 +136,9 @@ public class WebApp
     /// <summary>The commit of <see cref="InstalledFromCommit"/> at the last successful deploy: what the app runs now. Null until a deploy succeeds after the install.</summary>
     public string? DeployedFromCommit { get; set; }
 
+    /// <summary>The owner chose to keep their own version: the catalog offers no update until they resume (#1956).</summary>
+    public bool CatalogUpdatesPaused { get; set; }
+
     /// <summary>
     /// Total tokens used in AI chat sessions for this app
     /// </summary>

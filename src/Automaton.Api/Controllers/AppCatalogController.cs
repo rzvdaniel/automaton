@@ -59,4 +59,13 @@ public class CatalogController(AppCatalogService catalog, AppCatalogInstallServi
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or InvalidDataException)
         { return BadRequest(new { message = exception.Message }); }
     }
+
+    /// <summary>Keeps the owner's version (no update is offered) or resumes catalog updates.</summary>
+    [HttpPost("apps/{appId:guid}/update/pause")]
+    public async Task<IActionResult> PauseUpdates(Guid appId, [FromBody] AppCatalogPauseRequest request, CancellationToken cancellationToken)
+    {
+        try { await updater.SetPausedAsync(appId, request.Paused, cancellationToken); return NoContent(); }
+        catch (KeyNotFoundException) { return NotFound(); }
+        catch (UnauthorizedAccessException exception) { return StatusCode(StatusCodes.Status403Forbidden, new { message = exception.Message }); }
+    }
 }
