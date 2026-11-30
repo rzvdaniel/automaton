@@ -15,6 +15,13 @@ class Decide(unittest.TestCase):
     def test_server_in_release_closes(self):
         self.assertEqual(cri.decide(5, {"verified"}, [pr("server", server=True)], CTX)[0], "close")
 
+    def test_unlabelled_issue_in_release_closes(self):
+        self.assertEqual(cri.decide(5, set(), [pr("server", server=True)], CTX)[0], "close")
+        self.assertEqual(cri.decide(5, set(), [pr("server", server=False)], CTX)[0], "skip")
+
+    def test_verification_failed_is_not_closed(self):
+        self.assertEqual(cri.decide(5, {"verification-failed"}, [pr("server", server=True)], CTX), ("skip", "verification-failed"))
+
     def test_server_not_in_release_kept(self):
         self.assertEqual(cri.decide(5, {"verified"}, [pr("server", server=False)], CTX)[0], "skip")
 
@@ -84,6 +91,14 @@ class Helpers(unittest.TestCase):
         self.assertFalse(cri.references("Refs #920, #921", 92))
         self.assertFalse(cri.references("Refs #920. Also #921", 921))
         self.assertTrue(cri.references("Refs o/main#1, o/main#2", 2, "o/main", True))
+
+
+    def test_referenced_issues(self):
+        self.assertEqual(cri.referenced_issues("Refs #12, #13 and #14"), [12, 13, 14])
+        self.assertEqual(cri.referenced_issues("Closes rzvdaniel/automaton#1908"), [1908])
+        self.assertEqual(cri.referenced_issues("Part of #1908"), [])
+        self.assertTrue(cri.references("Closes #7", 7))
+        self.assertEqual(cri.referenced_issues("mentions #12"), [])
 
 
 if __name__ == "__main__":

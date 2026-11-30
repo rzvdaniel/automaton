@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Close the open `verified` issues that a production release contains. Needs Python 3 and an authenticated `gh`.
+"""Close the open issues that a production release contains. Needs Python 3, git and an authenticated `gh`.
 
 Usage:
   python .agents/tools/close-released-issues.py                       # dry run (default): print what it would do
@@ -8,15 +8,13 @@ Usage:
   python .agents/tools/close-released-issues.py --accept 40 --reason "<the owner's words>"   # verified-partial gap
 
 Rules (anything not decidable is "needs a human", left open, and makes the exit code 1):
-- Issues come from `--repo` (default rzvdaniel/automaton). Merged PRs that say `Refs #N` or `Part of #N`
-  are searched in that repo and in `--apps-repo` (default rzvdaniel/automaton-apps).
+- Open issues referenced by PRs in the release range (previous tag..--version, as release-report.py finds them)
+  and open `verified`/`verified-env-gap`/`verified-partial` issues are considered. No `verified` label is needed.
+- Merged PRs that say `Closes #N`, `Refs #N` or `Part of #N` are searched in `--repo` (default rzvdaniel/automaton) and `--apps-repo`.
 - Server and CLI changes are live when the merge commit is an ancestor of (or equal to) the release tag.
 - Changes only under src/automaton-vue/ or docs/ (website, docs) are live only with `--website-sha`.
 - automaton-apps PRs are live only for issues listed in `--published`.
-- `verified-env-gap` issues (only unchecked items cannot be shown on the test server) close once live without `--accept`
-  (owner's standing rule, 2026-11-27).
-- `verified-partial` / `verification-failed` are never closed, except `verified-partial` named by `--accept N`
-  together with `--reason`, which is written into the closing comment.
+- `verification-failed` is never closed. `verified-partial` closes only with `--accept N --reason "<owner's words>"`.
 - Idempotent: closed issues are not listed, and the `live` label / board Status are only set when missing.
 The production version is required: anonymous /health no longer reports it.
 """
@@ -47,14 +45,47 @@ def classify_files(paths, repo_is_apps=False):
 
 
 def references(body, number, main_repo=None, qualified_only=False):
-    """True when body says Refs/Part of #N. In another repo (qualified_only) it must name main_repo#N."""
+    """True when body says Refs/Part of/Closes/Fixes #N. In another repo (qualified_only) it must name main_repo#N."""
     repo = re.escape(main_repo) if main_repo else r"[\w.-]+/[\w.-]+"
     prefix = rf"(?:{repo})" if qualified_only else rf"(?:{repo})?"
     item = rf"{prefix}#\d+"
-    for run in re.finditer(rf"\b(?:Refs|Part of)\s+{item}(?:\s*(?:,\s*(?:and\s+|&\s*)?|and\s+|&\s*){item})*", body or "", re.I):
+    for run in re.finditer(rf"\b(?:Refs|Part of|Closes|Fixes)\s+{item}(?:\s*(?:,\s*(?:and\s+|&\s*)?|and\s+|&\s*){item})*", body or "", re.I):
         if re.search(rf"{prefix}#{number}\b", run.group(0), re.I):
             return True
     return False
+
+
+def git(*args):
+    done = subprocess.run(["git", *args], capture_output=True, text=True, encoding="utf-8")
+    if done.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args[:3])} failed: {done.stderr.strip()[:200]}")
+    return done.stdout
+
+
+def previous_tag(version):
+    tags = [t.strip() for t in git("tag", "-l", "server-v*", "--sort=-v:refname").splitlines() if t.strip()]
+    try:
+        idx = tags.index(version)
+    except ValueError:
+        return None
+    return tags[idx + 1] if idx + 1 < len(tags) else None
+
+
+def release_pr_numbers(start, end):
+    subjects = git("log", "--format=%s", f"{start}..{end}").splitlines()
+    return sorted({int(m.group(1)) for s in subjects if (m := re.search(r"\(#(\d+)\)\s*$", s))})
+
+
+def referenced_issues(body, main_repo=None, qualified_only=False):
+    """Return sorted issue numbers a PR delivers whole: Closes/Fixes (and legacy Refs). `Part of` is not collected, so a partial PR never closes its issue."""
+    repo = re.escape(main_repo) if main_repo else r"[\w.-]+/[\w.-]+"
+    prefix = rf"(?:{repo})" if qualified_only else rf"(?:{repo})?"
+    item = rf"{prefix}#(\d+)"
+    found = set()
+    for run in re.finditer(rf"\b(?:Refs|Closes|Fixes)\s+{prefix}#\d+(?:\s*(?:,\s*(?:and\s+|&\s*)?|and\s+|&\s*){prefix}#\d+)*", body or "", re.I):
+        for m in re.finditer(item, run.group(0), re.I):
+            found.add(int(m.group(1)))
+    return sorted(found)
 
 
 def decide(number, labels, prs, ctx):
@@ -63,16 +94,13 @@ def decide(number, labels, prs, ctx):
     ctx: {"accept": set of ints, "reason": str, "published": set of ints, "website_sha": str|None}."""
     if "verification-failed" in labels:
         return "skip", "verification-failed"
-    if "verified" not in labels and "verified-env-gap" not in labels:
-        if "verified-partial" in labels:
-            if number not in ctx["accept"]:
-                return "skip", "verified-partial: needs the owner's --accept"
-            if not ctx["reason"]:
-                return "human", "--accept needs --reason"
-        else:
-            return "skip", "not verified"
+    if "verified-partial" in labels:
+        if number not in ctx["accept"]:
+            return "skip", "verified-partial: needs the owner's --accept"
+        if not ctx["reason"]:
+            return "human", "--accept needs --reason"
     if not prs:
-        return "human", "no merged PR with Refs/Part of found"
+        return "human", "no merged PR with Closes/Refs/Part of found"
     for pr in prs:
         kind = pr["kind"]
         if kind == "apps":
@@ -164,6 +192,7 @@ def main(argv=None):
     p.add_argument("--repo", default="rzvdaniel/automaton")
     p.add_argument("--apps-repo", default="rzvdaniel/automaton-apps")
     p.add_argument("--version", required=True, help="release tag live on production, e.g. server-v0.2.40")
+    p.add_argument("--from", dest="start", help="previous release tag (default: tag before --version)")
     p.add_argument("--website-sha", help="deployed website commit")
     p.add_argument("--published", default="", help="comma-separated issue numbers of published apps")
     p.add_argument("--accept", default="", help="comma-separated verified-partial issue numbers the owner accepted")
@@ -177,6 +206,21 @@ def main(argv=None):
     only = nums(a.only)
 
     issues = {}
+    start = a.start or previous_tag(version)
+    if not start:
+        print(f"warning: no previous server-v* tag for {version} (run git fetch --tags or pass --from); only labelled issues are listed", file=sys.stderr)
+    else:
+        for pr_number in release_pr_numbers(start, version):
+            try:
+                pr = api(f"repos/{a.repo}/pulls/{pr_number}")
+            except RuntimeError:
+                continue
+            for num in referenced_issues(pr.get("body"), a.repo, False):
+                if num in issues or (only and num not in only):
+                    continue
+                issue = api(f"repos/{a.repo}/issues/{num}")
+                if issue.get("state") == "open" and "pull_request" not in issue:
+                    issues[num] = issue
     for label in ("verified", "verified-env-gap", "verified-partial"):
         for i in json.loads(gh("issue", "list", "--repo", a.repo, "--state", "open", "--label", label, "--limit", "200",
                                "--json", "number,title,labels")):
@@ -187,7 +231,9 @@ def main(argv=None):
         if only and number not in only:
             continue
         labels = {l["name"] for l in issues[number]["labels"]}
-        if "verified" not in labels and "verified-env-gap" not in labels and number not in ctx["accept"]:
+        if "verification-failed" in labels:
+            action, reason = "skip", "verification-failed"
+        elif "verified-partial" in labels and number not in ctx["accept"]:
             action, reason = "skip", "verified-partial: needs the owner's --accept"
         else:
             try:
@@ -199,12 +245,12 @@ def main(argv=None):
             needs_human = True
         done = ""
         if action == "close" and a.apply:
-            if "verified" in labels:
-                extra = ""
+            if "verified-partial" in labels:
+                extra = f"Owner accepted the gap: {ctx['reason']}"
             elif "verified-env-gap" in labels:
                 extra = "Closed under the standing verified-env-gap rule (unchecked items cannot be shown on the test server)."
             else:
-                extra = f"Owner accepted the gap: {ctx['reason']}"
+                extra = ""
             apply_close(a.repo, number, version, labels, extra)
             done = " [closed]"
         label = {"close": "CLOSE", "skip": "keep", "human": "needs a human"}[action]
