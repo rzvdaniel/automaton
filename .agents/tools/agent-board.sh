@@ -21,6 +21,7 @@ items() { "$GH" project item-list "$NUM" --owner "$OWNER" --format json -L 200 \
 # (repo variables and secret); without them it does nothing. SkipIfRunning in the Action prevents two passes at once.
 # Never fails the caller: after the retries it comments on the issue (when given) and returns 0.
 kick() { # [repo number]
+  # The key goes into a curl config line: it must not contain " or \ (Automaton-generated keys do not).
   [[ -n ${AGENT_PICKUP_URL:-} && -n ${AGENT_PICKUP_APP_ID:-} && -n ${AGENT_PICKUP_KEY:-} ]] || { echo "pickup not configured; the timer starts the next card" >&2; return 0; }
   local n=${AGENT_PICKUP_TRIES:-3} i code
   for ((i=1; i<=n; i++)); do
@@ -85,5 +86,5 @@ case ${1:-} in
   move) move "${2:?repo}" "${3:?number}" "${4:?status}" ;;
   pick) pick ;;
   kick) kick "${2:-}" "${3:-}" ;;
-  *) echo "usage: agent-board.sh move <owner/repo> <number> <Status> | pick" >&2; exit 2 ;;
+  *) echo "usage: agent-board.sh move <owner/repo> <number> <Status> | pick | kick [<owner/repo> <number>]" >&2; exit 2 ;;
 esac
