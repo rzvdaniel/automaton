@@ -5,7 +5,8 @@
 #   release-install-check.sh restore          install $VERSION, create an app and a backup, rebuild the same server with
 #                                             a fresh install, restore the backup there with its key, check user, app and app data
 #   release-install-check.sh all              the three in one run on ONE server: upgrade $PREVIOUS to $VERSION and scan, back up,
-#                                             rebuild (hcloud server rebuild), fresh install and scan, restore, check, delete
+#                                             rebuild (hcloud server rebuild), fresh install and scan, destructive checks (destructive-checks.sh,
+#                                             #1817), restore, check, delete
 #   release-install-check.sh fullscan        install $VERSION, run the checks, then the weekly signed-in full ZAP scan (release-full-scan.sh,
 #                                             active scan: junk data, so only here on a throwaway server); needs API_SPEC
 #   release-install-check.sh sweep            delete leftover automaton-ci servers, SSH keys and DNS records older than $MAX_AGE_MINUTES (default 240); fails if any
@@ -952,6 +953,9 @@ REMOTE
         checks "fresh install of $VERSION" fresh
         scan "fresh install" api
         check_email_delivery
+        step 'Destructive checks (Docker restart, full disk, SSH and firewall, ban)'
+        DOMAIN="$domain" EMAIL="$email" PASSWORD="$password" SERVER_IP="$ip" SSH_KEY="$work/key" \
+            bash "$(dirname "${BASH_SOURCE[0]}")/destructive-checks.sh" || fail 'A destructive check failed (see the lines above)'
     fi
 
     step 'Restore the backup with the key'
