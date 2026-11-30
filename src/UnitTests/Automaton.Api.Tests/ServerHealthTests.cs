@@ -139,6 +139,30 @@ public sealed class ServerHealthTests
     }
 
     [Test]
+    public async Task HostDisksReachStudioAndTheRunnerList_MainAndDockerDataRoot()
+    {
+        await using var db = CreateDb();
+        var (_, key) = SeedMachineRunner(db);
+        await db.SaveChangesAsync();
+        var disks = new[]
+        {
+            new HostDisk("/", 38L * 1024 * 1024 * 1024, 18L * 1024 * 1024 * 1024),
+            new HostDisk("/mnt/docker-data", 40L * 1024 * 1024 * 1024, 35L * 1024 * 1024 * 1024)
+        };
+        await new HostHealthReportService(db).ReportAsync(key, Sample() with { Disks = disks }, default);
+        var memory = new MemoryCache(new MemoryCacheOptions());
+        memory.Set(nameof(LatestReleaseClient), (string?)null);
+
+        var health = await Service(db, memory, null).GetAsync(DateTime.UtcNow, default);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(health.Host!.Disks, Is.EqualTo(disks), "Studio's Health card shows one line per disk (#1623)");
+            Assert.That(health.Runners.Single().Host!.Disks, Is.EqualTo(disks));
+        });
+    }
+
+    [Test]
     public async Task HealthWithoutAReportingRunnerHasNoHostFigures()
     {
         await using var db = CreateDb();
