@@ -50,12 +50,6 @@ const navItems: AdminNavItem[] = [
     routePrefix: '/admin/apps',
   },
   {
-    label: 'App Activity',
-    icon: 'pi pi-chart-line',
-    to: '/admin/app-activity',
-    routePrefix: '/admin/app-activity',
-  },
-  {
     label: 'App File Exclusions',
     icon: 'pi pi-filter',
     to: '/admin/app-deploy-rules',

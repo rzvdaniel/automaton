@@ -206,21 +206,6 @@ public sealed class PostgreSqlCaseInsensitivityTests
     }
 
     [Test]
-    public async Task ChatSessionTitleSearch_IgnoresCase()
-    {
-        var title = Unique("Quarterly Planning");
-        await using var db = database.Open();
-        db.AiChatSessions.Add(new AiChatSession
-        {
-            Id = Guid.NewGuid(), ResourceId = Guid.NewGuid(), Title = title, CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow
-        });
-        await db.SaveChangesAsync();
-        await using var read = database.Open();
-        var search = "QUARTERLY PLANNING";
-        Assert.That(await read.AiChatSessions.AnyAsync(s => s.Title.Contains(search)), Is.True);
-    }
-
-    [Test]
     public async Task CliUserCodes_AreFoundWithAnyCase()
     {
         var code = $"AbC-{Guid.NewGuid():N}"[..12];

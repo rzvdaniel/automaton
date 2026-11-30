@@ -103,7 +103,6 @@ public sealed class UserHardDeleteService(
         await AddBlockerAsync(blockers, "project memberships", db.ProjectMembers.AsNoTracking().CountAsync(item => item.UserId == userId, cancellationToken));
         await AddBlockerAsync(blockers, "organization memberships", db.OrganizationMembers.AsNoTracking().CountAsync(item => item.UserId == userId, cancellationToken));
         await AddBlockerAsync(blockers, "organization app assignments", db.OrganizationAppAssignments.AsNoTracking().CountAsync(item => item.UserId == userId, cancellationToken));
-        await AddBlockerAsync(blockers, "chat sessions", db.AiChatSessionUsers.AsNoTracking().CountAsync(item => item.UserId == userId, cancellationToken));
         await AddBlockerAsync(blockers, "hosted runners", db.HostedRunners.AsNoTracking().CountAsync(item => item.UserId == userId, cancellationToken));
         await AddBlockerAsync(blockers, "account storage allocations", db.AccountStorageAllocations.AsNoTracking().CountAsync(item => item.AccountId == userId, cancellationToken));
         await AddBlockerAsync(blockers, "owned projects", db.Projects.AsNoTracking().CountAsync(item => item.OwnerId == userId, cancellationToken));

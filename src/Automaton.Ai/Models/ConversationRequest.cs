@@ -62,7 +62,7 @@ public class ConversationRequest
     /// <summary>
     /// Maximum output tokens per response turn. Sourced from the AiModel.MaxTokens database field.
     /// Defaults to <c>AiProvidersConfig.DefaultMaxOutputTokens</c> (configurable, default 32768) if not set.
-    /// This field is always overridden by <c>AiConversationControllerBase</c> before the request is dispatched.
+    /// The caller sets this before the request is dispatched.
     /// </summary>
     public int? MaxTokens { get; set; }
 
