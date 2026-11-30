@@ -18,7 +18,7 @@ the machine's `gh` login is rzvdaniel-bot. No production key is on the machine.
 
 Before registering a runner, the owner checks (nothing in the repo enforces it): Settings → Actions → General →
 "Require approval for all outside collaborators"; the runner sits in a runner group limited to the agent workflows
-(`agent-issue.yml`, `agent-finish-pr.yml`, `verify-release.yml`, `auto-release.yml`); no other workflow uses `runs-on: self-hosted`.
+(`agent-issue.yml`, `agent-finish-pr.yml`, `verify-release.yml`, `auto-release.yml`, and the `upgrade-test-server` job of `server-release.yml` for `release-verify`); no other workflow uses `runs-on: self-hosted`.
 The agent runs with permissions skipped as the bot: the prompt treats text from other logins as untrusted, and `pick` serves `rzvdaniel/automaton`, `automaton-apps` and `automaton-monster` (each needs a `~/<repo>` clone).
 
 ## Add an agent machine
@@ -27,6 +27,7 @@ The agent runs with permissions skipped as the bot: the prompt treats text from 
 2. Settings → Actions → Runners → New self-hosted runner for `rzvdaniel/automaton` (and `automaton-apps`). Follow the download steps as user `agent`,
    with `./config.sh --url <repo URL> --token <token> --labels self-hosted,agent`.
    A second runner on the same host with `--labels self-hosted,agent-finish` (own folder and `--name`) runs `agent-finish-pr.yml`; one implementation run and one review run need about 2 GB each, so check free memory first.
+   A third runner on the runner-01 host with `--labels self-hosted,release-verify` (own folder and `--name`, `~/automaton` clone as for `agent`) runs the test-server upgrade job of `server-release.yml` and `verify-release.yml` (#1991), so they start right after a release instead of waiting behind agent cards. Both share the concurrency group `release-verify`, so upgrades run one at a time. Register it with the documented steps (token from Settings → Actions → Runners), then check `gh api repos/rzvdaniel/automaton/actions/runners` lists it online.
 3. Install it as a service: `sudo ./svc.sh install agent && sudo ./svc.sh start`.
 4. Add the repository secret `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`; set it, never print it).
 5. Install Agent Keeper (automaton-apps) on the machine; its Pick up Action starts the queue.
