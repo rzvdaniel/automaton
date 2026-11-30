@@ -24,3 +24,12 @@ Every release candidate is installed on a throwaway Hetzner server and checked b
 ## Reporting our own downloads (Head Counter)
 
 With the repository secrets `HEAD_COUNTER_URL` and `HEAD_COUNTER_TOKEN` set, the script reports every release download it makes (`install-automaton.sh` for each server install or rebuild, `install.sh` when a throwaway server gets the CLI) to Head Counter's `POST /ours` with source `install-check`, so GitHub's public count minus ours is other people's. Unset secrets send nothing; a failed report never fails the run. Updates pull from GHCR and are not counted, so production and test-server updates send nothing.
+
+## Restore drill of production's real backup
+
+`.github/workflows/restore-drill.yml` (environment `restore-drill`, deployment branches `main` only; secrets `BACKUP_KEY`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_ENDPOINT`) checks the real off-site archive with `scripts/ci/restore-drill.sh`:
+
+- **Weekly (Mondays), `archive`:** the newest `.tar.age` under `automaton-backups/automaton/api.automaton.monster/` is under 26 h old and within 20% of the previous one's size, decrypts with the real key and its `SHA256SUMS` verify. No server.
+- **Monthly (1st), on `workflow_dispatch` (`job`: archive, drill, both) and after a server release that touched `backup.sh`, `restore.sh` or migrations, `drill`:** installs the newest release on a throwaway Hetzner server, restores the archive with `restore.sh --archive --key --confirm`, checks Studio 200, that every app with data in the archive is in the restored database and one app's data is in the volume, and that API keys came back. The server and DNS records are deleted on exit.
+- The result is one comment on the open issue titled `restore-drill`; a failure also files a `lesson`.
+- The key is written to a `umask 077` temp file, never echoed, and deleted on exit.

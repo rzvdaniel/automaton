@@ -1,0 +1,170 @@
+name: Restore drill
+# Checks production's real off-site backup (automaton#1915). Runs in the environment `restore-drill` (deployment branches:
+# main only), which holds BACKUP_KEY and the read-only R2 token; a run from another branch is refused the environment.
+#   archive: Mondays and on demand. Newest archive is under 26 h old, similar in size, decrypts, SHA256SUMS verify. No server.
+#   drill:   1st of the month, on demand, and after a release that touched backup.sh, restore.sh or migrations.
+#            Restores the newest archive onto a throwaway Hetzner server (scripts/ci/restore-drill.sh), then deletes it.
+# The result is one comment on the open issue titled "restore-drill"; a failure also files a `lesson`.
+on:
+  schedule:
+    - cron: '23 5 * * 1'
+    - cron: '41 5 1 * *'
+  workflow_dispatch:
+    inputs:
+      job:
+        description: 'What to run'
+        type: choice
+        options: [archive, drill, both]
+        default: archive
+      version:
+        description: 'Drill: server release to install (default: the newest)'
+        required: false
+  workflow_run:
+    workflows: ['Publish Automaton Server']
+    types: [completed]
+permissions:
+  contents: read
+env:
+  HCLOUD_VERSION: '1.62.0'
+jobs:
+  select:
+    runs-on: ubuntu-24.04
+    outputs:
+      archive: ${{ steps.pick.outputs.archive }}
+      drill: ${{ steps.pick.outputs.drill }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 50
+          persist-credentials: false
+      - id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          CRON: ${{ github.event.schedule }}
+          JOB: ${{ inputs.job }}
+          RUN_OK: ${{ github.event.workflow_run.conclusion }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          archive=false; drill=false
+          case "$EVENT" in
+            schedule) if [[ "$CRON" == '23 5 * * 1' ]]; then archive=true; else drill=true; fi ;;
+            workflow_dispatch) [[ "$JOB" == archive || "$JOB" == both ]] && archive=true; [[ "$JOB" == drill || "$JOB" == both ]] && drill=true ;;
+            workflow_run)
+              if [[ "$RUN_OK" == success ]] && git diff --name-only "${RUN_SHA}~30" "$RUN_SHA" 2>/dev/null | grep -qE '^(docker/install/(backup|restore)\.sh|src/Automaton\.[A-Za-z.]+/Migrations/)'; then drill=true; fi ;;
+          esac
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"; echo "drill=$drill" >> "$GITHUB_OUTPUT"
+  archive:
+    needs: select
+    if: needs.select.outputs.archive == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: restore-drill
+    env:
+      BACKUP_KEY: ${{ secrets.BACKUP_KEY }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+      RESULT_FILE: ${{ runner.temp }}/result.md
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Weekly archive check
+        run: bash scripts/ci/restore-drill.sh archive
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: archive-result
+          path: ${{ runner.temp }}/result.md
+          if-no-files-found: ignore
+  drill:
+    needs: select
+    if: needs.select.outputs.drill == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    environment: restore-drill
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BACKUP_KEY: ${{ secrets.BACKUP_KEY }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+      CLOUDFLARE_DNS_TOKEN: ${{ secrets.CLOUDFLARE_DNS_TOKEN }}
+      CI_TLS_CERT: ${{ secrets.CI_TLS_CERT }}
+      CI_TLS_KEY: ${{ secrets.CI_TLS_KEY }}
+      VERSION: ${{ inputs.version }}
+      RUN_ID: ${{ github.run_id }}
+      RESULT_FILE: ${{ runner.temp }}/result.md
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Wait for earlier CI server runs
+        run: scripts/ci/wait-for-turn.sh
+        timeout-minutes: 125
+      - name: Install hcloud
+        run: |
+          curl -fsSL "https://github.com/hetznercloud/cli/releases/download/v${HCLOUD_VERSION}/hcloud-linux-amd64.tar.gz" -o hcloud.tgz
+          sudo tar -xzf hcloud.tgz -C /usr/local/bin hcloud
+      - name: Monthly full drill
+        run: bash scripts/ci/restore-drill.sh drill
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: drill-result
+          path: ${{ runner.temp }}/result.md
+          if-no-files-found: ignore
+      - name: Delete leftover servers of this run
+        if: always()
+        run: |
+          for id in $(hcloud server list -l "automaton-ci=true,run=$RUN_ID" -o json | jq -r '.[].id'); do hcloud server delete "$id"; done
+          for id in $(hcloud ssh-key list -l automaton-ci=true -o json | jq -r --arg r "automaton-ci-$RUN_ID-" '.[] | select(.name | startswith($r)) | .id'); do hcloud ssh-key delete "$id"; done
+  report:
+    needs: [archive, drill]
+    if: always() && (needs.archive.result != 'skipped' || needs.drill.result != 'skipped')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          path: results
+      - name: Comment on the restore-drill issue
+        env:
+          ARCHIVE: ${{ needs.archive.result }}
+          DRILL: ${{ needs.drill.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          verdict=PASS; for r in "$ARCHIVE" "$DRILL"; do [[ "$r" == failure || "$r" == cancelled ]] && verdict=FAIL; done
+          body="**Restore drill: $verdict** ([run]($RUN_URL))"$'\n'
+          [[ "$ARCHIVE" != skipped ]] && body+=$'\n'"Weekly archive check: $ARCHIVE"$'\n'"$(cat results/archive-result/result.md 2>/dev/null || true)"
+          [[ "$DRILL" != skipped ]] && body+=$'\n'"Full drill: $DRILL"$'\n'"$(cat results/drill-result/result.md 2>/dev/null || true)"
+          n=$(gh issue list --state open --search 'restore-drill in:title' --json number,title --jq '[.[] | select(.title=="restore-drill")][0].number // empty')
+          if [[ -z "$n" ]]; then
+            n=$(gh issue create --title restore-drill --body 'Results of the restore drill workflow (.github/workflows/restore-drill.yml). Pin this issue.' | grep -oE '[0-9]+$')
+          fi
+          gh issue comment "$n" --body "$body"
+          echo "VERDICT=$verdict" >> "$GITHUB_ENV"
+      - name: File a lesson on failure
+        if: env.VERDICT == 'FAIL'
+        env:
+          REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+          RELEASE_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          ISSUE_TITLE: Restore drill failed
+          FAILED_STEP: restore-drill
+        run: bash scripts/ci/report-install-check-failure.sh

@@ -7,7 +7,7 @@ set -euo pipefail
 : "${GH_REPO:?}" "${RUN_ID:?}"
 max_wait=${MAX_WAIT_SECONDS:-7200}
 poll=${POLL_SECONDS:-60}
-workflows=(release-install-check.yml security-full-scan.yml)
+workflows=(release-install-check.yml security-full-scan.yml restore-drill.yml)
 
 # Prints the ids of earlier runs that are still active, one per line.
 earlier_active() {
