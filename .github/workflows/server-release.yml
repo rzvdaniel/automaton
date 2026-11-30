@@ -357,15 +357,9 @@ jobs:
             -f mode=all 2>&1)
           echo "$out"
           url=$(grep -oE "https://[^ ]*/runs/[0-9]+" <<< "$out" | head -1 || true)
-          if [[ -z "$url" ]]; then
-            # Fallback if gh workflow run did not print the URL directly.
-            sleep 5
-            run_id=$(gh run list --workflow release-install-check.yml --branch "$GITHUB_REF_NAME" --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId // empty')
-            [[ -n "$run_id" ]] || { echo "::error::release-install-check.yml started but its run ID was not found"; exit 1; }
-            url="https://github.com/$GITHUB_REPOSITORY/actions/runs/$run_id"
-          else
-            run_id=${url##*/}
-          fi
+          # Fail closed: never guess the run, a wrong one could be an older passing check.
+          [[ -n "$url" ]] || { echo "::error::release-install-check.yml started but gh did not return its run URL"; exit 1; }
+          run_id=${url##*/}
           echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
           echo "run_url=$url" >> "$GITHUB_OUTPUT"
           echo "### Candidate install check: [Release install check]($url)" >> "$GITHUB_STEP_SUMMARY"
@@ -397,7 +391,7 @@ jobs:
 
   publish:
     needs: [validate, bundle, install-check]
-    if: always() && needs.bundle.result == 'success' && (needs.install-check.result == 'success' || needs.validate.outputs.skip_install_check == 'true')
+    if: ${{ !cancelled() && needs.bundle.result == 'success' && (needs.install-check.result == 'success' || needs.validate.outputs.skip_install_check == 'true') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write

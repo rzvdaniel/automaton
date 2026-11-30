@@ -214,7 +214,7 @@ data = json.load(open(state_path))
 num = 100 + len(data)
 url = f"https://github.com/rzvdaniel/automaton/issues/{num}"
 body = open(body_file).read()
-data.append({"number": num, "title": title, "url": url, "labels": [{"name": label}], "body": body})
+data.append({"number": num, "title": title, "url": url, "labels": [{"name": label}], "author": {"login": "rzvdaniel-bot"}, "body": body})
 json.dump(data, open(state_path, "w"))
 print(url)
 PY
@@ -272,5 +272,22 @@ MOCK_STATE="$state_file" MOCK_BOARD_LOG="$board_log" MOCK_COMMENTS="$comment_log
 count=$(python3 -c "import json; print(len(json.load(open('$state_file'))))")
 [[ "$count" == 1 ]] || fail_test "expected duplicate-free 1 issue, got $count"
 grep -q 'ISSUE=100' "$comment_log" || fail_test "expected comment on existing issue 100"
+
+# An open issue with the same title from an untrusted author is never reused: a fresh lesson issue is filed.
+python3 - "$state_file" <<'PY'
+import json, sys
+json.dump([{"number": 999, "title": "Release candidate install check failed", "url": "https://github.com/rzvdaniel/automaton/issues/999", "labels": [{"name": "lesson"}], "author": {"login": "external-attacker"}}], open(sys.argv[1], "w"))
+PY
+: > "$comment_log"
+MOCK_STATE="$state_file" MOCK_BOARD_LOG="$board_log" MOCK_COMMENTS="$comment_log" \
+  GH_BIN="$mock_dir/gh" BOARD_SCRIPT="$mock_dir/board.sh" AGENT_GH_TOKEN="fake-token" \
+  REPO="rzvdaniel/automaton" VERSION="0.2.207" COMMIT_SHA="0123456789abcdef0123456789abcdef01234567" \
+  RELEASE_RUN_URL="https://github.com/rzvdaniel/automaton/actions/runs/555" \
+  CHECK_RUN_URL="https://github.com/rzvdaniel/automaton/actions/runs/666" \
+  FAILED_STEP="External scan" \
+  bash "$repo/scripts/ci/report-install-check-failure.sh"
+count=$(python3 -c "import json; print(len(json.load(open('$state_file'))))")
+[[ "$count" == 2 ]] || fail_test "expected a new issue next to the untrusted one, got $count"
+[[ ! -s "$comment_log" ]] || fail_test "must not comment on an untrusted author's issue"
 
 echo 'release-install-check-test: ok'

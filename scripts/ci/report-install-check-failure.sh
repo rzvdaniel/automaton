@@ -62,12 +62,14 @@ ensure_board_inbox() {
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-existing_json=$(run_gh_issue issue list --repo "$REPO" --state open --limit 100 --json number,title,url,labels)
+existing_json=$(run_gh_issue issue list --repo "$REPO" --state open --label lesson --limit 200 --json number,title,url,labels,author)
 existing_row=$(EXISTING_JSON="$existing_json" python3 - "$ISSUE_TITLE" <<'PY'
 import json, os, sys
+TRUSTED = {"rzvdaniel", "rzvdaniel-bot", "github-actions[bot]", "app/github-actions"}
 target = sys.argv[1]
 for item in json.loads(os.environ["EXISTING_JSON"]):
-    if item.get("title") == target:
+    author = (item.get("author") or {}).get("login", "")
+    if item.get("title") == target and author in TRUSTED:
         labels = ",".join(lbl.get("name", "") for lbl in item.get("labels", []))
         print(f"{item['number']}\t{item['url']}\t{labels}")
         break

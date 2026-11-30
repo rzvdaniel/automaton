@@ -73,6 +73,7 @@ jobs:
           --health-cmd "pg_isready -U spec" --health-interval 5s --health-timeout 5s --health-retries 10
     permissions:
       contents: read
+      actions: read
     outputs:
       version: ${{ steps.versions.outputs.version }}
       is_candidate: ${{ steps.versions.outputs.is_candidate }}
@@ -95,6 +96,9 @@ jobs:
             [[ "$CANDIDATE_RUN_ID" =~ ^[0-9]+$ ]] || { echo "::error::Invalid candidate_run_id: $CANDIDATE_RUN_ID"; exit 1; }
             [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::candidate_sha must be a 40-character commit SHA"; exit 1; }
             [[ "$INPUT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][a-zA-Z0-9.-]+)?$ ]] || { echo "::error::Invalid candidate version: $INPUT_VERSION"; exit 1; }
+            run_json=$(gh api "repos/$GH_REPO/actions/runs/$CANDIDATE_RUN_ID")
+            jq -e --arg repo "$GH_REPO" --arg sha "$CANDIDATE_SHA" '.path == ".github/workflows/server-release.yml" and .event == "workflow_dispatch" and .head_repository.full_name == $repo and .head_sha == $sha' <<< "$run_json" > /dev/null \
+              || { echo "::error::candidate_run_id $CANDIDATE_RUN_ID is not a server-release.yml dispatch run of $GH_REPO at $CANDIDATE_SHA"; exit 1; }
             echo "version=$INPUT_VERSION" >> "$GITHUB_OUTPUT"
             echo "checkout_ref=$CANDIDATE_SHA" >> "$GITHUB_OUTPUT"
             echo "is_candidate=true" >> "$GITHUB_OUTPUT"
@@ -234,8 +238,12 @@ jobs:
         if: needs.openapi.outputs.is_candidate == 'true'
         env:
           CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
         run: |
           set -euo pipefail
+          run_json=$(gh api "repos/$GH_REPO/actions/runs/$CANDIDATE_RUN_ID")
+          jq -e --arg repo "$GH_REPO" --arg sha "$CANDIDATE_SHA" '.path == ".github/workflows/server-release.yml" and .event == "workflow_dispatch" and .head_repository.full_name == $repo and .head_sha == $sha' <<< "$run_json" > /dev/null \
+            || { echo "::error::candidate_run_id $CANDIDATE_RUN_ID is not a server-release.yml dispatch run of $GH_REPO at $CANDIDATE_SHA"; exit 1; }
           mkdir -p "$RUNNER_TEMP/candidate-bundle"
           gh run download "$CANDIDATE_RUN_ID" --repo "$GH_REPO" -n candidate-bundle -D "$RUNNER_TEMP/candidate-bundle"
           ls -la "$RUNNER_TEMP/candidate-bundle"
