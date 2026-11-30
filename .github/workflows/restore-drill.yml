@@ -151,8 +151,8 @@ jobs:
           set -euo pipefail
           verdict=PASS; for r in "$ARCHIVE" "$DRILL"; do [[ "$r" == failure || "$r" == cancelled ]] && verdict=FAIL; done
           body="**Restore drill: $verdict** ([run]($RUN_URL))"$'\n'
-          [[ "$ARCHIVE" != skipped ]] && body+=$'\n'"Weekly archive check: $ARCHIVE"$'\n'"$(cat results/archive-result/result.md 2>/dev/null || true)"
-          [[ "$DRILL" != skipped ]] && body+=$'\n'"Full drill: $DRILL"$'\n'"$(cat results/drill-result/result.md 2>/dev/null || true)"
+          [[ "$ARCHIVE" != skipped ]] && body+=$'\n'"Weekly archive check: $ARCHIVE"$'\n'"$(cat results/archive-result/restore-drill-result.md 2>/dev/null || true)"
+          [[ "$DRILL" != skipped ]] && body+=$'\n'"Full drill: $DRILL"$'\n'"$(cat results/drill-result/restore-drill-result.md 2>/dev/null || true)"
           n=$(gh issue list --state open --search 'restore-drill in:title' --json number,title --jq '[.[] | select(.title=="restore-drill")][0].number // empty')
           if [[ -z "$n" ]]; then
             n=$(gh issue create --title restore-drill --body 'Results of the restore drill workflow (.github/workflows/restore-drill.yml). Pin this issue.' | grep -oE '[0-9]+$')

@@ -181,7 +181,7 @@ docker run --rm --entrypoint sh -v "\$volume:/v:ro" "\$helper" -c 'test -n "\$(l
 REMOTE
 ok "app data of $sample is present in its volume"
 
-# API key from the backup: a stored key row exists and the restored API accepts it only if its signing keys came back, so check the key files too.
+# API key from the backup: check a stored key row exists in the restored database (not that the API accepts one).
 keys=$(remote 'cd /opt/automaton-server && docker compose exec -T postgres psql -U automaton -d automaton -Atc "select count(*) from \"ApiKeys\""' 2>/dev/null | tr -d '[:space:]')
 [[ "$keys" =~ ^[0-9]+$ && "$keys" -gt 0 ]] || fail 'The restored database has no API keys'
 ok "restored database holds $keys API keys"
