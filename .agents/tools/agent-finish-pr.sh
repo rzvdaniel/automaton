@@ -14,8 +14,19 @@ for pr in $prs; do
   timeout 30m gh pr checks "$pr" -R "$repo" --watch >/dev/null 2>&1 || true
   out=$(python3 "$tools/merge-gate.py" "$pr" --repo "$repo" 2>&1) && continue
   # Start reviewers only when review and/or security fail and nothing else does (a traceback has no FAIL rows).
+  # While a branch release-install-check.yml run is active, also allow its expected install-check and openapi/check rows.
   grep -q -E '^FAIL +(review|security):' <<<"$out" || { echo "agent-finish-pr: PR $pr: not a review gap; leaving it"; continue; }
-  if grep '^FAIL ' <<<"$out" | grep -qv -E '^FAIL +(review|security):'; then
+  head_branch=$(gh pr view "$pr" -R "$repo" --json headRefName -q .headRefName 2>/dev/null || true)
+  active_ic=0
+  if [ -n "$head_branch" ]; then
+    active_ic=$(gh run list -R "$repo" --workflow release-install-check.yml --branch "$head_branch" --json status \
+      -q '[.[] | select(.status == "queued" or .status == "in_progress" or .status == "waiting" or .status == "pending")] | length' 2>/dev/null || echo 0)
+  fi
+  allowed_re='^FAIL +(review|security):'
+  if [ "${active_ic:-0}" -gt 0 ]; then
+    allowed_re='^FAIL +(review|security|install-check):|^FAIL +ci: not green: (openapi|check)(, (openapi|check))*$'
+  fi
+  if grep '^FAIL ' <<<"$out" | grep -qv -E "$allowed_re"; then
     echo "agent-finish-pr: PR $pr fails on more than reviews; leaving it"; continue
   fi
   echo "agent-finish-pr: PR $pr lacks only review/security; starting reviewers"
@@ -35,6 +46,10 @@ for pr in $prs; do
       ISSUE_URL="https://github.com/$repo/issues/$number" \
       PR_URL="https://github.com/$repo/pull/$pr" bash "$tools/agent-run.sh" || rc=$?
   done
+  if [ "${active_ic:-0}" -gt 0 ]; then
+    echo "agent-finish-pr: PR $pr has a branch install check in progress; leaving merge to install-check-finish.yml"
+    continue
+  fi
   if python3 "$tools/merge-gate.py" "$pr" --repo "$repo" --merge; then
     gh issue comment "$number" -R "$repo" --body "Reviews posted by $AGENT_REVIEW_CLI (${AGENT_REVIEW_MODEL:-gemini-4-neon-high}); PR #$pr merged through the gate." >/dev/null 2>&1 || true
   else

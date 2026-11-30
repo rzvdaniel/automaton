@@ -103,6 +103,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: python3 .agents/tools/test_check_action_pins.py
       - run: python3 .agents/tools/test_deploy_notice.py
+      - run: python3 .agents/tools/test_install_check_finish.py
       - run: python3 .agents/tools/test_issue_check.py
       - run: python3 .agents/tools/check-action-pins.py
         env:
