@@ -1,0 +1,46 @@
+name: Agent finish PR
+
+on:
+  # Started by agent-issue.yml right after the agent hands its PR off (#1942).
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: 'owner/repo of the issue'
+        required: true
+      number:
+        description: 'Issue number'
+        required: true
+      review_cli:
+        description: 'Review tool: claude or agy (empty: repo variable AGENT_REVIEW_CLI)'
+        required: false
+      review_model:
+        description: 'Review model (empty: repo variable AGENT_REVIEW_MODEL)'
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  finish-pr:
+    # Only the owner or the bot; runs on the second runner (label agent-finish) so it never blocks an implementation run.
+    if: contains(fromJSON('["rzvdaniel","rzvdaniel-bot"]'), github.actor)
+    concurrency:
+      group: agent-finish
+      cancel-in-progress: false
+    # Repo variable AGENT_FINISH_RUNNER (JSON labels) is set to ["self-hosted","agent-finish"] once that runner is registered;
+    # until then finishing shares the agent runner, as before (#1942). 90 min = 60m review task plus the CI wait.
+    runs-on: ${{ fromJSON(vars.AGENT_FINISH_RUNNER || '["self-hosted","agent"]') }}
+    timeout-minutes: 90
+    steps:
+      - name: Finish an open pull request that only lacks reviews
+        # Posts the missing main review / security pass with the runner's other logins and merges through the gate.
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          AGENT_REPO: ${{ inputs.repo }}
+          NUMBER: ${{ inputs.number }}
+          AGENT_TASK_TIMEOUT: 60m
+          AGENT_REVIEW_CLI: ${{ inputs.review_cli || vars.AGENT_REVIEW_CLI }}
+          AGENT_REVIEW_MODEL: ${{ inputs.review_model || vars.AGENT_REVIEW_MODEL }}
+          AGENT_FALLBACK_CLI: ${{ vars.AGENT_FALLBACK_CLI }}
+          AGENT_FALLBACK_MODEL: ${{ vars.AGENT_FALLBACK_MODEL }}
+        run: bash "$HOME/automaton/.agents/tools/agent-finish-pr.sh"
