@@ -46,8 +46,13 @@ jobs:
           BOT_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
           WARDEN_TOKEN: ${{ secrets.AGENT_WARDEN_GH_TOKEN }}
           AGENT_REPO: ${{ inputs.repo }}
+          # Exact version; repo variable AGENT_CLAUDE_CODE_VERSION overrides the pinned default.
+          CLAUDE_CODE_VERSION: ${{ vars.AGENT_CLAUDE_CODE_VERSION || '2.1.330' }}
         run: |
           set -euo pipefail
+          # Only our two repositories: this job holds both reviewer tokens and runs the cloned repo's hooks.
+          case "$AGENT_REPO" in rzvdaniel/automaton|rzvdaniel/automaton-apps) ;; *) echo "::error::repo not allowed"; exit 1;; esac
+          [[ $CLAUDE_CODE_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::AGENT_CLAUDE_CODE_VERSION must be an exact x.y.z version"; exit 1; }
           for v in BOT_TOKEN WARDEN_TOKEN; do
             [ -n "${!v}" ] || { echo "::error::secret for $v is missing (AGENT_GH_TOKEN, AGENT_WARDEN_GH_TOKEN)"; exit 1; }
           done
@@ -58,7 +63,8 @@ jobs:
             [[ $AGENT_REPO =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ && $name != .* ]] || { echo "::error::bad repo"; exit 1; }
             git clone -q --depth 50 "https://github.com/$AGENT_REPO.git" "$HOME/$name"
           fi
-          npm install -g @anthropic-ai/claude-code >/dev/null
+          npm install -g "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION" >/dev/null
+          echo "Claude Code $(claude --version)"
           # Both logins into gh; the bot stays active (the warden is used as GH_TOKEN=$(gh auth token -u ...)).
           # `gh auth login --with-token` demands the read:org scope (#1973), so write hosts.yml directly.
           # Tokens go through the environment and a 0600 file, never the command line or the log.
