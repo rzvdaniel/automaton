@@ -37,11 +37,11 @@ interface PageGuard {
 // serves its own fonts is checked strictly.
 async function servedPageLinksGoogleFonts(page: Page): Promise<boolean> {
   const res = await page.request.get('/')
-  return res.ok() && (await res.text()).includes('fonts.googleapis.com')
+  return res.ok() && /fonts\.googleapis\.com/.test(await res.text())
 }
 
 function isGoogleFontsCspError(text: string): boolean {
-  return text.includes('Content Security Policy') && text.includes('https://fonts.googleapis.com/')
+  return /Content Security Policy/.test(text) && /https:\/\/fonts\.googleapis\.com\//.test(text)
 }
 
 function attachPageGuard(page: Page, tolerateGoogleFonts = false): PageGuard {
