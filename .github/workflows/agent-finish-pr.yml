@@ -11,7 +11,7 @@ on:
         description: 'Issue number'
         required: true
       review_cli:
-        description: 'Review tool: claude or agy (empty: repo variable AGENT_REVIEW_CLI)'
+        description: 'Review tool: claude, agy or muse (empty: repo variable AGENT_REVIEW_CLI)'
         required: false
       review_model:
         description: 'Review model (empty: repo variable AGENT_REVIEW_MODEL)'
