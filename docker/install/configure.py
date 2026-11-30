@@ -121,6 +121,32 @@ def security_headers_config(domain):
     }}}
 
 
+def routers_without_headers(text):
+    """Names of http routers in a hand-written YAML routes file that list no middleware with 'header' in its name."""
+    lines = [(len(l) - len(l.lstrip()), l.strip()) for l in text.splitlines() if l.strip() and not l.strip().startswith('#')]
+    names, i = [], 0
+    while i < len(lines) and lines[i][1] != 'routers:':
+        i += 1
+    if i == len(lines):
+        return names
+    base = lines[i][0]
+    i += 1
+    router_indent, name = None, None
+    blocks = {}
+    while i < len(lines) and lines[i][0] > base:
+        indent, line = lines[i]
+        if router_indent is None:
+            router_indent = indent
+        if indent == router_indent:
+            name = line.rstrip(':').strip('"\'')
+            blocks[name] = []
+        elif name is not None:
+            blocks[name].append(line)
+        i += 1
+    return [n for n, body in blocks.items()
+            if not any('header' in l.lower() for k, l in enumerate(body) if l.startswith('- ') or l.startswith('middlewares'))]
+
+
 def ensure_security_headers(root):
     """Write the shared header middlewares; ours, so replaced when the content changes."""
     state = json.loads((root / 'installation.json').read_text())
@@ -134,9 +160,16 @@ def ensure_security_headers(root):
     # Routers the installer wrote earlier lack the middleware; add it. A hand-written (non-JSON) file is left alone.
     edge_path = root / 'dynamic' / 'installation.yml'
     try:
-        edge = json.loads(edge_path.read_text())
+        text = edge_path.read_text()
+    except OSError:
+        return
+    try:
+        edge = json.loads(text)
         routers = edge['http']['routers']
-    except (OSError, ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError):
+        for name in routers_without_headers(text):
+            print(f"WARNING: router '{name}' in {edge_path} has no header middleware, so it sends no security headers. "
+                  "Add security-headers@file (Studio) or app-security-headers@file to it; hand-edited files are not changed.")
         return
     changed = False
     for name in ('api', 'studio', 'studio-api', 'apps'):
