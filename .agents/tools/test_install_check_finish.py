@@ -234,6 +234,27 @@ class InstallCheckFinishTests(unittest.TestCase):
         self.assertIn("Failed to move #1932 back to Ready for agents (exit 2).", comment_body)
         self.assertIn("`check: Step with 'backticks' (failure)`", comment_body)
 
+    def test_non_agent_branch_with_open_pr_merges_through_gate(self):
+        prs = [{"number": 1926, "body": "Part of #1909", "author": {"login": "rzvdaniel"}}]
+        run_cmd, calls = self._make_runner(prs, merge_rc=0)
+        rc = icf.finish_install_check(
+            repo="rzvdaniel/automaton", branch="feat/1909-release-install-api-checks",
+            conclusion="success", run_id="1", run_url="https://example/runs/1",
+            run_cmd=run_cmd, tools_dir=TOOLS_DIR)
+        self.assertEqual(rc, 0)
+        merges = [c for c in calls if len(c) >= 2 and c[1].endswith("merge-gate.py")]
+        self.assertEqual(len(merges), 1)
+        self.assertIn("1926", merges[0])
+        self.assertIn("--merge", merges[0])
+
+    def test_non_agent_branch_without_pr_is_noop(self):
+        run_cmd, calls = self._make_runner([])
+        rc = icf.finish_install_check(
+            repo="rzvdaniel/automaton", branch="feat/no-pr", conclusion="success",
+            run_id="1", run_url="https://example/runs/1", run_cmd=run_cmd, tools_dir=TOOLS_DIR)
+        self.assertEqual(rc, 0)
+        self.assertEqual([c for c in calls if len(c) >= 2 and c[1].endswith("merge-gate.py")], [])
+
 
 if __name__ == "__main__":
     unittest.main()

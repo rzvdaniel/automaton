@@ -2,7 +2,7 @@
 """Finish an agent PR when its branch Release install check workflow completes.
 
 Usage:
-  install-check-finish.py --repo owner/name --branch agent/... --conclusion <conclusion> --run-id <id> --run-url <url>
+  install-check-finish.py --repo owner/name --branch <branch> --conclusion <conclusion> --run-id <id> --run-url <url>
 
 When conclusion is "success", runs merge-gate.py --merge for the open PR on that branch.
 Otherwise quotes the failing step(s) on the PR and linked issue and moves the card back to Ready for agents.
@@ -95,10 +95,6 @@ def finish_install_check(
     run_cmd=_run_cmd,
     tools_dir: Path = TOOLS_DIR,
 ) -> int:
-    if not branch.startswith("agent/"):
-        print(f"install-check-finish: branch {branch!r} is not an agent/* branch; ignoring.")
-        return 0
-
     if conclusion == "cancelled":
         print(f"install-check-finish: run {run_id} on {branch!r} was cancelled; ignoring.")
         return 0
