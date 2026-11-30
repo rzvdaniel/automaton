@@ -117,7 +117,7 @@ if [[ "$reset_429" == yes && "$key_429" == yes && "$ban" == yes && "$blocked" ==
 else
     result FAIL 1761 "rate limit or ban missing (reset 429: $reset_429, API key 429: $key_429, banned: $ban, blocked: $blocked)"
     # Help the next run: is the jail up, did it see failures, did Traefik log the failure header?
-    remote 'systemctl is-active fail2ban; fail2ban-client status automaton-signin; tail -n 5 /var/log/fail2ban.log; for f in $(docker volume inspect -f "{{.Mountpoint}}" $(docker volume ls -q | grep -i cert | head -1))/*.log; do echo "$f: $(grep -c "X-Automaton-Auth-Failure" "$f" 2>/dev/null) failure lines"; done' 2>&1 | sed 's/^/  diag: /' || true
+    remote 'v=$(docker volume inspect -f "{{.Mountpoint}}" $(docker volume ls -q | grep -i cert | head -1)); f=$v/logs/access.log; systemctl is-active fail2ban; fail2ban-client get automaton-signin logpath; fail2ban-client get automaton-signin maxretry; echo "access.log lines: $(wc -l < $f), auth-failure lines: $(grep -c X-Automaton-Auth-Failure $f)"; grep X-Automaton-Auth-Failure $f | tail -n 1 | cut -c1-400; fail2ban-regex $f /etc/fail2ban/filter.d/automaton-signin.conf 2>&1 | grep -E "Lines:|Failregex"' 2>&1 | sed 's/^/  diag: /' || true
 fi
 cleanup
 banned_ip=''
