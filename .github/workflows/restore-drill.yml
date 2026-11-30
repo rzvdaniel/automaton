@@ -65,7 +65,7 @@ jobs:
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
-      RESULT_FILE: ${{ runner.temp }}/result.md
+      RESULT_FILE: /tmp/restore-drill-result.md
     steps:
       - uses: actions/checkout@v4
         with:
@@ -76,7 +76,7 @@ jobs:
         if: always()
         with:
           name: archive-result
-          path: ${{ runner.temp }}/result.md
+          path: /tmp/restore-drill-result.md
           if-no-files-found: ignore
   drill:
     needs: select
@@ -97,7 +97,7 @@ jobs:
       CI_TLS_KEY: ${{ secrets.CI_TLS_KEY }}
       VERSION: ${{ inputs.version }}
       RUN_ID: ${{ github.run_id }}
-      RESULT_FILE: ${{ runner.temp }}/result.md
+      RESULT_FILE: /tmp/restore-drill-result.md
     steps:
       - uses: actions/checkout@v4
         with:
@@ -115,7 +115,7 @@ jobs:
         if: always()
         with:
           name: drill-result
-          path: ${{ runner.temp }}/result.md
+          path: /tmp/restore-drill-result.md
           if-no-files-found: ignore
       - name: Delete leftover servers of this run
         if: always()
