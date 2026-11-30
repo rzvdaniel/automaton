@@ -7,6 +7,7 @@ import ToastService from 'primevue/toastservice'
 import ConfirmationService from 'primevue/confirmationservice'
 import AppEditorView from './AppEditorView.vue'
 import { appsService } from '../services/apps.service'
+import AppOverview from '../components/AppOverview.vue'
 
 vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { id: 'app-1' }, query: {} }),
@@ -114,5 +115,36 @@ describe('AppEditorView header', () => {
     expect(openBtn.classes()).toContain('open-app')
     expect(openBtn.classes()).not.toContain('p-button-outlined')
     expect(appsService.get).toHaveBeenCalledWith('app-1')
+  })
+})
+
+describe('AppEditorView pill during an update or deploy (#1929)', () => {
+  const mountView = async () => {
+    setActivePinia(createPinia())
+    const wrapper = mount(AppEditorView, { global: { plugins: [PrimeVue, ToastService, ConfirmationService], stubs: { RouterLink: true } } })
+    await flushPromises()
+    return wrapper
+  }
+
+  it('shows updating… from the click and clears once the app is healthy', async () => {
+    const wrapper = await mountView()
+    const overview = wrapper.getComponent(AppOverview)
+    overview.vm.$emit('work-started', 'updating…')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="app-health"]').text()).toBe('updating…')
+    overview.vm.$emit('work-ended', true)
+    await flushPromises()
+    expect(wrapper.get('[data-testid="app-health"]').text()).toBe('healthy')
+  })
+
+  it('a failed update clears the pill', async () => {
+    const wrapper = await mountView()
+    const overview = wrapper.getComponent(AppOverview)
+    overview.vm.$emit('work-started', 'deploying…')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="app-health"]').text()).toBe('deploying…')
+    overview.vm.$emit('work-ended', false)
+    await flushPromises()
+    expect(wrapper.get('[data-testid="app-health"]').text()).toBe('healthy')
   })
 })

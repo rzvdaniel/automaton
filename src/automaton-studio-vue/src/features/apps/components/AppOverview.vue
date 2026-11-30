@@ -44,6 +44,9 @@ const props = defineProps<{
 const emit = defineEmits<{
   navigate: [view: AppViewKey]
   'paused-changed': []
+  /** An update or deploy started (label for the pill) or ended (succeeded or not). */
+  'work-started': [label: string]
+  'work-ended': [succeeded: boolean]
   'targets-changed': []
   'executions-changed': []
   'decide-permission': [permission: string, approved: boolean]
@@ -102,13 +105,17 @@ async function applyUpdate() {
   const current = update.value
   if (!current || updateBusy.value) return
   updateBusy.value = true
+  emit('work-started', 'updating…')
+  let succeeded = false
   try {
-    if (await applyCatalogUpdate(props.app.id, current, toast)) {
+    succeeded = await applyCatalogUpdate(props.app.id, current, toast)
+    if (succeeded) {
       update.value = null
       emit('paused-changed')
     }
   } finally {
     updateBusy.value = false
+    emit('work-ended', succeeded)
   }
 }
 
@@ -155,6 +162,8 @@ watch(neverDeployed, async (value) => {
 async function deployNow() {
   if (deployBusy.value || missingRequiredSecrets.value.length > 0) return
   deployBusy.value = true
+  emit('work-started', 'deploying…')
+  let succeeded = false
   try {
     const operation = await appsService.deployStoredSource(props.app.id)
     toast.add({ severity: 'success', summary: 'Deploying', detail: 'The app is being deployed.', life: 5000 })
@@ -165,11 +174,13 @@ async function deployNow() {
       if (current.status === 'Failed') throw new Error(current.error ?? 'The deployment failed.')
       await new Promise((resolve) => setTimeout(resolve, 2000))
     }
+    succeeded = true
   } catch (error) {
     toast.add({ severity: 'error', summary: 'Deploy failed', detail: appActionErrorMessage(error, 'The app could not be deployed.'), life: 8000 })
   } finally {
     deployBusy.value = false
     emit('targets-changed')
+    emit('work-ended', succeeded)
   }
 }
 
