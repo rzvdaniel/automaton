@@ -431,7 +431,12 @@ jobs:
           # The body is the release report; fall back to generated notes if the report job produced nothing.
           notes=(--generate-notes)
           [[ -s release-body.md ]] && notes=(--notes-file release-body.md)
-          gh release create "server-v$VERSION" --target "$GITHUB_SHA" --title "Automaton Server $VERSION" "${notes[@]}" automaton-server.tar.gz automaton-server.tar.gz.sha256 scripts/install-automaton.sh scripts/update-automaton.sh scripts/cli/install.sh scripts/cli/install.ps1
+          # Tag the checked commit first, then release the existing tag. Creating the tag through the release call
+          # failed with HTTP 403 when workflow files changed on main during the run (#1959).
+          if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/server-v$VERSION" >/dev/null 2>&1; then
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/server-v$VERSION" -f sha="$GITHUB_SHA" >/dev/null
+          fi
+          gh release create "server-v$VERSION" --verify-tag --title "Automaton Server $VERSION" "${notes[@]}" automaton-server.tar.gz automaton-server.tar.gz.sha256 scripts/install-automaton.sh scripts/update-automaton.sh scripts/cli/install.sh scripts/cli/install.ps1
 
   # Standalone CLI binaries (self-contained, no .NET needed), attached to the release the publish job created.
   # Each one is built on its own platform and must answer --help and --version before it is uploaded.
