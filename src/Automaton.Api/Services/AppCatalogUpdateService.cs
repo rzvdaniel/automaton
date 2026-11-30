@@ -267,7 +267,7 @@ public sealed class AppCatalogUpdateService(
             throw new InvalidOperationException("This app was edited after it was installed. Confirm that the update replaces your changes.");
     }
 
-    /// <summary>The owner's edits are about to be replaced: keep them first as a version they can restore.</summary>
+    /// <summary>The owner's edits are about to be replaced: keep them first as a saved version.</summary>
     private async Task SaveEditsAsync(AppCatalogUpdateModel update, Guid appId, Guid userId, string commit)
     {
         if (update.Edited)
