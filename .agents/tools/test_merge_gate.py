@@ -279,7 +279,6 @@ class InstallCheck(unittest.TestCase):
 
     def test_moving_a_marker_or_deleting_above_one_needs_all(self):
         marker = "@@ -7,1 +7,1 @@\n-up_a\n+# install-check-area: scan"
-        deletion = "@@ -6,2 +6,1 @@\n # install-check-area: upgrade\n-up_a"
         above = "@@ -6,1 +5,0 @@\n-# install-check-area: upgrade"
         for patch in (marker, above):
             self.assertIn("install-check", failed(gate.check(self.script_item(patch, [self.titled("fresh")]), PATTERNS)))
