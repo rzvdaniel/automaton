@@ -128,6 +128,18 @@ def finish_install_check(
                 run_cmd(["gh", "issue", "comment", issue_num, "-R", repo, "--body", msg])
             print(msg)
             return 0
+        lines = [l.strip() for l in gate_out.splitlines()]
+        failing = [l for l in lines if l.startswith("FAIL ")]
+        if failing and any(l.startswith("PASS") and "install-check" in l for l in lines) \
+                and not any("install-check" in l for l in failing):
+            waiting = "\n".join(failing)
+            msg = (
+                f"Install check passed ({run_url}); still waiting for:\n\n```\n{waiting}\n```\n\n"
+                "The agent's finish step merges once these pass."
+            )
+            run_cmd(["gh", "pr", "comment", pr_num, "-R", repo, "--body", msg])
+            print(msg)
+            return 0
         msg = (
             f"Branch install check passed ({run_url}), but the merge gate still fails for PR #{pr_num}:\n\n"
             f"```\n{gate_out}\n```"
