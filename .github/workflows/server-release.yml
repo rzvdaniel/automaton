@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      contents: read
+      contents: write
     outputs:
       skip_install_check: ${{ steps.check.outputs.skip_install_check }}
       skip_reason: ${{ steps.check.outputs.skip_reason }}
@@ -48,6 +48,17 @@ jobs:
           echo "::warning::Skipping candidate install check: $reason"
           echo "skip_install_check=true" >> "$GITHUB_OUTPUT"
           echo "skip_reason=$reason" >> "$GITHUB_OUTPUT"
+
+      # Pin the release tag to the candidate commit now. GITHUB_TOKEN may not create a tag at a commit whose
+      # workflow files differ from main (HTTP 403), so creating it at publish time failed whenever a workflow
+      # change merged during the ~35 minute run (#1959). At this point the commit is still main's head.
+      - name: Tag the candidate commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/server-v$VERSION" -f "sha=$GITHUB_SHA" > /dev/null
 
   # The release report: every pull request merged since the previous release, the risky ones first, then an AI
   # check. It never fails the release: without the token or on a usage limit the body says "AI check unavailable".
@@ -431,12 +442,27 @@ jobs:
           # The body is the release report; fall back to generated notes if the report job produced nothing.
           notes=(--generate-notes)
           [[ -s release-body.md ]] && notes=(--notes-file release-body.md)
-          # Tag the checked commit first, then release the existing tag. Creating the tag through the release call
-          # failed with HTTP 403 when workflow files changed on main during the run (#1959).
-          if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/server-v$VERSION" >/dev/null 2>&1; then
-            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/server-v$VERSION" -f sha="$GITHUB_SHA" >/dev/null
-          fi
           gh release create "server-v$VERSION" --verify-tag --title "Automaton Server $VERSION" "${notes[@]}" automaton-server.tar.gz automaton-server.tar.gz.sha256 scripts/install-automaton.sh scripts/update-automaton.sh scripts/cli/install.sh scripts/cli/install.ps1
+
+  # A failed or cancelled run must not leave its tag behind: the next attempt at the same version would fail on it.
+  untag:
+    needs: [validate, publish]
+    if: ${{ always() && needs.validate.result == 'success' && needs.publish.result != 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Delete the unreleased tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if gh release view "server-v$VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "A release for server-v$VERSION exists; keeping its tag."
+          else
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/server-v$VERSION" || echo "::warning::No tag server-v$VERSION to delete"
+          fi
 
   # Standalone CLI binaries (self-contained, no .NET needed), attached to the release the publish job created.
   # Each one is built on its own platform and must answer --help and --version before it is uploaded.
