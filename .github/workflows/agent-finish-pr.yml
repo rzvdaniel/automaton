@@ -84,10 +84,10 @@ jobs:
             } > "$hosts"
           )
           chmod 600 "$hosts"
-          gh auth status
           for l in "$bot_login" "$warden_login"; do
             [ -n "$(gh auth token -u "$l")" ] || { echo "::error::no stored token for $l"; exit 1; }
           done
+          echo "gh logins stored: $bot_login (active), $warden_login"
       - name: Finish an open pull request that only lacks reviews
         # Posts the missing main review / security pass with the runner's other logins and merges through the gate.
         env:
