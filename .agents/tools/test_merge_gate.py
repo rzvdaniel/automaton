@@ -245,6 +245,29 @@ class InstallCheck(unittest.TestCase):
     def test_other_paths_need_no_run(self):
         self.assertNotIn("install-check", [n for _, n, _ in gate.check(pr(["src/a.cs"]), PATTERNS)[1]])
 
+    def test_updater_pr_needs_no_branch_run(self):
+        # Install and upgrade paths (#2019) are proven by the release check, never a branch run: the gate
+        # passes them (CI green) with no install-check row at all.
+        for path in ("scripts/update-automaton.sh", "scripts/install-automaton.sh",
+                     "docker/install/compose.yaml", "docker/install/restore.sh",
+                     ".github/workflows/server-release.yml"):
+            rows = gate.check(self.item(path, []), PATTERNS)[1]
+            self.assertNotIn("install-check", [n for _, n, _ in rows], path)
+            self.assertNotIn("install-check", failed(gate.check(self.item(path, []), PATTERNS)), path)
+
+    def test_studio_only_pr_needs_no_branch_run(self):
+        for path in ("src/automaton-studio-vue/src/views/AppsView.vue", "src/Automaton.Api/Services/AppService.cs"):
+            self.assertNotIn("install-check", [n for _, n, _ in gate.check(self.item(path, []), PATTERNS)[1]], path)
+
+    def test_install_upgrade_paths(self):
+        for path in ("scripts/install-automaton.sh", "scripts/update-automaton.sh",
+                     "docker/install/compose.yaml", ".github/workflows/server-release.yml"):
+            self.assertTrue(gate.touches_install_upgrade([path]), path)
+        for path in ("scripts/ci/release-install-check.sh", ".github/workflows/release-install-check.yml",
+                     "scripts/uninstall-automaton.sh", "src/automaton-studio-vue/src/a.vue",
+                     ".github/workflows/tests.yml", "docker/install"):
+            self.assertFalse(gate.touches_install_upgrade([path]), path)
+
     def test_run_ids_come_from_how_verified(self):
         body = "**How verified:** https://github.com/o/r/actions/runs/123\n**Risk:** low"
         self.assertEqual(gate.install_run_ids(body), ["123"])

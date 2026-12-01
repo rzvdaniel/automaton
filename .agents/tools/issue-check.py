@@ -14,6 +14,10 @@ OPTIONAL = ["Related", "Before work"]
 HEADING = re.compile(r"^[ \t]*(?:#{1,6}[ \t]*)?(?:\*\*|__)?([A-Za-z][A-Za-z ]*?)[ \t]*:?(?:\*\*|__)?[ \t]*:?[ \t]*$")
 EMPTY = {"", "_no response_", "no response", "n/a", "none", "tbd", "todo"}
 UNTICKED_BOX = re.compile(r"^[ \t]*(?:[-*+]|\d+\.)[ \t]*\[[ \t]*\]", re.MULTILINE)
+# A Done when item names a branch run of the install check as its proof (#2019).
+BRANCH_INSTALL_CHECK = re.compile(r"branch.{0,80}install[ -]check|install[ -]check.{0,80}branch", re.I)
+# The install check itself: the only change a branch run proves.
+INSTALL_CHECK_PATH = re.compile(r"scripts/ci|release-install-check", re.I)
 LIST_ITEM = re.compile(r"^[ \t]*(?:[-*+]|\d+\.)[ \t]+(?:\[[ xX]\][ \t]+)?(.*)")
 CHECK_RE = re.compile(
     r"\b(?:"
@@ -72,6 +76,9 @@ def missing(body, labels):
             out.append("Done when (empty)")
         elif any(not CHECK_RE.search(item) for item in done_when_items(dw)):
             out.append("Done when (each item must say how and where an agent checks it, e.g. test server, install check, CI run)")
+        elif any(BRANCH_INSTALL_CHECK.search(item) for item in done_when_items(dw)) \
+                and not INSTALL_CHECK_PATH.search(secs.get("suggestion", "")):
+            out.append("Done when (a branch install check only proves the install check itself: scripts/ci/ or release-install-check.yml)")
     if "before work" in secs and UNTICKED_BOX.search(secs["before work"]):
         out.append("Before work (unticked prerequisite)")
     return out

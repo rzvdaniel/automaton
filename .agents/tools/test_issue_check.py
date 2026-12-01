@@ -55,6 +55,40 @@ class Missing(unittest.TestCase):
         )
         self.assertEqual(ic.missing(good_multi, set()), [])
 
+    def test_branch_install_check_outside_install_check_paths_flags(self):
+        body = FEATURE.replace(
+            "- checked on the test server",
+            "- proven by a branch install check run",
+        )
+        self.assertEqual(
+            ic.missing(body, set()),
+            ["Done when (a branch install check only proves the install check itself: scripts/ci/ or release-install-check.yml)"],
+        )
+        branch_on_release_workflow = FEATURE.replace(
+            "- checked on the test server",
+            "- release-install-check.yml passes on the branch",
+        )
+        self.assertEqual(len(ic.missing(branch_on_release_workflow, set())), 1)
+
+    def test_branch_install_check_with_install_check_paths_clears(self):
+        body = FEATURE.replace("- z", "- change scripts/ci/release-install-check.sh").replace(
+            "- checked on the test server",
+            "- proven by a branch install check run",
+        )
+        self.assertEqual(ic.missing(body, set()), [])
+        body = FEATURE.replace("- z", "- change .github/workflows/release-install-check.yml").replace(
+            "- checked on the test server",
+            "- release-install-check.yml passes on the branch",
+        )
+        self.assertEqual(ic.missing(body, set()), [])
+
+    def test_release_install_check_without_branch_word_clears(self):
+        body = FEATURE.replace(
+            "- checked on the test server",
+            "- proven together by the release install check",
+        )
+        self.assertEqual(ic.missing(body, set()), [])
+
     def test_before_work_unticked_flags_and_ticked_clears(self):
         unticked = FEATURE + "\n**Before work**\n- [ ] Set AGENT_GH_TOKEN\n- [x] Create account\n"
         self.assertEqual(ic.missing(unticked, set()), ["Before work (unticked prerequisite)"])
