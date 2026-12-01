@@ -31,7 +31,7 @@ GREEN = {"SUCCESS", "SKIPPED", "NEUTRAL"}
 REMOVAL_LINES = 500
 # Proof "How verified" must contain, by what the PR changes: (area, matches a changed path, proof kind).
 # Docs, tests, CI and dependency bumps match no rule and need no extra proof.
-UI_ROOTS = ("src/automaton-studio-vue/", "src/automaton-vue/", "src/automaton-store-vue/")
+UI_ROOTS = ("src/automaton-studio-vue/", "src/automaton-vue/")
 SCRIPT_EXT = (".sh", ".ps1", ".mjs", ".py")
 UI_FILES = re.compile(r"\.(vue|css|scss|html|[jt]sx?)$")
 NOT_UI = re.compile(r"/docs/")

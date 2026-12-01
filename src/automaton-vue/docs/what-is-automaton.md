@@ -44,7 +44,7 @@ Details are in [issue #561](https://github.com/rzvdaniel/automaton/issues/561).
 - **Public DNS and HTTPS.** The server needs five DNS-only records (`api`, `studio`, `store`, `apps` and `*.apps` under your domain) and public ports 80, 443 and 5671.
 - **No high availability.** The API, database and each Runner run on single machines. If one goes down, its apps are down until you restore it.
 - **No autoscaling or cross-region failover.** Each app runs on one Runner; you add Runners yourself.
-- **Updates cause brief interruptions** of the API, Studio and app store.
+- **Updates cause brief interruptions** of the API and Studio.
 - **Backups need an off-site copy.** Nightly backups stay on the server for 7 days; install the [off-site backup app](./backup-restore) or arrange your own.
 - **Built for people you trust.** It is not for hosting strangers' code. There is no self sign-up; an administrator adds users.
 - **The Runner is trusted.** It controls Docker on its machine, so treat Runner machines as part of your trusted base. See the [security overview](./security).

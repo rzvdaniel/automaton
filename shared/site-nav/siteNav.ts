@@ -13,15 +13,16 @@ export interface SiteNavItem {
 
 export interface SiteNavUrls {
   storeUrl: string
+  catalogUrl: string
   docsUrl: string
   githubUrl: string
 }
 
-export function buildSiteNav({ storeUrl, docsUrl, githubUrl }: SiteNavUrls): SiteNavItem[] {
+export function buildSiteNav({ storeUrl, catalogUrl, docsUrl, githubUrl }: SiteNavUrls): SiteNavItem[] {
   return [
     { key: 'product', label: 'Product', path: '/product' },
     { key: 'use-cases', label: 'Use cases', path: '/use-cases' },
-    { key: 'catalog', label: 'Catalog', path: '/catalog' },
+    { key: 'catalog', label: 'Catalog', href: catalogUrl },
     { key: 'live-apps', label: 'Live apps', href: storeUrl },
     { key: 'docs', label: 'Docs', href: docsUrl },
     { key: 'github', label: 'GitHub', href: githubUrl, external: true },

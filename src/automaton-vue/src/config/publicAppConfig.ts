@@ -31,9 +31,12 @@ const defaultStudioUrl = import.meta.env.DEV
   ? 'http://localhost:5173/'
   : 'https://studio.automaton.monster/'
 
+// "Live apps" and "Catalog" open our own Front Keeper and Shelf Keeper apps (#1931).
 const defaultStoreUrl = import.meta.env.DEV
   ? 'http://localhost:5176/'
-  : 'https://store.automaton.monster/'
+  : 'https://live.automaton.monster/'
+
+const defaultCatalogUrl = 'https://catalog.automaton.monster/'
 
 const defaultApiBaseUrl = import.meta.env.DEV
   ? 'https://localhost:7091/'
@@ -48,6 +51,7 @@ const publicSiteUrl = ensureTrailingSlash(
 )
 const studioUrl = ensureTrailingSlash(import.meta.env.VITE_STUDIO_URL || defaultStudioUrl)
 const storeUrl = ensureTrailingSlash(import.meta.env.VITE_STORE_URL || defaultStoreUrl)
+const catalogUrl = ensureTrailingSlash(import.meta.env.VITE_CATALOG_URL || defaultCatalogUrl)
 const publicAppsBaseUrl = trimTrailingSlash(
   import.meta.env.VITE_PUBLIC_APPS_BASE_URL || defaultPublicAppsBaseUrl,
 )
@@ -92,6 +96,7 @@ export const publicAppConfig = {
   publicSiteUrl,
   studioUrl,
   storeUrl,
+  catalogUrl,
   publicAppsBaseUrl,
   docsUrl: joinUrl(publicSiteUrl, 'docs'),
   apiBaseUrl,

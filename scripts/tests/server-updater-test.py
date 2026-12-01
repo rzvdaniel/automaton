@@ -12,10 +12,10 @@ import unittest
 
 REPO = Path(__file__).resolve().parents[2]
 IMAGES = ('API', 'WORKER', 'STUDIO', 'POSTGRES', 'RABBITMQ', 'TRAEFIK', 'RUNNER', 'AGE')
-APPLICATION_IMAGES = ('API', 'WORKER', 'STUDIO', 'STORE', 'AGE')
+APPLICATION_IMAGES = ('API', 'WORKER', 'STUDIO', 'STORE', 'AGE')  # STORE: only older installed releases have it (#1931)
 
 
-def manifest(app_digit, infrastructure_digit='0', store=True, age=True):
+def manifest(app_digit, infrastructure_digit='0', store=False, age=True):
     names = IMAGES + (('STORE',) if store else ())
     if not age:
         names = tuple(name for name in names if name != 'AGE')
@@ -23,7 +23,7 @@ def manifest(app_digit, infrastructure_digit='0', store=True, age=True):
                    for name in names)
 
 
-def compose(store=True, postgres_image='postgres', update_mounts=False, traefik_environment=None, traefik_volumes=None):
+def compose(store=False, postgres_image='postgres', update_mounts=False, traefik_environment=None, traefik_volumes=None):
     # JSON is valid YAML; the fake docker prints it for `compose config --format json`.
     services = {name: {'image': name} for name in ('postgres', 'rabbitmq', 'api', 'worker', 'studio', 'traefik')}
     services['postgres']['image'] = postgres_image
@@ -310,34 +310,19 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
         self.assertFalse((self.install / 'backups').exists())
         self.assertFalse((self.install / 'backup.sh').exists())
 
-    def test_adds_app_store_to_installation_without_it(self):
+    def test_points_store_route_at_the_api(self):
         log = self.root / 'docker.log'
         result = self.update(*self.bundle(), extra={'FAKE_DOCKER_LOG': str(log)})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual((self.install / 'release.env').read_text(), manifest('2'))
         calls = [json.loads(line) for line in log.read_text().splitlines()]
         up, = [args for args in calls if args[0] == 'compose' and 'up' in args and 'traefik' not in args]
-        pull, = [args for args in calls if args[0] == 'compose' and 'pull' in args]
-        self.assertEqual(sorted(up[up.index('600') + 1:]), ['api', 'store', 'studio', 'worker'])
-        self.assertEqual(sorted(pull[pull.index('pull') + 1:]), ['api', 'store', 'studio', 'worker'])
-        self.assertNotIn('postgres', up)
-        settings = json.loads((self.config / 'appsettings.Production.json').read_text())
-        self.assertIn('https://store.example.invalid', settings['Cors']['AllowedOrigins'])
+        self.assertEqual(sorted(up[up.index('600') + 1:]), ['api', 'studio', 'worker'])
         edge = json.loads((self.config / 'dynamic/store.yml').read_text())
         self.assertEqual(edge['http']['routers']['store']['rule'], 'Host(`store.example.invalid`)')
+        self.assertEqual(edge['http']['services']['store']['loadBalancer']['servers'], [{'url': 'http://api:8080'}])
         self.assertEqual((self.config / 'dynamic/installation.yml').read_text(), 'http:\n  routers: {}\n')
-        self.assertIn('https://api.example.invalid', (self.config / 'store-runtime-config.js').read_text())
-        # The recovery backup holds the configuration from before the store was added.
-        backup, = (self.install / 'backups').iterdir()
-        with tarfile.open(backup / 'config.tar.gz') as archive:
-            names = archive.getnames()
-        self.assertNotIn(f'{self.config.name}/store-runtime-config.js', names)
-
-    def test_missing_store_dns_warns_without_failing(self):
-        result = self.update(*self.bundle(), extra={'FAKE_STORE_DNS_MISSING': '1'})
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('Point a DNS record for store.example.invalid', result.stderr)
-        self.assertEqual((self.install / 'version').read_text().strip(), 'server-v0.1.2')
+        self.assertFalse((self.config / 'store-runtime-config.js').exists())
 
     def test_unhealthy_public_api_prevents_update_completion(self):
         result = self.update(*self.bundle(), extra={'FAKE_API_HEALTH': 'unexpected response'})

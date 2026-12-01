@@ -120,37 +120,36 @@ class InstallationConfigurationTests(unittest.TestCase):
         edge = json.loads((self.root / 'dynamic/store.yml').read_text())
         self.assertEqual(edge['http']['routers']['store']['rule'], 'Host(`store.example.com`)')
         self.assertNotIn('store', json.loads((self.root / 'dynamic/installation.yml').read_text())['http']['routers'])
+        # The built-in store page is retired (#1931): the API answers store.<domain> (Front Keeper redirect or install hint).
         self.assertEqual(edge['http']['routers']['store']['service'], 'store')
-        self.assertEqual(edge['http']['services']['store']['loadBalancer']['servers'], [{'url': 'http://store:80'}])
-        store_config = (self.root / 'store-runtime-config.js').read_text()
-        for url in ('https://api.example.com', 'https://apps.example.com', 'https://studio.example.com'):
-            self.assertIn(url, store_config)
+        self.assertEqual(edge['http']['services']['store']['loadBalancer']['servers'], [{'url': 'http://api:8080'}])
+        self.assertEqual(edge['http']['middlewares']['store-path'], {'replacePath': {'path': '/api/public/store/front'}})
+        self.assertFalse((self.root / 'store-runtime-config.js').exists())
 
     def test_ensure_store_migrates_existing_installation_once(self):
         module.configure(self.root, 'example.com', 'owner@example.com', 'cloudflare')
         # Recreate a configuration written before the app store existed, with an operator edit.
         settings_path = self.root / 'appsettings.Production.json'
         settings = json.loads(settings_path.read_text())
-        settings['Cors']['AllowedOrigins'].remove('https://store.example.com')
         settings['EmailConfig']['EmailHost'] = 'mail.example.com'
         settings_path.write_text(json.dumps(settings))
         # Adopted installations may keep a hand-written YAML installation.yml; it must stay untouched.
         installation_path = self.root / 'dynamic/installation.yml'
         installation_path.write_text('http:\n  routers: {}\n')
-        (self.root / 'dynamic/store.yml').unlink()
-        (self.root / 'store-runtime-config.js').unlink()
+        (self.root / 'dynamic/store.yml').write_text(json.dumps({'http': {'services': {'store': {'loadBalancer': {'servers': [{'url': 'http://store:80'}]}}}}}))
+        (self.root / 'store-runtime-config.js').write_text('old')
         secrets_before = {p.name: p.read_bytes() for p in (self.root / 'secrets').iterdir()}
 
         module.ensure_store(self.root)
 
         settings = json.loads(settings_path.read_text())
-        self.assertEqual(settings['Cors']['AllowedOrigins'].count('https://store.example.com'), 1)
         self.assertEqual(settings['EmailConfig']['EmailHost'], 'mail.example.com')
         self.assertEqual(settings_path.stat().st_mode & 0o777, 0o600)
         edge = json.loads((self.root / 'dynamic/store.yml').read_text())
         self.assertEqual(edge['http']['routers']['store']['tls'], {'certResolver': 'cloudflare'})
         self.assertEqual(installation_path.read_text(), 'http:\n  routers: {}\n')
-        self.assertEqual((self.root / 'store-runtime-config.js').stat().st_mode & 0o777, 0o644)
+        self.assertEqual(edge['http']['services']['store']['loadBalancer']['servers'], [{'url': 'http://api:8080'}])
+        self.assertFalse((self.root / 'store-runtime-config.js').exists())
         self.assertEqual(secrets_before, {p.name: p.read_bytes() for p in (self.root / 'secrets').iterdir()})
         before = {p.relative_to(self.root): p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
         module.ensure_store(self.root)
@@ -183,7 +182,7 @@ class InstallationConfigurationTests(unittest.TestCase):
         for name in ('api', 'studio-api', 'apps'):
             self.assertEqual(routers[name]['middlewares'], ['app-security-headers@file'])
         store = json.loads((self.root / 'dynamic/store.yml').read_text())['http']['routers']['store']
-        self.assertEqual(store['middlewares'], ['security-headers@file'])
+        self.assertEqual(store['middlewares'], ['security-headers@file', 'store-path'])
         # An installation from before the middleware gets it once.
         for name in ('api', 'studio', 'studio-api', 'apps'): routers[name].pop('middlewares')
         (self.root / 'dynamic/installation.yml').write_text(json.dumps({'http': {'routers': routers}}))

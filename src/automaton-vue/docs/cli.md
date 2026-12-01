@@ -100,7 +100,7 @@ New apps are private: their `app-<id>.apps...` address needs sign-in, so an anon
 
 ## List in the app store and install from a catalog
 
-A published app is listed in your server's store. Set how it appears:
+A published app is listed by your storefront app, such as Front Keeper from the catalog (`store.<domain>` redirects to it when it is installed and public). Set how it appears:
 
 ```bash
 automaton listing set --summary "A bluffing game" --category Games --tags "game,multiplayer"

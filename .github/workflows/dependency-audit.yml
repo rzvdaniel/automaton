@@ -26,7 +26,7 @@ jobs:
         run: |
           set -u
           : > report.md
-          for dir in src/automaton-studio-vue src/automaton-vue src/automaton-store-vue; do
+          for dir in src/automaton-studio-vue src/automaton-vue;  do
             (cd "$dir" && npm audit --json > "$GITHUB_WORKSPACE/audit.json" || true)
             python3 - "$dir" >> report.md <<'PY'
           import json, sys

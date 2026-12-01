@@ -278,7 +278,8 @@ old, new = (json.load(open(path)) for path in sys.argv[1:3])
 config_dir = sys.argv[3].rstrip('/')
 infrastructure = ('postgres', 'rabbitmq', 'traefik')
 old_services, new_services = old.get('services', {}), new.get('services', {})
-if not set(old_services) <= set(new_services):
+# The built-in store page was retired (#1931): store.<domain> is now answered by the API. Nothing else may disappear.
+if not set(old_services) - {'store'} <= set(new_services):
     raise SystemExit('This release removes a service. A reviewed migration is required.')
 # Reviewed Traefik changes. Each entry names environment variables a release may add; they must be new
 # (absent in the installed release) and nothing else in the service may differ.
@@ -316,6 +317,7 @@ application_services=()
 for service in $new_release_services; do
     [[ " postgres rabbitmq traefik " == *" $service "* ]] || application_services+=("$service")
 done
+old_store_container=$("${old_compose[@]}" ps -q store 2>/dev/null || true)
 old_application_services=()
 for service in $old_release_services; do
     [[ " postgres rabbitmq traefik " == *" $service "* ]] || old_application_services+=("$service")
@@ -401,14 +403,6 @@ if [[ -f "$override" ]]; then
     (cd "$backup" && sha256sum compose.override.yaml >> SHA256SUMS && sha256sum -c SHA256SUMS >/dev/null)
 fi
 install -d -m 0700 "$config_dir/certs"  # Traefik bind-mounts it read-only (#1795); the installer makes it the same way.
-if [[ " ${application_services[*]} " == *' store '* ]]; then
-    [[ -f "$bundle/configure.py" ]] || { echo 'The release bundle is incomplete: configure.py is missing.' >&2; exit 1; }
-    echo 'Adding app store configuration if missing.'
-    if ! python3 "$bundle/configure.py" --config-dir "$config_dir" --ensure-store; then
-        echo "App store configuration failed; services were not changed. Fix the reported configuration file, or restore it from $backup/config.tar.gz, then rerun the update." >&2
-        exit 1
-    fi
-fi
 [[ -f "$bundle/configure.py" ]] || { echo 'The release bundle is incomplete: configure.py is missing.' >&2; exit 1; }
 echo 'Routing Studio pages such as /apikeys to Studio if missing.'
 if ! python3 "$bundle/configure.py" --config-dir "$config_dir" --ensure-studio-paths; then
@@ -496,8 +490,12 @@ echo 'Updating Traefik.'
 if ! public_checks_pass; then
     rollback 'public route validation failed'
 fi
-if [[ " ${application_services[*]} " == *' store '* ]] && ! curl --fail --silent --show-error --retry 12 --retry-delay 5 --retry-all-errors "https://store.$domain/" >/dev/null; then
-    printf 'Warning: the app store did not answer at https://store.%s/. Point a DNS record for store.%s to this server, then restart Traefik so it requests the certificate; the rest of the update is complete.\n' "$domain" "$domain" >&2
+# store.<domain> now goes through the API (#1931): point its route there, then remove the retired store container.
+echo 'Pointing store.'"$domain"' at Front Keeper or its install hint.'
+if python3 "$bundle/configure.py" --config-dir "$config_dir" --ensure-store; then
+    [[ -z "$old_store_container" ]] || docker rm -f "$old_store_container" >/dev/null 2>&1 || true
+else
+    printf 'Warning: the store.%s route could not be updated; the retired store container was left running. The rest of the update is complete.\n' "$domain" >&2
 fi
 install -m 0600 "$bundle/release.env" "$install_dir/release.env"
 install -m 0644 "$bundle/compose.yaml" "$install_dir/compose.yaml"
