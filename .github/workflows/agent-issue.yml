@@ -52,39 +52,104 @@ jobs:
           AGENT_FALLBACK_MODEL: ${{ vars.AGENT_FALLBACK_MODEL }}
           AGENT_RECORD: '1'
         run: bash "$HOME/automaton/.agents/tools/agent-run.sh"
-      - name: Park the card in Verify
-        # The agent has handed its PR off: free Pick up now instead of after the finish step below (#1942).
-        # The finish job still settles the card; doing these twice is harmless.
-        env:
-          REPO: ${{ inputs.repo || github.repository }}
-          NUMBER: ${{ inputs.number }}
-        run: |
-          # Pick up also counts a card still in progress as taken: park it in Verify while its PR is open.
-          OPEN_PR=$(gh pr list -R "$REPO" --state open --limit 50 --json number,title,body \
-            --jq "[.[] | select((.title + \" \" + .body) | test(\"#$NUMBER([^0-9]|$)\"))] | length" || echo 0)
-          if [ "${OPEN_PR:-0}" -gt 0 ]; then
-            "$HOME/automaton/.agents/tools/agent-board.sh" move "$REPO" "$NUMBER" "Verify" || true
-          fi
-      - name: Start the finish run
-        # The finish step (reviews, merge) runs on the agent-finish runner so this run ends now and Pick up can start the next card (#1942).
-        continue-on-error: true
-        env:
-          REPO: ${{ inputs.repo || github.repository }}
-          NUMBER: ${{ inputs.number }}
-          REVIEW_CLI: ${{ inputs.review_cli || vars.AGENT_REVIEW_CLI }}
-          REVIEW_MODEL: ${{ inputs.review_model || vars.AGENT_REVIEW_MODEL }}
-        run: |
-          gh workflow run agent-finish-pr.yml -R "$GITHUB_REPOSITORY" -f repo="$REPO" -f number="$NUMBER" \
-            -f review_cli="$REVIEW_CLI" -f review_model="$REVIEW_MODEL"
 
   finish:
+    # Review, security pass and merge through the gate, in this same run (#2034). Runs on a GitHub-hosted runner by
+    # default so runner-01 only implements; repo variable AGENT_FINISH_RUNNER (JSON labels) can point it at a self-hosted one.
     needs: run
+    if: always() && needs.run.result == 'success'
+    concurrency:
+      group: agent-finish-${{ inputs.repo }}-${{ inputs.number }}
+      cancel-in-progress: false
+    runs-on: ${{ fromJSON(vars.AGENT_FINISH_RUNNER || '["ubuntu-latest"]') }}
+    timeout-minutes: 90
+    steps:
+      - name: Check the review tool fits this runner
+        if: runner.environment == 'github-hosted'
+        env:
+          CLI: ${{ inputs.review_cli || vars.AGENT_REVIEW_CLI || 'claude' }}
+        run: |
+          if [ "$CLI" != claude ]; then
+            echo "::error::AGENT_REVIEW_CLI=$CLI needs a self-hosted runner; set AGENT_FINISH_RUNNER to one, or use claude on hosted runners."
+            exit 1
+          fi
+      - name: Prepare the hosted runner (checkouts, Claude Code, reviewer logins)
+        if: runner.environment == 'github-hosted'
+        env:
+          BOT_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
+          WARDEN_TOKEN: ${{ secrets.AGENT_WARDEN_GH_TOKEN }}
+          AGENT_REPO: ${{ inputs.repo }}
+          # Exact version; repo variable AGENT_CLAUDE_CODE_VERSION overrides the pinned default.
+          CLAUDE_CODE_VERSION: ${{ vars.AGENT_CLAUDE_CODE_VERSION || '2.1.330' }}
+        run: |
+          set -euo pipefail
+          # Only our two repositories: this job holds both reviewer tokens and runs the cloned repo's hooks.
+          case "$AGENT_REPO" in rzvdaniel/automaton|rzvdaniel/automaton-apps) ;; *) echo "::error::repo not allowed"; exit 1;; esac
+          [[ $CLAUDE_CODE_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::AGENT_CLAUDE_CODE_VERSION must be an exact x.y.z version"; exit 1; }
+          for v in BOT_TOKEN WARDEN_TOKEN; do
+            [ -n "${!v}" ] || { echo "::error::secret for $v is missing (AGENT_GH_TOKEN, AGENT_WARDEN_GH_TOKEN)"; exit 1; }
+          done
+          # The job's tools and .claude/agents come from automaton main; another repository is cloned beside it.
+          git clone -q --depth 50 https://github.com/rzvdaniel/automaton.git "$HOME/automaton"
+          name=${AGENT_REPO##*/}
+          if [ "$name" != automaton ]; then
+            [[ $AGENT_REPO =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ && $name != .* ]] || { echo "::error::bad repo"; exit 1; }
+            git clone -q --depth 50 "https://github.com/$AGENT_REPO.git" "$HOME/$name"
+          fi
+          npm install -g "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION" >/dev/null
+          echo "Claude Code $(claude --version)"
+          # Both logins into gh; the bot stays active (the warden is used as GH_TOKEN=$(gh auth token -u ...)).
+          # `gh auth login --with-token` demands the read:org scope (#1973), so write hosts.yml directly.
+          # Tokens go through the environment and a 0600 file, never the command line or the log.
+          unset GH_TOKEN GITHUB_TOKEN
+          bot_login=$(GH_TOKEN="$BOT_TOKEN" gh api user --jq .login)
+          warden_login=$(GH_TOKEN="$WARDEN_TOKEN" gh api user --jq .login)
+          [[ $bot_login =~ ^[A-Za-z0-9-]+$ && $warden_login =~ ^[A-Za-z0-9-]+$ && $bot_login != "$warden_login" ]] \
+            || { echo "::error::the two agent tokens must belong to two different valid logins"; exit 1; }
+          mkdir -p "$HOME/.config/gh"
+          hosts="$HOME/.config/gh/hosts.yml"
+          (
+            umask 077
+            {
+              echo "github.com:"
+              echo "  users:"
+              echo "    $warden_login:"
+              echo "      oauth_token: $WARDEN_TOKEN"
+              echo "    $bot_login:"
+              echo "      oauth_token: $BOT_TOKEN"
+              echo "  user: $bot_login"
+              echo "  oauth_token: $BOT_TOKEN"
+              echo "  git_protocol: https"
+            } > "$hosts"
+          )
+          chmod 600 "$hosts"
+          for l in "$bot_login" "$warden_login"; do
+            [ -n "$(gh auth token -u "$l")" ] || { echo "::error::no stored token for $l"; exit 1; }
+          done
+          echo "gh logins stored: $bot_login (active), $warden_login"
+      - name: Review and merge the pull request
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          AGENT_REPO: ${{ inputs.repo }}
+          NUMBER: ${{ inputs.number }}
+          STEP: review
+          AGENT_TASK_TIMEOUT: 60m
+          AGENT_REVIEW_CLI: ${{ inputs.review_cli || vars.AGENT_REVIEW_CLI }}
+          AGENT_REVIEW_MODEL: ${{ inputs.review_model || vars.AGENT_REVIEW_MODEL }}
+          AGENT_FALLBACK_CLI: ${{ vars.AGENT_FALLBACK_CLI }}
+          AGENT_FALLBACK_MODEL: ${{ vars.AGENT_FALLBACK_MODEL }}
+        run: bash "$HOME/automaton/.agents/tools/agent-issue-finish.sh"
+
+  settle:
+    # The card follows its own agent/<N>- PR only: merged -> Done, anything else -> Inbox with the failing gate lines.
+    needs: [run, finish]
     if: always() && needs.run.result != 'skipped'
     runs-on: [self-hosted, agent]
     timeout-minutes: 10
     env:
-      REPO: ${{ inputs.repo || github.repository }}
+      AGENT_REPO: ${{ inputs.repo || github.repository }}
       NUMBER: ${{ inputs.number }}
+      STEP: settle
       RESULT: ${{ needs.run.result }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       AGENT_PICKUP_URL: ${{ vars.AGENT_PICKUP_URL }}
@@ -92,28 +157,4 @@ jobs:
       AGENT_PICKUP_KEY: ${{ secrets.AGENT_PICKUP_KEY }}
     steps:
       - name: Move the card
-        run: |
-          B="$HOME/automaton/.agents/tools/agent-board.sh"
-          # A green job is not enough: the run must have left an open or merged PR that references the issue (#1625).
-          # Keep Verify while a PR is open; move to Done once merged (#1908).
-          OPEN_PR=0
-          MERGED_PR=0
-          if [ "$RESULT" = success ]; then
-            OPEN_PR=$(gh pr list -R "$REPO" --state open --limit 50 --json number,title,body \
-              --jq "[.[] | select((.title + \" \" + .body) | test(\"#$NUMBER([^0-9]|$)\"))] | length" || echo 0)
-            MERGED_PR=$(gh pr list -R "$REPO" --state merged --limit 50 --json number,title,body \
-              --jq "[.[] | select((.title + \" \" + .body) | test(\"#$NUMBER([^0-9]|$)\"))] | length" || echo 0)
-          fi
-          if [ "$RESULT" = success ] && [ "${OPEN_PR:-0}" -gt 0 ]; then
-            "$B" move "$REPO" "$NUMBER" "Verify" || true
-          elif [ "$RESULT" = success ] && [ "${MERGED_PR:-0}" -gt 0 ]; then
-            "$B" move "$REPO" "$NUMBER" "Done" || true
-          elif [ "$RESULT" = success ]; then
-            gh issue comment "$NUMBER" -R "$REPO" --body "Agent run ended without a pull request that references this issue: $RUN_URL. Moved to Inbox, it needs the owner. Comment here and move the card to Ready for agents to let it run again." || true
-            "$B" move "$REPO" "$NUMBER" "Inbox" || true
-          else
-            gh issue comment "$NUMBER" -R "$REPO" --body "Agent run failed ($RESULT): $RUN_URL. Moved to Inbox, it needs the owner. Comment here and move the card to Ready for agents to let it run again." || true
-            "$B" move "$REPO" "$NUMBER" "Inbox" || true
-          fi
-          # Start Agent Keeper's Pick up now (#1953); the 10-minute timer stays as the safety net.
-          "$B" kick "$REPO" "$NUMBER" || true
+        run: bash "$HOME/automaton/.agents/tools/agent-issue-finish.sh"
