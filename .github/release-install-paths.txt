@@ -1,0 +1,15 @@
+# Guarded install/upgrade paths for the release install-check skip (#2051).
+# One glob per line, matched against files changed since the previous server-v* tag.
+# docker/nginx/** stays allowed: the test-server upgrade in the same release runs it.
+scripts/install-automaton.sh
+scripts/update-automaton.sh
+scripts/uninstall-automaton.sh
+docker/install/**
+docker/production-host/**
+docker/runner/**
+docker/host-maintenance/**
+docker/mysql/**
+docker/traefik/**
+docker/Dockerfile.*
+src/**/Migrations/**
+scripts/ci/release-install-check.sh
