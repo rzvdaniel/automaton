@@ -16,7 +16,7 @@ import { publicAppConfig } from '@/config/publicAppConfig'
         <RouterLink to="/product">Overview</RouterLink>
         <RouterLink to="/use-cases">Use cases</RouterLink>
         <a :href="publicAppConfig.storeUrl">Apps</a>
-        <RouterLink to="/catalog">Catalog</RouterLink>
+        <a :href="publicAppConfig.catalogUrl">Catalog</a>
         <RouterLink to="/roadmap">Roadmap</RouterLink>
         <RouterLink to="/spec">Spec</RouterLink>
       </div>

@@ -10,6 +10,13 @@ function redirectToStore(to: RouteLocationNormalized) {
   return false
 }
 
+// The catalog moved to our Shelf Keeper app (#1931); the server (website.conf) redirects the same way.
+function redirectToCatalog() {
+  if (typeof window === 'undefined') return false
+  window.location.replace(publicAppConfig.catalogUrl)
+  return false
+}
+
 export const routes: RouteRecordRaw[] = [
     {
       path: '/',
@@ -29,13 +36,7 @@ export const routes: RouteRecordRaw[] = [
       component: () => import('@/views/UseCasesView.vue'),
       meta: { seo: { title: 'Use cases', description: 'How people use one Automaton server: personal tools, team tools, a company app store, in-house data, client sharing and scheduled jobs.' } },
     },
-    {
-      path: '/catalog',
-      name: 'catalog',
-      component: () => import('@/views/CatalogView.vue'),
-      meta: { seo: { title: 'Catalog', description: 'Browse and search the apps you can install on your own server, each with screenshots, the permissions it asks for and its licence.' } },
-    },
-    { path: '/catalog/:id', name: 'catalog-app', component: () => import('@/views/CatalogAppView.vue') },
+    { path: '/catalog/:rest(.*)*', name: 'catalog', component: HomeView, beforeEnter: redirectToCatalog },
     {
       path: '/spec',
       name: 'spec',

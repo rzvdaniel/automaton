@@ -91,7 +91,7 @@ for (const entry of scanned) {
 }
 
 // Links to website docs written in application source (footers, "how to" links, CLI output) must point at a page that exists.
-const sourceRoots = ['src/automaton-vue/src', 'src/automaton-store-vue/src', 'src/automaton-studio-vue/src', 'src/Automaton.Cli']
+const sourceRoots = ['src/automaton-vue/src', 'src/automaton-studio-vue/src', 'src/Automaton.Cli']
 const sourceFiles = function* (dir) {
   const full = path.join(root, dir)
   if (!fs.existsSync(full)) return

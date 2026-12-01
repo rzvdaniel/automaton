@@ -579,6 +579,14 @@ checks() { # checks LABEL [SMOKE_LABEL]
     [[ "$(code "https://api.$domain/health")" == 200 ]] || fail "$1: API health is not 200"
     [[ "$(code "https://api.$domain/api/install/status")" == 200 ]] || fail "$1: API install status is not 200"
     [[ "$(code "https://studio.$domain/")" == 200 ]] || fail "$1: Studio is not 200"
+    # The built-in store page is retired (#1931): store.<domain> redirects to Front Keeper or shows the install hint, and no store container runs.
+    # Only a candidate run installs the new code (use_bundle); a run on a published release (a branch dispatch included) tests a release that may still ship the store.
+    if $use_bundle && { [[ "$1" != "fresh install of $first" ]] || [[ "$first" == "$VERSION" ]]; }; then
+        store_code=$(code "https://store.$domain/")
+        [[ "$store_code" == 200 || "$store_code" == 302 ]] || fail "$1: store.$domain answers HTTP $store_code, not a redirect (302) or the install hint (200)"
+        [[ -z "$(remote "docker ps -q --filter label=com.docker.compose.service=store")" ]] || fail "$1: a store container is still running"
+        summary "- $1: store.$domain answers HTTP $store_code and no store container runs"
+    fi
 
     if [[ -z "${password:-}" ]]; then
         step 'Set the administrator password from the one-time link'
@@ -874,7 +882,12 @@ REMOTE
     remote "bash -s" <<REMOTE || { on_failure; fail 'Runner upgrade check failed (see the lines above)'; }
 set -euo pipefail
 export PATH="\$HOME/.local/bin:\$PATH"
-automaton runners upgrade main --wait --timeout 600
+for attempt in \$(seq 1 20); do
+    out=\$(automaton runners upgrade main --wait --timeout 600 2>&1) && { printf '%s\\n' "\$out"; break; }
+    printf '%s\\n' "\$out" >&2
+    case "\$out" in *'running a deploy or an Action'*) [ "\$attempt" -lt 20 ] && { sleep 15; continue; } ;; esac
+    exit 1
+done
 for i in \$(seq 1 30); do
     [ "\$(curl -s -o /dev/null -w '%{http_code}' '$first_app_url')" = 200 ] && exit 0
     sleep 5
