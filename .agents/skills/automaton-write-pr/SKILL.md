@@ -18,6 +18,7 @@ Fill in [`.github/pull_request_template.md`](../../../.github/pull_request_templ
   "none, because ...". Ask "which user page does this change make wrong?" before you write "none". The verifier
   follows the page you name when it runs your "Check after release" list.
 
+- A PR that changes UI (`*.vue`, the website, Studio or an app's web folder) shows at least one screenshot under **How verified**; the merge gate fails without an image.
 - **How verified** is evidence, not a claim: one proof line per **Done when** item from the issue (run on the test
   server or a branch CI run), plus the commands and what came back. For a bug, name the test that failed before the
   fix. The merge gate warns when a Done when item has no proof line, and checks the proof by what the PR changes: a UI

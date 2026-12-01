@@ -203,6 +203,11 @@ class Proof(unittest.TestCase):
         self.assertEqual(self.verdict(ui, IMG)[0][0], "PASS")
         self.assertEqual(self.verdict(ui, '<img src="a.png">')[0][0], "PASS")
 
+    def test_any_vue_file_needs_an_image(self):
+        for path in ("src/automaton-vue/src/a.vue", "apps/x/web/src/B.vue", "somewhere/C.vue"):
+            self.assertEqual(self.verdict([path], "ran it")[0][0], "FAIL", path)
+            self.assertEqual(self.verdict([path], IMG)[0][0], "PASS", path)
+
     def test_api_cli_and_scripts_need_a_code_block(self):
         for path in ("src/Automaton.Api/A.cs", "src/Automaton.Cli/B.cs", "scripts/x.sh", "docker/install/backup.sh", "docker/Dockerfile.server", "scripts/x.ps1", "docker-compose.prod.yml"):
             self.assertEqual(self.verdict([path], "ran it")[0][0], "FAIL", path)
