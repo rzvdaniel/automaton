@@ -229,6 +229,9 @@ useSiteTheme()
 .cta {
   height: 52px;
   padding: 0 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   border: 0;
   border-radius: 12px;
   background: var(--signal);
