@@ -5,7 +5,8 @@ Usage:
   install-check-finish.py --repo owner/name --branch <branch> --conclusion <conclusion> --run-id <id> --run-url <url>
 
 When conclusion is "success", runs merge-gate.py --merge for the open PR on that branch.
-Otherwise quotes the failing step(s) on the PR and linked issue and moves the card back to Ready for agents.
+Otherwise quotes the failing step(s) on the PR and linked issue and stops the card in Inbox:
+nothing retries automatically, and only a person moves it back to Ready (#2016).
 """
 import argparse
 import json
@@ -149,14 +150,15 @@ def finish_install_check(
     msg = (
         f"Branch install check failed ({conclusion}): {run_url}\n"
         f"Failing step (untrusted workflow metadata): `{safe_failing}`\n"
+        "Nothing retries automatically: the card stays stopped until a person moves it back to Ready for agents (#2016).\n"
     )
     board_rc = 0
     if issue_num:
-        board_rc, _ = run_cmd(["bash", str(tools_dir / "agent-board.sh"), "move", repo, issue_num, "Ready for agents"])
+        board_rc, _ = run_cmd(["bash", str(tools_dir / "agent-board.sh"), "move", repo, issue_num, "Inbox"])
         if board_rc == 0:
-            msg += f"Moved #{issue_num} back to Ready for agents."
+            msg += f"Moved #{issue_num} to Inbox."
         else:
-            msg += f"Failed to move #{issue_num} back to Ready for agents (exit {board_rc})."
+            msg += f"Failed to move #{issue_num} to Inbox (exit {board_rc})."
         run_cmd(["gh", "issue", "comment", issue_num, "-R", repo, "--body", msg])
     run_cmd(["gh", "pr", "comment", pr_num, "-R", repo, "--body", msg])
     print(msg)

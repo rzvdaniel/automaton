@@ -91,7 +91,7 @@ class InstallCheckFinishTests(unittest.TestCase):
         self.assertEqual(len(pr_comments), 1)
         self.assertIn("FAIL  review: none", pr_comments[0][-1])
 
-    def test_red_requeues_card_and_quotes_failing_step(self):
+    def test_red_stops_card_in_inbox_and_quotes_failing_step(self):
         prs = [{"number": 42, "body": "Part of #1932", "author": {"login": "rzvdaniel-bot"}}]
         jobs = {
             "jobs": [
@@ -122,11 +122,48 @@ class InstallCheckFinishTests(unittest.TestCase):
         self.assertEqual(merge_calls, [])
         board_calls = [c for c in calls if any("agent-board.sh" in a for a in c)]
         self.assertEqual(len(board_calls), 1)
-        self.assertEqual(board_calls[0][2:], ["move", "rzvdaniel/automaton", "1932", "Ready for agents"])
+        self.assertEqual(board_calls[0][2:], ["move", "rzvdaniel/automaton", "1932", "Inbox"])
         issue_comments = [c for c in calls if c[:3] == ["gh", "issue", "comment"]]
         self.assertEqual(len(issue_comments), 1)
         self.assertIn("Fresh install smoke (failure)", issue_comments[0][-1])
-        self.assertIn("Ready for agents", issue_comments[0][-1])
+        self.assertIn("https://github.com/rzvdaniel/automaton/actions/runs/1001", issue_comments[0][-1])
+        self.assertIn("Moved #1932 to Inbox.", issue_comments[0][-1])
+
+    def test_red_starts_no_agent_run_and_no_install_check(self):
+        prs = [{"number": 42, "body": "Part of #1932", "author": {"login": "rzvdaniel-bot"}}]
+        jobs = {
+            "jobs": [
+                {
+                    "name": "install-check",
+                    "conclusion": "failure",
+                    "steps": [{"name": "Fresh install smoke", "conclusion": "failure"}],
+                }
+            ]
+        }
+        run_cmd, calls = self._make_runner(prs, jobs_data=jobs)
+
+        rc = icf.finish_install_check(
+            repo="rzvdaniel/automaton",
+            branch="agent/1932-async-install-check",
+            conclusion="failure",
+            run_id="1001",
+            run_url="https://github.com/rzvdaniel/automaton/actions/runs/1001",
+            run_cmd=run_cmd,
+            tools_dir=TOOLS_DIR,
+        )
+
+        self.assertEqual(rc, 0)
+        # Nothing that starts an agent run or an install check: no workflow dispatch or re-run,
+        # no board pick/kick, and no move back to Ready for agents (which kicks the pickup).
+        workflow_runs = [c for c in calls if c[:3] == ["gh", "workflow", "run"]]
+        reruns = [c for c in calls if c[:3] == ["gh", "run", "rerun"]]
+        self.assertEqual(workflow_runs, [])
+        self.assertEqual(reruns, [])
+        for c in calls:
+            if any("agent-board.sh" in a for a in c):
+                self.assertNotIn("pick", c)
+                self.assertNotIn("kick", c)
+                self.assertNotIn("Ready for agents", c)
 
     def test_branch_without_open_pr_only_looks_up_pr(self):
         run_cmd, calls = self._make_runner([])
@@ -231,7 +268,7 @@ class InstallCheckFinishTests(unittest.TestCase):
         comment_idx = next(i for i, c in enumerate(calls) if c[:3] == ["gh", "issue", "comment"])
         self.assertLess(board_idx, comment_idx)
         comment_body = calls[comment_idx][-1]
-        self.assertIn("Failed to move #1932 back to Ready for agents (exit 2).", comment_body)
+        self.assertIn("Failed to move #1932 to Inbox (exit 2).", comment_body)
         self.assertIn("`check: Step with 'backticks' (failure)`", comment_body)
 
     def test_non_agent_branch_with_open_pr_merges_through_gate(self):

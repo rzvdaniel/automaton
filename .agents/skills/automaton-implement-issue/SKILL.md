@@ -27,7 +27,7 @@ the area skills that `AGENTS.md` lists for the code you touch; this skill is onl
   dispatch `release-install-check.yml` on your `agent/*` branch, add the dispatched run URL under `**How verified:**` in
   the PR description, and stop immediately — never
   poll, watch, or sleep for it. `.github/workflows/install-check-finish.yml` merges through the gate when it passes, or
-  quotes the failing step and moves the card back to Ready for agents when it fails.
+  quotes the failing step and stops the card in Inbox when it fails: nothing retries until a person moves it (#2016).
 - **Others work beside you.** Use your own worktree and branch. Touch only the files your issue needs. Do not upgrade
   the test server or cut a release while an orchestrator is running a batch.
 - **Never test over an installed catalog app.** To try a branch build of a catalog app, install it as a separate `e2e-` app and deploy there; deploying over the installed app marks it edited and its next update warns the owner (#1956).
