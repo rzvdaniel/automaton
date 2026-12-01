@@ -9,15 +9,24 @@ max_wait=${MAX_WAIT_SECONDS:-7200}
 poll=${POLL_SECONDS:-60}
 workflows=(release-install-check.yml security-full-scan.yml restore-drill.yml)
 
-# Prints the ids of earlier runs that are still active, one per line.
+# Prints the ids of runs that hold or are ahead in the turn, one per line: earlier runs that are still active, and
+# newer runs that are active and already past their wait step (a re-run of an older run must not start beside them, #2008).
 earlier_active() {
-    local wf status
+    local wf status id
     for wf in "${workflows[@]}"; do
         for status in queued in_progress waiting pending requested; do
-            gh api "repos/$GH_REPO/actions/workflows/$wf/runs?status=$status&per_page=100" \
-                --jq ".workflow_runs[] | select(.id < $RUN_ID) | .id"
+            gh api "repos/$GH_REPO/actions/workflows/$wf/runs?status=$status&per_page=100" |
+                jq -r ".workflow_runs[] | select(.id != $RUN_ID) | .id"
         done
-    done | sort -u
+    done | sort -u | while read -r id; do
+        if (( id < RUN_ID )) || past_wait "$id"; then echo "$id"; fi
+    done
+}
+
+# True when a job of the run has finished its "Wait for earlier ..." step.
+past_wait() {
+    gh api "repos/$GH_REPO/actions/runs/$1/jobs?per_page=100" |
+        jq -e '[.jobs[].steps[]? | select((.name | startswith("Wait for earlier")) and .status == "completed")] | length > 0' >/dev/null
 }
 
 start=$SECONDS
