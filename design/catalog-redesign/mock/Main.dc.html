@@ -37,16 +37,17 @@ a{color:#a23d05}a:hover{color:#17181c}
 <div style="max-width: 1160px; margin: 0 auto; padding: 28px 32px 88px; display: flex; flex-direction: column; gap: 28px;">
 
 <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center;">
-<label style="flex: 1 1 320px; max-width: 460px; display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 16px; border: 1px solid #e2e0da; border-radius: 12px; background: #fdfdfb;">
+<label style="flex: 0 1 380px; display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 16px; border: 1px solid #e2e0da; border-radius: 12px; background: #fdfdfb;">
 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#55565e" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
 <span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0);">Search apps</span>
-<input type="search" placeholder="Search apps, e.g. backups" style="flex: 1; border: 0; outline: none; background: transparent; font: inherit; font-size: 16px; color: #17181c;">
+<input type="search" placeholder="Search apps or creators" style="flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font: inherit; font-size: 16px; color: #17181c;">
 </label>
 <sc-if value="{{showPills}}" hint-placeholder-val="{{ true }}">
 <div role="group" aria-label="Category" style="display: flex; flex-wrap: wrap; gap: 8px;">
 <sc-for list="{{cats}}" as="c" hint-placeholder-count="5">
 <button type="button" onClick="{{c.pick}}" aria-pressed="{{c.on}}" style="{{c.style}}">{{c.label}}</button>
 </sc-for>
+<button type="button" aria-haspopup="listbox" style="height: 44px; padding: 0 12px 0 14px; display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; border: 1px dashed #cfccc3; background: transparent; color: #3d3e45; font: inherit; font-size: 15px; font-weight: 500;">More<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
 </div>
 </sc-if>
 </div>
