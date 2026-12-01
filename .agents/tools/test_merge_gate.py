@@ -303,5 +303,19 @@ class DoneWhenProof(unittest.TestCase):
         self.assertEqual(self.verdict(["First item"], "ran it", author="dependabot[bot]"), [])
 
 
+class Lesson(unittest.TestCase):
+    def test_docs_only_cannot_close_a_lesson(self):
+        result = gate.check({**pr(["docs/a.md", ".agents/skills/x/SKILL.md"]), "closing_lessons": [7]}, PATTERNS)
+        self.assertIn("lesson", failed(result))
+
+    def test_gate_file_lets_a_lesson_close(self):
+        for path in (".agents/tools/merge-gate.py", ".github/workflows/a.yml", "scripts/a.sh", ".agents/tools/test_x.py"):
+            result = gate.check({**pr([path, "docs/a.md"]), "closing_lessons": [7]}, PATTERNS)
+            self.assertNotIn("lesson", failed(result), path)
+
+    def test_no_lesson_no_row(self):
+        self.assertNotIn("lesson", failed(gate.check(pr(["docs/a.md"]), PATTERNS)))
+
+
 if __name__ == "__main__":
     unittest.main()
