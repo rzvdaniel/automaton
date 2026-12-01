@@ -34,7 +34,10 @@ fi
 command -v docker >/dev/null || { echo 'Docker is required.' >&2; exit 1; }
 # Traefik's /certificates mount is the truth: an adopted install (compose.override.yaml) may name the volume anything.
 certs_dir=
-traefik_id=$(docker ps -q --filter label=com.docker.compose.service=traefik 2>/dev/null | head -n1 || true)
+# Only this install's Traefik counts: an app's own compose file may also name a service "traefik".
+compose=(docker compose --project-directory "$install_dir" --env-file "$install_dir/release.env" --env-file "$install_dir/.env" -f "$install_dir/compose.yaml")
+[[ ! -f "$install_dir/compose.override.yaml" ]] || compose+=(-f "$install_dir/compose.override.yaml")
+traefik_id=$("${compose[@]}" ps -q traefik 2>/dev/null | head -n1 || true)
 if [[ -n "$traefik_id" ]]; then
     certs_dir=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/certificates"}}{{.Source}}{{end}}{{end}}' "$traefik_id" 2>/dev/null || true)
 fi

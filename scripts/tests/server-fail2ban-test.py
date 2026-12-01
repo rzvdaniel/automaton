@@ -66,7 +66,7 @@ class InstallScriptTests(unittest.TestCase):
             volume.mkdir()
             (bin_dir / 'fail2ban-client').write_text('#!/bin/sh\n')
             # Traefik runs with a renamed certificates volume: only its container mount reveals it; no compose-labelled volume exists.
-            (bin_dir / 'docker').write_text(f'#!/bin/sh\ncase "$1" in ps) echo abc123;; inspect) echo {volume};; *) exit 0;; esac\n')
+            (bin_dir / 'docker').write_text(f'#!/bin/sh\ncase "$1" in compose) case "$*" in *"ps -q traefik"*) echo abc123;; esac;; ps) echo evil-app-traefik;; inspect) [ "$2" = -f ] && [ "$4" = abc123 ] && echo {volume};; *) exit 0;; esac\n')
             for stub in bin_dir.iterdir():
                 stub.chmod(0o755)
             env = {k: v for k, v in os.environ.items() if k != 'SSH_CONNECTION'} | {'PATH': f'{bin_dir}:{os.environ["PATH"]}', 'AUTOMATON_FAIL2BAN_ETC': str(etc),
