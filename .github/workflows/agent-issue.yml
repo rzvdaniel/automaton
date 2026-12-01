@@ -10,7 +10,7 @@ on:
       number:
         description: 'Issue number'
         required: true
-      # Set by Agent Keeper's settings; empty falls back to the repo variables of the same name.
+      # Set by Agent Keeper's AGENT_POOL; empty agent_* fall back to repo variables AGENT_CLI and AGENT_MODEL, empty review_* to the implementation tool and model.
       agent_cli:
         description: 'Implementation tool: claude, agy or muse (empty: repo variable AGENT_CLI)'
         required: false
