@@ -63,7 +63,7 @@ def zap_findings(name, path, warn_rules=()):
             instances = [(i.get("uri", ""), i.get("param", ""), i.get("evidence", "")) for i in a.get("instances", [])] or [(site.get("@name", name), "", "")]
             level = "high" if risk >= 3 else "fail" if pid in HEADER_RULES or api_fail else "medium"
             for uri, param, ev in (instances if pid in warn_rules else instances[:5]):
-                findings.append((level, pid, uri, param, a.get("alert", pid) + (f" (matched `{ev[:60]}`)" if ev else ""), name))
+                findings.append((level, pid, uri, param, a.get("alert", pid) + (f" (matched `{ev[:60].replace(chr(96), chr(39)).replace(chr(10), chr(32))}`)" if ev else ""), name))
     return findings
 
 
