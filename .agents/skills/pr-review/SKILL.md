@@ -107,7 +107,7 @@ python3 .agents/tools/merge-gate.py <N>           # check only
 python3 .agents/tools/merge-gate.py <N> --merge   # check, then squash-merge the checked commit on PASS
 ```
 
-A PR that changes `scripts/ci/` or `release-install-check.yml` also needs a passing branch run of the install check on its final commit (`gh workflow run release-install-check.yml --ref <branch>`), linked under How verified; the gate reads the run from GitHub.
+The gate has no install-check rule (#2034): the hand-started release install check is the only one, and a failure points at the PRs merged since the last release.
 
 Agents merge only with `--merge`, never with `gh pr merge`: running it is the approval. It checks from GitHub that CI
 is green on the final commit, the last review (from an account with write access; a later review replaces an earlier
