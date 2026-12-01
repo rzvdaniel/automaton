@@ -388,7 +388,9 @@ jobs:
           python3 .agents/tools/release-check-batch.py --repo "$GITHUB_REPOSITORY" --mode passed \
             --run-url "${{ steps.check.outputs.run_url }}"
       - name: Report failed candidate install check
-        if: failure()
+        # Only the check's own failure reports: a hiccup in the list/clear steps reds the job without filing
+        # a lesson or failing the batched PRs (their labels stay, so the next passing release proves them).
+        if: failure() && steps.check.outcome == 'failure'
         env:
           REPO: ${{ github.repository }}
           VERSION: ${{ inputs.version }}
