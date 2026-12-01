@@ -81,7 +81,7 @@ a{color:#a23d05}a:hover{color:#17181c}
 <sc-if value="{{isB}}" hint-placeholder-val="{{ false }}">
 <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 24px;">
 <sc-for list="{{apps}}" as="a" hint-placeholder-count="9">
-<article style="display: flex; flex-direction: column; border: 1px solid #e2e0da; border-radius: 20px; background: #fdfdfb; overflow: hidden;">
+<a href="{{a.href}}" style="display: flex; flex-direction: column; border: 1px solid #e2e0da; border-radius: 20px; background: #fdfdfb; overflow: hidden; color: #17181c; text-decoration: none;">
 <sc-if value="{{a.hasShot}}" hint-placeholder-val="{{ false }}"><img src="{{a.shot}}" alt="{{a.name}} screenshot" style="display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: #e2e0da;"></sc-if>
 <sc-if value="{{a.noShot}}" hint-placeholder-val="{{ true }}"><div aria-hidden="true" style="{{a.cover}}"></div></sc-if>
 <div style="display: flex; flex-direction: column; gap: 12px; padding: 0 22px 22px; flex: 1;">
@@ -91,16 +91,13 @@ a{color:#a23d05}a:hover{color:#17181c}
 <span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid #e2e0da; color: #55565e; background: #fdfdfb;">{{a.catLower}}</span>
 </div>
 <div style="display: flex; flex-direction: column; gap: 4px; flex: 1;">
-<h3 style="margin: 0; font-family: 'Bricolage Grotesque', sans-serif; font-weight: 700; font-size: 21px;"><a href="{{a.href}}" style="color: #17181c; text-decoration: none;">{{a.name}}</a></h3>
+<h3 style="margin: 0; font-family: 'Bricolage Grotesque', sans-serif; font-weight: 700; font-size: 21px;">{{a.name}}</h3>
 <span style="font-size: 14px; color: #55565e;">by {{a.author}}</span>
 <p class="clamp2" style="margin: 6px 0 0; font-size: 15.5px; line-height: 1.5; color: #55565e;">{{a.desc}}</p>
 </div>
-<div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 12px; border-top: 1px solid #efede7;">
-<span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #55565e;">{{a.licence}}</span>
-<a href="{{a.href}}" style="height: 40px; padding: 0 16px; display: flex; align-items: center; border-radius: 9px; background: #17181c; color: #fdfdfb; text-decoration: none; font-weight: 600; font-size: 14px;">View app</a>
+<span style="padding-top: 12px; border-top: 1px solid #efede7; font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #55565e;">{{a.licence}}</span>
 </div>
-</div>
-</article>
+</a>
 </sc-for>
 </div>
 </sc-if>
