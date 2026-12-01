@@ -112,6 +112,9 @@ my_ip=$(remote 'echo ${SSH_CONNECTION%% *}' 2>/dev/null || true)   # this runner
 for _ in $(seq 1 12); do
     jail=$(remote 'fail2ban-client status automaton-signin' 2>/dev/null || true)
     if [[ -n "$my_ip" ]] && grep -E 'Banned IP list:' <<< "$jail" | grep -qwF "$my_ip"; then ban=yes; banned_ip="$my_ip"; break; fi
+    # HTTP and SSH may leave through different addresses: any banned address that Traefik logged as the 429 client counts.
+    logged_ip=$(remote 'v=$(grep -ho "/[^ ]*" /etc/fail2ban/jail.d/automaton.conf | grep access.log | head -n1); grep X-Automaton-Auth-Failure "$v" | tail -n 1 | grep -o "\"ClientHost\":\"[^\"]*" | cut -d\" -f4' 2>/dev/null || true)
+    if [[ -n "$logged_ip" ]] && grep -E 'Banned IP list:' <<< "$jail" | grep -qwF "$logged_ip"; then ban=yes; banned_ip="$logged_ip"; break; fi
     sleep 5
 done
 blocked=no
@@ -121,6 +124,7 @@ if [[ "$reset_429" == yes && "$key_429" == yes && "$ban" == yes && "$blocked" ==
 else
     result FAIL 1761 "rate limit or ban missing (reset 429: $reset_429, API key 429: $key_429, banned: $ban, blocked: $blocked)"
     # Help the next run: is the jail up, did it see failures, did Traefik log the failure header?
+    remote 'grep -n logpath /etc/fail2ban/jail.d/automaton.conf; ls -l $(grep -ho "/[^ ]*access.log" /etc/fail2ban/jail.d/automaton.conf | head -n1); fail2ban-client status automaton-signin; journalctl -u fail2ban --no-pager -n 15 | cut -c1-200' 2>&1 | sed 's/^/  diag: /' || true
     remote 'v=$(docker volume inspect -f "{{.Mountpoint}}" $(docker volume ls -q | grep -i cert | head -1)); f=$v/logs/access.log; systemctl is-active fail2ban; fail2ban-client get automaton-signin logpath; fail2ban-client get automaton-signin maxretry; echo "access.log lines: $(wc -l < $f), auth-failure lines: $(grep -c X-Automaton-Auth-Failure $f)"; grep X-Automaton-Auth-Failure $f | tail -n 1 | cut -c1-400; fail2ban-regex $f /etc/fail2ban/filter.d/automaton-signin.conf 2>&1 | grep -E "Lines:|Failregex"' 2>&1 | sed 's/^/  diag: /' || true
 fi
 cleanup
