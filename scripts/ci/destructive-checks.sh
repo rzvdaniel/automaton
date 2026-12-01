@@ -91,6 +91,10 @@ else
 fi
 
 # #1761: the password-reset limit, then bad API keys until 429 and a fail2ban ban of this address (app ports only).
+# The Docker restart and the full disk above leave the jail with no monitored log file (run 46544667970: "No file is
+# currently monitored"), and Docker's restart rebuilds the DOCKER-USER chain; restart fail2ban so it re-reads the log and re-hooks its chain.
+remote 'systemctl restart fail2ban' >/dev/null 2>&1 || true
+sleep 5
 reset_429=no
 for _ in $(seq 1 12); do
     [[ "$(http -X POST "$API/api/Account/ResetUserPassword" -H 'Content-Type: application/json' --data-binary '{"email":"nobody@example.invalid","password":"Aa1!x-not-real","code":"x"}')" == 429 ]] && { reset_429=yes; break; }
