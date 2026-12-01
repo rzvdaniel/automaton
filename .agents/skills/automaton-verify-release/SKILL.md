@@ -180,11 +180,11 @@ on pull requests that change `src/Automaton.Cli` or `src/automaton-studio-vue` w
 The release's `upgrade-test-server` job builds the website from the released commit and serves it at
 `https://runner-01.automaton.monster/`. For an issue that changes `src/automaton-vue`, open its pages there (not on
 `automaton.monster`), compare them with the issue's mock, and attach desktop and phone width screenshots.
-"env gap" is not a valid result for website pages; a missing site is a failed release job to report.
+Once that site answers (`curl -s -o /dev/null -w '%{http_code}' https://runner-01.automaton.monster/catalog` is 200), "env gap" is not a valid result for website pages. While it does not answer (the job log shows the skipped website step), report the missing test-server website on #2056 and use `verified-env-gap` naming it.
 
 ## Labels and closing
 
-- Spot-checked issues get `verified`, `verified-env-gap` (only items the test server cannot show; never website pages, which the test server serves, see below; the proof names
+- Spot-checked issues get `verified`, `verified-env-gap` (only items the test server cannot show; never website pages once the test server serves them, see Website pages; the proof names
   what is missing) or `verification-failed`. Other issues get no label: their PR proof is the verification.
 - `verification-failed`: comment the findings and move the card to `Ready for agents`
   (`bash .agents/tools/agent-board.sh move <owner/repo> <number> "Ready for agents"`).
