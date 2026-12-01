@@ -6,15 +6,15 @@ order: 1
 
 # What is Automaton
 
-Automaton is the home for every app your AI builds, on a server you own. Your AI writes and deploys the app. Automaton runs it, gives it an address, decides who can open it, keeps its secrets and backs it up.
+Automaton is a small cloud of your own: install ready-made apps from catalogs or deploy custom apps, on a server you own. Automaton runs them, gives each an address, decides who can open it, keeps its secrets and backs it up.
 
 ## What you get
 
 - **Your own server.** Your apps and data stay on a machine you choose. The software is free (Apache 2.0); you pay only for the server and a domain.
-- **Apps built by you or your AI.** Describe an app and your AI builds it with the CLI. See [Work with AI](./work-with-ai).
+- **Apps you build or install.** Deploy your own with the CLI, or install ready-made apps from a catalog. A coding agent is an optional shortcut: see [Work with AI](./work-with-ai).
 - **Studio.** The web page where you see every app: is it running, which version, who can open it, what went wrong.
 - **The CLI.** `automaton` creates, deploys and checks apps, for you or your AI. See the [CLI reference](./cli).
-- **A catalog.** Install a blog, analytics or link checker in one click, then ask your AI to adapt it. You can also publish your own catalog.
+- **A catalog.** Install a blog, analytics or link checker in one click, then adapt it yourself or with a coding agent. You can also publish your own catalog.
 - **Sharing.** Every app is private until you choose: only you, people you choose, everyone on the server, or public.
 
 ## Is it for you?
@@ -52,6 +52,6 @@ Details are in [issue #561](https://github.com/rzvdaniel/automaton/issues/561).
 
 ## Next
 
-- [Work with AI](./work-with-ai) or [install the server yourself](./install)
-- [Work with AI](./work-with-ai)
+- [Install the server](./install)
+- [Work with AI](./work-with-ai) (optional: build with a coding agent)
 - [When something goes wrong](./when-something-goes-wrong)
