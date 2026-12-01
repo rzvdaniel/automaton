@@ -32,19 +32,19 @@ interface PageGuard {
   assertClean(context: string): void
 }
 
-function isKnownGoogleFontsCspError(text: string): boolean {
-  if (!text.includes('Content Security Policy')) return false
-  for (const match of text.matchAll(/https?:\/\/[^\s'"]+/g)) {
-    try {
-      if (new URL(match[0]).hostname === 'fonts.googleapis.com') return true
-    } catch {
-      // Ignore malformed URLs in console output.
-    }
-  }
-  return false
+// The upgrade and fresh-install checks also run this smoke against the previous release, whose index.html still links
+// Google Fonts (#1924). Tolerate that one CSP error only while the served page links the font host; a build that
+// serves its own fonts is checked strictly.
+async function servedPageLinksGoogleFonts(page: Page): Promise<boolean> {
+  const res = await page.request.get('/')
+  return res.ok() && /fonts\.googleapis\.com/.test(await res.text())
 }
 
-function attachPageGuard(page: Page): PageGuard {
+function isGoogleFontsCspError(text: string): boolean {
+  return /Content Security Policy/.test(text) && /https:\/\/fonts\.googleapis\.com\//.test(text)
+}
+
+function attachPageGuard(page: Page, tolerateGoogleFonts = false): PageGuard {
   let consoleErrors: string[] = []
   let failedRequests: string[] = []
   let expected404Count = 0
@@ -53,8 +53,7 @@ function attachPageGuard(page: Page): PageGuard {
     if (msg.type() === 'error') {
       const text = msg.text()
       if (expected404Count > 0 && text.includes('status of 404')) return
-      // Pre-existing CSP mismatch on 0.2.202: index.html loads Google Fonts while style-src is 'self' 'unsafe-inline'.
-      if (isKnownGoogleFontsCspError(text)) return
+      if (tolerateGoogleFonts && isGoogleFontsCspError(text)) return
       consoleErrors.push(text)
     }
   })
@@ -106,7 +105,7 @@ test.describe('as the system administrator', () => {
 
   test.beforeAll(async ({ browser }) => {
     page = await signIn(browser, 'ADMIN')
-    guard = attachPageGuard(page)
+    guard = attachPageGuard(page, await servedPageLinksGoogleFonts(page))
     if (process.env.STUDIO_SMOKE_BREAK_APPS === '1') {
       await page.route('**/api/apps*', (route) =>
         route.fulfill({
@@ -250,7 +249,7 @@ test.describe('as a regular user', () => {
   let guard: PageGuard
   test.beforeAll(async ({ browser }) => {
     page = await signIn(browser, 'USER')
-    guard = attachPageGuard(page)
+    guard = attachPageGuard(page, await servedPageLinksGoogleFonts(page))
   })
   test.beforeEach(() => {
     guard.reset()
