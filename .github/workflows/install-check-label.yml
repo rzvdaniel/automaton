@@ -1,0 +1,35 @@
+name: Label install-upgrade PRs
+
+# When a PR that touches install or upgrade paths merges, label it needs-install-check: the next release
+# check proves those changes together and clears the label (#2019). Manual dispatch re-labels one PR by
+# number (for testing, or when the label was removed by hand).
+on:
+  pull_request:
+    types: [closed]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 'PR number to check and label'
+        required: true
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: write
+
+jobs:
+  label:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Label install and upgrade PRs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
+        run: |
+          [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || { echo "::error::Invalid PR number: $PR_NUMBER"; exit 1; }
+          python3 .agents/tools/install-check-label.py --repo "$GITHUB_REPOSITORY" --pr "$PR_NUMBER"

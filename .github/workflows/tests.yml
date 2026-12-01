@@ -105,8 +105,11 @@ jobs:
       - run: python3 .agents/tools/test_check_action_pins.py
       - run: python3 .agents/tools/test_deploy_notice.py
       - run: python3 .agents/tools/test_install_check_finish.py
+      - run: python3 .agents/tools/test_install_check_label.py
       - run: python3 .agents/tools/test_issue_check.py
       - run: python3 .agents/tools/test_auto_release.py
+      - run: python3 .agents/tools/test_merge_gate.py
+      - run: python3 .agents/tools/test_release_check_batch.py
       - run: python3 .agents/tools/test_release_summary.py
       - run: bash .agents/tools/test-agent-board.sh
       - run: bash .agents/tools/test-agent-run.sh

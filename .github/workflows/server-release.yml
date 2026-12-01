@@ -343,10 +343,17 @@ jobs:
       contents: read
       actions: write
       issues: write
+      pull-requests: read
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      # The merged needs-install-check PRs this release check proves together (#2019).
+      - name: List install and upgrade PRs awaiting proof
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 .agents/tools/release-check-batch.py --repo "$GITHUB_REPOSITORY" --mode list >> "$GITHUB_STEP_SUMMARY"
       - name: Run candidate install check
         id: check
         env:
@@ -373,6 +380,13 @@ jobs:
             sleep "$delay"
           done
           gh run watch "$run_id" --exit-status --interval 20 > /dev/null
+      - name: Clear needs-install-check labels
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 .agents/tools/release-check-batch.py --repo "$GITHUB_REPOSITORY" --mode passed \
+            --run-url "${{ steps.check.outputs.run_url }}"
       - name: Report failed candidate install check
         if: failure()
         env:
@@ -392,6 +406,9 @@ jobs:
               --jq '[.jobs[] | select(.conclusion == "failure") | .steps[] | select(.conclusion == "failure") | .name][0] // "Release install check"' 2>/dev/null || echo "Release install check")
           fi
           FAILED_STEP="$failed_step" bash scripts/ci/report-install-check-failure.sh
+          # The batched PRs keep their label; their issues move to Inbox with the failing step (#2019).
+          python3 .agents/tools/release-check-batch.py --repo "$REPO" --mode failed \
+            --run-url "$CHECK_RUN_URL" --release-run-url "$RELEASE_RUN_URL" --failing-step "$failed_step"
 
   # Publishes only a candidate image (server-vX.Y.Z-candidate) while the candidate install check runs (#1906). The
   # updater's newest-stable pick and the installers never match that tag, so nobody gets an unchecked release, but the
