@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Catalog</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&amp;family=Instrument+Sans:ital,wght@0,400;0,500;0,600;1,400&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#a23d05}a:hover{color:#17181c}
+.clamp2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.clamp3{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+</style>
+</helmet>
+<div style="background: #fdfdfb; color: #17181c; font-family: 'Instrument Sans', 'Segoe UI', system-ui, sans-serif;">
+
+<div role="tablist" aria-label="Design option" style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 24px; background: #17181c; color: #f1f0eb;">
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #a9aab1; margin-right: 8px;">Compare</span>
+<sc-for list="{{variants}}" as="v" hint-placeholder-count="3">
+<button type="button" role="tab" aria-selected="{{v.on}}" onClick="{{v.pick}}" style="{{v.style}}">{{v.label}}</button>
+</sc-for>
+</div>
+
+<dc-import name="SiteHeader" current="catalog" hint-size="100%,72px"></dc-import>
+
+<section style="max-width: 1160px; margin: 0 auto; padding: 72px 32px 56px; display: flex; flex-direction: column; gap: 18px;">
+<span style="font-size: 12px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: #a23d05;">Catalog</span>
+<h1 style="margin: 0; max-width: 820px; font-family: 'Bricolage Grotesque', sans-serif; font-weight: 700; font-size: 56px; line-height: 1.04; letter-spacing: -0.025em;">Find an app to install. <span style="font-family: 'Instrument Sans', sans-serif; font-style: italic; font-weight: 400; color: #55565e;">No server needed to look.</span></h1>
+<p style="margin: 0; max-width: 640px; font-size: 19px; line-height: 1.55; color: #55565e;">Every app in the official catalog, with what it does, the permissions it asks for and its licence. Pick one, and install it on your own server when you are ready.</p>
+<div style="display: flex; flex-wrap: wrap; gap: 10px; padding-top: 6px;">
+<a href="#" style="height: 44px; padding: 0 18px; display: flex; align-items: center; border-radius: 10px; background: #f26a1b; color: #17181c; text-decoration: none; font-weight: 600;">Install Automaton</a>
+<a href="#" style="height: 44px; padding: 0 18px; display: flex; align-items: center; border: 1.5px solid #17181c; border-radius: 10px; color: #17181c; text-decoration: none; font-weight: 500;">Publish your own catalog</a>
+</div>
+</section>
+
+<section style="background: #f3f2ee; border-top: 1px solid #e2e0da;">
+<div style="max-width: 1160px; margin: 0 auto; padding: 48px 32px 88px; display: flex; flex-direction: column; gap: 28px;">
+
+<div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center;">
+<label style="flex: 1 1 320px; max-width: 460px; display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 16px; border: 1px solid #e2e0da; border-radius: 12px; background: #fdfdfb;">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#55565e" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+<span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0);">Search apps</span>
+<input type="search" placeholder="Search apps, e.g. backups" style="flex: 1; border: 0; outline: none; background: transparent; font: inherit; font-size: 16px; color: #17181c;">
+</label>
+<sc-if value="{{showPills}}" hint-placeholder-val="{{ true }}">
+<div role="group" aria-label="Category" style="display: flex; flex-wrap: wrap; gap: 8px;">
+<sc-for list="{{cats}}" as="c" hint-placeholder-count="5">
+<button type="button" onClick="{{c.pick}}" aria-pressed="{{c.on}}" style="{{c.style}}">{{c.label}}</button>
+</sc-for>
+</div>
+</sc-if>
+</div>
+
+<sc-if value="{{isA}}" hint-placeholder-val="{{ true }}">
+<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 20px;">
+<sc-for list="{{apps}}" as="a" hint-placeholder-count="9">
+<article style="display: flex; flex-direction: column; gap: 16px; padding: 24px; border: 1px solid #e2e0da; border-radius: 20px; background: #fdfdfb;">
+<div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;">
+<sc-if value="{{a.hasIcon}}" hint-placeholder-val="{{ false }}"><img src="{{a.icon}}" alt="" style="width: 80px; height: 80px; flex: none; border-radius: 20px; object-fit: cover;"></sc-if>
+<sc-if value="{{a.noIcon}}" hint-placeholder-val="{{ true }}"><div aria-hidden="true" style="width: 80px; height: 80px; flex: none; border-radius: 20px; background: #fdeee4; color: #a23d05; display: flex; align-items: center; justify-content: center; font-family: 'IBM Plex Mono', monospace; font-weight: 500; font-size: 22px; box-shadow: inset 0 0 0 1px #f4cfb6;">{{a.mark}}</div></sc-if>
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid #e2e0da; color: #55565e;">{{a.catLower}}</span>
+</div>
+<div style="display: flex; flex-direction: column; gap: 4px; flex: 1;">
+<h3 style="margin: 0; font-family: 'Bricolage Grotesque', sans-serif; font-weight: 700; font-size: 20px;"><a href="{{a.href}}" style="color: #17181c; text-decoration: none;">{{a.name}}</a></h3>
+<span style="font-size: 14px; color: #55565e;">by {{a.author}}</span>
+<p class="clamp3" style="margin: 6px 0 0; font-size: 15.5px; line-height: 1.5; color: #55565e;">{{a.desc}}</p>
+</div>
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 14px; border-top: 1px solid #efede7;">
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #55565e;">{{a.licence}}</span>
+<a href="{{a.href}}" style="height: 40px; padding: 0 16px; display: flex; align-items: center; border-radius: 9px; background: #17181c; color: #fdfdfb; text-decoration: none; font-weight: 600; font-size: 14px;">View app</a>
+</div>
+</article>
+</sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{isB}}" hint-placeholder-val="{{ false }}">
+<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 24px;">
+<sc-for list="{{apps}}" as="a" hint-placeholder-count="9">
+<article style="display: flex; flex-direction: column; border: 1px solid #e2e0da; border-radius: 20px; background: #fdfdfb; overflow: hidden;">
+<sc-if value="{{a.hasShot}}" hint-placeholder-val="{{ false }}"><img src="{{a.shot}}" alt="{{a.name}} screenshot" style="display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: #e2e0da;"></sc-if>
+<sc-if value="{{a.noShot}}" hint-placeholder-val="{{ true }}"><div aria-hidden="true" style="{{a.cover}}"></div></sc-if>
+<div style="display: flex; flex-direction: column; gap: 12px; padding: 0 22px 22px; flex: 1;">
+<div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-top: -32px;">
+<sc-if value="{{a.hasIcon}}" hint-placeholder-val="{{ false }}"><img src="{{a.icon}}" alt="" style="width: 72px; height: 72px; flex: none; border-radius: 18px; object-fit: cover; border: 4px solid #fdfdfb; box-shadow: 0 4px 14px rgba(23,24,28,0.12);"></sc-if>
+<sc-if value="{{a.noIcon}}" hint-placeholder-val="{{ true }}"><div aria-hidden="true" style="width: 72px; height: 72px; flex: none; border-radius: 18px; background: #fdeee4; color: #a23d05; display: flex; align-items: center; justify-content: center; font-family: 'IBM Plex Mono', monospace; font-weight: 500; font-size: 20px; border: 4px solid #fdfdfb; box-shadow: 0 4px 14px rgba(23,24,28,0.12);">{{a.mark}}</div></sc-if>
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid #e2e0da; color: #55565e; background: #fdfdfb;">{{a.catLower}}</span>
+</div>
+<div style="display: flex; flex-direction: column; gap: 4px; flex: 1;">
+<h3 style="margin: 0; font-family: 'Bricolage Grotesque', sans-serif; font-weight: 700; font-size: 21px;"><a href="{{a.href}}" style="color: #17181c; text-decoration: none;">{{a.name}}</a></h3>
+<span style="font-size: 14px; color: #55565e;">by {{a.author}}</span>
+<p class="clamp2" style="margin: 6px 0 0; font-size: 15.5px; line-height: 1.5; color: #55565e;">{{a.desc}}</p>
+</div>
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 12px; border-top: 1px solid #efede7;">
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #55565e;">{{a.licence}}</span>
+<a href="{{a.href}}" style="height: 40px; padding: 0 16px; display: flex; align-items: center; border-radius: 9px; background: #17181c; color: #fdfdfb; text-decoration: none; font-weight: 600; font-size: 14px;">View app</a>
+</div>
+</div>
+</article>
+</sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{isC}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 48px;">
+<sc-for list="{{shelves}}" as="s" hint-placeholder-count="3">
+<section style="display: flex; flex-direction: column; gap: 18px;">
+<div style="display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid #e2e0da;">
+<h2 style="margin: 0; font-family: 'Bricolage Grotesque', sans-serif; font-weight: 700; font-size: 28px; letter-spacing: -0.01em;">{{s.name}} <span style="font-family: 'IBM Plex Mono', monospace; font-weight: 400; font-size: 14px; color: #55565e;">{{s.count}}</span></h2>
+<span style="font-size: 15px; color: #55565e;">{{s.blurb}}</span>
+</div>
+<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px;">
+<sc-for list="{{s.apps}}" as="a" hint-placeholder-count="3">
+<a href="{{a.href}}" style="display: flex; gap: 16px; align-items: center; padding: 16px; border: 1px solid #e2e0da; border-radius: 18px; background: #fdfdfb; color: #17181c; text-decoration: none;">
+<sc-if value="{{a.hasIcon}}" hint-placeholder-val="{{ false }}"><img src="{{a.icon}}" alt="" style="width: 72px; height: 72px; flex: none; border-radius: 18px; object-fit: cover;"></sc-if>
+<sc-if value="{{a.noIcon}}" hint-placeholder-val="{{ true }}"><div aria-hidden="true" style="width: 72px; height: 72px; flex: none; border-radius: 18px; background: #fdeee4; color: #a23d05; display: flex; align-items: center; justify-content: center; font-family: 'IBM Plex Mono', monospace; font-weight: 500; font-size: 20px; box-shadow: inset 0 0 0 1px #f4cfb6;">{{a.mark}}</div></sc-if>
+<div style="display: flex; flex-direction: column; gap: 3px; min-width: 0;">
+<span style="font-family: 'Bricolage Grotesque', sans-serif; font-weight: 700; font-size: 18px;">{{a.name}}</span>
+<span style="font-size: 13.5px; color: #55565e;">by {{a.author}}</span>
+<span class="clamp2" style="font-size: 14.5px; line-height: 1.45; color: #55565e;">{{a.desc}}</span>
+</div>
+</a>
+</sc-for>
+</div>
+</section>
+</sc-for>
+</div>
+</sc-if>
+
+</div>
+</section>
+
+<dc-import name="SiteFooter" hint-size="100%,340px"></dc-import>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1900}}'>
+class Component extends DCLogic {
+  constructor(p){ super(p); this.state = { cat: 'All', variant: 'B' }; }
+  renderVals() {
+    const H = { icon: '../images/thumb.jpg', shot: '../images/shot1.jpg' };
+    const all = [
+      ['Harbour','Games','A living island for your desktop, with a day and night cycle, changing weather and creatures that come and go.','Razvan Predescu','[LICENCE]', H],
+      ['Server Keeper','Monitoring','Live stats, alerts and one-click maintenance for this server.','Automaton','Apache 2.0'],
+      ['Backup Warden','Maintenance','Copies your server’s backups to another place, every night.','Automaton','Apache 2.0'],
+      ['Front Keeper','Publishing','Your own branded page of the apps your server publishes, public or sign-in only.','Automaton','Apache 2.0'],
+      ['Agent Keeper','Maintenance','Turns a machine that only has an Automaton Runner into a GitHub Actions agent machine, with no SSH.','Automaton','Apache 2.0'],
+      ['Gate Keeper','Monitoring','Shows who fail2ban has banned on this server, and why, on its own page and a Home card.','Automaton','Apache 2.0'],
+      ['Heartbeat','Monitoring','Gives each of your jobs a check-in URL and alerts you by email or webhook when one is missed.','Automaton','Apache 2.0'],
+      ['Release Keeper','Maintenance','Shows the current release, past releases with notes and verification, and emails the daily report.','Automaton','Apache 2.0'],
+      ['Shelf Keeper','Maintenance','An optional page of the apps people can install from the catalogs you choose, public or sign-in only, with search, categories, screenshots and a one-click install that opens your own Studio.','Automaton','Apache 2.0'],
+      ['VictoriaLogs','Monitoring','Search your server’s and apps’ logs in the browser, with live tail, history and a cap on disk use.','VictoriaMetrics','Apache 2.0'],
+      ['Website Monitor','Monitoring','Checks your websites on a schedule and alerts you when one is down or its certificate is about to expire.','Automaton','Apache 2.0'],
+      ['Ghost','Publishing','Publish a blog and send a newsletter from your own server.','Ghost Foundation','[LICENCE]']
+    ];
+    const tones = { Games: '#dfeee9, #b9dad0', Monitoring: '#e5ece6, #c9d9cd', Maintenance: '#f7e6d8, #efcfb4', Publishing: '#ebe7f3, #d6cfe6' };
+    const mk = ([name, cat, desc, author, licence, img]) => ({ name, cat, catLower: cat.toLowerCase(), desc, author, licence,
+      href: name === 'Harbour' ? 'HarbourDetails.dc.html' : 'AppDetails.dc.html',
+      mark: name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase(),
+      hasIcon: !!img, noIcon: !img, icon: img ? img.icon : '', hasShot: !!img, noShot: !img, shot: img ? img.shot : '',
+      cover: `aspect-ratio: 16 / 9; background: linear-gradient(135deg, ${tones[cat]});` });
+    const v = this.state.variant, cat = this.state.cat;
+    const list = all.filter(a => v === 'C' || cat === 'All' || a[1] === cat).map(mk);
+    const blurbs = { Maintenance: 'Keep the server healthy and backed up', Monitoring: 'Know when something breaks', Publishing: 'Show your apps and words to people', Games: 'For fun, and for your desktop' };
+    const shelves = ['Maintenance','Monitoring','Publishing','Games'].map(name => {
+      const apps = list.filter(a => a.cat === name);
+      return { name, apps, count: String(apps.length), blurb: blurbs[name] };
+    });
+    const cats = ['All','Maintenance','Monitoring','Publishing','Games'].map(label => {
+      const on = label === cat;
+      return { label, on: on ? 'true' : 'false', pick: () => this.setState({ cat: label }),
+        style: `height: 44px; padding: 0 16px; border-radius: 999px; font: inherit; font-size: 15px; font-weight: 500; cursor: pointer; border: 1px solid ${on ? '#17181c' : '#e2e0da'}; background: ${on ? '#17181c' : '#fdfdfb'}; color: ${on ? '#fdfdfb' : '#17181c'};` };
+    });
+    const variants = [['A','A · Icon cards'],['B','B · Screenshot cards'],['C','C · Category shelves']].map(([id, label]) => {
+      const on = id === v;
+      return { label, on: on ? 'true' : 'false', pick: () => this.setState({ variant: id }),
+        style: `height: 36px; padding: 0 14px; border-radius: 8px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; border: 1px solid ${on ? '#ff7a2e' : '#2c2d33'}; background: ${on ? '#ff7a2e' : 'transparent'}; color: ${on ? '#17181c' : '#f1f0eb'};` };
+    });
+    return { apps: list, shelves, cats, variants, isA: v === 'A', isB: v === 'B', isC: v === 'C', showPills: v !== 'C' };
+  }
+}
+</script>
+</body>
+</html>

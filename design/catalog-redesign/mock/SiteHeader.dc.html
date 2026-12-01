@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Site header</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&amp;family=Instrument+Sans:wght@400;500;600&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<header style="background: #fdfdfb; color: #17181c; font-family: 'Instrument Sans', 'Segoe UI', system-ui, sans-serif; border-bottom: 1px solid #e2e0da;">
+<div style="max-width: 1160px; margin: 0 auto; padding: 14px 32px; display: flex; flex-wrap: wrap; align-items: center; gap: 28px;">
+<a href="#" style="display: flex; align-items: center; gap: 10px; color: #17181c; text-decoration: none;">
+<span aria-hidden="true" style="width: 28px; height: 28px; border-radius: 7px; background: #f26a1b; color: #17181c; display: flex; align-items: center; justify-content: center; font-family: 'IBM Plex Mono', monospace; font-weight: 500; font-size: 12px;">&gt;_&lt;</span>
+<span style="font-family: 'Bricolage Grotesque', sans-serif; font-weight: 700; font-size: 19px;">Automaton</span>
+<span style="font-size: 11px; font-weight: 600; letter-spacing: 0.1em; color: #a23d05; border: 1px solid #f4b48c; background: #fdeee4; border-radius: 999px; padding: 3px 9px;">PREVIEW</span>
+</a>
+<nav aria-label="Main" style="display: flex; flex-wrap: wrap; gap: 24px; font-size: 16px; flex: 1;">
+<a href="#" style="color: #3d3e45; text-decoration: none;">Product</a>
+<a href="#" style="color: #3d3e45; text-decoration: none;">Use cases</a>
+<a href="#" aria-current="{{catalogCurrent}}" style="{{catalogStyle}}">Catalog</a>
+<a href="#" aria-current="{{liveCurrent}}" style="{{liveStyle}}">Live apps</a>
+<a href="#" style="color: #3d3e45; text-decoration: none;">Docs</a>
+<a href="#" style="color: #3d3e45; text-decoration: none;">GitHub</a>
+</nav>
+<div style="display: flex; gap: 10px;">
+<a href="#" style="height: 38px; padding: 0 14px; display: flex; align-items: center; border: 1.5px solid #17181c; border-radius: 9px; color: #17181c; text-decoration: none; font-weight: 500; font-size: 15px;">How setup works</a>
+<a href="#" style="height: 38px; padding: 0 16px; display: flex; align-items: center; border-radius: 9px; background: #f26a1b; color: #17181c; text-decoration: none; font-weight: 600; font-size: 15px;">Get started</a>
+</div>
+</div>
+</header>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"current":{"editor":"enum","options":["catalog","live","none"],"default":"catalog"},"$preview":{"width":1280,"height":72}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const cur = this.props.current ?? 'catalog';
+    const on = 'color: #17181c; text-decoration: underline; text-decoration-color: #f26a1b; text-decoration-thickness: 2px; text-underline-offset: 8px;';
+    const off = 'color: #3d3e45; text-decoration: none;';
+    return {
+      catalogStyle: cur === 'catalog' ? on : off, catalogCurrent: cur === 'catalog' ? 'page' : 'false',
+      liveStyle: cur === 'live' ? on : off, liveCurrent: cur === 'live' ? 'page' : 'false'
+    };
+  }
+}
+</script>
+</body>
+</html>
