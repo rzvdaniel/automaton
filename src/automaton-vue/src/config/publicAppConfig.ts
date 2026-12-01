@@ -91,6 +91,7 @@ export const publicAppConfig = {
   installUrl: '/docs/install',
   githubUrl: 'https://github.com/rzvdaniel/automaton',
   exampleAppsUrl: 'https://github.com/rzvdaniel/automaton-apps',
+  blogUrl: 'https://blog.automaton.monster',
   publicSiteUrl,
   studioUrl,
   storeUrl,
