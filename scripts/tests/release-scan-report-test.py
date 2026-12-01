@@ -51,4 +51,7 @@ rc, out = run([chat_resource], ok, allow_chat, name="api-spec")
 assert rc == 1 and "SQL Injection [40018]" in out
 rc, out = run([chat_longer], ok, allow_chat, name="api-spec")
 assert rc == 1 and "/api/AiChatHistory/sessions/active/extra" in out
+pii = {"pluginid": "10062", "alert": "PII Disclosure", "riskcode": "3", "instances": [{"uri": "https://x/api/User/GetUserProfile", "evidence": "4111111111111111"}]}
+rc, out = run([pii], ok, name="api-spec"); assert rc == 1 and "matched `4111111111111111`" in out
+rc, out = run([pii], ok, name="api-spec", extra=("--warn-rule", "10062")); assert rc == 0 and "**warning**: PII Disclosure" in out
 print("ok")

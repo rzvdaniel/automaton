@@ -379,7 +379,18 @@ if $configure_only; then
     echo 'Configuration prepared. No services were started.'
     exit 0
 fi
-"${compose[@]}" pull
+# pull-retry:begin
+pull_images() { # 3 tries in total (2 retries) a few seconds apart; a registry that stays unreachable stops the install at once (#2014)
+    local try
+    for try in 1 2 3; do
+        "${compose[@]}" pull && return 0
+        (( try == 3 )) || { echo "Image download failed (try $try of 3); trying again." >&2; sleep "${PULL_RETRY_WAIT_SECONDS:-10}"; }
+    done
+    echo 'Error: image download failed after 3 tries. Check that this server can reach the image registry, then run the install again.' >&2
+    return 1
+}
+# pull-retry:end
+pull_images
 certificate_attempt_started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 traefik_before=$("${compose[@]}" ps -q traefik 2>/dev/null || true)
 "${compose[@]}" up -d --wait --wait-timeout 600
