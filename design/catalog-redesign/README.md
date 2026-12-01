@@ -23,3 +23,7 @@ body Instrument Sans, mono IBM Plex Mono.
 ## Live apps: follow the original store page
 
 `mock/Live.dc.html` now follows the original store page the owner liked (`before/original-store-live-apps.png`): eyebrow "Public apps · this server", headline "Apps running on **automaton.monster**", search "apps, creators or categories", category pills, "N apps" count, cards with the thumbnail on top, name with an "Open to use" pill, a three-line summary and "Creator · Category" in mono, and a "Want your app here?" band. Its source still exists in git: `git show 5ecec3046^:src/automaton-store-vue/src/views/AppsView.vue` (and `AppMarketplaceDetailView.vue` for the app page). Reuse it, inside the website's header and footer.
+
+## Paging
+
+No infinite scroll. All apps up to 24; past 24 a "Show more" button adds 24 more and the address keeps it (`?show=48`). Filters apply first.
