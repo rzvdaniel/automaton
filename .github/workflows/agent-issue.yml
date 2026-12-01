@@ -31,9 +31,7 @@ jobs:
   run:
     # Only the owner or the bot dispatching; never a pull_request trigger.
     if: contains(fromJSON('["rzvdaniel","rzvdaniel-bot"]'), github.actor)
-    concurrency:
-      group: agent
-      cancel-in-progress: false
+    # No concurrency group (#2045): GitHub keeps one waiting run per group and cancels the rest. Runners queue jobs themselves.
     runs-on: [self-hosted, agent]
     timeout-minutes: 160
     steps:

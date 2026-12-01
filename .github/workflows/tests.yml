@@ -111,6 +111,7 @@ jobs:
       - run: python3 .agents/tools/test_release_summary.py
       - run: bash .agents/tools/test-agent-board.sh
       - run: bash scripts/tests/agent-issue-finish-test.sh
+      - run: bash scripts/tests/agent-issue-queue-test.sh
       - run: bash .agents/tools/test-agent-run.sh
       - run: python3 .agents/tools/check-action-pins.py
         env:
