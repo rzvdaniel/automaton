@@ -25,6 +25,21 @@ def failed(result):
     return sorted(name for outcome, name, _ in result[1] if outcome == "FAIL")
 
 
+class Hold(unittest.TestCase):
+    def test_held_item_fails_with_its_reason(self):
+        result = gate.check({**pr(["docs/a.md"]), "holds": [{"ref": "issue #5", "reason": "wait for the audit"}]}, PATTERNS)
+        self.assertEqual(failed(result), ["hold"])
+        self.assertIn("on hold: issue #5: wait for the audit", [d for o, n, d in result[1] if n == "hold"][0])
+
+    def test_no_hold_adds_no_row(self):
+        self.assertNotIn("hold", [n for _, n, _ in gate.check(pr(["docs/a.md"]), PATTERNS)[1]])
+
+    def test_reason_is_the_latest_hold_comment(self):
+        comments = [{"body": "Hold: audit first"}, {"body": "Hold: plan changed"}, {"body": "unrelated"}]
+        self.assertEqual(gate.hold_reason(comments), "Hold: plan changed")
+        self.assertIn("no reason", gate.hold_reason([]))
+
+
 class Tier(unittest.TestCase):
     def test_patterns_skip_comments(self):
         self.assertEqual(PATTERNS, ["/src/Automaton.Identity/", "/scripts/update-automaton.sh"])

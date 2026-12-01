@@ -97,6 +97,8 @@ afterwards watch the `main` run for the commit. Everything else goes through a P
 
 ## Merge gate
 
+A PR labelled `hold`, or one that references an issue labelled `hold`, fails the gate with "on hold: <reason>" (the latest comment on the held item that mentions hold). Park a card in Backlog with a PR you must not merge by adding `hold` to the PR and writing the reason in a comment; remove the label to release it (#2021).
+
 Known limit: when every agent uses the owner's GitHub login, the gate cannot tell the author from the reviewer.
 Independence comes from the reviewer being a fresh agent.
 

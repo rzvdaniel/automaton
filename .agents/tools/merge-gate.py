@@ -230,9 +230,29 @@ def install_row(pr: dict, body: str) -> tuple[str, str, str] | None:
             "(workflow_dispatch with ref) and link the passing run under How verified; it must be for the final commit")
 
 
+def hold_row(pr: dict) -> tuple[str, str, str] | None:
+    """FAIL while the PR, or an issue it references, is labelled hold; the reason is that item's latest hold comment."""
+    held = pr.get("holds") or []
+    if not held:
+        return None
+    return ("FAIL", "hold", "on hold: " + "; ".join(f"{h['ref']}: {h['reason']}" for h in held))
+
+
+def hold_reason(comments: list[dict]) -> str:
+    """The latest comment that mentions hold, else the latest comment, else a note that none was written."""
+    texts = [(c.get("body") or "").strip() for c in comments or []]
+    texts = [t for t in texts if t]
+    on_hold = [t for t in texts if re.search(r"\bhold\b", t, re.I)]
+    pick = (on_hold or texts or ["no reason written; ask the owner"])[-1]
+    return " ".join(pick.split())[:300]
+
+
 def check(pr: dict, patterns: list[str], security: list[str] = (), skip_ci: bool = False) -> tuple[str, list[tuple[str, str, str]]]:
     """Return the tier and (result, name, detail) rows; result is PASS, FAIL or WARN."""
     rows = []
+    hold = hold_row(pr)
+    if hold:
+        rows.append(hold)
     head = pr["headRefOid"]
     paths = pr["paths"]
     # Only people with write access review; on a public repository anyone can post a review.
@@ -338,7 +358,7 @@ def main() -> int:
     if len(args) != 1:
         print(__doc__)
         return 2
-    fields = "number,headRefOid,closingIssuesReferences,baseRefName,author,body,reviews,comments,commits"
+    fields = "number,labels,headRefOid,closingIssuesReferences,baseRefName,author,body,reviews,comments,commits"
     pr = json.loads(gh("pr", "view", args[0], "--json", fields, *repo))
     slug = repo[1] if repo else "{owner}/{repo}"
     # GitHub's own latest result per check (filter=latest): an older failed run of a check that passed since is gone.
@@ -362,6 +382,17 @@ def main() -> int:
                 continue
             pr["install_runs"].append({"id": run_id, "path": run.get("path"), "head_sha": run.get("head_sha"),
                                        "conclusion": run.get("conclusion")})
+    pr["holds"] = []
+
+    def note_hold(ref: str, number, labels) -> None:
+        if any((label.get("name") if isinstance(label, dict) else label) == "hold" for label in labels or []):
+            try:
+                comments = json.loads(gh("api", f"repos/{slug}/issues/{number}/comments?per_page=100"))
+            except subprocess.CalledProcessError:
+                comments = []
+            pr["holds"].append({"ref": ref, "reason": hold_reason(comments)})
+
+    note_hold(f"PR #{pr['number']}", pr["number"], pr.get("labels"))
     pr["done_when"] = []
     for issue_num in issue_refs(pr.get("body") or "")[:5]:
         try:
@@ -369,6 +400,7 @@ def main() -> int:
         except subprocess.CalledProcessError:
             continue
         if "pull_request" not in issue:
+            note_hold(f"issue #{issue_num}", issue_num, issue.get("labels"))
             pr["done_when"].extend(done_when_items(issue.get("body") or ""))
     # The owner's paths come from the base branch, so a pull request cannot shorten its own list.
     try:
