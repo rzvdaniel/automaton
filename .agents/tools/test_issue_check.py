@@ -127,4 +127,19 @@ class Run(unittest.TestCase):
         self.assertNotIn("rm -rf", text); self.assertNotIn("@everyone", text)
 
 
+class LessonGate(unittest.TestCase):
+    def test_lesson_needs_gate_naming_code(self):
+        self.assertTrue(any(n.startswith("Gate") for n in ic.missing(FEATURE, {"lesson"})))
+        docs = FEATURE + "\n**Gate**\nAdd a note to docs/x.md\n"
+        self.assertTrue(any(n.startswith("Gate") for n in ic.missing(docs, {"lesson"})))
+
+    def test_lesson_with_gate_path_is_ok(self):
+        for path in (".agents/tools/merge-gate.py", ".github/workflows/x.yml", "scripts/ci/a.sh", "test_merge_gate.py"):
+            body = FEATURE + f"\n**Gate**\n`{path}` fails it\n"
+            self.assertEqual(ic.missing(body, {"lesson"}), [], path)
+
+    def test_non_lesson_needs_no_gate(self):
+        self.assertEqual(ic.missing(FEATURE, set()), [])
+
+
 if __name__ == "__main__": unittest.main()

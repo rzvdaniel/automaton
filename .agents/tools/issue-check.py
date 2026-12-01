@@ -10,7 +10,8 @@ MARKER = "<!-- issue-check -->"
 SKIP_LABELS = {"handover", "lessons", "dependencies", "dependency-advisory", "question"}
 BUG = ["Problem", "Steps", "Result", "Expected", "Done when"]
 FEATURE = ["Goal", "Example", "Suggestion", "Done when"]
-OPTIONAL = ["Related", "Before work"]
+OPTIONAL = ["Related", "Before work", "Gate"]
+GATE_PATH = re.compile(r"(?:\.agents/tools/|\.github/workflows/|(?<![\w.-])scripts/|\btest_[\w.-]+\.py|[\w.-]+\.test\.[jt]sx?|[\w.-]+Tests?\.cs\b|\btest[\w-]*\.sh\b)")
 HEADING = re.compile(r"^[ \t]*(?:#{1,6}[ \t]*)?(?:\*\*|__)?([A-Za-z][A-Za-z ]*?)[ \t]*:?(?:\*\*|__)?[ \t]*:?[ \t]*$")
 EMPTY = {"", "_no response_", "no response", "n/a", "none", "tbd", "todo"}
 UNTICKED_BOX = re.compile(r"^[ \t]*(?:[-*+]|\d+\.)[ \t]*\[[ \t]*\]", re.MULTILINE)
@@ -72,6 +73,8 @@ def missing(body, labels):
             out.append("Done when (empty)")
         elif any(not CHECK_RE.search(item) for item in done_when_items(dw)):
             out.append("Done when (each item must say how and where an agent checks it, e.g. test server, install check, CI run)")
+    if "lesson" in labels and not GATE_PATH.search(secs.get("gate", "")):
+        out.append("Gate (a lesson names the file it adds or changes under .agents/tools/, .github/workflows/, scripts/ or a test file)")
     if "before work" in secs and UNTICKED_BOX.search(secs["before work"]):
         out.append("Before work (unticked prerequisite)")
     return out
@@ -120,7 +123,11 @@ def run(event, repo):
         return "skipped"
     number, names = issue["number"], missing(issue.get("body"), labels)
     existing = find_comment(repo, number)
+    if "lesson" in labels and any(n.startswith("Gate") for n in names) and "needs-shape" not in labels:
+        api("POST", f"repos/{repo}/issues/{number}/labels", {"labels": ["needs-shape"]})
     if not names:
+        if "lesson" in labels and "needs-shape" in labels:
+            api("DELETE", f"repos/{repo}/issues/{number}/labels/needs-shape")
         if existing:
             api("DELETE", f"repos/{repo}/issues/comments/{existing['id']}")
         return "ok"

@@ -92,6 +92,11 @@ issue then gets `verified-partial` until someone runs the real check.
 item names no check), so Agent Keeper's Pick up sends the card to Inbox until the owner ticks the box and fixes the
 item.
 
+**Gate** (issues labelled `lesson` only) names the file the fix adds or changes under `.agents/tools/`,
+`.github/workflows/`, `scripts/` or a test file: a lesson ends in a measure written in code, not a note in a skill.
+Without it `.agents/tools/issue-check.py` labels the issue `needs-shape` and agents skip it, and `merge-gate.py` fails a
+PR that closes a lesson but changes none of those files (use `Part of #N` for a docs-only step).
+
 Keep it short. Link related issues and PRs by number. No credentials, hostnames from secrets, or customer data.
 
 ## UI changes: attach the mock

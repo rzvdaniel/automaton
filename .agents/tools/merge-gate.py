@@ -23,6 +23,7 @@ SECURITY_MARKER = "# --- security pass ---"
 # Skills, AGENTS.md, templates and the guidance shipped to users' agents steer agents, so they are never low.
 PEOPLE_DOCS = ("docs/",)
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
+CLOSING_NUM = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)", re.I)
 PART_OF = re.compile(r"\bpart of\s+#\d+", re.I)
 CLOSING = re.compile(r"\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\s+#\d+", re.I)
 GREEN = {"SUCCESS", "SKIPPED", "NEUTRAL"}
@@ -230,6 +231,18 @@ def install_row(pr: dict, body: str) -> tuple[str, str, str] | None:
             "(workflow_dispatch with ref) and link the passing run under How verified; it must be for the final commit")
 
 
+LESSON_CODE = re.compile(r"^(?:\.agents/tools/|\.github/workflows/|scripts/)|(?:^|/)test_[^/]*\.py$|\.test\.[jt]sx?$|Tests?\.cs$|(?:^|/)test[\w-]*\.sh$")
+
+
+def lesson_row(pr: dict) -> tuple[str, str, str] | None:
+    """FAIL when the PR closes a lesson issue but changes no gate: nothing under .agents/tools, workflows, scripts or a test."""
+    lessons = pr.get("closing_lessons") or []
+    if not lessons or any(LESSON_CODE.search(path) for path in pr["paths"]):
+        return None
+    return ("FAIL", "lesson", "closes lesson " + ", ".join(f"#{n}" for n in lessons) + " but changes no gate: add or change a file under "
+            ".agents/tools/, .github/workflows/, scripts/ or a test file, or use Part of #N")
+
+
 def hold_row(pr: dict) -> tuple[str, str, str] | None:
     """FAIL while the PR, or an issue it references, is labelled hold; the reason is that item's latest hold comment."""
     held = pr.get("holds") or []
@@ -253,6 +266,9 @@ def check(pr: dict, patterns: list[str], security: list[str] = (), skip_ci: bool
     hold = hold_row(pr)
     if hold:
         rows.append(hold)
+    lesson = lesson_row(pr)
+    if lesson:
+        rows.append(lesson)
     head = pr["headRefOid"]
     paths = pr["paths"]
     # Only people with write access review; on a public repository anyone can post a review.
@@ -394,6 +410,15 @@ def main() -> int:
 
     note_hold(f"PR #{pr['number']}", pr["number"], pr.get("labels"))
     pr["done_when"] = []
+    pr["closing_lessons"] = []
+    closing = {c["number"] for c in pr.get("closingIssuesReferences") or []} | {int(n) for n in CLOSING_NUM.findall(pr.get("body") or "")}
+    for issue_num in sorted(closing)[:10]:
+        try:
+            labels = json.loads(gh("api", f"repos/{slug}/issues/{issue_num}")).get("labels") or []
+        except subprocess.CalledProcessError:
+            continue
+        if any(label.get("name") == "lesson" for label in labels):
+            pr["closing_lessons"].append(issue_num)
     for issue_num in issue_refs(pr.get("body") or "")[:5]:
         try:
             issue = json.loads(gh("api", f"repos/{slug}/issues/{issue_num}"))
