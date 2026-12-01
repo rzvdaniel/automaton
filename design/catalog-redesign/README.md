@@ -8,7 +8,7 @@ existing footer (`AppFooter.vue`). The `<script>` blocks hold sample data only.
 
 | File | Page |
 |---|---|
-| `mock/Main.dc.html` | `/catalog`: three options in tabs (A icon cards, B screenshot cards, C category shelves) |
+| `mock/Main.dc.html` | `/catalog`: screenshot cards, the whole card is the link (no View app button) |
 | `mock/AppDetails.dc.html` | `/catalog/<app>`: Harbour as a catalog app |
 | `mock/Live.dc.html` | `/live`: live apps, same card as option B |
 | `mock/HarbourDetails.dc.html` | `/live/<app>`: Harbour as a live app |

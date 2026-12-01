@@ -18,13 +18,6 @@ a{color:#a23d05}a:hover{color:#17181c}
 </helmet>
 <div style="background: #fdfdfb; color: #17181c; font-family: 'Instrument Sans', 'Segoe UI', system-ui, sans-serif;">
 
-<div role="tablist" aria-label="Design option" style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 24px; background: #17181c; color: #f1f0eb;">
-<span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #a9aab1; margin-right: 8px;">Compare</span>
-<sc-for list="{{variants}}" as="v" hint-placeholder-count="3">
-<button type="button" role="tab" aria-selected="{{v.on}}" onClick="{{v.pick}}" style="{{v.style}}">{{v.label}}</button>
-</sc-for>
-</div>
-
 <dc-import name="SiteHeader" current="catalog" hint-size="100%,72px"></dc-import>
 
 <section style="max-width: 1160px; margin: 0 auto; padding: 48px 32px 8px; display: flex; flex-direction: column; gap: 22px;">
@@ -42,40 +35,14 @@ a{color:#a23d05}a:hover{color:#17181c}
 <span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0);">Search apps</span>
 <input type="search" placeholder="Search apps or creators" style="flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font: inherit; font-size: 16px; color: #17181c;">
 </label>
-<sc-if value="{{showPills}}" hint-placeholder-val="{{ true }}">
 <div role="group" aria-label="Category" style="display: flex; flex-wrap: wrap; gap: 8px;">
 <sc-for list="{{cats}}" as="c" hint-placeholder-count="5">
 <button type="button" onClick="{{c.pick}}" aria-pressed="{{c.on}}" style="{{c.style}}">{{c.label}}</button>
 </sc-for>
 <button type="button" aria-haspopup="listbox" style="height: 44px; padding: 0 12px 0 14px; display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; border: 1px dashed #cfccc3; background: transparent; color: #3d3e45; font: inherit; font-size: 15px; font-weight: 500;">More<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
 </div>
-</sc-if>
 </div>
 
-<sc-if value="{{isA}}" hint-placeholder-val="{{ true }}">
-<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 20px;">
-<sc-for list="{{apps}}" as="a" hint-placeholder-count="9">
-<article style="display: flex; flex-direction: column; gap: 16px; padding: 24px; border: 1px solid #e2e0da; border-radius: 20px; background: #fdfdfb;">
-<div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;">
-<sc-if value="{{a.hasIcon}}" hint-placeholder-val="{{ false }}"><img src="{{a.icon}}" alt="" style="width: 80px; height: 80px; flex: none; border-radius: 20px; object-fit: cover;"></sc-if>
-<sc-if value="{{a.noIcon}}" hint-placeholder-val="{{ true }}"><div aria-hidden="true" style="width: 80px; height: 80px; flex: none; border-radius: 20px; background: #fdeee4; color: #a23d05; display: flex; align-items: center; justify-content: center; font-family: 'IBM Plex Mono', monospace; font-weight: 500; font-size: 22px; box-shadow: inset 0 0 0 1px #f4cfb6;">{{a.mark}}</div></sc-if>
-<span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid #e2e0da; color: #55565e;">{{a.catLower}}</span>
-</div>
-<div style="display: flex; flex-direction: column; gap: 4px; flex: 1;">
-<h3 style="margin: 0; font-family: 'Bricolage Grotesque', sans-serif; font-weight: 700; font-size: 20px;"><a href="{{a.href}}" style="color: #17181c; text-decoration: none;">{{a.name}}</a></h3>
-<span style="font-size: 14px; color: #55565e;">by {{a.author}}</span>
-<p class="clamp3" style="margin: 6px 0 0; font-size: 15.5px; line-height: 1.5; color: #55565e;">{{a.desc}}</p>
-</div>
-<div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 14px; border-top: 1px solid #efede7;">
-<span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #55565e;">{{a.licence}}</span>
-<a href="{{a.href}}" style="height: 40px; padding: 0 16px; display: flex; align-items: center; border-radius: 9px; background: #17181c; color: #fdfdfb; text-decoration: none; font-weight: 600; font-size: 14px;">View app</a>
-</div>
-</article>
-</sc-for>
-</div>
-</sc-if>
-
-<sc-if value="{{isB}}" hint-placeholder-val="{{ false }}">
 <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 24px;">
 <sc-for list="{{apps}}" as="a" hint-placeholder-count="9">
 <a href="{{a.href}}" style="display: flex; flex-direction: column; border: 1px solid #e2e0da; border-radius: 20px; background: #fdfdfb; overflow: hidden; color: #17181c; text-decoration: none;">
@@ -97,33 +64,6 @@ a{color:#a23d05}a:hover{color:#17181c}
 </a>
 </sc-for>
 </div>
-</sc-if>
-
-<sc-if value="{{isC}}" hint-placeholder-val="{{ false }}">
-<div style="display: flex; flex-direction: column; gap: 48px;">
-<sc-for list="{{shelves}}" as="s" hint-placeholder-count="3">
-<section style="display: flex; flex-direction: column; gap: 18px;">
-<div style="display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid #e2e0da;">
-<h2 style="margin: 0; font-family: 'Bricolage Grotesque', sans-serif; font-weight: 700; font-size: 28px; letter-spacing: -0.01em;">{{s.name}} <span style="font-family: 'IBM Plex Mono', monospace; font-weight: 400; font-size: 14px; color: #55565e;">{{s.count}}</span></h2>
-<span style="font-size: 15px; color: #55565e;">{{s.blurb}}</span>
-</div>
-<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px;">
-<sc-for list="{{s.apps}}" as="a" hint-placeholder-count="3">
-<a href="{{a.href}}" style="display: flex; gap: 16px; align-items: center; padding: 16px; border: 1px solid #e2e0da; border-radius: 18px; background: #fdfdfb; color: #17181c; text-decoration: none;">
-<sc-if value="{{a.hasIcon}}" hint-placeholder-val="{{ false }}"><img src="{{a.icon}}" alt="" style="width: 72px; height: 72px; flex: none; border-radius: 18px; object-fit: cover;"></sc-if>
-<sc-if value="{{a.noIcon}}" hint-placeholder-val="{{ true }}"><div aria-hidden="true" style="width: 72px; height: 72px; flex: none; border-radius: 18px; background: #fdeee4; color: #a23d05; display: flex; align-items: center; justify-content: center; font-family: 'IBM Plex Mono', monospace; font-weight: 500; font-size: 20px; box-shadow: inset 0 0 0 1px #f4cfb6;">{{a.mark}}</div></sc-if>
-<div style="display: flex; flex-direction: column; gap: 3px; min-width: 0;">
-<span style="font-family: 'Bricolage Grotesque', sans-serif; font-weight: 700; font-size: 18px;">{{a.name}}</span>
-<span style="font-size: 13.5px; color: #55565e;">by {{a.author}}</span>
-<span class="clamp2" style="font-size: 14.5px; line-height: 1.45; color: #55565e;">{{a.desc}}</span>
-</div>
-</a>
-</sc-for>
-</div>
-</section>
-</sc-for>
-</div>
-</sc-if>
 
 </div>
 </section>
@@ -131,9 +71,9 @@ a{color:#a23d05}a:hover{color:#17181c}
 <dc-import name="SiteFooter" hint-size="100%,340px"></dc-import>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1900}}'>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1820}}'>
 class Component extends DCLogic {
-  constructor(p){ super(p); this.state = { cat: 'All', variant: 'B' }; }
+  constructor(p){ super(p); this.state = { cat: 'All' }; }
   renderVals() {
     const H = { icon: '../images/thumb.jpg', shot: '../images/shot1.jpg' };
     const all = [
@@ -152,28 +92,18 @@ class Component extends DCLogic {
     ];
     const tones = { Games: '#dfeee9, #b9dad0', Monitoring: '#e5ece6, #c9d9cd', Maintenance: '#f7e6d8, #efcfb4', Publishing: '#ebe7f3, #d6cfe6' };
     const mk = ([name, cat, desc, author, licence, img]) => ({ name, cat, catLower: cat.toLowerCase(), desc, author, licence,
-      href: name === 'Harbour' ? 'HarbourDetails.dc.html' : 'AppDetails.dc.html',
+      href: 'AppDetails.dc.html',
       mark: name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase(),
       hasIcon: !!img, noIcon: !img, icon: img ? img.icon : '', hasShot: !!img, noShot: !img, shot: img ? img.shot : '',
       cover: `aspect-ratio: 16 / 9; background: linear-gradient(135deg, ${tones[cat]});` });
-    const v = this.state.variant, cat = this.state.cat;
-    const list = all.filter(a => v === 'C' || cat === 'All' || a[1] === cat).map(mk);
-    const blurbs = { Maintenance: 'Keep the server healthy and backed up', Monitoring: 'Know when something breaks', Publishing: 'Show your apps and words to people', Games: 'For fun, and for your desktop' };
-    const shelves = ['Maintenance','Monitoring','Publishing','Games'].map(name => {
-      const apps = list.filter(a => a.cat === name);
-      return { name, apps, count: String(apps.length), blurb: blurbs[name] };
-    });
+    const cat = this.state.cat;
+    const list = all.filter(a => cat === 'All' || a[1] === cat).map(mk);
     const cats = ['All','Maintenance','Monitoring','Publishing','Games'].map(label => {
       const on = label === cat;
       return { label, on: on ? 'true' : 'false', pick: () => this.setState({ cat: label }),
         style: `height: 44px; padding: 0 16px; border-radius: 999px; font: inherit; font-size: 15px; font-weight: 500; cursor: pointer; border: 1px solid ${on ? '#17181c' : '#e2e0da'}; background: ${on ? '#17181c' : '#fdfdfb'}; color: ${on ? '#fdfdfb' : '#17181c'};` };
     });
-    const variants = [['A','A · Icon cards'],['B','B · Screenshot cards'],['C','C · Category shelves']].map(([id, label]) => {
-      const on = id === v;
-      return { label, on: on ? 'true' : 'false', pick: () => this.setState({ variant: id }),
-        style: `height: 36px; padding: 0 14px; border-radius: 8px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; border: 1px solid ${on ? '#ff7a2e' : '#2c2d33'}; background: ${on ? '#ff7a2e' : 'transparent'}; color: ${on ? '#17181c' : '#f1f0eb'};` };
-    });
-    return { apps: list, shelves, cats, variants, isA: v === 'A', isB: v === 'B', isC: v === 'C', showPills: v !== 'C' };
+    return { apps: list, cats };
   }
 }
 </script>
