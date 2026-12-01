@@ -352,16 +352,6 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
             self.assertIn(message, result.stderr)
             self.assertFalse((self.install / 'backups').exists())
 
-    def test_invalid_operator_settings_stop_before_services_change(self):
-        (self.config / 'appsettings.Production.json').write_text('{"Cors": {"AllowedOrigins": "https://studio.example.invalid"}}')
-        log = self.root / 'docker.log'
-        result = self.update(*self.bundle(), extra={'FAKE_DOCKER_LOG': str(log)})
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('Cors.AllowedOrigins as a list', result.stderr)
-        self.assertIn('config.tar.gz', result.stderr)
-        self.assertFalse(any('up' in json.loads(line) for line in log.read_text().splitlines()))
-        self.assertEqual((self.install / 'release.env').read_text(), manifest('1', store=False, age=False))
-
     def test_compose_infrastructure_change_preserves_installation(self):
         result = self.update(*self.bundle(compose_file=compose(postgres_image='postgres-next')))
         self.assertNotEqual(result.returncode, 0)

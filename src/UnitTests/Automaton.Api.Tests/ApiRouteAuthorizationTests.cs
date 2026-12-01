@@ -69,6 +69,7 @@ public sealed class ApiRouteAuthorizationTests
         "GET /api/public/marketplace/categories - public app pages",
         "POST /api/public/marketplace/apps/{appId:guid}/launch - public app pages",
         "GET /api/public/store/status - public app pages",
+        "GET /api/public/store/front - store.<domain> redirects to Front Keeper or shows the install hint",
         "GET /api/Apps/samples - public app pages",
         "GET /api/Apps/templates - public app pages",
         // published apps serve visitors; the app's own access rules apply
