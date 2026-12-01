@@ -5,7 +5,7 @@ name: Auto release
 # test-server upgrade, or Verify run is in progress. Never deploys to production.
 on:
   schedule:
-    - cron: '0 6,14 * * *'
+    - cron: '0 10,16 * * *'
   workflow_dispatch:
     inputs:
       dry_run:

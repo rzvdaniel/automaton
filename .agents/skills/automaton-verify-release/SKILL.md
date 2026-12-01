@@ -50,7 +50,7 @@ the command Studio shows under **Runners → Upgrade runner**.
 
 ## Automatic start
 
-The `Auto release` workflow (`.github/workflows/auto-release.yml`) runs at 06:00 and 14:00 UTC on runner-01 via `.agents/tools/auto-release.py`: when unreleased merged PRs wait on `main`, `main` is green, the install check on `main` passed, no release/upgrade/Verify run is in progress (including an unverified installed test-server version), and today's `RELEASE_CADENCE` limit (default 2) has room, it dispatches `server-release.yml` with the next patch version.
+The `Auto release` workflow (`.github/workflows/auto-release.yml`) runs at 10:00 and 16:00 UTC (12:00 and 18:00 in Bucharest) on runner-01 via `.agents/tools/auto-release.py`: when unreleased merged PRs wait on `main`, `main` is green, the install check on `main` passed, no release/upgrade/Verify run is in progress (including an unverified installed test-server version), and today's `RELEASE_CADENCE` limit (default 2) has room, it dispatches `server-release.yml` with the next patch version.
 
 The `Verify release` workflow (`.github/workflows/verify-release.yml`) starts right after a release upgrades the test
 server (plus a daily poll for missed or manual upgrades), ensures the pinned `"Release X.Y.Z"` issue exists, runs the release check (`.agents/jobs/verify-release.md`) once per new version, and posts one summary comment (`verified`, `verified-env-gap`, `verified-partial`, `failed`, `not spot-checked`, `ready to deploy: yes/no`) derived from the release's commits/PRs via `.agents/tools/release-summary.py`. After a failed run delete the state file
