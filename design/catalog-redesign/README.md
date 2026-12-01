@@ -19,3 +19,7 @@ existing footer (`AppFooter.vue`). The `<script>` blocks hold sample data only.
 Tokens (from `src/automaton-vue`): paper `#fdfdfb`, panel `#f3f2ee`, ink `#17181c`, soft `#55565e`, line `#e2e0da`,
 signal `#f26a1b` (text on it is ink), signal-ink `#a23d05`, brand-wash `#fdeee4`. Display font Bricolage Grotesque,
 body Instrument Sans, mono IBM Plex Mono.
+
+## Live apps: follow the original store page
+
+`mock/Live.dc.html` now follows the original store page the owner liked (`before/original-store-live-apps.png`): eyebrow "Public apps · this server", headline "Apps running on **automaton.monster**", search "apps, creators or categories", category pills, "N apps" count, cards with the thumbnail on top, name with an "Open to use" pill, a three-line summary and "Creator · Category" in mono, and a "Want your app here?" band. Its source still exists in git: `git show 5ecec3046^:src/automaton-store-vue/src/views/AppsView.vue` (and `AppMarketplaceDetailView.vue` for the app page). Reuse it, inside the website's header and footer.
