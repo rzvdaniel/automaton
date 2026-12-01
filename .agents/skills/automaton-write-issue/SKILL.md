@@ -27,6 +27,8 @@ The section names are those of the issue forms in `.github/ISSUE_TEMPLATE/` (`fe
 `.agents/tools/issue-check.py` comments on an issue when a required section is missing, a **Done when** item
 names no check, or a **Before work** box is unticked. `Before work` and `Related` are optional.
 
+An issue labelled `area:studio`, `area:website` or `area:apps` needs a **Design** section with an image or a link to the design (and the files an agent can read); without it `issue-check.py` adds `needs-shape`.
+
 For a bug:
 
 ```markdown

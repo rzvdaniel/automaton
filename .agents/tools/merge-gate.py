@@ -38,7 +38,7 @@ UI_FILES = re.compile(r"\.(vue|css|scss|html|[jt]sx?)$")
 NOT_UI = re.compile(r"/docs/")
 TEST_FILE = re.compile(r"(/UnitTests/|/tests?/|/__tests__/|\.(test|spec)\.(vue|[jt]sx?)$)")
 PROOF_RULES = (
-    ("UI", lambda p: p.startswith(UI_ROOTS) and bool(UI_FILES.search(p)) and not TEST_FILE.search(p) and not NOT_UI.search(p), "image"),
+    ("UI", lambda p: (p.startswith(UI_ROOTS) and bool(UI_FILES.search(p)) or p.endswith(".vue")) and not TEST_FILE.search(p) and not NOT_UI.search(p), "image"),
     ("app UI", lambda p: p.startswith(("app/", "apps/", "wallpapers/")) and bool(UI_FILES.search(p)), "image"),
     ("API/CLI/scripts", lambda p: (p.startswith("src/") and p.endswith(".cs") and not TEST_FILE.search(p))
      or (p.startswith(("scripts/", "docker/")) and p.endswith(SCRIPT_EXT) and not TEST_FILE.search(p))

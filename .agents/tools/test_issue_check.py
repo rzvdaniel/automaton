@@ -55,6 +55,15 @@ class Missing(unittest.TestCase):
         )
         self.assertEqual(ic.missing(good_multi, set()), [])
 
+    def test_ui_issue_needs_design_image_or_link(self):
+        for area in ("area:studio", "area:website", "area:apps"):
+            self.assertEqual(ic.missing(FEATURE, {area}), [ic.missing(FEATURE, {area})[0]])
+            self.assertTrue(ic.missing(FEATURE, {area})[0].startswith("Design"))
+            self.assertEqual(ic.missing(FEATURE + "\n**Design**\n![mock](https://x/a.png)\n", {area}), [])
+            self.assertEqual(ic.missing(FEATURE + "\n**Design**\nhttps://claude.ai/design/abc\n", {area}), [])
+            self.assertTrue(ic.missing(FEATURE + "\n**Design**\nlooks nice\n", {area})[0].startswith("Design"))
+        self.assertEqual(ic.missing(FEATURE, {"area:api"}), [])
+
     def test_before_work_unticked_flags_and_ticked_clears(self):
         unticked = FEATURE + "\n**Before work**\n- [ ] Set AGENT_GH_TOKEN\n- [x] Create account\n"
         self.assertEqual(ic.missing(unticked, set()), ["Before work (unticked prerequisite)"])
