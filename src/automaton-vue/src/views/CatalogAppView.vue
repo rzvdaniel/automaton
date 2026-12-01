@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watchEffect } from 'vue'
+import { computed, onMounted, ref, watch, watchEffect } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import BHeader from '@/components/site/b/BHeader.vue'
 import BFooter from '@/components/site/b/BFooter.vue'
@@ -57,12 +57,21 @@ const facts = computed(() => {
   ]
 })
 
+// The router reuses this page when moving from /catalog/a to /catalog/b, so the
+// About text is re-read whenever the id changes, not just once on mount.
+async function refreshAbout() {
+  const id = String(route.params.id)
+  const found = apps.value.find((a) => a.id === id)
+  const text = found ? await fetchCatalogDescription(found) : null
+  if (String(route.params.id) === id) description.value = text
+}
 onMounted(async () => {
   await load()
   void live.load()
   try { studio.value = localStorage.getItem(STUDIO_KEY) ?? '' } catch { /* browser storage unavailable */ }
-  if (app.value) description.value = await fetchCatalogDescription(app.value)
+  await refreshAbout()
 })
+watch(() => route.params.id, () => void refreshAbout())
 watchEffect(() => {
   if (typeof window === 'undefined' || !app.value) return
   applySeo({ title: `Self-host ${app.value.name} in 3 clicks`, description: app.value.summary, path: route.path })

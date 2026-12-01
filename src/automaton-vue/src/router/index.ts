@@ -35,7 +35,7 @@ export const routes: RouteRecordRaw[] = [
       path: '/catalog',
       name: 'catalog',
       component: () => import('@/views/CatalogView.vue'),
-      meta: { seo: { title: 'Catalog', description: 'Every app in the official catalog, with what it does, the permissions it asks for and its licence. No server needed to look.' } },
+      meta: { seo: { title: 'Catalog', description: 'Every app in the official catalog. Pick one and install it on your own server in one click; no server needed to look.' } },
     },
     {
       path: '/catalog/:id',
@@ -47,7 +47,7 @@ export const routes: RouteRecordRaw[] = [
       path: '/live',
       name: 'live-apps',
       component: () => import('@/views/LiveAppsView.vue'),
-      meta: { seo: { title: 'Live apps', description: 'Apps people built with AI and published on this server. Each one has its own link, and it is running while you read this.' } },
+      meta: { seo: { title: 'Live apps', description: 'Apps running on this server, open in your browser. Every one runs here, and you can run the same apps on your own.' } },
     },
     {
       path: '/live/:id',

@@ -27,3 +27,21 @@ export function coverTone(category: string): string {
 export function splitParagraphs(text: string): string[] {
   return text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean)
 }
+
+export interface CategoryCount {
+  name: string
+  count: number
+}
+
+// The category row shows All plus the 4 categories with the most apps; the
+// rest hide behind More. Ties break alphabetically so the row is stable.
+export const TOP_CATEGORY_PILLS = 4
+
+export function splitTopCategories(counts: CategoryCount[]): { pills: string[]; more: string[] } {
+  const sorted = counts
+    .slice()
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+    .map((c) => c.name)
+  if (sorted.length <= TOP_CATEGORY_PILLS) return { pills: sorted, more: [] }
+  return { pills: sorted.slice(0, TOP_CATEGORY_PILLS), more: sorted.slice(TOP_CATEGORY_PILLS) }
+}

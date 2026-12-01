@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { initialsOf } from './appDisplay'
 
 // The official catalog of installable app sources, read from its public GitHub repository.
 export const OFFICIAL_CATALOG_REPO = 'rzvdaniel/automaton-apps'
@@ -79,11 +80,6 @@ export function matchesSearch(app: CatalogEntry, query: string): boolean {
   const q = query.trim().toLowerCase()
   if (!q) return true
   return [app.name, app.summary, app.category, ...app.tags].some((t) => t.toLowerCase().includes(q))
-}
-
-function initialsOf(name: string) {
-  const words = name.replace(/^Automaton\s+/i, '').split(/\s+/).filter(Boolean)
-  return words.slice(0, 2).map((w) => w[0]!.toUpperCase()).join('') || '?'
 }
 
 export function toCatalogEntries(file: { repo?: string; apps?: CatalogFileEntry[] }): CatalogEntry[] {

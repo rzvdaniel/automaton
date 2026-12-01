@@ -1,17 +1,33 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { RouterLink } from 'vue-router'
+import { computed, onMounted, ref, watch } from 'vue'
 import BHeader from '@/components/site/b/BHeader.vue'
 import BFooter from '@/components/site/b/BFooter.vue'
-import BFinal from '@/components/site/b/BFinal.vue'
 import AppCard from '@/components/AppCard.vue'
+import AppListToolbar from '@/components/AppListToolbar.vue'
 import { useSiteTheme } from '@/composables/useSiteTheme'
 import { matchesLiveSearch, useLiveApps } from '@/composables/useLiveApps'
+import { useShowMore } from '@/composables/useShowMore'
+import type { CategoryCount } from '@/composables/appDisplay'
 import '@/assets/site-b.css'
 
+// The server's own name for the headline; the prerendered page says automaton.monster.
+const host = typeof window === 'undefined' ? 'automaton.monster' : window.location.hostname
+const publishDocsUrl = 'https://automaton.monster/docs/cli#list-in-the-app-store-and-install-from-a-catalog'
+
 const { apps, loading, error, load } = useLiveApps()
+const category = ref('All')
 const search = ref('')
-const visibleApps = computed(() => apps.value.filter((a) => matchesLiveSearch(a, search.value)))
+const counts = computed<CategoryCount[]>(() => {
+  const byName = new Map<string, number>()
+  for (const app of apps.value) byName.set(app.category, (byName.get(app.category) ?? 0) + 1)
+  return [...byName].map(([name, count]) => ({ name, count }))
+})
+const filtered = computed(() =>
+  apps.value.filter((a) => (category.value === 'All' || a.category === category.value) && matchesLiveSearch(a, search.value)),
+)
+const { visible, hasMore, showMore, reset } = useShowMore(filtered)
+const countLabel = computed(() => `${filtered.value.length} ${filtered.value.length === 1 ? 'app' : 'apps'}`)
+watch([search, category], reset)
 onMounted(() => void load())
 useSiteTheme()
 </script>
@@ -19,130 +35,141 @@ useSiteTheme()
 <template>
   <div class="site b">
     <BHeader />
-    <main>
-      <header class="hero slim">
+    <main class="live-main">
+      <header class="list-hero">
         <div class="wrap">
-          <p class="eyebrow">Live apps</p>
-          <h1>Running on Automaton. <span class="soft-part">Open one, right now.</span></h1>
-          <p class="lede">Apps people built with AI and published on this server. Each one has its own link, and it is running while you read this.</p>
+          <p class="list-eyebrow">Public apps · this server</p>
+          <h1>Apps running on <span class="accent-host">{{ host }}</span></h1>
+          <p class="list-lede">Open any of them in your browser. Every one runs on this server, and you can run the same apps on your own.</p>
         </div>
       </header>
-      <section class="band alt apps-band">
+      <section class="list-body">
         <div class="wrap apps-wrap">
-          <label class="apps-search">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
-            <span class="visually-hidden">Search live apps</span>
-            <input v-model="search" type="search" placeholder="Search live apps" autocomplete="off" />
-          </label>
+          <AppListToolbar v-model:search="search" v-model:category="category" :counts="counts" search-label="Search live apps" />
           <p v-if="loading" class="soft">Reading the live apps…</p>
           <p v-else-if="error" class="soft">The live apps could not be read right now. Try again in a moment.</p>
           <p v-else-if="apps.length === 0" class="soft">No app is published yet.</p>
           <template v-else>
-            <p v-if="visibleApps.length === 0" class="soft">No app matches that search.</p>
+            <p class="apps-count">{{ countLabel }}</p>
+            <p v-if="visible.length === 0" class="soft">No app matches that search.</p>
             <div v-else class="app-grid">
               <AppCard
-                v-for="app in visibleApps"
+                v-for="app in visible"
                 :key="app.id"
                 kind="live"
                 :name="app.name"
-                :author-line="`by ${app.author} · ${app.category.toLowerCase()}`"
+                :author="app.author"
                 :summary="app.summary"
-                :icon-url="app.icon || null"
-                :cover-url="app.screenshots[0] ?? app.icon ?? null"
+                :icon-url="null"
+                :cover-url="app.icon || app.screenshots[0] || null"
                 :category="app.category"
                 :detail-to="`/live/${app.slug}`"
                 :open-url="app.openUrl"
               />
-              <RouterLink class="build-next" to="/how-setup-works">
-                <span class="build-next-title">Build yours next</span>
-                <span class="build-next-text">Ask your AI for an app, deploy it on your own server and publish it here.</span>
-                <span class="build-next-link">How setup works →</span>
-              </RouterLink>
+            </div>
+            <div v-if="hasMore" class="show-more-row">
+              <button class="btn" type="button" @click="showMore">Show more</button>
             </div>
           </template>
+          <div class="want-band">
+            <p><b>Want your app here?</b> Publish it from Studio, or let your AI do it.</p>
+            <a class="btn" :href="publishDocsUrl" target="_blank" rel="noopener">How publishing works</a>
+          </div>
         </div>
       </section>
     </main>
-    <BFinal />
     <BFooter />
   </div>
 </template>
 
 <style scoped>
-.hero h1 .soft-part {
-  font-family: var(--body);
-  font-style: italic;
-  font-weight: 400;
-  color: var(--soft);
+.live-main {
+  background: var(--panel);
 }
-.apps-band {
-  padding-top: 48px;
+.list-hero .wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  padding-block: 48px 8px;
+}
+.list-eyebrow {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--brand-ink);
+}
+.list-hero h1 {
+  margin: 0;
+  font-family: var(--display);
+  font-weight: 800;
+  font-size: clamp(2.4rem, 6vw, 60px);
+  line-height: 1.02;
+  letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
+}
+.accent-host {
+  color: var(--brand-ink);
+}
+.list-lede {
+  margin: 0;
+  max-width: 580px;
+  font-size: 19px;
+  line-height: 1.5;
+  color: var(--lede-ink, #3d3e45);
+}
+.list-body {
+  padding-block: 28px 88px;
 }
 .apps-wrap {
   display: flex;
   flex-direction: column;
   gap: 28px;
 }
-.apps-search {
-  max-width: 460px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 48px;
-  padding: 0 16px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--card);
-  color: var(--soft);
-}
-.apps-search input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  outline: none;
-  background: transparent;
-  font: inherit;
-  font-size: 16px;
-  color: var(--ink);
-}
-.visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
+.apps-count {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--lede-ink, #3d3e45);
 }
 .app-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: 24px;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 20px;
 }
-.build-next {
+.show-more-row {
   display: flex;
-  flex-direction: column;
   justify-content: center;
-  gap: 10px;
-  min-height: 300px;
-  padding: 32px;
-  border: 1.5px dashed var(--line);
-  border-radius: 20px;
+  padding-top: 8px;
+}
+.want-band {
+  margin-top: 20px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 22px 24px;
+  border: 1px dashed var(--want-line, #d6d3ca);
+  border-radius: 16px;
+  background: var(--paper);
+}
+.want-band p {
+  margin: 0;
+  font-size: 18px;
   color: var(--ink);
-  text-decoration: none;
 }
-.build-next:hover {
-  border-color: var(--signal);
-}
-.build-next-title {
-  font: 700 22px var(--display);
-}
-.build-next-text {
-  font-size: 16px;
-  line-height: 1.5;
-  color: var(--soft);
-}
-.build-next-link {
-  font-weight: 600;
-  color: var(--brand-ink);
+@media (prefers-color-scheme: dark) {
+  .list-lede,
+  .apps-count {
+    --lede-ink: var(--ink-soft);
+  }
+  .want-band {
+    --want-line: #4a4b52;
+  }
 }
 @media (max-width: 420px) {
   .app-grid {

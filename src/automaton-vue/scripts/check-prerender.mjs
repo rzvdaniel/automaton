@@ -15,8 +15,8 @@ const pages = [
   ['get-started/index.html', 'Pick how you want to begin', 'https://automaton.monster/get-started'],
   ['cli/index.html', 'Your AI already writes code.', 'https://automaton.monster/cli'],
   ['pricing/index.html', 'Own your installation.', 'https://automaton.monster/pricing'],
-  ['catalog/index.html', 'Find an app to install.', 'https://automaton.monster/catalog'],
-  ['live/index.html', 'Running on Automaton.', 'https://automaton.monster/live'],
+  ['catalog/index.html', 'Official catalog · free to install', 'https://automaton.monster/catalog'],
+  ['live/index.html', 'Public apps · this server', 'https://automaton.monster/live'],
   ['404/index.html', 'Page not found', 'https://automaton.monster/404'],
 ]
 
