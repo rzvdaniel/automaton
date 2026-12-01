@@ -15,6 +15,9 @@ COPY shared/site-nav/ shared/site-nav/
 COPY ROADMAP.md ROADMAP.md
 
 WORKDIR /app/src/automaton-vue
+# Empty by default (production uses the built-in public URLs); the test server sets them to its own API and site (#2056).
+ARG VITE_API_BASE_URL=
+ARG VITE_PUBLIC_SITE_URL=
 RUN npm run build
 
 FROM nginx:1.29-alpine-slim AS final
