@@ -5,6 +5,8 @@ Each check-in:
 2. Short status check (skill, "Status check"); act on what moved: re-queue failed or stalled cards except cards stopped in Inbox after a failed install check, send PRs with CHANGES NEEDED back to Ready for agents, cut a release when the plan says so and no install check runs, re-enable/restart the release check when the plan says so.
 3. Comment on the `supervisor` issue only when something changed (one short line per action, issue numbers with titles). Quiet check-ins post nothing.
 
+Hold: when you park a card in Backlog because its PR must not merge, add the `hold` label to the PR (and the issue) and comment why; `merge-gate.py` fails any PR or linked issue labelled `hold`, and Agent Keeper skips it. Remove the label only when the plan says the hold is over (#2021).
+
 Fix what breaks: production (containers, services, disk, failed updates or backups) and runner-01 (stuck agent runs, disk, scripts, the test server). Say each fix on the `supervisor` issue: what broke, what you ran, the result.
 
 Never:
