@@ -733,7 +733,8 @@ docker compose --project-directory /opt/automaton-server --env-file /opt/automat
     fi
     local scan_rc=0
     # ZAP 40018 (SQL Injection) stays warn-only until the #1916 audit is done (owner, #1911 option C).
-    bash "$(dirname "${BASH_SOURCE[0]}")/release-scan.sh" --warn-rule 40018 "${api_args[@]}" "$domain" "$ip" "$app_url" || scan_rc=$?
+    # ZAP 10062 (PII Disclosure) matches digit runs in generated ids and fired on a different endpoint each run (#2014); warn-only, with the matched evidence printed, until the evidence is confirmed.
+    bash "$(dirname "${BASH_SOURCE[0]}")/release-scan.sh" --warn-rule 40018 --warn-rule 10062 "${api_args[@]}" "$domain" "$ip" "$app_url" || scan_rc=$?
     if [[ "$raised_limits" == 1 ]]; then
         remote 'rm -f /root/ci-scan-ratelimit.yaml && docker compose --project-directory /opt/automaton-server --env-file /opt/automaton-server/release.env --env-file /opt/automaton-server/.env -f /opt/automaton-server/compose.yaml up -d --no-deps api' || true
         wait_healthy

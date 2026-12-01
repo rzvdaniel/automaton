@@ -60,10 +60,10 @@ def zap_findings(name, path, warn_rules=()):
             api_fail = name.startswith("api-") and pid in API_FAIL_RULES
             if risk < 2 and pid not in HEADER_RULES and not api_fail:
                 continue
-            instances = [(i.get("uri", ""), i.get("param", "")) for i in a.get("instances", [])] or [(site.get("@name", name), "")]
+            instances = [(i.get("uri", ""), i.get("param", ""), i.get("evidence", "")) for i in a.get("instances", [])] or [(site.get("@name", name), "", "")]
             level = "high" if risk >= 3 else "fail" if pid in HEADER_RULES or api_fail else "medium"
-            for uri, param in (instances if pid in warn_rules else instances[:5]):
-                findings.append((level, pid, uri, param, a.get("alert", pid), name))
+            for uri, param, ev in (instances if pid in warn_rules else instances[:5]):
+                findings.append((level, pid, uri, param, a.get("alert", pid) + (f" (matched `{ev[:60]}`)" if ev else ""), name))
     return findings
 
 
