@@ -28,6 +28,13 @@ the area skills that `AGENTS.md` lists for the code you touch; this skill is onl
   the PR description, and stop immediately — never
   poll, watch, or sleep for it. `.github/workflows/install-check-finish.yml` merges through the gate when it passes, or
   quotes the failing step and stops the card in Inbox when it fails: nothing retries until a person moves it (#2016).
+- **Install-check proof has three groups (#2019, defined once in `merge-gate.py`).** The install check itself
+  (`scripts/ci/`, `.github/workflows/release-install-check.yml`) needs a passing branch run on the final commit, in
+  the affected mode only. Install and upgrade (`scripts/install-automaton.sh`, `scripts/update-automaton.sh`,
+  `docker/install/`, `.github/workflows/server-release.yml`, the release.env and bundle source) needs no branch run:
+  CI and the updater/installer tests must pass, the label workflow adds `needs-install-check` at merge, and the one
+  release check proves the batch. Everything else needs no install check. Never offer or run a branch install check
+  as proof outside the first group.
 - **Others work beside you.** Use your own worktree and branch. Touch only the files your issue needs. Do not upgrade
   the test server or cut a release while an orchestrator is running a batch.
 - **Never test over an installed catalog app.** To try a branch build of a catalog app, install it as a separate `e2e-` app and deploy there; deploying over the installed app marks it edited and its next update warns the owner (#1956).

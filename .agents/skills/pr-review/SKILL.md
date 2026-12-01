@@ -105,7 +105,14 @@ python3 .agents/tools/merge-gate.py <N>           # check only
 python3 .agents/tools/merge-gate.py <N> --merge   # check, then squash-merge the checked commit on PASS
 ```
 
-A PR that changes `scripts/ci/` or `release-install-check.yml` also needs a passing branch run of the install check on its final commit (`gh workflow run release-install-check.yml --ref <branch>`), linked under How verified; the gate reads the run from GitHub.
+Install-check proof has three groups (#2019, defined once in `merge-gate.py`). A PR that changes the install check
+itself (`scripts/ci/`, `release-install-check.yml`) also needs a passing branch run on its final commit, in the
+affected mode only (`gh workflow run release-install-check.yml --ref <branch>`), linked under How verified; the gate
+reads the run from GitHub and fails without it. A PR that changes install or upgrade (`scripts/install-automaton.sh`,
+`scripts/update-automaton.sh`, `docker/install/`, `.github/workflows/server-release.yml`, the release.env and bundle
+source) needs no branch run: CI and the updater/installer tests must pass, the label workflow adds `needs-install-check`
+at merge, and the release check proves the batch. Everything else needs no install check. A branch run offered as
+proof outside the first group is an Important finding.
 
 Agents merge only with `--merge`, never with `gh pr merge`: running it is the approval. It checks from GitHub that CI
 is green on the final commit, the last review (from an account with write access; a later review replaces an earlier

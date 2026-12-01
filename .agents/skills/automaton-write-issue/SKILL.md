@@ -87,6 +87,13 @@ Optional: issues, PRs and files by path.
 server, install check, CI run). If only a unit test can cover it (for example it needs a fresh server), say so; the
 issue then gets `verified-partial` until someone runs the real check.
 
+Install-check proof has three groups (#2019, defined once in `merge-gate.py`): name a branch install check only when
+the Suggestion changes the install check itself (`scripts/ci/`, `release-install-check.yml`); install or upgrade
+changes (`scripts/install-automaton.sh`, `scripts/update-automaton.sh`, `docker/install/`,
+`.github/workflows/server-release.yml`, the release.env and bundle source) are proven together by the release check;
+everything else is proven on the test server or in CI. `.agents/tools/issue-check.py` flags a Done when item that
+names a branch install check on an issue whose Suggestion touches neither install-check path.
+
 **Before work** holds owner-only prerequisites (tokens, accounts, console clicks) with one checkbox (`- [ ]`) each.
 `.agents/tools/issue-check.py` comments while any **Before work** box is unticked (or when a **Done when**
 item names no check), so Agent Keeper's Pick up sends the card to Inbox until the owner ticks the box and fixes the

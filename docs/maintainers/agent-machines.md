@@ -21,6 +21,28 @@ Before registering a runner, the owner checks (nothing in the repo enforces it):
 (`agent-issue.yml`, `agent-finish-pr.yml`, `verify-release.yml`, `auto-release.yml`); no other workflow uses `runs-on: self-hosted`.
 The agent runs with permissions skipped as the bot: the prompt treats text from other logins as untrusted, and `pick` serves `rzvdaniel/automaton`, `automaton-apps` and `automaton-monster` (each needs a `~/<repo>` clone).
 
+## Install-check proof groups (#2019)
+
+Few throwaway Hetzner servers, each still clean and used by one check only. A PR gets its own branch install check
+only when it changes the install check itself; PRs that change install or upgrade are proven together by the one
+release check; all other PRs need no install check. The groups are defined once in `.agents/tools/merge-gate.py`:
+
+- **The install check itself** (`scripts/ci/`, `.github/workflows/release-install-check.yml`): the PR needs a passing
+  branch run on its final commit, in the affected mode only. The agent dispatches it and stops;
+  `install-check-finish.yml` merges through the gate when green, or quotes the failing step and stops the card in
+  Inbox when red. The merge gate fails the PR without that run.
+- **Install and upgrade** (`scripts/install-automaton.sh`, `scripts/update-automaton.sh`, `docker/install/`,
+  `.github/workflows/server-release.yml`, the release.env and bundle source): no branch run. CI and the
+  updater/installer tests must pass; the `install-check-label.yml` workflow adds `needs-install-check` when the PR
+  merges.
+- **Everything else:** no install check. Proof comes from CI tests and the test server.
+
+The release check proves the batch: its summary lists the merged `needs-install-check` PRs. When it passes, it removes
+the label and comments on each PR with the run link; when it fails, it comments on each PR with the failing step,
+keeps the labels, and moves their issues to Inbox — nothing retries (#2016). A release skipped with
+`skip_install_check` proves nothing and clears no label. Releases are started by hand when enough merged issues wait
+(`Auto release` is disabled).
+
 ## Add an agent machine
 
 1. Install Claude Code, `gh` (logged in as rzvdaniel-bot), .NET and Node for the user `agent`; clone the repo to `~/automaton`.
