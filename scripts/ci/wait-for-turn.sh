@@ -25,8 +25,9 @@ earlier_active() {
 
 # True when a job of the run has finished its "Wait for earlier ..." step.
 past_wait() {
-    gh api "repos/$GH_REPO/actions/runs/$1/jobs?per_page=100" |
-        jq -e '[.jobs[].steps[]? | select((.name | startswith("Wait for earlier")) and .status == "completed")] | length > 0' >/dev/null
+    local jobs
+    jobs=$(gh api "repos/$GH_REPO/actions/runs/$1/jobs?per_page=100") || return 0 # unreadable: assume it holds the turn
+    jq -e '[.jobs[].steps[]? | select((.name | startswith("Wait for earlier")) and .status == "completed")] | length > 0' <<< "$jobs" >/dev/null
 }
 
 start=$SECONDS
