@@ -882,7 +882,12 @@ REMOTE
     remote "bash -s" <<REMOTE || { on_failure; fail 'Runner upgrade check failed (see the lines above)'; }
 set -euo pipefail
 export PATH="\$HOME/.local/bin:\$PATH"
-automaton runners upgrade main --wait --timeout 600
+for attempt in \$(seq 1 20); do
+    out=\$(automaton runners upgrade main --wait --timeout 600 2>&1) && { printf '%s\\n' "\$out"; break; }
+    printf '%s\\n' "\$out" >&2
+    case "\$out" in *'running a deploy or an Action'*) [ "\$attempt" -lt 20 ] && { sleep 15; continue; } ;; esac
+    exit 1
+done
 for i in \$(seq 1 30); do
     [ "\$(curl -s -o /dev/null -w '%{http_code}' '$first_app_url')" = 200 ] && exit 0
     sleep 5
