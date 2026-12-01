@@ -126,6 +126,8 @@ def run(event, repo):
     if "lesson" in labels and any(n.startswith("Gate") for n in names) and "needs-shape" not in labels:
         api("POST", f"repos/{repo}/issues/{number}/labels", {"labels": ["needs-shape"]})
     if not names:
+        if "lesson" in labels and "needs-shape" in labels:
+            api("DELETE", f"repos/{repo}/issues/{number}/labels/needs-shape")
         if existing:
             api("DELETE", f"repos/{repo}/issues/comments/{existing['id']}")
         return "ok"
