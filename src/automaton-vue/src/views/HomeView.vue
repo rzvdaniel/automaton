@@ -3,7 +3,6 @@ import { RouterLink } from 'vue-router'
 import BHeader from '@/components/site/b/BHeader.vue'
 import BFooter from '@/components/site/b/BFooter.vue'
 import BFinal from '@/components/site/b/BFinal.vue'
-import { publicAppConfig } from '@/config/publicAppConfig'
 import { useSiteTheme } from '@/composables/useSiteTheme'
 import '@/assets/site-b.css'
 import { computed, ref } from 'vue'
@@ -29,7 +28,7 @@ useSiteTheme()
     <h1>A small cloud of your own.</h1>
     <p class="lede">Deploy apps, APIs and jobs on servers you own, with backups, monitoring and logs built in. No autoscaling or multi-region failover: built for small and medium workloads.</p>
     <p class="lede">Built for AI agents: your AI builds the apps, Automaton runs all of them, with sign-in, sharing, an app store, secrets and safe updates. Your data stays where you decide, and the cost is the server you rent.</p>
-    <div class="row"><RouterLink class="btn primary" to="/get-started">Let your AI set it up →</RouterLink><a class="btn" :href="publicAppConfig.storeUrl">Browse live apps</a></div>
+    <div class="row"><RouterLink class="btn primary" to="/get-started">Let your AI set it up →</RouterLink><RouterLink class="btn" to="/live">Browse live apps</RouterLink></div>
     <div class="trust"><span>Apache 2.0</span><span>No Automaton account</span><span>One server to start</span></div>
   </div>
   <svg class="dia" viewBox="0 0 560 440" role="img" aria-labelledby="eco-t">
@@ -81,7 +80,7 @@ useSiteTheme()
 <section class="band alt"><div class="wrap">
   <div class="feat" style="padding:0">
     <div><p class="eyebrow">Catalogs</p><h3>Don't rebuild what already exists</h3><p class="soft">Apps can wait as source code in GitHub repositories until you need them. Add a repository as a catalog, and its apps appear in Studio, ready to install on your server whenever you want. Pick tested, popular open-source apps instead of asking your AI to write everything from nothing.</p>
-      <ul><li>Source stays in GitHub until you install it; nothing runs until you choose</li><li>Built from source on your own server, so you can read exactly what runs</li><li>Fork an installed app and let your AI adapt it</li><li>Packaging an existing open-source app takes one small file your agent can write</li></ul><p style="margin-top:18px"><a class="btn" :href="publicAppConfig.catalogUrl">Browse the catalog →</a></p></div>
+      <ul><li>Source stays in GitHub until you install it; nothing runs until you choose</li><li>Built from source on your own server, so you can read exactly what runs</li><li>Fork an installed app and let your AI adapt it</li><li>Packaging an existing open-source app takes one small file your agent can write</li></ul><p style="margin-top:18px"><RouterLink class="btn" to="/catalog">Browse the catalog →</RouterLink></p></div>
     <div style="display:grid;gap:14px;min-width:0">
       <div class="repo" role="img" aria-label="A GitHub repository of Automaton apps; each app folder contains an automaton.json file.">
         <div class="repo-h"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.34.67.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.87 3.76-3.66 3.96.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0z"/></svg><b>rzvdaniel / automaton-apps</b><span class="vis">Public</span><span class="lic">Apache-2.0</span></div>
