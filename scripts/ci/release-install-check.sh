@@ -580,10 +580,13 @@ checks() { # checks LABEL [SMOKE_LABEL]
     [[ "$(code "https://api.$domain/api/install/status")" == 200 ]] || fail "$1: API install status is not 200"
     [[ "$(code "https://studio.$domain/")" == 200 ]] || fail "$1: Studio is not 200"
     # The built-in store page is retired (#1931): store.<domain> redirects to Front Keeper or shows the install hint, and no store container runs.
-    store_code=$(code "https://store.$domain/")
-    [[ "$store_code" == 200 || "$store_code" == 302 ]] || fail "$1: store.$domain answers HTTP $store_code, not a redirect (302) or the install hint (200)"
-    [[ -z "$(remote "docker ps -q --filter label=com.docker.compose.service=store")" ]] || fail "$1: a store container is still running"
-    summary "- $1: store.$domain answers HTTP $store_code and no store container runs"
+    # The first install of the previous release still ships the store; only servers on $VERSION must have retired it.
+    if [[ "$1" != "fresh install of $first" || "$first" == "$VERSION" ]]; then
+        store_code=$(code "https://store.$domain/")
+        [[ "$store_code" == 200 || "$store_code" == 302 ]] || fail "$1: store.$domain answers HTTP $store_code, not a redirect (302) or the install hint (200)"
+        [[ -z "$(remote "docker ps -q --filter label=com.docker.compose.service=store")" ]] || fail "$1: a store container is still running"
+        summary "- $1: store.$domain answers HTTP $store_code and no store container runs"
+    fi
 
     if [[ -z "${password:-}" ]]; then
         step 'Set the administrator password from the one-time link'
