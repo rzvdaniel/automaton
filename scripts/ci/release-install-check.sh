@@ -825,6 +825,120 @@ REMOTE
     summary "- reset mail: passed"
 }
 
+check_schedule_and_secret() {
+    step 'Schedule and secret change without manual restart'
+    remote "bash -s" <<REMOTE || { on_failure; fail 'Schedule or secret check failed (see the lines above)'; }
+set -euo pipefail
+export PATH="\$HOME/.local/bin:\$PATH"
+rm -rf /root/hello-probe && mkdir /root/hello-probe && cd /root/hello-probe
+automaton new "CI Probe" --template node
+python3 -c '
+import json
+with open("automaton.json") as f:
+    d = json.load(f)
+d.setdefault("application", {})["secrets"] = [{"name": "CI_SECRET", "optional": True}]
+with open("automaton.json", "w") as f:
+    json.dump(d, f, indent=2)
+'
+cat > server.mjs <<'JS'
+import { createServer } from 'node:http';
+createServer((request, response) => {
+  response.setHeader('Content-Type', 'text/plain');
+  if (request.url === '/health') return response.end('ok');
+  if (request.url === '/secret') return response.end(process.env.CI_SECRET || '');
+  response.end('Hello from CI Probe!');
+}).listen(Number(process.env.AUTOMATON_PORT), '0.0.0.0');
+JS
+mkdir -p actions/tick
+cat > actions/tick/action.yaml <<'YAML'
+apiVersion: automaton.dev/v1
+kind: Action
+metadata:
+  name: CI Tick
+  key: tick
+spec:
+  runtime: python
+  entrypoint: main.py
+  timeoutSeconds: 60
+  schedulable: true
+  allowedExecutionScopes:
+    - AppRunner
+YAML
+cat > actions/tick/main.py <<'PY'
+import json
+print(json.dumps({"ok": True}))
+PY
+automaton validate
+automaton deploy --non-interactive
+cron_min=\$(date -u -d '+2 minutes' +%-M)
+automaton action schedule add tick --cron "\$cron_min * * * *"
+printf '%s' 'secret-v1-$run_id' | automaton secrets set CI_SECRET
+publish=\$(timeout 600 automaton publish --yes --slug "ci-probe-\$RANDOM")
+probe_url=\$(grep -oE 'https://[^ ]+' <<< "\$publish" | head -1)
+test -n "\$probe_url"
+
+v1_ok=0
+for i in \$(seq 1 30); do
+    if [ "\$(curl -fsS "\$probe_url/secret" 2>/dev/null || true)" = "secret-v1-$run_id" ]; then
+        v1_ok=1; break
+    fi
+    sleep 3
+done
+[ "\$v1_ok" = 1 ] || { echo "Initial secret did not reach \$probe_url/secret: HTTP \$(curl -s -o /dev/null -w '%{http_code}' "\$probe_url/secret" || true), body '\$(curl -s "\$probe_url/secret" | head -c 200 || true)', expected 'secret-v1-$run_id'" >&2; exit 1; }
+echo "PASS: secret set reached the app"
+
+printf '%s' 'secret-v2-$run_id' | automaton secrets set CI_SECRET
+v2_ok=0
+for i in \$(seq 1 30); do
+    if [ "\$(curl -fsS "\$probe_url/secret" 2>/dev/null || true)" = "secret-v2-$run_id" ]; then
+        v2_ok=1; break
+    fi
+    sleep 3
+done
+[ "\$v2_ok" = 1 ] || { echo "Changed secret did not reach \$probe_url/secret without a manual restart: HTTP \$(curl -s -o /dev/null -w '%{http_code}' "\$probe_url/secret" || true), body '\$(curl -s "\$probe_url/secret" | head -c 200 || true)', expected 'secret-v2-$run_id'" >&2; exit 1; }
+echo "PASS: secret changed reached the app without a manual restart"
+
+probe_app_id=\$(automaton apps --json | python3 -c '
+import json, sys
+apps = json.load(sys.stdin).get("apps") or []
+for a in apps:
+    if (a.get("name") or a.get("Name")) == "CI Probe":
+        print(a.get("id") or a.get("Id") or "")
+        break
+')
+test -n "\$probe_app_id"
+pw=\$(cat /root/ci-password)
+token=\$(python3 -c 'import json, sys; print(json.dumps({"email": sys.argv[1], "password": sys.argv[2]}))' '$email' "\$pw" |
+    curl -fsS -X POST "https://api.$domain/api/Account/LoginUser" -H 'Content-Type: application/json' --data-binary @- |
+    python3 -c 'import json, sys; print(json.load(sys.stdin).get("accessToken") or "")')
+test -n "\$token"
+
+sched_ok=0
+for i in \$(seq 1 60); do
+    execs=\$(curl -fsS -H "Authorization: Bearer \$token" "https://api.$domain/api/apps/\$probe_app_id/action-executions" 2>/dev/null || echo '[]')
+    if python3 -c '
+import json, sys
+execs = json.load(sys.stdin)
+if not isinstance(execs, list):
+    sys.exit(1)
+ok = any(
+    (e.get("moduleKey") or e.get("ModuleKey") or e.get("actionKey") or e.get("ActionKey")) == "tick"
+    and (e.get("status") or e.get("Status")) == "Succeeded"
+    for e in execs if isinstance(e, dict)
+)
+sys.exit(0 if ok else 1)
+' <<< "\$execs" 2>/dev/null; then
+        sched_ok=1; break
+    fi
+    sleep 3
+done
+[ "\$sched_ok" = 1 ] || { echo "Scheduled action 'tick' did not record a Succeeded execution within 180s (app \$probe_app_id; last executions response: \$(printf '%s' "\$execs" | head -c 1500))" >&2; exit 1; }
+echo "PASS: schedule ran (action 'tick' recorded a Succeeded execution)"
+REMOTE
+    summary "- secret changed: passed"
+    summary "- schedule ran: passed"
+}
+
 if [[ "$mode" == upgrade || "$mode" == all ]]; then
     step "Write app data marker before upgrade"
     upgrade_app_id=$(remote 'export PATH="$HOME/.local/bin:$PATH"; automaton apps --json' | jq -r '[.apps[] | select((.name // .Name) | startswith("CI Hello"))][0] | (.id // .Id) // empty')
@@ -952,6 +1066,7 @@ REMOTE
         checks "fresh install of $VERSION" fresh
         scan "fresh install" api
         check_email_delivery
+        check_schedule_and_secret
     fi
 
     step 'Restore the backup with the key'
@@ -1004,6 +1119,7 @@ fi
 scan "$mode" "$([[ "$mode" == fresh ]] && echo api)"
 if [[ "$mode" == fresh || "$mode" == upgrade ]]; then
     check_email_delivery
+    check_schedule_and_secret
 fi
 summary "- $mode: passed"
 echo "All checks passed ($mode)"
