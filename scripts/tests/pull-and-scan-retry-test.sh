@@ -32,4 +32,21 @@ pull_images 2>/dev/null || fail_test "pull should succeed on third try"
 pulls=0; fail_until=99
 if pull_images 2>"$work/err"; then fail_test "pull should fail when every try fails"; fi; err=$(cat "$work/err")
 [[ "$pulls" == 3 && "$err" == *"image download failed after 3 tries"* ]] || fail_test "pulls=$pulls err=$err"
+
+# Install check: a failed pull in the install log stops wait_healthy at once, not after 45 minutes.
+source <(sed -n '/^# healthy-wait:begin/,/^# healthy-wait:end/p' "$repo/scripts/ci/release-install-check.sh")
+domain=example.test HEALTHY_POLL_SECONDS=0 GAVE_UP_CHECK_EVERY=1
+curl() { echo 000; }
+on_failure() { :; }
+fail() { echo "$*" >&2; exit 1; }
+remote() { grep -q 'image download failed after' "$work/install.log"; }
+echo 'Error: image download failed after 3 tries.' > "$work/install.log"
+start=$(date +%s); rc=0
+( HEALTHY_WAIT_SECONDS=60; wait_healthy ) 2>"$work/err" || rc=$?
+[[ "$rc" != 0 && "$(cat "$work/err")" == *"image download failed"* && $(( $(date +%s) - start )) -lt 30 ]] \
+    || fail_test "failed pull must stop wait_healthy early: rc=$rc err=$(cat "$work/err")"
+# Without that line it keeps waiting until the deadline and fails with the 45-minute message.
+: > "$work/install.log"; rc=0
+( HEALTHY_WAIT_SECONDS=1; wait_healthy ) 2>"$work/err" || rc=$?
+[[ "$rc" != 0 && "$(cat "$work/err")" == *"did not become healthy"* ]] || fail_test "no failed pull must wait for the deadline: err=$(cat "$work/err")"
 echo ok

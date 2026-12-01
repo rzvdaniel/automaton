@@ -516,13 +516,21 @@ on_failure() {
     low_memory_note
 }
 
-wait_healthy() { # until the API and Studio answer, the install log says finished or time runs out
-    local deadline=$(( $(date +%s) + 2700 ))
+# healthy-wait:begin
+install_gave_up() { # the install stopped on a failed image download (#2014): no point waiting for health
+    remote "grep -q 'image download failed after' /var/log/automaton-install.log" 2>/dev/null
+}
+wait_healthy() { # until the API answers; stops at once when the install gave up, else after 45 minutes
+    local deadline=$(( $(date +%s) + ${HEALTHY_WAIT_SECONDS:-2700} )) n=0
     until [[ "$(curl -s -o /dev/null -w '%{http_code}' "https://api.$domain/health" || true)" == 200 ]]; do
+        if (( ++n % ${GAVE_UP_CHECK_EVERY:-6} == 0 )) && install_gave_up; then
+            on_failure; fail 'image download failed: the install could not pull the images after 3 tries'
+        fi
         (( $(date +%s) < deadline )) || { on_failure; fail 'The server did not become healthy within 45 minutes after first boot'; }
-        sleep 5
+        sleep "${HEALTHY_POLL_SECONDS:-5}"
     done
 }
+# healthy-wait:end
 
 wait_ssh() {
     local n

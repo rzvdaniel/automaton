@@ -380,7 +380,7 @@ if $configure_only; then
     exit 0
 fi
 # pull-retry:begin
-pull_images() { # up to 3 tries a few seconds apart; a registry that stays unreachable stops the install at once (#2014)
+pull_images() { # 3 tries in total (2 retries) a few seconds apart; a registry that stays unreachable stops the install at once (#2014)
     local try
     for try in 1 2 3; do
         "${compose[@]}" pull && return 0
