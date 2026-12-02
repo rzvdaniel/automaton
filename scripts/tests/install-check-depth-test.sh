@@ -31,12 +31,13 @@ grep -q 'DEPTH must be quick or full' "$script" || fail_test 'an unknown depth m
 grep -q 'Depth quick: skipped \$SKIPPED_BY_DEPTH' "$script" || fail_test 'quick must list the skipped parts in the summary'
 [[ "$SKIPPED_BY_DEPTH" == *ZAP*destructive* ]] || fail_test 'the skipped list must name the ZAP scans and the destructive checks'
 
-# 4. Workflows: depth input, release dispatch is quick, the weekly cron stays, a nightly 02:00 full run exists.
+# 4. Workflows: depth input, release dispatch is quick, the weekly cron stays, no nightly cron (Agent Keeper dispatches full).
 grep -q "^      depth:" "$workflow" || fail_test 'workflow_dispatch input depth missing'
 grep -q "options: \[quick, full\]" "$workflow" || fail_test 'depth options must be quick and full'
 grep -q "cron: '17 22 \* \* 0'" "$workflow" || fail_test 'the weekly Let'"'"'s Encrypt schedule must stay'
-grep -q "cron: '0 2 \* \* \*'" "$workflow" || fail_test 'the nightly 02:00 UTC schedule is missing'
-grep -q "DEPTH: .*'0 2 \* \* \*' && 'full'" "$workflow" || fail_test 'the nightly run must use depth full'
+! grep -q "cron: '0 2 " "$workflow" || fail_test 'the nightly trigger is Agent Keeper (dispatch with depth full), not a cron here'
+grep -qF "DEPTH: \${{ inputs.depth || 'quick' }}" "$workflow" || fail_test 'a dispatch without depth must run quick'
+grep -qF "inputs.depth == 'full'" "$workflow" || fail_test 'a failed dispatched full run must be reported'
 grep -q "ISSUE_LABEL: nightly-check" "$workflow" || fail_test 'a failed nightly run must report under the nightly-check label'
 grep -q 'depth=quick' "$repo/.github/workflows/server-release.yml" || fail_test 'server-release must dispatch the install check with depth=quick'
 

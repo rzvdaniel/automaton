@@ -4,11 +4,10 @@ name: Release install check
 # same server (rebuilt, so one server per run), then deletes it. Needs the repository secrets
 # HCLOUD_TOKEN and CLOUDFLARE_DNS_TOKEN; without them the run fails at the first step.
 on:
-  # Weekly Sunday Let's Encrypt certificate check (fresh mode only, quick depth), and the nightly full check (#2090): depth full,
-  # mode all, newest release, skipped when that release already passed a full run.
+  # Weekly Sunday Let's Encrypt certificate check (fresh mode only, quick depth). The nightly full check (#2090) is
+  # dispatched with depth full by Agent Keeper, not scheduled here.
   schedule:
     - cron: '17 22 * * 0'
-    - cron: '0 2 * * *'
   workflow_dispatch:
     inputs:
       version:
@@ -64,39 +63,9 @@ permissions:
 env:
   HCLOUD_VERSION: '1.62.0'  # server rebuild --user-data-from-file needs 1.62 or later
 jobs:
-  # The nightly run (#2090) checks the newest release in full once: a passed full run leaves the artifact full-check-passed-<version>.
-  plan:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      skip: ${{ steps.plan.outputs.skip }}
-    steps:
-      - name: Skip a nightly run when the newest release already passed a full run
-        id: plan
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          NIGHTLY: ${{ github.event.schedule == '0 2 * * *' }}
-        run: |
-          set -euo pipefail
-          echo "skip=false" >> "$GITHUB_OUTPUT"
-          [[ "$NIGHTLY" == true ]] || exit 0
-          tag=$(gh release list --limit 100 --json tagName,isDraft,isPrerelease,createdAt \
-            --jq '[.[] | select((.isDraft or .isPrerelease) | not) | select(.tagName | startswith("server-v"))] | sort_by(.createdAt) | reverse | .[0].tagName')
-          [[ -n "$tag" ]] || exit 0
-          found=$(gh api "repos/$GH_REPO/actions/artifacts?name=full-check-passed-${tag#server-v}" --jq '[.artifacts[] | select(.expired | not)] | length')
-          if [[ "$found" -gt 0 ]]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "${tag#server-v} already passed a full install check; nothing to do." >> "$GITHUB_STEP_SUMMARY"
-          fi
   # Builds the API's OpenAPI file from the release's own source (Swagger stays off on servers). It runs the release's startup
   # code, so this job has no secrets, only a read-only token, and passes the file on as an artifact.
   openapi:
-    needs: plan
-    if: needs.plan.outputs.skip != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     services:
@@ -201,8 +170,7 @@ jobs:
           path: ${{ runner.temp }}/automaton-linux-x64
           retention-days: 3
   check:
-    needs: [plan, openapi]
-    if: needs.plan.outputs.skip != 'true'
+    needs: openapi
     runs-on: ubuntu-24.04
     timeout-minutes: 210
     permissions:
@@ -315,8 +283,8 @@ jobs:
           API_CHECKS_BREAK: ${{ inputs.api_checks_break || '' }}
           # The weekly run is fresh only: the upgrade and restore paths do not depend on the certificate.
           MODE: ${{ github.event.schedule == '17 22 * * 0' && 'fresh' || inputs.mode || 'all' }}
-          # Nightly: full. Weekly certificate check and a dispatch without depth: quick.
-          DEPTH: ${{ github.event.schedule == '0 2 * * *' && 'full' || inputs.depth || 'quick' }}
+          # The weekly certificate check and a dispatch without depth run quick; Agent Keeper dispatches full nightly.
+          DEPTH: ${{ inputs.depth || 'quick' }}
           TLS_MODE: ${{ (github.event.schedule == '17 22 * * 0' || inputs.tls == 'letsencrypt') && 'letsencrypt' || 'custom' }}
         run: bash scripts/ci/release-install-check.sh "$MODE"
       - name: Upload Studio smoke screenshots
@@ -333,22 +301,10 @@ jobs:
         run: |
           for id in $(hcloud server list -l "automaton-ci=true,run=$RUN_ID" -o json | jq -r '.[].id'); do hcloud server delete "$id"; done
           for id in $(hcloud ssh-key list -l automaton-ci=true -o json | jq -r --arg r "automaton-ci-$RUN_ID-" '.[] | select(.name | startswith($r)) | .id'); do hcloud ssh-key delete "$id"; done
-      # Marks the version as fully checked so the next nightly run skips it.
-      - name: Record the passed full check
-        if: success() && needs.openapi.outputs.is_candidate != 'true' && (github.event.schedule == '0 2 * * *' || (inputs.depth == 'full' && (inputs.mode || 'all') == 'all'))
-        env:
-          VERSION: ${{ steps.versions.outputs.version }}
-        run: echo "$VERSION" > "$RUNNER_TEMP/full-check-passed"
-      - uses: actions/upload-artifact@v4
-        if: success() && needs.openapi.outputs.is_candidate != 'true' && (github.event.schedule == '0 2 * * *' || (inputs.depth == 'full' && (inputs.mode || 'all') == 'all'))
-        with:
-          name: full-check-passed-${{ steps.versions.outputs.version }}
-          path: ${{ runner.temp }}/full-check-passed
-          retention-days: 30
   # A failed nightly run files or comments on one issue labelled nightly-check, in Inbox on board 17.
   report-nightly:
-    needs: [plan, openapi, check]
-    if: always() && github.event.schedule == '0 2 * * *' && contains(needs.*.result, 'failure')
+    needs: [openapi, check]
+    if: always() && inputs.depth == 'full' && inputs.candidate_run_id == '' && contains(needs.*.result, 'failure')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
