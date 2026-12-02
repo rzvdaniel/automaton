@@ -72,7 +72,7 @@ useSiteTheme()
             </div>
           </template>
           <div class="want-band">
-            <p><b>Want your app here?</b> Publish it from Studio, or let your AI do it.</p>
+            <p><b>Want your app here?</b> Publish it from Studio, the CLI or a coding agent.</p>
             <a class="btn" :href="publishDocsUrl" target="_blank" rel="noopener">How publishing works</a>
           </div>
         </div>

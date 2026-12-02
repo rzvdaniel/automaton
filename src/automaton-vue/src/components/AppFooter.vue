@@ -11,7 +11,7 @@ import logoUrl from '@/assets/logo.svg'
           <img :src="logoUrl" alt="" class="footer-logo-icon" aria-hidden="true" />
           <span>Automaton</span>
         </div>
-        <p class="footer-tagline">Build with AI. Deploy on your own server.</p>
+        <p class="footer-tagline">Your own small cloud. Deploy on your own server.</p>
         <p class="footer-preview-note">Open source under Apache 2.0. Early access.</p>
         <div class="footer-social">
           <a
@@ -40,7 +40,7 @@ import logoUrl from '@/assets/logo.svg'
         <a :href="publicAppConfig.llmsUrl" target="_blank" rel="noopener" class="footer-link"
           >llms.txt</a
         >
-        <a href="/docs/install" class="footer-link">Build with AI</a>
+        <a href="/docs/install" class="footer-link">Install guide</a>
       </div>
 
       <div class="footer-col">

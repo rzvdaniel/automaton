@@ -118,7 +118,7 @@ useSiteTheme()
   <div class="head"><p class="eyebrow">Setup</p><h2>Two minutes on a Linux server.</h2><p>Rent a small Linux server, point a domain at it, and run the one-command installer. A working server took 2-3 minutes in test runs. Prefer to delegate? A coding agent can follow the public guide for you.</p></div>
   <div class="setup">
     <div class="step"><h3>Rent a server and a domain</h3><p>Any x86_64 Ubuntu or Debian machine with 4 GB of memory. About €7 a month at common providers.</p></div>
-    <div class="step"><h3>Run the installer</h3><p>One command with your domain and an email for certificates. It prints a setup link when it is done.</p><div class="chat"><b>Terminal</b>sudo bash install-automaton.sh --domain example.com --email me@example.com</div></div>
+    <div class="step"><h3>Run the installer</h3><p>One command with your domain and an email for certificates. It prints a setup link when it is done.</p><div class="chat"><b>Terminal</b>curl -fL https://raw.githubusercontent.com/rzvdaniel/automaton/main/scripts/install-automaton.sh -o install-automaton.sh<br>sudo bash install-automaton.sh --domain example.com --email me@example.com</div></div>
     <div class="step"><h3>Install your first app</h3><p>Open Studio, install an app from the catalog in one click, and invite your people. Each app gets its own address.</p></div>
   </div>
   <p style="margin-top:24px"><RouterLink class="btn" to="/how-setup-works">How setup works, step by step →</RouterLink></p>
