@@ -14,6 +14,19 @@ RELEASE_RUN_URL=${RELEASE_RUN_URL:?RELEASE_RUN_URL is required}
 CHECK_RUN_URL=${CHECK_RUN_URL:-unavailable}
 FAILED_STEP=${FAILED_STEP:-unknown}
 ISSUE_TITLE=${ISSUE_TITLE:-Release candidate install check failed}
+ISSUE_LABEL=${ISSUE_LABEL:-lesson}  # nightly-check for the nightly full run (#2090); created when missing
+if [[ "$ISSUE_LABEL" == nightly-check ]]; then
+    WHAT="The nightly full install check (depth full, mode all)"; NOTE="The newest release stays published."
+    STEPS='`Release install check` ran on schedule with `depth: full` (smoke path, ZAP scans, destructive checks, backup/restore) against the newest release on a throwaway Hetzner server.'
+    EXPECTED='The nightly `Release install check` (`depth: full`, `mode=all`) passes.'
+    DONE='The root cause is fixed and the next nightly run passes.'
+else
+    STEPS='1. `Publish Automaton Server` built candidate images and `candidate-bundle` from `'"$COMMIT_SHA"'`.
+2. `Release install check` (`mode=all`) ran upgrade, fresh install, scans, Studio smoke check, and backup/restore on a throwaway Hetzner server.'
+    EXPECTED='The candidate `Release install check` (`mode=all`) passes before the release is published.'
+    DONE='The root cause is fixed and a release candidate passes `Release install check` (`mode=all`).'
+    WHAT='The release candidate install check (`mode=all`)'; NOTE="No release tags or GitHub release were published."
+fi
 BOARD=${AGENT_BOARD:-rzvdaniel/17}
 BOARD_SCRIPT=${BOARD_SCRIPT:-.agents/tools/agent-board.sh}
 BOARD_OWNER=${BOARD%%/*}
@@ -62,7 +75,7 @@ ensure_board_inbox() {
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-existing_json=$(run_gh_issue issue list --repo "$REPO" --state open --label lesson --limit 200 --json number,title,url,labels,author)
+existing_json=$(run_gh_issue issue list --repo "$REPO" --state open --label "$ISSUE_LABEL" --limit 200 --json number,title,url,labels,author)
 existing_row=$(EXISTING_JSON="$existing_json" python3 - "$ISSUE_TITLE" <<'PY'
 import json, os, sys
 TRUSTED = {"rzvdaniel", "rzvdaniel-bot", "github-actions[bot]", "app/github-actions"}
@@ -78,11 +91,11 @@ PY
 
 if [[ -n "$existing_row" ]]; then
     IFS=$'\t' read -r issue_num issue_url issue_labels <<< "$existing_row"
-    if [[ ",$issue_labels," != *",lesson,"* ]]; then
-        run_gh_issue issue edit "$issue_num" --repo "$REPO" --add-label lesson >/dev/null || true
+    if [[ ",$issue_labels," != *",$ISSUE_LABEL,"* ]]; then
+        run_gh_issue issue edit "$issue_num" --repo "$REPO" --add-label "$ISSUE_LABEL" >/dev/null || true
     fi
     cat > "$work/comment.md" <<EOF
-Release candidate install check (\`mode=all\`) failed again; nothing was published:
+${WHAT^} failed again. $NOTE
 
 - **Version:** \`$VERSION\`
 - **Commit:** \`$COMMIT_SHA\`
@@ -105,11 +118,10 @@ fi
 short_sha=${COMMIT_SHA:0:12}
 cat > "$work/body.md" <<EOF
 **Problem**
-The release candidate install check (\`mode=all\`) failed for candidate \`$VERSION\` at commit \`$short_sha\`. No release tags or GitHub release were published.
+$WHAT failed for \`$VERSION\` at commit \`$short_sha\`. $NOTE
 
 **Steps**
-1. \`Publish Automaton Server\` built candidate images and \`candidate-bundle\` from \`$COMMIT_SHA\`.
-2. \`Release install check\` (\`mode=all\`) ran upgrade, fresh install, scans, Studio smoke check, and backup/restore on a throwaway Hetzner server.
+$STEPS
 
 **Result**
 Failed at: \`$FAILED_STEP\`.
@@ -117,13 +129,14 @@ Failed at: \`$FAILED_STEP\`.
 - Install check run: $CHECK_RUN_URL
 
 **Expected**
-The candidate \`Release install check\` (\`mode=all\`) passes before the release is published.
+$EXPECTED
 
 **Done when**
-The root cause is fixed and a release candidate passes \`Release install check\` (\`mode=all\`).
+$DONE
 EOF
 
-issue_url=$(run_gh_issue issue create --repo "$REPO" --label lesson --title "$ISSUE_TITLE" --body-file "$work/body.md")
+[[ "$ISSUE_LABEL" == lesson ]] || run_gh_issue label create "$ISSUE_LABEL" --repo "$REPO" --description "Failed nightly full install check" --color D93F0B >/dev/null 2>&1 || true
+issue_url=$(run_gh_issue issue create --repo "$REPO" --label "$ISSUE_LABEL" --title "$ISSUE_TITLE" --body-file "$work/body.md")
 issue_num=${issue_url##*/}
 ensure_board_inbox "$issue_num" "$issue_url"
 echo "Filed lesson issue #$issue_num ($issue_url)"
