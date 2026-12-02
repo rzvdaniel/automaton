@@ -38,7 +38,7 @@ while IFS= read -r file; do
       break
     fi
   done
-done < <(git diff --name-only "$prev" "$sha")
+done < <(git diff --name-only --no-renames "$prev" "$sha")
 
 if [[ ${#matched[@]} -gt 0 ]]; then
   joined=$(printf '%s, ' "${matched[@]}")

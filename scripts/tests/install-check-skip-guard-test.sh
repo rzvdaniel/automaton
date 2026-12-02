@@ -55,6 +55,21 @@ refused src/Automaton.Infrastructure/Migrations/20240101000000_AddThing.cs
 refused scripts/ci/release-install-check.sh
 echo 'install-check-skip-guard-test: refuse ok'
 
+# 1b. Moving a guarded file out of a guarded path still refuses (no rename detection).
+git reset -q --hard server-v0.0.1
+mkdir -p scripts
+echo base > scripts/update-automaton.sh
+git add -A
+git commit -qm 'add update script'
+git tag -f server-v0.0.2 >/dev/null
+git mv scripts/update-automaton.sh scripts/other.sh
+git commit -qm 'rename guarded file'
+if out=$(bash "$guard" server-v0.0.2 HEAD 2>&1); then
+  fail_test "expected a renamed guarded file to refuse the skip, got: $out"
+fi
+[[ "$out" == *scripts/update-automaton.sh* ]] || fail_test "rename refusal did not name the old path: $out"
+echo 'install-check-skip-guard-test: rename ok'
+
 # 2. Website pages, nginx, workflows and docs allow the skip.
 git reset -q --hard server-v0.0.1
 echo change >> src/automaton-vue/page.md
