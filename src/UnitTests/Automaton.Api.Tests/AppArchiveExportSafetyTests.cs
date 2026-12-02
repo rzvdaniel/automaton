@@ -23,6 +23,9 @@ public sealed class AppArchiveExportSafetyTests
             Assert.That(entries, Does.Not.Contain("backend/private/token.json"));
             Assert.That(entries, Does.Not.Contain("backend/data/app-data.json"));
             Assert.That(entries, Does.Not.Contain("backend/.git/config"));
+            Assert.That(entries, Does.Not.Contain("node_modules/pkg/index.js"));
+            Assert.That(entries, Does.Not.Contain(".venv/bin/activate"));
+            Assert.That(entries, Does.Not.Contain("backend/__pycache__/app.pyc"));
         });
     }
 
@@ -92,6 +95,9 @@ public sealed class AppArchiveExportSafetyTests
         await storage.WriteSourceFileAsync(userId, appId, "backend/private/token.json", "private");
         await storage.WriteSourceFileAsync(userId, appId, "backend/data/app-data.json", "private data");
         await storage.WriteSourceFileAsync(userId, appId, "backend/.git/config", "remote=private");
+        WriteSourceFile(storage.GetAppSourceDirectoryPath(userId, appId), "node_modules/pkg/index.js", "bundled");
+        WriteSourceFile(storage.GetAppSourceDirectoryPath(userId, appId), ".venv/bin/activate", "venv");
+        WriteSourceFile(storage.GetAppSourceDirectoryPath(userId, appId), "backend/__pycache__/app.pyc", "cached");
     }
 
     private static void WriteSourceFile(string rootPath, string relativePath, string content)

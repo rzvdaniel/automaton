@@ -154,6 +154,10 @@ For actions that need an administrator (`server:cleanup`, `backups:run`, `server
 
 Put a `docs/` folder next to `automaton.json` with `docs/README.md` as the entry page (the Docs tab opens a `README.md` in the app folder first, if there is one). Other `.md` pages link with relative links, and images (png, jpg, svg, webp, up to 5 MB) show with `![Alt](plans.png)`. `automaton deploy` uploads it with the source, so each version shows its own docs in the app's **Docs** tab and through `automaton docs <app>`. The catalog's install page shows the same README before someone installs. Update it in the same change as the app.
 
+## Keep unwanted files out of the app
+
+Put a `.automatonignore` file next to `automaton.json`, one pattern per line (`node_modules/`, `.env`, `*.log`; a leading `!` brings a file back). `automaton deploy` and installs from Git or the catalog skip the files it names, so build folders, caches and secrets never reach the stored source. Copying or exporting an app leaves out the same kind of files (build folders, caches, secrets) by default.
+
 ## Put it in an apps repository
 
 An apps repository is a GitHub repository whose apps appear in **Apps → Catalog** for others to install.

@@ -34,7 +34,7 @@ public class AppArchiveService
         var ownerId = app.UserId ?? userContextService.GetUserId();
         var sourcePath = fileStorageService.GetAppSourceDirectoryPath(ownerId, appId);
         var archiveFileName = $"{SanitizeArchiveFileName(app.Name)}.zip";
-        var sourceCopyExclusions = await fileStorageService.GetSourceCopyExclusionRulesAsync();
+        var sourceCopyExclusions = fileStorageService.GetSourceCopyExclusionRules();
 
         await using var memoryStream = new MemoryStream();
         using (var archive = new ZipArchive(memoryStream, ZipArchiveMode.Create, leaveOpen: true))

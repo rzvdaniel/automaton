@@ -47,19 +47,17 @@ internal static class AppAuthorizationTestServiceFactory
         var userContext = CreateUserContextService(userId);
         var authorization = new ResourceAuthorizationService(db, userContext);
         var environment = new AppAuthorizationTestWebHostEnvironment(contentRootPath ?? Path.GetTempPath());
-        var settings = new SettingsService(
-            db,
-            Options.Create(new AppFileRuleBaselineOptions
-            {
-                RemixSourceExclude = [
-                    ".git", ".svn", ".hg", ".env", ".env.*", "*.pem", "*.key", "*.pfx", "*.p12",
-                    "secrets.json", "secrets", "secrets/**", "appsettings.json", "appsettings.*.json", "*.local.*",
-                    "private", "private/**", "data", "data/**",
-                    "uploads", "uploads/**"
-                ],
-                RemixFrontendExclude = []
-            }));
-        var storage = new AppFileStorageService(environment, settings);
+        var fileRuleBaseline = Options.Create(new AppFileRuleBaselineOptions
+        {
+            RemixSourceExclude = [
+                ".git", ".svn", ".hg", ".env", ".env.*", "*.pem", "*.key", "*.pfx", "*.p12",
+                "secrets.json", "secrets", "secrets/**", "appsettings.json", "appsettings.*.json", "*.local.*",
+                "private", "private/**", "data", "data/**",
+                "uploads", "uploads/**",
+                "node_modules", "node_modules/**", "venv", ".venv", "__pycache__"
+            ]
+        });
+        var storage = new AppFileStorageService(environment, fileRuleBaseline);
         var assignment = CreateRunnerAssignmentPolicy(db, authorization);
         var routes = new BackendRouteConfigService(
             db, Options.Create(new PublishedAppsConfig()), environment,

@@ -13,7 +13,7 @@ public class Setting
 {
     /// <summary>
     /// Unique key identifier for the setting
-    /// Example: "Apps.DeployRules", "EmailConfiguration", etc.
+    /// Example: "Store.Settings", "EmailConfiguration", etc.
     /// </summary>
     [Key]
     [Required]

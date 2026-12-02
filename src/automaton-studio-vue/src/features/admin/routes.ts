@@ -6,7 +6,6 @@
  */
 import AdminLayout from './views/AdminLayout.vue'
 import AdminLogsView from './views/AdminLogsView.vue'
-import AdminAppDeployRulesView from './views/AdminAppDeployRulesView.vue'
 import AdminUserDetailView from './views/AdminUserDetailView.vue'
 import AdminUserAppsView from './views/AdminUserAppsView.vue'
 import AdminAppsView from './views/AdminAppsView.vue'
@@ -89,14 +88,6 @@ export const adminRoutes: RouteRecordRaw[] = [
         component: AdminLogsView,
         meta: {
           title: 'Audit Events',
-        },
-      },
-      {
-        path: 'app-deploy-rules',
-        name: 'admin-app-deploy-rules',
-        component: AdminAppDeployRulesView,
-        meta: {
-          title: 'App File Exclusions',
         },
       },
     ],
