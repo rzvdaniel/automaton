@@ -27,7 +27,7 @@ public class TokenController : BaseController
         try
         {
             var refreshToken = command.Token ?? RefreshTokenCookieService.GetRefreshToken(HttpContext);
-            if (string.IsNullOrWhiteSpace(refreshToken))
+            if (!LooksLikeRefreshToken(refreshToken))
             {
                 RefreshTokenCookieService.ClearRefreshToken(HttpContext);
                 return Unauthorized();
@@ -46,6 +46,13 @@ public class TokenController : BaseController
             return Unauthorized();
         }
     }
+
+    // Issued tokens are base64 of 32 random bytes. Anything else (NUL bytes, huge strings) can never match, and
+    // must not reach the database, where it can raise an error that surfaces as a 500.
+    private static bool LooksLikeRefreshToken([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? token) =>
+        !string.IsNullOrWhiteSpace(token)
+        && token.Length <= 128
+        && token.All(c => char.IsAsciiLetterOrDigit(c) || c is '+' or '/' or '=' or '-' or '_');
 
     [HttpPost]
     public async Task<IActionResult> RevokeAccessToken(RevokeAccessTokenCommand command, CancellationToken ct)
