@@ -10,6 +10,10 @@ repo=${AGENT_REPO:?}; number=${NUMBER:?}
 board=${AGENT_BOARD_TOOL:-$tools/agent-board.sh}
 prs_json() { gh pr list -R "$repo" --state "$1" --limit 100 --json number,headRefName,author \
   -q ".[] | select(.headRefName | startswith(\"agent/$number-\")) | select(.author.login == \"rzvdaniel\" or .author.login == \"rzvdaniel-bot\") | .number"; }
+review_run_for() { # newest in-flight agent-pr-review.yml run covering PR $1 (empty when none; #2069)
+  gh run list -R "$repo" -w agent-pr-review.yml --limit 30 --json databaseId,displayTitle,status \
+    -q "[.[] | select(.status != \"completed\") | select((.displayTitle // \"\") | endswith(\"#$1\"))][0].databaseId // empty" 2>/dev/null || true
+}
 gate_lines=""
 step=${STEP:-all}
 if [ "$step" != settle ]; then
@@ -19,13 +23,20 @@ for pr in $(prs_json open); do
   out=$(python3 "$tools/merge-gate.py" "$pr" --repo "$repo" 2>&1) && { python3 "$tools/merge-gate.py" "$pr" --repo "$repo" --merge >/dev/null 2>&1 || true; continue; }
   # Start reviewers only when review and/or security fail and nothing else does (a traceback has no FAIL rows).
   if grep -q -E '^FAIL +(review|security):' <<<"$out" && ! grep '^FAIL ' <<<"$out" | grep -qv -E '^FAIL +(review|security):'; then
-    echo "agent-issue-finish: PR $pr lacks only review/security; starting reviewers"
-    if [ "${AGENT_REVIEW_CLI:-claude}" = claude ]; then
+    # agent-pr-review.yml queues reviews at PR open (#2069); when its run is still in
+    # flight, wait for it instead of starting a second set of reviewers.
+    review_run=$(review_run_for "$pr")
+    if [ -n "$review_run" ]; then
+      echo "agent-issue-finish: PR $pr has an in-flight review run ($review_run); waiting for it"
+      timeout 45m gh run watch "$review_run" -R "$repo" --exit-status >/dev/null 2>&1 || true
+    elif [ "${AGENT_REVIEW_CLI:-claude}" = claude ]; then
+      echo "agent-issue-finish: PR $pr lacks only review/security; starting reviewers"
       # Claude Code starts one automaton-reviewer subagent per missing piece and merges through the gate.
       PROMPT_FILE=.agents/jobs/finish-pr.md AGENT_REPO="$repo" AGENT_CLI=claude AGENT_MODEL=${AGENT_REVIEW_MODEL:-sonnet} \
         ISSUE_URL="https://github.com/$repo/issues/$number" \
         PR_URL="https://github.com/$repo/pull/$pr" bash "$tools/agent-run.sh" || true
     else
+      echo "agent-issue-finish: PR $pr lacks only review/security; starting reviewers"
       # Tools without subagents (agy, muse): each missing piece is its own fresh run, so the two reviews stay independent.
       for piece in review security; do
         grep -q -E "^FAIL +$piece:" <<<"$out" || continue

@@ -1,0 +1,190 @@
+name: Agent PR review
+
+# Reviews for agent pull requests without a hand queue (#2069). An agent PR opened outside
+# agent-issue.yml, or one whose finish run declined for other gate rows (like #2065, where
+# red Studio tests meant no reviewer ever started), sat with no reviewer until the
+# orchestrator queued one by hand. The queue job notices such PRs at open time on a
+# GitHub-hosted runner and dispatches the review run, which posts the main review and then
+# the separate security pass from a different login on our own agent runners. Merging stays
+# out of scope: the gate and the owner's rules still decide that.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 'Pull request number to review'
+        required: true
+      issue:
+        description: 'Issue number for the review context (empty: the PR has no linked issue)'
+        required: false
+        default: ''
+      review_cli:
+        description: 'Review tool: claude, agy or muse (empty: repo variable AGENT_CLI)'
+        required: false
+        default: ''
+      review_model:
+        description: 'Review model (empty: repo variable AGENT_MODEL)'
+        required: false
+        default: ''
+
+# The PR number in the run title lets agent-issue-finish.sh find the in-flight review run
+# for a PR and wait for it instead of starting a second set of reviewers.
+run-name: "PR review #${{ github.event.pull_request.number }}${{ inputs.pr }}"
+
+permissions:
+  contents: read
+
+jobs:
+  queue:
+    # GitHub-hosted on purpose: this job answers a pull_request event, and pull-request
+    # code must never run on our self-hosted runners (docs/maintainers/agent-machines.md).
+    # It reads the PR through the API and dispatches; it checks out nothing.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      issues: read
+      actions: write
+    steps:
+      - name: Queue reviews for agent PRs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          BODY: ${{ github.event.pull_request.body }}
+          SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          set -euo pipefail
+          is_agent=false
+          case "$AUTHOR" in rzvdaniel|rzvdaniel-bot) is_agent=true ;; esac
+          is_dependabot=false
+          case "$AUTHOR" in 'dependabot[bot]'|app/dependabot) is_dependabot=true ;; esac
+          if [ "$DRAFT" = true ]; then
+            echo "queues nothing: PR #$PR is a draft (reviews queue on ready_for_review)."
+            exit 0
+          fi
+          if [ "$SAME_REPO" != true ]; then
+            echo "queues nothing: PR #$PR is from another repository."
+            exit 0
+          fi
+          # The linked issue is only review context (ISSUE_URL): the branch prefix first
+          # (that is what agent-issue-finish.sh keys on), then the first closing-style
+          # reference in the body.
+          issue=""
+          if [[ "$BRANCH" =~ ^agent/([0-9]+)- ]]; then
+            issue="${BASH_REMATCH[1]}"
+          fi
+          if [ -z "$issue" ]; then
+            issue=$(grep -oE -i -m1 '\b(refs?|part of|closes?|fix(e[sd])?|resolve[sd]?)[[:space:]]+#[0-9]+' <<<"$BODY" | grep -oE '[0-9]+' | head -1 || true)
+          fi
+          dispatch() {
+            # The dispatch names no ref, so it runs the default branch's file, never pull-request code.
+            local out
+            if out=$(gh workflow run agent-pr-review.yml -R "$REPO" -f pr="$PR" -f issue="$issue" 2>&1); then
+              echo "$out"
+              return 0
+            fi
+            # Before this workflow is merged, the default branch has no such file and the
+            # dispatch fails; say so and stay green instead of blocking the PR that adds it.
+            if grep -qiE 'could not find|could not resolve|not found|no workflow' <<<"$out"; then
+              echo "agent-pr-review.yml is not on the default branch yet; the dispatch will work after merge. ($out)"
+              return 0
+            fi
+            echo "$out"
+            return 1
+          }
+          if [ "$is_agent" = true ]; then
+            echo "author $AUTHOR is an agent login; dispatching the review run (issue: ${issue:-none})."
+            if dispatch; then exit 0; else exit 1; fi
+          fi
+          if [ "$is_dependabot" = true ]; then
+            echo "dependabot PR #$PR; queueing only when the gate fails solely on a missing review."
+            timeout 25m gh pr checks "$PR" -R "$REPO" --watch >/dev/null 2>&1 || true
+            # The gate comes from the base branch, so a pull request cannot loosen its own gate.
+            base=$(gh pr view "$PR" -R "$REPO" --json baseRefOid --jq .baseRefOid)
+            gh api "repos/$REPO/contents/.agents/tools/merge-gate.py?ref=$base" \
+              -H 'Accept: application/vnd.github.raw' > /tmp/merge-gate.py
+            out=$(python3 /tmp/merge-gate.py "$PR" --repo "$REPO" 2>&1 || true)
+            echo "$out"
+            if grep -q -E '^FAIL +(review|security):' <<<"$out" \
+               && ! grep '^FAIL ' <<<"$out" | grep -qv -E '^FAIL +(review|security):'; then
+              echo "the gate fails only on a missing review; dispatching the review run."
+              if dispatch; then exit 0; else exit 1; fi
+            fi
+            echo "queues nothing: the gate fails on more than a missing review (or passes)."
+            exit 0
+          fi
+          echo "queues nothing: author $AUTHOR is not an agent login."
+
+  review:
+    # Self-hosted: it runs the reviewer agents. Only on workflow_dispatch, which runs the
+    # default branch's file, so pull-request code never reaches this runner. Never merges.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: [self-hosted, agent]
+    timeout-minutes: 90
+    concurrency:
+      group: pr-review-${{ github.repository }}-${{ inputs.pr }}
+      cancel-in-progress: false
+    steps:
+      - name: Post the main review and the security pass
+        env:
+          REPO: ${{ github.repository }}
+          PR: ${{ inputs.pr }}
+          ISSUE: ${{ inputs.issue }}
+          AGENT_REVIEW_CLI: ${{ inputs.review_cli || vars.AGENT_CLI }}
+          AGENT_REVIEW_MODEL: ${{ inputs.review_model || vars.AGENT_MODEL }}
+          AGENT_FALLBACK_CLI: ${{ vars.AGENT_FALLBACK_CLI }}
+          AGENT_FALLBACK_MODEL: ${{ vars.AGENT_FALLBACK_MODEL }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          set -euo pipefail
+          [[ "$PR" =~ ^[0-9]+$ ]] || { echo "bad pr input: $PR"; exit 1; }
+          [[ -z "$ISSUE" || "$ISSUE" =~ ^[0-9]+$ ]] || { echo "bad issue input: $ISSUE"; exit 1; }
+          state=$(gh pr view "$PR" -R "$REPO" --json state --jq .state)
+          [ "$state" = OPEN ] || { echo "PR #$PR is $state; nothing to do."; exit 0; }
+          author=$(gh pr view "$PR" -R "$REPO" --json author --jq .author.login)
+          case "$author" in
+            rzvdaniel|rzvdaniel-bot|'dependabot[bot]'|app/dependabot) ;;
+            *) echo "refusing: author $author is not an agent login."; exit 1 ;;
+          esac
+          head_repo=$(gh pr view "$PR" -R "$REPO" --json headRepository --jq .headRepository.nameWithOwner)
+          [ "$head_repo" = "$REPO" ] || { echo "refusing: PR #$PR is from $head_repo."; exit 1; }
+          tools="$HOME/automaton/.agents/tools"
+          out=$(python3 "$tools/merge-gate.py" "$PR" --repo "$REPO" 2>&1 || true)
+          echo "$out"
+          grep -q '^MERGE GATE: ' <<<"$out" || { echo "the gate gave no verdict; refusing to guess."; exit 1; }
+          tier=$(sed -n 's/.*(tier \([a-z]*\),.*/\1/p' <<<"$out" | head -1)
+          main_needed=false
+          grep -q -E '^FAIL +review:' <<<"$out" && main_needed=true
+          # Only a high-tier change gets the separate pass; on a medium change the main
+          # review carries the Security: section (pr-review skill).
+          sec_needed=false
+          if [ "$tier" = high ]; then
+            grep -q -E '^FAIL +security:' <<<"$out" && sec_needed=true
+          fi
+          if [ "$main_needed" != true ] && [ "$sec_needed" != true ]; then
+            echo "reviews already cover PR #$PR; nothing to do."
+            exit 0
+          fi
+          issue_url=""
+          [ -n "$ISSUE" ] && issue_url="https://github.com/$REPO/issues/$ISSUE"
+          export AGENT_REPO="$REPO" ISSUE_URL="$issue_url" PR_URL="https://github.com/$REPO/pull/$PR"
+          run_piece() { # $1: review-main.md or review-security.md
+            PROMPT_FILE=".agents/jobs/$1" AGENT_TASK_TIMEOUT=30m \
+              AGENT_CLI="$AGENT_REVIEW_CLI" AGENT_MODEL="$AGENT_REVIEW_MODEL" \
+              bash "$tools/agent-run.sh"
+          }
+          # Main review first, then the security pass: sequential so the pass sees the
+          # review's login and posts from a different one.
+          [ "$main_needed" = true ] && run_piece review-main.md
+          [ "$sec_needed" = true ] && run_piece review-security.md
+          echo "--- gate after the reviews (informational; this workflow never merges) ---"
+          python3 "$tools/merge-gate.py" "$PR" --repo "$REPO" 2>&1 || true

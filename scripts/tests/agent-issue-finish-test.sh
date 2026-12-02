@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Test .agents/tools/agent-issue-finish.sh with fake gh, merge-gate, agent-run and board:
-# merged PR -> Done; failing gate -> Inbox with the failing gate lines in the comment; no PR -> Inbox; review-only gap starts reviewers.
+# merged PR -> Done; failing gate -> Inbox with the failing gate lines in the comment; no PR -> Inbox; review-only gap starts reviewers;
+# an in-flight agent-pr-review.yml run is waited for instead (#2069).
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
@@ -16,10 +17,12 @@ case "$1 $2" in
       *) echo "$FAKE_CLOSED" ;;
     esac ;;
   "issue comment") echo "$*" >> "$FAKE_DIR/comments" ;;
+  "run list") echo "${FAKE_REVIEW_RUN:-}" ;;
+  "run watch") echo "$*" >> "$FAKE_DIR/watched" ;;
 esac
 exit 0
 SH
-chmod +x "$t/bin/gh"; printf '#!/bin/sh\nshift; shift\nexit 0\n' > "$t/bin/timeout"; chmod +x "$t/bin/timeout"
+chmod +x "$t/bin/gh"; printf '#!/bin/sh\nshift\nexec "$@"\n' > "$t/bin/timeout"; chmod +x "$t/bin/timeout"
 cat > "$t/tools/merge-gate.py" <<'PY'
 import os, sys
 pr = sys.argv[1]; d = os.environ["FAKE_DIR"]
@@ -35,7 +38,7 @@ printf '#!/bin/sh\necho "$PR_URL" >> "$FAKE_DIR/started"\n' > "$t/tools/agent-ru
 printf '#!/bin/sh\necho "$*" >> "$FAKE_DIR/board"\n' > "$t/tools/board.sh"
 chmod +x "$t/tools/agent-run.sh" "$t/tools/board.sh"
 run() { # resets state, runs with the given env
-  rm -f "$t/comments" "$t/board" "$t/started" "$t/merged"
+  rm -f "$t/comments" "$t/board" "$t/started" "$t/merged" "$t/watched"
   env PATH="$t/bin:$PATH" FAKE_DIR="$t" AGENT_BOARD_TOOL="$t/tools/board.sh" AGENT_REPO=o/r NUMBER=5 "$@" \
     bash "$t/tools/agent-issue-finish.sh" >/dev/null
 }
@@ -64,4 +67,15 @@ grep -q 'without an agent/5- pull request' "$t/comments" || fail "4: reason"
 run FAKE_OPEN= FAKE_MERGED= FAKE_CLOSED=9
 grep -q 'closed without merging' "$t/comments" || fail "4: closed reason"
 grep -q '^move o/r 5 Inbox' "$t/board" || fail "4: card not Inbox"
+
+# 5. An in-flight agent-pr-review.yml run is waited for, not duplicated: no reviewers start.
+run FAKE_OPEN=12 FAKE_MERGED= FAKE_CLOSED= FAKE_REVIEW_RUN=777
+[ ! -f "$t/started" ] || fail "5: reviewers started despite the in-flight review run"
+grep -q 'run watch 777' "$t/watched" || fail "5: review run not watched"
+grep -q '^move o/r 5 Inbox' "$t/board" || fail "5: card not Inbox"
+
+# 6. Without an in-flight run, a tool without subagents starts one fresh run per missing piece.
+run FAKE_OPEN=12 FAKE_MERGED= FAKE_CLOSED= FAKE_REVIEW_RUN= AGENT_REVIEW_CLI=muse
+[ "$(wc -l < "$t/started")" = 2 ] || fail "6: one run per missing piece not started"
+[ ! -f "$t/watched" ] || fail "6: unexpected watch"
 echo PASS
