@@ -1,8 +1,10 @@
 using Serilog;
+using Serilog.Events;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Automaton.Api.Services.Interfaces;
+using Automaton.Api.Constants;
 using Automaton.Api.Models;
 using Automaton.Api.Logging;
 using Automaton.Api.Data;
@@ -25,6 +27,11 @@ public class AuditEventService : IAuditEventService
         "connectionstring",
         "authorization"
     ];
+    // The event type property is named AuditEventType because EventTypeEnricher already adds a
+    // numeric EventType to every API log event; reusing the name would flip its type here.
+    private const string AuditLogMessageTemplate =
+        "Audit {AuditEventType} {Action} {Outcome} {EntityType} {EntityId} {UserName} {TargetUserId} {IpAddress} {Message} {MetadataJson}";
+
     private readonly ApplicationDbContext _dbContext;
     private readonly UserContextService _userContextService;
     private readonly IHttpContextAccessor _httpContextAccessor;
@@ -33,12 +40,13 @@ public class AuditEventService : IAuditEventService
     public AuditEventService(
         ApplicationDbContext dbContext,
         UserContextService userContextService,
-        IHttpContextAccessor httpContextAccessor)
+        IHttpContextAccessor httpContextAccessor,
+        Serilog.ILogger? logger = null)
     {
         _dbContext = dbContext;
         _userContextService = userContextService;
         _httpContextAccessor = httpContextAccessor;
-        _logger = Serilog.Log.ForContext<AuditEventService>();
+        _logger = (logger ?? Serilog.Log.Logger).ForContext<AuditEventService>();
     }
 
     /// <summary>Names the admin-scoped CLI key when one made the change, so the audit log never shows it as a Studio action.</summary>
@@ -84,11 +92,27 @@ public class AuditEventService : IAuditEventService
             _dbContext.AuditEvents.Add(auditEvent);
             await _dbContext.SaveChangesAsync(cancellationToken);
 
-            _logger.Debug(
-                "Audit event written: {EventType} {EntityType} {EntityId}",
-                auditEvent.EventType,
-                request.EntityType,
-                request.EntityId);
+            // Every audit event is also written to the server logs so admins can search who did
+            // what in the log files or VictoriaLogs (category:Audit). Success is Information; any
+            // non-success outcome is Warning. Error stays for faults in our own code.
+            var level = string.Equals(auditEvent.Outcome, AuditOutcomes.Success, StringComparison.OrdinalIgnoreCase)
+                ? LogEventLevel.Information
+                : LogEventLevel.Warning;
+            _logger
+                .ForContext("category", LogCategories.Audit)
+                .Write(
+                    level,
+                    AuditLogMessageTemplate,
+                    auditEvent.EventType,
+                    auditEvent.Action,
+                    auditEvent.Outcome,
+                    auditEvent.EntityType,
+                    auditEvent.EntityId,
+                    auditEvent.UserName,
+                    auditEvent.TargetUserId,
+                    auditEvent.IpAddress,
+                    auditEvent.Message,
+                    auditEvent.MetadataJson);
         }
         catch (Exception ex)
         {
