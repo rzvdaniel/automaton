@@ -46,11 +46,11 @@ export default defineConfig({
         text: 'Start here',
         items: [
           { text: 'What is Automaton', link: '/what-is-automaton' },
-          { text: 'Work with AI', link: '/work-with-ai' },
-          { text: 'A tour of Studio', link: '/studio-tour' },
           { text: 'Install Automaton', link: '/install' },
+          { text: 'A tour of Studio', link: '/studio-tour' },
           { text: 'Build an app', link: '/build-an-app' },
           { text: 'CLI recipes', link: '/cli' },
+          { text: 'Work with AI', link: '/work-with-ai' },
           { text: 'When something goes wrong', link: '/when-something-goes-wrong' },
         ],
       },
