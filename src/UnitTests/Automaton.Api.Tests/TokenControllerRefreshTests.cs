@@ -149,6 +149,29 @@ public sealed class TokenControllerRefreshTests
         AssertNoInternalDetails(body);
     }
 
+    [TestCase("a\\u0000b")]
+    [TestCase("' OR '1'='1")]
+    public async Task RefreshAccessToken_MalformedTokenValue_Returns401WithoutInternalDetails(string token)
+    {
+        using var content = new StringContent($"{{\"token\":\"{token}\"}}", Encoding.UTF8, "application/json");
+        var response = await client.PostAsync("/api/Token/RefreshAccessToken", content);
+        var body = await response.Content.ReadAsStringAsync();
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        AssertNoInternalDetails(body);
+    }
+
+    [Test]
+    public async Task RefreshAccessToken_HugeToken_Returns401WithoutInternalDetails()
+    {
+        using var content = new StringContent($"{{\"token\":\"{new string('A', 100_000)}\"}}", Encoding.UTF8, "application/json");
+        var response = await client.PostAsync("/api/Token/RefreshAccessToken", content);
+        var body = await response.Content.ReadAsStringAsync();
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        AssertNoInternalDetails(body);
+    }
+
     private static void AssertNoInternalDetails(string body)
     {
         Assert.That(body, Does.Not.Contain("Exception"));

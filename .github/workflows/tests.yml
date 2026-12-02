@@ -91,10 +91,34 @@ jobs:
       - run: bash scripts/tests/uninstall-automaton-test.sh
       - run: bash -n scripts/ci/release-install-check.sh
       - run: bash scripts/tests/release-install-check-test.sh
+      - run: bash scripts/tests/install-check-skip-guard-test.sh
       - run: bash scripts/tests/pull-and-scan-retry-test.sh
+      - run: bash scripts/tests/audit-compare-test.sh
       - run: |
           sudo apt-get install -y python3-cryptography
           sudo python3 scripts/tests/server-updater-test.py
+
+  updater-previous-release:
+    # #2020: the updater's guards (manifest, image, service, volume) against the real latest published release, not fixtures.
+    # Runs on every pull request, so a change to update-automaton.sh, a compose.yaml or the release.env keys is always covered.
+    name: Updater accepts the latest release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the latest published server bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          previous=$(gh release list --limit 100 --json tagName,isPrerelease --jq '[.[] | select(.isPrerelease | not) | select(.tagName | startswith("server-v"))][0].tagName // empty')
+          [[ -n "$previous" ]] || { echo 'No published server release found.' >&2; exit 1; }
+          mkdir "$RUNNER_TEMP/previous-release"
+          gh release download "$previous" --repo "$GITHUB_REPOSITORY" --pattern automaton-server.tar.gz --pattern automaton-server.tar.gz.sha256 --dir "$RUNNER_TEMP/previous-release"
+          (cd "$RUNNER_TEMP/previous-release" && sha256sum -c automaton-server.tar.gz.sha256)
+          echo "AUTOMATON_PREVIOUS_BUNDLE=$RUNNER_TEMP/previous-release/automaton-server.tar.gz" >> "$GITHUB_ENV"
+      - run: |
+          sudo apt-get install -y python3-cryptography
+          sudo --preserve-env=AUTOMATON_PREVIOUS_BUNDLE python3 scripts/tests/server-updater-previous-release-test.py
 
   action-pins:
     name: Pinned action shas
@@ -147,11 +171,25 @@ jobs:
         run: npm run lint:check -- --quiet
       - run: npm test
       # Shipped packages only; dev tools are covered by the nightly audit (docs/maintainers/dependency-audit.md).
+      # Pull requests fail only on advisories they add versus the base branch (#2070);
+      # pushes to main keep the full audit, so a merged advisory still breaks the build.
+      - name: Fetch the base branch for the audit comparison
+        if: github.event_name == 'pull_request'
+        run: git fetch --quiet --no-tags --depth=1 origin "${{ github.base_ref }}"
+      - name: Audit packages (advisories the PR adds fail)
+        if: github.event_name == 'pull_request'
+        run: bash ../../scripts/audit-compare.sh src/automaton-studio-vue --base-ref=origin/${{ github.base_ref }}
       - name: Audit packages (high or critical advisories fail)
+        if: github.event_name != 'pull_request'
         run: npm audit --omit=dev --audit-level=high
       # The website lists its build tools (vite-ssg, vitepress) as dependencies, so the picomatch advisory
       # (#1287, no fix yet) is in this audit. Only critical fails until that is resolved; then use "high".
+      - name: Audit website packages (advisories the PR adds fail)
+        if: github.event_name == 'pull_request'
+        run: bash ../../scripts/audit-compare.sh src/automaton-vue --audit-level=critical --base-ref=origin/${{ github.base_ref }}
+        working-directory: src/automaton-vue
       - name: Audit website packages
+        if: github.event_name != 'pull_request'
         run: npm audit --omit=dev --audit-level=critical
         working-directory: src/automaton-vue
 
