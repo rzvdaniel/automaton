@@ -5,8 +5,7 @@ import { isAxiosError } from 'axios'
 import Button from 'primevue/button'
 import Checkbox from 'primevue/checkbox'
 import InputText from 'primevue/inputtext'
-import Message from 'primevue/message'
-import Password from 'primevue/password'
+import { useToast } from 'primevue/usetoast'
 import Select from 'primevue/select'
 import { appsService } from '../services/apps.service'
 import { actionSchedulesService } from '../services/action-schedules.service'
@@ -21,6 +20,7 @@ import type { InstallManifest, InstallSource } from '../types/apps.types'
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+const toast = useToast()
 const sourceId = String(route.params.sourceAppId ?? '')
 // A catalog entry or a pasted Git address arrives as repo, folder and commit in the address.
 const gitSource = route.query.repo
@@ -36,18 +36,19 @@ const schedules = reactive<Record<string, boolean>>({})
 const approvePermissions = ref(true)
 const runnerOptions = ref<Array<{ label: string; value: string; disabled: boolean }>>([])
 const runnerId = ref<string | null>(null)
-type StepState = 'pending' | 'running' | 'done' | 'failed' | 'skipped'
-const steps = ref<Array<{ key: string; label: string; state: StepState; detail?: string }>>([])
 const installing = ref(false)
-const installedAppId = ref<string | null>(null)
 const error = ref<string | null>(null)
+const tab = ref<'settings' | 'secrets'>('settings')
+const filterText = ref('')
+const show = ref<'all' | 'required' | 'filled'>('all')
+const revealed = reactive<Record<string, boolean>>({})
 
 const manifest = computed<InstallManifest>(() => source.value?.application ?? {})
 const isAdministrator = computed(() => authStore.user?.roles?.includes('SysAdmin') ?? false)
 const readmeHtml = computed(() => (source.value?.readme?.trim() ? renderMarkdown(source.value.readme) : ''))
 const permissions = computed(() => manifest.value.permissions ?? [])
 const missingRequired = computed(() => [
-  ...(manifest.value.settings ?? []).filter((item) => item.required && !item.default && !settings[item.name]?.trim()).map((item) => item.name),
+  ...(manifest.value.settings ?? []).filter((item) => item.required && !settings[item.name]?.trim()).map((item) => item.name),
   ...(manifest.value.secrets ?? []).filter((item) => !item.from && !item.optional && !secrets[item.name]).map((item) => item.name),
 ])
 
@@ -63,6 +64,7 @@ onMounted(async () => {
     name.value = source.value.name
     for (const item of manifest.value.settings ?? []) settings[item.name] = item.default ?? ''
     for (const item of manifest.value.schedules ?? []) schedules[item.name] = true
+    if (!manifest.value.settings?.length && manifest.value.secrets?.length) tab.value = 'secrets'
   } catch (failure) {
     loadError.value = message(failure, gitSource ? 'This app cannot be installed from that source.' : 'This app cannot be installed: it is not published, not forkable, or has no source.')
   }
@@ -72,51 +74,8 @@ function message(failure: unknown, fallback: string) {
   return isAxiosError(failure) ? failure.response?.data?.detail ?? failure.response?.data?.message ?? failure.response?.data?.error ?? fallback : fallback
 }
 
-async function step<T>(key: string, work: () => Promise<T>): Promise<T> {
-  const entry = steps.value.find((item) => item.key === key)!
-  entry.state = 'running'
-  try {
-    const result = await work()
-    entry.state = 'done'
-    return result
-  } catch (failure) {
-    entry.state = 'failed'
-    entry.detail = failure instanceof Error && !isAxiosError(failure) ? failure.message : message(failure, 'Failed.')
-    throw failure
-  }
-}
-
-/** Every step the install will run, so the progress panel shows what is coming from the start. */
-function planSteps(hasValues: boolean) {
-  const plan: typeof steps.value = [{ key: 'create', label: 'Create your copy of the app', state: 'pending' }]
-  if (hasValues) plan.push({ key: 'values', label: 'Save settings and secrets', state: 'pending' })
-  if (permissions.value.length > 0) {
-    const approve = isAdministrator.value && approvePermissions.value
-    plan.push({
-      key: 'permissions',
-      label: approve ? 'Approve the requested permissions' : 'Permissions',
-      state: approve ? 'pending' : 'skipped',
-      detail: approve ? undefined : 'A system administrator still has to approve them on the app page.',
-    })
-  }
-  plan.push({ key: 'deploy', label: 'Deploy and start the app', state: 'pending' })
-  if (Object.values(schedules).some(Boolean)) plan.push({ key: 'schedules', label: 'Create the schedules', state: 'pending' })
-  return plan
-}
-
 function defaultOf(key: string) {
   return manifest.value.settings?.find((item) => item.name === key)?.default ?? ''
-}
-
-async function deployAndWait(appId: string) {
-  const operation = await appsService.deployStoredSource(appId)
-  for (let attempt = 0; attempt < 300; attempt++) {
-    const current = await appsService.getDeploymentOperation(appId, operation.operationId)
-    if (current.status === 'Succeeded') return
-    if (current.status === 'Failed') throw new Error(current.error ?? 'The deployment failed.')
-    await new Promise((resolve) => setTimeout(resolve, 2000))
-  }
-  throw new Error('The deployment did not finish in time. Check the app page.')
 }
 
 async function createSchedules(appId: string) {
@@ -140,6 +99,66 @@ async function createSchedules(appId: string) {
   }
 }
 
+const settingItems = computed(() => manifest.value.settings ?? [])
+const secretItems = computed(() => manifest.value.secrets ?? [])
+const settingRequired = (item: { name: string; required?: boolean }) => !!item.required
+const secretRequired = (item: { from?: string | null; optional?: boolean }) => !item.from && !item.optional
+const settingsFilled = computed(() => settingItems.value.filter((item) => settings[item.name]?.trim()).length)
+const secretsFilled = computed(() => secretItems.value.filter((item) => secrets[item.name]).length)
+const requiredTotal = computed(() => settingItems.value.filter(settingRequired).length + secretItems.value.filter(secretRequired).length)
+const requiredFilled = computed(() => requiredTotal.value - missingRequired.value.length)
+const statusLine = computed(() => {
+  if (missingRequired.value.length > 0) return `Fill ${missingRequired.value.join(', ')} to install`
+  const parts = [`Required ${requiredFilled.value} of ${requiredTotal.value} filled`]
+  if (settingItems.value.length) parts.push(`Settings ${settingsFilled.value} of ${settingItems.value.length}`)
+  if (secretItems.value.length) parts.push(`Secrets ${secretsFilled.value} of ${secretItems.value.length}`)
+  return parts.join(' · ')
+})
+
+interface Row { name: string; description?: string | null; required: boolean; note?: string }
+const rows = computed<Row[]>(() =>
+  tab.value === 'settings'
+    ? settingItems.value.map((item) => ({ name: item.name, description: item.description, required: settingRequired(item) }))
+    : secretItems.value.map((item) => ({
+        name: item.name,
+        description: item.description,
+        required: secretRequired(item),
+        note: item.from ? `Can come from your ${item.from.split(':')[0]} vault` : item.optional ? 'Optional' : undefined,
+      })),
+)
+const valueOf = (row: Row) => (tab.value === 'settings' ? settings[row.name] : secrets[row.name]) ?? ''
+const isEmptyRequired = (row: Row) => row.required && !valueOf(row).trim()
+const groupOf = (name: string) => {
+  const prefix = name.split('_')[0]
+  return name.includes('_') && prefix ? `${prefix}_*` : 'General'
+}
+const groups = computed(() => {
+  const query = filterText.value.trim().toLowerCase()
+  const visible = rows.value.filter(
+    (row) =>
+      (!query || row.name.toLowerCase().includes(query) || (row.description ?? '').toLowerCase().includes(query)) &&
+      (show.value === 'all' || (show.value === 'required' ? row.required : !!valueOf(row).trim())),
+  )
+  // Names sharing a prefix with at least one other name form a group; the rest are General.
+  const counts = new Map<string, number>()
+  for (const row of rows.value) counts.set(groupOf(row.name), (counts.get(groupOf(row.name)) ?? 0) + 1)
+  const result = new Map<string, Row[]>()
+  for (const row of visible) {
+    const key = (counts.get(groupOf(row.name)) ?? 0) > 1 ? groupOf(row.name) : 'General'
+    result.set(key, [...(result.get(key) ?? []), row])
+  }
+  return [...result.entries()].sort(([a], [b]) => (a === 'General' ? -1 : b === 'General' ? 1 : a.localeCompare(b))).map(([title, items]) => ({ title, items }))
+})
+const counts = computed(() => ({
+  all: rows.value.length,
+  required: rows.value.filter((row) => row.required).length,
+  filled: rows.value.filter((row) => valueOf(row).trim()).length,
+}))
+function setValue(row: Row, value: string) {
+  if (tab.value === 'settings') settings[row.name] = value
+  else secrets[row.name] = value
+}
+
 async function install() {
   error.value = null
   const values = [
@@ -147,310 +166,261 @@ async function install() {
     ...Object.entries(settings).filter(([key, value]) => value.trim() && value !== defaultOf(key)),
     ...Object.entries(secrets).filter(([, value]) => value),
   ]
-  steps.value = planSteps(values.length > 0)
   installing.value = true
+  let appId: string | null = null
+  let stage = ''
   try {
-    const app = await step('create', () => gitSource ? appsService.installFromGit(gitSource, name.value.trim(), runnerId.value ?? undefined) : appsService.install(sourceId, name.value.trim(), runnerId.value ?? undefined))
-    installedAppId.value = app.id
-    if (values.length > 0)
-      await step('values', async () => {
-        for (const [key, value] of values) await appsService.setSecret(app.id, key, value)
-      })
-    if (steps.value.some((item) => item.key === 'permissions' && item.state === 'pending'))
-      await step('permissions', async () => {
-        for (const permission of permissions.value) await adminAppsService.setPermission(app.id, permission, true)
-      })
-    await step('deploy', () => deployAndWait(app.id))
-    if (steps.value.some((item) => item.key === 'schedules')) await step('schedules', () => createSchedules(app.id))
-    succeeded.value = true
-  } catch {
-    if (installedAppId.value) {
-      error.value = 'The install stopped. The app was created; open it to fix the failed step and deploy again.'
+    stage = 'create'
+    const app = await (gitSource ? appsService.installFromGit(gitSource, name.value.trim(), runnerId.value ?? undefined) : appsService.install(sourceId, name.value.trim(), runnerId.value ?? undefined))
+    appId = app.id
+    stage = 'Saving settings and secrets'
+    for (const [key, value] of values) await appsService.setSecret(app.id, key, value)
+    stage = 'Approving the requested permissions'
+    if (isAdministrator.value && approvePermissions.value)
+      for (const permission of permissions.value) await adminAppsService.setPermission(app.id, permission, true)
+    stage = 'Creating the schedules'
+    await createSchedules(app.id)
+    stage = 'Starting the first deploy'
+    await appsService.deployStoredSource(app.id)
+    await router.push({ name: 'app-editor', params: { id: app.id } })
+  } catch (failure) {
+    if (appId) {
+      toast.add({ severity: 'warn', summary: `${name.value.trim()} was created, but the install stopped`, detail: `${stage} failed: ${message(failure, 'Failed.')} Open Overview to fix it and deploy again.` })
+      await router.push({ name: 'app-editor', params: { id: appId } })
     } else {
-      // Nothing was created, so show the form again with what the user typed.
-      error.value = steps.value.find((item) => item.state === 'failed')?.detail ?? 'The install failed. Nothing was created.'
-      steps.value = []
+      // Nothing was created, so keep every entry and offer to try again.
+      error.value = `${name.value.trim() || 'The app'} was not installed. ${message(failure, failure instanceof Error ? failure.message : 'Try again.')}`
+      installing.value = false
     }
-  } finally {
-    installing.value = false
   }
 }
 
-const started = computed(() => steps.value.length > 0)
-const succeeded = ref(false)
-const stepIcon: Record<StepState, string> = {
-  pending: 'pi pi-circle',
-  running: 'pi pi-spin pi-spinner',
-  done: 'pi pi-check-circle',
-  failed: 'pi pi-times-circle',
-  skipped: 'pi pi-minus-circle',
-}
-const scheduleSummary = computed(() =>
-  (manifest.value.schedules ?? [])
-    .filter((item) => schedules[item.name])
-    .map((item) => `${item.name} runs ${item.cron ? (describeCron(item.cron, item.timeZone) ?? `on cron ${item.cron}`) : `every ${item.intervalSeconds} seconds`}`),
-)
-
-function openInstalledApp() {
-  router.push({ name: 'app-editor', params: { id: installedAppId.value } })
-}
+const scheduleSummary = (item: { cron?: string | null; timeZone?: string | null; intervalSeconds?: number | null }) =>
+  item.cron ? (describeCron(item.cron, item.timeZone) ?? `on cron ${item.cron}`) : `every ${item.intervalSeconds} seconds`
 </script>
 
 <template>
-  <div class="install-app flex flex-column gap-4">
-    <header class="flex flex-column gap-1">
-      <h1 class="m-0">Install app</h1>
-      <p v-if="source" class="m-0 text-color-secondary">
-        <strong>{{ source.name }}</strong><template v-if="source.creatorDisplayName"> by {{ source.creatorDisplayName }}</template>
-      </p>
-    </header>
-    <Message v-if="loadError" severity="error" :closable="false">{{ loadError }}</Message>
+  <div class="install-app">
+    <div v-if="loadError" class="install-note" role="alert">{{ loadError }}</div>
     <div v-else-if="!source" class="text-color-secondary">Loading…</div>
 
     <template v-else>
-      <section v-if="started" class="install-progress" :class="{ 'install-progress--done': succeeded, 'install-progress--failed': !!error }" aria-labelledby="install-progress-title" aria-live="polite">
-        <h2 id="install-progress-title" class="m-0">
-          <template v-if="succeeded">Installed</template>
-          <template v-else-if="error">Install stopped</template>
-          <template v-else>Installing {{ name.trim() }}…</template>
-        </h2>
-        <ol class="install-steps m-0">
-          <li v-for="entry in steps" :key="entry.key" :class="`install-step install-step--${entry.state}`">
-            <i :class="stepIcon[entry.state]" aria-hidden="true"></i>
-            <span>
-              {{ entry.label }}
-              <small v-if="entry.detail" class="block text-color-secondary">{{ entry.detail }}</small>
-            </span>
-          </li>
-        </ol>
-        <Message v-if="error" severity="error" :closable="false">{{ error }}</Message>
-        <div v-if="succeeded" class="flex flex-column gap-2">
-          <p class="m-0">{{ name.trim() }} is installed and running on your server.</p>
-          <p v-if="manifest.publicAccess" class="m-0" data-testid="public-access-next">
-            {{ manifest.publicAccess.level === 'required' ? 'To work for outside callers, this app must be public.' : 'To work for outside callers, make this app public.' }}
-            Open the app, choose Change next to "Who can open it", then "Anyone on the internet".
-          </p>
-          <ul v-if="scheduleSummary.length" class="m-0">
-            <li v-for="line in scheduleSummary" :key="line">{{ line }}.</li>
-          </ul>
+      <div class="crumb"><router-link :to="{ name: 'apps-catalog' }">Catalog</router-link> / {{ source.name }}</div>
+      <header class="install-head">
+        <div class="install-icon" aria-hidden="true">{{ source.name.slice(0, 1).toUpperCase() }}</div>
+        <div class="install-title">
+          <h1>Install {{ source.name }}</h1>
+          <p v-if="source.summary">{{ source.summary }}</p>
+          <p v-else-if="source.creatorDisplayName">by {{ source.creatorDisplayName }}</p>
         </div>
-        <div v-if="installedAppId && !installing">
-          <Button :label="error ? 'Open the app to fix it' : 'Open the installed app'" icon="pi pi-arrow-right" icon-pos="right" @click="openInstalledApp" />
-        </div>
-      </section>
-
-      <div v-show="!started" class="install-layout">
-        <div class="install-main flex flex-column gap-4">
-          <div class="flex flex-column gap-1">
-            <label for="install-name">Name of your install</label>
-            <InputText id="install-name" v-model="name" maxlength="200" />
-            <small class="text-color-secondary">Your copy gets this name.</small>
-          </div>
-
-          <div class="flex flex-column gap-1">
-            <label for="install-runner">Runner</label>
-            <Select
-              v-model="runnerId"
-              input-id="install-runner"
-              :options="runnerOptions"
-              option-label="label"
-              option-value="value"
-              option-disabled="disabled"
-              placeholder="Choose where the app runs"
+        <div class="install-actions">
+          <div class="install-buttons">
+            <Button label="Cancel" severity="secondary" outlined :disabled="installing" @click="router.back()" />
+            <Button
+              :label="installing ? 'Installing…' : 'Install ' + source.name"
+              :loading="installing"
+              :disabled="installing || !name.trim() || !runnerId || missingRequired.length > 0"
+              @click="install"
             />
-            <small v-if="!runnerOptions.length" class="text-color-secondary">No Runner is available to you yet; connect one first.</small>
           </div>
+          <div class="install-state" data-testid="install-status" aria-live="polite"><span class="dot"></span>{{ statusLine }}</div>
+        </div>
+      </header>
 
-          <Message v-if="manifest.publicAccess || manifest.openPaths?.length" severity="info" :closable="false" data-testid="public-access-notice">
-            <p v-if="manifest.publicAccess" class="m-0">
-              <strong>{{ manifest.publicAccess.level === 'required' ? 'Needs public access.' : 'Works best with public access.' }}</strong>
-              {{ manifest.publicAccess.reason }}
-              New apps are private: only you and the people you share them with can open them, so callers without an Automaton sign-in get 401 unless the app is made public. After installing, open the app and choose Change next to "Who can open it", then "Anyone on the internet".
-            </p>
-            <p v-if="manifest.openPaths?.length" class="m-0">
-              These paths already answer without sign-in while the app is private, for outside calls: <code>{{ manifest.openPaths.join(', ') }}</code>. The rest of the app stays private.
-            </p>
-          </Message>
+      <div v-if="error" class="install-note" role="alert" data-testid="install-error">
+        <span>{{ error }}</span>
+        <Button label="Try again" size="small" severity="secondary" outlined :disabled="installing" @click="install" />
+      </div>
 
-          <div class="install-fields">
-            <section v-if="manifest.settings?.length" class="flex flex-column gap-2" aria-labelledby="install-settings">
-              <h3 id="install-settings" class="m-0">Settings</h3>
-              <div v-for="item in manifest.settings" :key="item.name" class="flex flex-column gap-1">
-                <label :for="`setting-${item.name}`">{{ item.name }}<span v-if="item.required"> (required)</span></label>
-                <InputText :id="`setting-${item.name}`" v-model="settings[item.name]" />
-                <small v-if="item.description" class="text-color-secondary">{{ item.description }}</small>
+      <div class="install-grid">
+        <div class="install-col">
+          <section class="card install-basics">
+            <h2>Basics</h2>
+            <div class="row2">
+              <div class="field">
+                <label for="install-name" class="lbl">Name of your install</label>
+                <InputText id="install-name" v-model="name" maxlength="200" :disabled="installing" />
+                <small class="help">Your copy gets this name. You can install the same app more than once.</small>
               </div>
-            </section>
-
-            <section v-if="manifest.secrets?.length" class="flex flex-column gap-2" aria-labelledby="install-secrets">
-              <h3 id="install-secrets" class="m-0">Secrets</h3>
-              <small class="text-color-secondary">Stored encrypted and never shown again.</small>
-              <div v-for="item in manifest.secrets" :key="item.name" class="flex flex-column gap-1">
-                <label :for="`secret-${item.name}`">{{ item.name }}<span v-if="item.optional"> (optional)</span><span v-if="item.from"> (can come from your {{ item.from.split(':')[0] }} vault)</span></label>
-                <Password
-                  v-model="secrets[item.name]"
-                  :input-id="`secret-${item.name}`"
-                  :feedback="false"
-                  toggle-mask
-                  autocomplete="off"
-                />
-                <small v-if="item.description" class="text-color-secondary">{{ item.description }}</small>
+              <div class="field">
+                <label for="install-runner" class="lbl">Runner</label>
+                <Select v-model="runnerId" input-id="install-runner" :options="runnerOptions" option-label="label" option-value="value" option-disabled="disabled" placeholder="Choose where the app runs" :disabled="installing" />
+                <small class="help">{{ runnerOptions.length ? 'Where the app runs' : 'No Runner is available to you yet; connect one first.' }}</small>
               </div>
-            </section>
-          </div>
+            </div>
+          </section>
+
+          <section v-if="settingItems.length || secretItems.length" class="card install-list-card">
+            <div class="tools">
+              <div class="tabs" role="tablist">
+                <button type="button" role="tab" class="tab" :class="{ on: tab === 'settings' }" :aria-selected="tab === 'settings'" @click="tab = 'settings'">Settings<span class="cnt">{{ settingItems.length }}</span></button>
+                <button type="button" role="tab" class="tab" :class="{ on: tab === 'secrets' }" :aria-selected="tab === 'secrets'" @click="tab = 'secrets'">Secrets<span class="cnt">{{ secretItems.length }}</span></button>
+              </div>
+              <div class="filters">
+                <InputText v-model="filterText" :placeholder="tab === 'settings' ? 'Filter settings' : 'Filter secrets'" aria-label="Filter" class="filter-box" />
+                <div class="seg" role="group" aria-label="Show">
+                  <button type="button" :class="{ on: show === 'all' }" @click="show = 'all'">All {{ counts.all }}</button>
+                  <button type="button" :class="{ on: show === 'required' }" @click="show = 'required'">Required {{ counts.required }}</button>
+                  <button type="button" :class="{ on: show === 'filled' }" @click="show = 'filled'">Filled {{ counts.filled }}</button>
+                </div>
+              </div>
+            </div>
+            <p v-if="tab === 'secrets'" class="help m-0">Stored encrypted and never shown again.</p>
+            <div class="list" role="tabpanel">
+              <p v-if="!groups.length" class="help">Nothing matches.</p>
+              <template v-for="group in groups" :key="group.title">
+                <div class="grp">{{ group.title }}</div>
+                <div v-for="row in group.items" :key="row.name" class="srow">
+                  <div class="sname">
+                    <label :for="`${tab}-${row.name}`" class="mono">{{ row.name }}</label>
+                    <span v-if="row.required" class="pill">Required</span>
+                  </div>
+                  <div class="value">
+                    <InputText
+                      :id="`${tab}-${row.name}`"
+                      :model-value="valueOf(row)"
+                      :type="tab === 'secrets' && !revealed[row.name] ? 'password' : 'text'"
+                      :autocomplete="tab === 'secrets' ? 'off' : undefined"
+                      :placeholder="'Empty'"
+                      :class="{ 'is-missing': isEmptyRequired(row) }"
+                      :disabled="installing"
+                      @update:model-value="(value) => setValue(row, String(value ?? ''))"
+                    />
+                    <button v-if="tab === 'secrets'" type="button" class="show" :aria-label="`${revealed[row.name] ? 'Hide' : 'Show'} ${row.name}`" @click="revealed[row.name] = !revealed[row.name]">{{ revealed[row.name] ? 'Hide' : 'Show' }}</button>
+                  </div>
+                  <span class="help" :title="row.description ?? row.note ?? undefined">{{ row.description ?? row.note }}</span>
+                </div>
+              </template>
+            </div>
+          </section>
+
+          <section v-if="permissions.length || manifest.schedules?.length" class="card install-extras">
+            <template v-if="permissions.length">
+              <h2>Permissions</h2>
+              <div class="perm-list"><code v-for="permission in permissions" :key="permission">{{ permission }}</code></div>
+              <div v-if="isAdministrator" class="check">
+                <Checkbox v-model="approvePermissions" input-id="approve-permissions" binary :disabled="installing" />
+                <label for="approve-permissions">Approve these permissions for this install</label>
+              </div>
+              <p v-else class="help m-0">A system administrator must approve these before the app can use them.</p>
+            </template>
+            <template v-if="manifest.schedules?.length">
+              <h2>Schedules</h2>
+              <div v-for="item in manifest.schedules" :key="item.name" class="check">
+                <Checkbox v-model="schedules[item.name]" :input-id="`schedule-${item.name}`" binary :disabled="installing" />
+                <label :for="`schedule-${item.name}`">
+                  {{ item.name }}
+                  <small class="help block">Runs <code>{{ item.action }}</code> {{ scheduleSummary(item) }}<template v-if="item.description"> · {{ item.description }}</template></small>
+                </label>
+              </div>
+            </template>
+          </section>
         </div>
 
-        <aside class="install-side flex flex-column gap-4">
-          <section class="install-summary flex flex-column gap-2" aria-labelledby="install-about">
-            <h3 id="install-about" class="m-0">About this app</h3>
-            <p v-if="source.summary" class="m-0">{{ source.summary }}</p>
-            <dl v-if="source.git" class="install-source m-0">
-              <dt>Source</dt>
-              <dd><a :href="`https://github.com/${source.git.repo}`" target="_blank" rel="noopener">{{ source.git.repo }}</a><template v-if="source.git.folder"> / {{ source.git.folder }}</template></dd>
-              <dt>Pinned commit</dt>
-              <dd><a :href="`https://github.com/${source.git.repo}/tree/${source.git.commit}/${source.git.folder}`" target="_blank" rel="noopener"><code>{{ source.git.commit.slice(0, 12) }}</code></a></dd>
+        <aside class="install-col install-side">
+          <section class="card" data-testid="public-access-notice">
+            <h2>Who can open it</h2>
+            <div class="install-state"><span class="dot"></span>Private after install: you and people you share with</div>
+            <p v-if="manifest.publicAccess" class="help m-0">
+              {{ manifest.publicAccess.level === 'required' ? 'Needs public access.' : 'Works best public:' }}
+              {{ manifest.publicAccess.reason }}
+              Change it on the app page after installing: choose Change next to "Who can open it", then "Anyone on the internet".
+            </p>
+            <p v-if="manifest.openPaths?.length" class="help m-0">
+              These paths already answer without sign-in while the app is private: <code>{{ manifest.openPaths.join(', ') }}</code>.
+            </p>
+          </section>
+
+          <section class="card">
+            <h2>About this app</h2>
+            <dl v-if="source.git" class="install-source">
+              <div class="kv first"><dt>Source</dt><dd><a :href="`https://github.com/${source.git.repo}`" target="_blank" rel="noopener">{{ source.git.repo }}</a><template v-if="source.git.folder"> / {{ source.git.folder }}</template></dd></div>
+              <div class="kv"><dt>Pinned commit</dt><dd><a :href="`https://github.com/${source.git.repo}/tree/${source.git.commit}/${source.git.folder}`" target="_blank" rel="noopener"><code>{{ source.git.commit.slice(0, 12) }}</code></a></dd></div>
+              <div class="kv"><dt>Permissions</dt><dd>{{ permissions.length ? `${permissions.length} requested` : 'None requested' }}</dd></div>
             </dl>
-            <small class="text-color-secondary">You get your own copy; you can install the same app more than once.</small>
+            <p v-else class="help m-0">Permissions: {{ permissions.length ? `${permissions.length} requested` : 'None requested' }}</p>
           </section>
 
-          <section v-if="readmeHtml" class="install-summary flex flex-column gap-2" aria-labelledby="install-readme">
-            <h3 id="install-readme" class="m-0">README</h3>
+          <section v-if="readmeHtml" class="card install-readme">
+            <h2>README</h2>
             <article class="prose" data-testid="install-readme" v-html="readmeHtml" />
-          </section>
-
-          <section v-if="permissions.length" class="install-summary flex flex-column gap-2" aria-labelledby="install-permissions">
-            <h3 id="install-permissions" class="m-0">Permissions</h3>
-            <ul class="m-0"><li v-for="permission in permissions" :key="permission"><code>{{ permission }}</code></li></ul>
-            <div v-if="isAdministrator" class="flex align-items-center gap-2">
-              <Checkbox v-model="approvePermissions" input-id="approve-permissions" binary />
-              <label for="approve-permissions">Approve these permissions for this install</label>
-            </div>
-            <Message v-else severity="info" :closable="false">A system administrator must approve these before the app can use them.</Message>
-          </section>
-
-          <section v-if="manifest.schedules?.length" class="install-summary flex flex-column gap-2" aria-labelledby="install-schedules">
-            <h3 id="install-schedules" class="m-0">Schedules</h3>
-            <div v-for="item in manifest.schedules" :key="item.name" class="flex align-items-start gap-2">
-              <Checkbox v-model="schedules[item.name]" :input-id="`schedule-${item.name}`" binary />
-              <label :for="`schedule-${item.name}`">
-                {{ item.name }}
-                <small class="text-color-secondary block">
-                  Runs <code>{{ item.action }}</code> {{ item.cron ? (describeCron(item.cron, item.timeZone) ?? `on cron ${item.cron}`) : `every ${item.intervalSeconds} seconds` }}<template v-if="item.description"> · {{ item.description }}</template>
-                </small>
-              </label>
-            </div>
           </section>
         </aside>
       </div>
-
-      <template v-if="!started">
-        <Message v-if="error" severity="error" :closable="false">{{ error }}</Message>
-        <Message v-if="missingRequired.length" severity="warn" :closable="false">Still needed: {{ missingRequired.join(', ') }}</Message>
-        <div>
-          <Button
-            label="Install"
-            icon="pi pi-download"
-            :disabled="!name.trim() || !runnerId || missingRequired.length > 0"
-            @click="install"
-          />
-        </div>
-      </template>
     </template>
   </div>
 </template>
 
 <style scoped>
+.install-app { display: flex; flex-direction: column; gap: 14px; height: calc(100dvh - 8rem); min-height: 0; color: var(--ink); }
+.crumb { font-size: 13px; color: var(--ink-soft); }
+.crumb a, .install-source a { color: var(--signal-ink); text-decoration: none; }
+.install-head { display: flex; align-items: center; gap: 14px; }
+.install-icon { width: 44px; height: 44px; border-radius: 11px; background: var(--ink); color: var(--paper); display: flex; align-items: center; justify-content: center; font-family: var(--display); font-weight: 700; font-size: 20px; flex: none; }
+.install-title { flex: 1; min-width: 0; }
+h1 { margin: 0; font-family: var(--display); font-size: 26px; line-height: 1.15; }
+h2 { margin: 0; font-family: var(--display); font-size: 16px; }
+.install-title p { margin: 2px 0 0; color: var(--ink-soft); font-size: 13px; }
+.install-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex: none; }
+.install-buttons { display: flex; gap: 10px; }
+.install-state { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ink-soft); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-soft); flex: none; }
+.install-note { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 14px; border: 1px solid var(--signal); border-radius: 10px; background: var(--panel); color: var(--signal-ink); font-size: 13px; }
+.install-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; }
+.install-col { display: flex; flex-direction: column; gap: 16px; min-height: 0; min-width: 0; }
+.card { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; box-sizing: border-box; min-width: 0; }
+.install-basics, .install-extras { flex: none; }
+.install-list-card { flex: 1; min-height: 0; padding-bottom: 0; }
+.install-side { overflow-y: auto; }
+.install-readme { max-height: 14rem; overflow: auto; }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.lbl { font-weight: 600; font-size: 13px; }
+.help { font-size: 12px; color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.help.block { white-space: normal; }
+.mono, code { font-family: var(--mono); font-size: 12.5px; }
+.pill { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--panel); color: var(--signal-ink); border: 1px solid var(--signal); white-space: nowrap; }
+.tools { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.tabs { display: flex; gap: 16px; }
+.tab { padding: 0 0 6px; border: 0; border-bottom: 2px solid transparent; background: none; font-family: var(--display); font-weight: 700; font-size: 16px; color: var(--ink-soft); cursor: pointer; }
+.tab.on { color: var(--ink); border-bottom-color: var(--signal); }
+.cnt { font-family: var(--body); font-size: 12px; font-weight: 600; margin-left: 4px; }
+.filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.filter-box { width: 190px; }
+.seg { display: flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+.seg button { height: 32px; padding: 0 10px; border: 0; background: transparent; color: var(--ink-soft); font-family: inherit; font-size: 12.5px; white-space: nowrap; cursor: pointer; }
+.seg button.on { background: var(--ink); color: var(--paper); }
+.list { flex: 1; min-height: 0; overflow: auto; margin: 0 -18px; padding: 0 18px 4px; }
+.grp { position: sticky; top: 0; z-index: 1; background: var(--paper); font-size: 12px; font-weight: 600; color: var(--ink-soft); padding: 10px 0 6px; border-bottom: 1px solid var(--line); }
+.srow { display: grid; grid-template-columns: 220px minmax(0, 1fr) 220px; gap: 14px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--row-line); }
+.sname { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.value { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.value :deep(input) { width: 100%; min-width: 0; }
+.value :deep(input.is-missing) { border-color: var(--signal); box-shadow: 0 0 0 1px var(--signal); }
+.show { border: 0; background: none; color: var(--signal-ink); font-size: 12.5px; cursor: pointer; }
+.check { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; }
+.perm-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.kv { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.kv.first { border-top: 0; }
+.kv dt { color: var(--ink-soft); }
+.kv dd { margin: 0; overflow-wrap: anywhere; text-align: right; }
+.install-source { margin: 0; }
 .prose :deep(.table-scroll) { overflow-x: auto; max-width: 100%; margin: 12px 0; }
 .prose :deep(table) { border-collapse: collapse; font-size: 14px; }
 .prose :deep(th), .prose :deep(td) { border: 1px solid var(--line); padding: 6px 10px; vertical-align: top; }
-.install-app {
-  max-width: 72rem;
-}
-
-.install-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(16rem, 2fr);
-  gap: 1.5rem;
-  align-items: start;
-}
-
-.install-fields {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
-  gap: 1.5rem;
-  align-items: start;
-}
-
-.install-summary,
-.install-progress {
-  padding: 1rem 1.25rem;
-  border: 1px solid var(--p-content-border-color);
-  border-radius: var(--p-content-border-radius);
-  background: var(--p-content-background);
-}
-
-.install-source a {
-  color: var(--p-primary-color);
-}
-
-.install-source dt {
-  color: var(--p-text-muted-color);
-  font-size: 0.85rem;
-}
-
-.install-source dd {
-  margin: 0 0 0.5rem;
-  overflow-wrap: anywhere;
-}
-
-.install-progress {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-}
-
-.install-progress--done {
-  border-color: var(--p-green-500);
-}
-
-.install-progress--failed {
-  border-color: var(--p-red-500);
-}
-
-.install-steps {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  padding: 0;
-  list-style: none;
-}
-
-.install-step {
-  display: flex;
-  gap: 0.6rem;
-  align-items: flex-start;
-}
-
-.install-step--pending,
-.install-step--skipped {
-  color: var(--p-text-muted-color);
-}
-
-.install-step--running i {
-  color: var(--p-primary-color);
-}
-
-.install-step--done i {
-  color: var(--p-green-500);
-}
-
-.install-step--failed i {
-  color: var(--p-red-500);
-}
 
 @media (max-width: 900px) {
-  .install-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
+  .install-app { height: auto; }
+  .install-head { flex-wrap: wrap; }
+  .install-actions { align-items: stretch; width: 100%; order: 3; }
+  .install-buttons > * { flex: 1; }
+  .install-grid { grid-template-columns: minmax(0, 1fr); }
+  .install-list-card { padding-bottom: 12px; }
+  .list { overflow: visible; }
+  .row2 { grid-template-columns: 1fr; }
+  .srow { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .help { white-space: normal; }
+  .filter-box { width: 100%; }
+  .filters { width: 100%; }
 }
 </style>

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import PrimeVue from 'primevue/config'
 import InstallAppView from './InstallAppView.vue'
@@ -7,8 +7,11 @@ import { appsService } from '../services/apps.service'
 import { actionSchedulesService } from '../services/action-schedules.service'
 import { adminAppsService } from '@/features/admin/services/adminAppsService'
 
+const push = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
+const toastAdd = vi.hoisted(() => vi.fn())
 const routeState = vi.hoisted(() => ({ route: { params: { sourceAppId: 'src-1' } as Record<string, string>, query: {} as Record<string, string> } }))
-vi.mock('vue-router', () => ({ useRoute: () => routeState.route, useRouter: () => ({ push: vi.fn() }) }))
+vi.mock('vue-router', () => ({ useRoute: () => routeState.route, useRouter: () => ({ push, back: vi.fn() }) }))
+vi.mock('primevue/usetoast', () => ({ useToast: () => ({ add: toastAdd }) }))
 vi.mock('@/features/auth/stores/auth.store', () => ({ useAuthStore: () => ({ user: { roles: ['SysAdmin'] } }) }))
 vi.mock('../services/apps.service', () => ({
   appsService: {
@@ -23,6 +26,7 @@ vi.mock('@/features/admin/services/adminAppsService', () => ({ adminAppsService:
 window.matchMedia ??= (() => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} })) as never
 
 describe('InstallAppView', () => {
+  beforeEach(() => { push.mockClear(); toastAdd.mockClear() })
   it('says before installing that the app needs public access and which paths are open, and lets optional secrets stay empty', async () => {
     vi.mocked(appsService.getInstallSource).mockResolvedValue({
       id: 'src-1', name: 'Heartbeat', creatorDisplayName: 'Me',
@@ -32,31 +36,60 @@ describe('InstallAppView', () => {
         secrets: [{ name: 'WEBHOOK_URL', optional: true }],
       },
     })
-    const wrapper = mount(InstallAppView, { global: { plugins: [PrimeVue] } })
+    const wrapper = mount(InstallAppView, { global: { plugins: [PrimeVue], stubs: { RouterLink: true } } })
     await flushPromises()
 
     const notice = wrapper.get('[data-testid="public-access-notice"]').text()
     expect(notice).toContain('Needs public access.')
     expect(notice).toContain('Your jobs check in from outside.')
     expect(notice).toContain('/ping/*')
-    expect(wrapper.text()).toContain('(optional)')
-    const install = wrapper.findAll('button').find((b) => b.text().includes('Install'))!
+    expect(wrapper.text()).toContain('Optional')
+    const install = wrapper.findAll('button').find((b) => b.text().startsWith('Install'))!
     expect(install.attributes('disabled')).toBeUndefined()
   })
 
   it('shows the app README before install, and nothing when the app ships none', async () => {
     vi.mocked(appsService.getInstallSource).mockResolvedValue({ id: 'src-1', name: 'Sample App', readme: '# Sample App\n\nDoes a **sample** job.', application: {} })
-    const wrapper = mount(InstallAppView, { global: { plugins: [PrimeVue] } })
+    const wrapper = mount(InstallAppView, { global: { plugins: [PrimeVue], stubs: { RouterLink: true } } })
     await flushPromises()
     expect(wrapper.get('[data-testid="install-readme"]').html()).toContain('<strong>sample</strong>')
 
     vi.mocked(appsService.getInstallSource).mockResolvedValue({ id: 'src-1', name: 'Plain', application: {} })
-    const plain = mount(InstallAppView, { global: { plugins: [PrimeVue] } })
+    const plain = mount(InstallAppView, { global: { plugins: [PrimeVue], stubs: { RouterLink: true } } })
     await flushPromises()
     expect(plain.find('[data-testid="install-readme"]').exists()).toBe(false)
   })
 
-  it('installs with settings, secrets, approval and a schedule, in order', async () => {
+  it('keeps settings and secrets apart and names the missing required setting until it is filled', async () => {
+    vi.mocked(appsService.getInstallSource).mockResolvedValue({
+      id: 'src-1', name: 'Ghost',
+      application: {
+        settings: [{ name: 'GHOST_URL', required: true }, { name: 'SMTP_HOST' }, { name: 'SMTP_PORT', default: '587' }],
+        secrets: [{ name: 'SMTP_PASSWORD' }, { name: 'MAILGUN_KEY', optional: true }],
+      },
+    })
+    const wrapper = mount(InstallAppView, { global: { plugins: [PrimeVue], stubs: { RouterLink: true } } })
+    await flushPromises()
+    const install = () => wrapper.findAll('button').find((b) => b.text().startsWith('Install Ghost'))!
+
+    expect(wrapper.find('#settings-GHOST_URL').exists()).toBe(true)
+    expect(wrapper.find('#secrets-SMTP_PASSWORD').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="install-status"]').text()).toContain('Fill GHOST_URL, SMTP_PASSWORD to install')
+    expect(install().attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain('SMTP_*')
+
+    await wrapper.findAll('[role="tab"]')[1]!.trigger('click')
+    expect(wrapper.find('#settings-GHOST_URL').exists()).toBe(false)
+    expect(wrapper.get('#secrets-SMTP_PASSWORD').attributes('type')).toBe('password')
+    await wrapper.get('#secrets-SMTP_PASSWORD').setValue('shh')
+    await wrapper.findAll('[role="tab"]')[0]!.trigger('click')
+    expect(wrapper.get('[data-testid="install-status"]').text()).toContain('Fill GHOST_URL to install')
+    await wrapper.get('#settings-GHOST_URL').setValue('https://blog.example.com')
+    expect(wrapper.get('[data-testid="install-status"]').text()).toContain('Required 2 of 2 filled')
+    expect(install().attributes('disabled')).toBeUndefined()
+  })
+
+  it('installs, locks the form, starts the deploy without waiting and opens the app', async () => {
     vi.mocked(appsService.getInstallSource).mockResolvedValue({
       id: 'src-1', name: 'Off-site Backup', creatorDisplayName: 'Me',
       application: {
@@ -67,16 +100,23 @@ describe('InstallAppView', () => {
       },
     })
     vi.mocked(appsService.install).mockResolvedValue({ id: 'new-1' } as never)
-    vi.mocked(appsService.deployStoredSource).mockResolvedValue({ operationId: 'op', status: 'Pending' })
-    vi.mocked(appsService.getDeploymentOperation).mockResolvedValue({ operationId: 'op', status: 'Succeeded' })
-    const wrapper = mount(InstallAppView, { global: { plugins: [PrimeVue] } })
+    let release!: () => void
+    vi.mocked(appsService.deployStoredSource).mockReturnValue(new Promise((resolve) => { release = () => resolve({ operationId: 'op', status: 'Pending' }) }))
+    const wrapper = mount(InstallAppView, { global: { plugins: [PrimeVue], stubs: { RouterLink: true } } })
     await flushPromises()
 
-    expect(wrapper.find('[data-testid="public-access-notice"]').exists()).toBe(false)
-    const install = () => wrapper.findAll('button').find((b) => b.text().includes('Install'))!
+    expect(wrapper.find('[data-testid="public-access-notice"]').text()).toContain('Who can open it')
+    const install = () => wrapper.findAll('button').find((b) => b.text().startsWith('Install'))!
     expect(install().attributes('disabled')).toBeDefined() // secret still missing
-    await wrapper.find('#secret-S3_SECRET_ACCESS_KEY').setValue('shh')
+    await wrapper.findAll('[role="tab"]')[1]!.trigger('click')
+    await wrapper.find('#secrets-S3_SECRET_ACCESS_KEY').setValue('shh')
     await install().trigger('click')
+    await flushPromises()
+
+    expect(wrapper.findAll('button').some((b) => b.text() === 'Installing…')).toBe(true)
+    expect(wrapper.get('#install-name').attributes('disabled')).toBeDefined()
+    expect(push).not.toHaveBeenCalled()
+    release()
     await flushPromises()
 
     expect(appsService.install).toHaveBeenCalledWith('src-1', 'Off-site Backup', 'r1')
@@ -86,24 +126,43 @@ describe('InstallAppView', () => {
     expect(actionSchedulesService.create).toHaveBeenCalledWith(expect.objectContaining({
       applicationId: 'new-1', actionKey: 'upload', scheduleType: 'Cron', cronExpression: '30 3 * * *',
     }))
-    expect(wrapper.text()).not.toContain('shh')
-    expect(wrapper.get('.install-progress').text()).toContain('Installed')
-    expect(wrapper.get('.install-progress').text()).toContain('Deploy and start the app')
-    expect(wrapper.get('.install-progress').text()).toContain('Nightly runs every day at 03:30 UTC')
-    expect(wrapper.text()).toContain('Open the installed app')
+    expect(appsService.getDeploymentOperation).not.toHaveBeenCalled()
+    expect(push).toHaveBeenCalledWith({ name: 'app-editor', params: { id: 'new-1' } })
   })
 
-  it('shows the form again with the error when nothing was created', async () => {
-    vi.mocked(appsService.getInstallSource).mockResolvedValue({ id: 'src-1', name: 'Off-site Backup', creatorDisplayName: 'Me', application: {} })
-    vi.mocked(appsService.install).mockRejectedValue(new Error('Name already used'))
-    const wrapper = mount(InstallAppView, { global: { plugins: [PrimeVue] } })
+  it('opens the app with a message naming the failed step when something fails after it exists', async () => {
+    vi.mocked(appsService.getInstallSource).mockResolvedValue({ id: 'src-1', name: 'Backup', application: { permissions: ['backups:read'] } })
+    vi.mocked(appsService.install).mockResolvedValue({ id: 'new-3' } as never)
+    vi.mocked(adminAppsService.setPermission).mockRejectedValueOnce(new Error('nope'))
+    const wrapper = mount(InstallAppView, { global: { plugins: [PrimeVue], stubs: { RouterLink: true } } })
     await flushPromises()
-    await wrapper.findAll('button').find((b) => b.text().includes('Install'))!.trigger('click')
+    await wrapper.findAll('button').find((b) => b.text().startsWith('Install'))!.trigger('click')
     await flushPromises()
 
-    expect(wrapper.find('.install-progress').exists()).toBe(false)
-    expect(wrapper.text()).toContain('Name already used')
-    expect(wrapper.find('#install-name').exists()).toBe(true)
+    expect(toastAdd).toHaveBeenCalledWith(expect.objectContaining({ detail: expect.stringContaining('Approving the requested permissions failed') }))
+    expect(push).toHaveBeenCalledWith({ name: 'app-editor', params: { id: 'new-3' } })
+  })
+
+  it('keeps every entry and offers Try again when nothing was created', async () => {
+    vi.mocked(appsService.getInstallSource).mockResolvedValue({ id: 'src-1', name: 'Ghost', application: { settings: [{ name: 'GHOST_URL', required: true }] } })
+    vi.mocked(appsService.install).mockRejectedValueOnce(new Error('Automaton-Runner-01 is offline'))
+    const wrapper = mount(InstallAppView, { global: { plugins: [PrimeVue], stubs: { RouterLink: true } } })
+    await flushPromises()
+    await wrapper.get('#settings-GHOST_URL').setValue('https://blog.example.com')
+    await wrapper.get('#install-name').setValue('My blog')
+    await wrapper.findAll('button').find((b) => b.text().startsWith('Install'))!.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="install-error"]').text()).toContain('My blog was not installed. Automaton-Runner-01 is offline')
+    expect((wrapper.get('#settings-GHOST_URL').element as HTMLInputElement).value).toBe('https://blog.example.com')
+    expect((wrapper.get('#install-name').element as HTMLInputElement).value).toBe('My blog')
+    expect(push).not.toHaveBeenCalled()
+
+    vi.mocked(appsService.install).mockResolvedValueOnce({ id: 'new-4' } as never)
+    vi.mocked(appsService.deployStoredSource).mockResolvedValue({ operationId: 'op', status: 'Pending' })
+    await wrapper.findAll('button').find((b) => b.text() === 'Try again')!.trigger('click')
+    await flushPromises()
+    expect(push).toHaveBeenCalledWith({ name: 'app-editor', params: { id: 'new-4' } })
   })
 
   it('installs from a pinned Git source, shows where it comes from and never calls the store install', async () => {
@@ -114,16 +173,15 @@ describe('InstallAppView', () => {
     })
     vi.mocked(appsService.installFromGit).mockResolvedValue({ id: 'new-2' } as never)
     vi.mocked(appsService.deployStoredSource).mockResolvedValue({ operationId: 'op', status: 'Pending' })
-    vi.mocked(appsService.getDeploymentOperation).mockResolvedValue({ operationId: 'op', status: 'Succeeded' })
     vi.mocked(appsService.install).mockClear()
-    const wrapper = mount(InstallAppView, { global: { plugins: [PrimeVue] } })
+    const wrapper = mount(InstallAppView, { global: { plugins: [PrimeVue], stubs: { RouterLink: true } } })
     await flushPromises()
 
     expect(appsService.getGitInstallSource).toHaveBeenCalledWith({ repo: 'o/apps', folder: 'm/backup', commit })
     expect(wrapper.text()).toContain('o/apps')
     expect(wrapper.text()).toContain('a'.repeat(12))
     expect(wrapper.text()).toContain('backups:read')
-    await wrapper.findAll('button').find((b) => b.text().includes('Install'))!.trigger('click')
+    await wrapper.findAll('button').find((b) => b.text().startsWith('Install'))!.trigger('click')
     await flushPromises()
 
     expect(appsService.installFromGit).toHaveBeenCalledWith({ repo: 'o/apps', folder: 'm/backup', commit }, 'Backup', 'r1')
