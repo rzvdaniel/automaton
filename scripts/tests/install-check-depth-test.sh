@@ -61,4 +61,13 @@ grep -q '^label create nightly-check' "$work/log" || fail_test 'the nightly-chec
 grep -q '^issue list .*--label nightly-check' "$work/log" || fail_test 'existing issues must be looked up by the nightly-check label'
 grep -q '^issue create .*--label nightly-check' "$work/log" || fail_test 'the issue must carry the nightly-check label'
 
+# 6. No path fetches a CLI from an older release (#2097): base installs use the candidate CLI (install_cli_binary)
+# when the run provides one, otherwise the release under check. The server installer may still come from the
+# previous release (the upgrade test installs it); only the CLI source is pinned.
+checks_body=$(sed -n '/^checks() {/,/^}/p' "$script")
+[[ "$checks_body" != *cli_ver* ]] || fail_test 'checks() must not take a CLI version (an older release has no CLI files)'
+grep -qF 'releases/download/server-v$VERSION/install.sh' <<< "$checks_body" || fail_test 'checks() must download the CLI of the release under check'
+! grep -Eq '(^|[[:space:]])checks "[^"]*" +[^[:space:]]+ +[^[:space:]]' "$script" || fail_test 'no checks call may pass a third (CLI version) argument'
+grep -q 'install_cli_binary' "$script" || fail_test 'base installs must still use the candidate CLI when the run provides one'
+
 echo 'install-check-depth-test: ok'
