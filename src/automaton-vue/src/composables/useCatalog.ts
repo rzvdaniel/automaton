@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { initialsOf } from './appDisplay'
 
 // The official catalog of installable app sources, read from its public GitHub repository.
 export const OFFICIAL_CATALOG_REPO = 'rzvdaniel/automaton-apps'
@@ -19,12 +20,14 @@ interface CatalogFileEntry {
   license?: string
   recommended?: boolean
   recommendedOrder?: number
+  publisher?: { name?: string }
 }
 
 export interface CatalogEntry {
   id: string
   name: string
   summary: string
+  author: string
   category: string
   folder: string
   minServerVersion: string
@@ -79,11 +82,6 @@ export function matchesSearch(app: CatalogEntry, query: string): boolean {
   return [app.name, app.summary, app.category, ...app.tags].some((t) => t.toLowerCase().includes(q))
 }
 
-function initialsOf(name: string) {
-  const words = name.replace(/^Automaton\s+/i, '').split(/\s+/).filter(Boolean)
-  return words.slice(0, 2).map((w) => w[0]!.toUpperCase()).join('') || '?'
-}
-
 export function toCatalogEntries(file: { repo?: string; apps?: CatalogFileEntry[] }): CatalogEntry[] {
   const repo = file.repo || OFFICIAL_CATALOG_REPO
   return (file.apps ?? [])
@@ -92,6 +90,7 @@ export function toCatalogEntries(file: { repo?: string; apps?: CatalogFileEntry[
       id: a.id,
       name: a.name.replace(/^Automaton\s+/i, ''),
       summary: a.summary ?? '',
+      author: a.publisher?.name?.trim() || 'Automaton',
       category: a.category || 'Other',
       folder: a.folder,
       minServerVersion: a.minServerVersion ?? '',
@@ -107,6 +106,21 @@ export function toCatalogEntries(file: { repo?: string; apps?: CatalogFileEntry[
       recommended: a.recommended === true,
       recommendedOrder: a.recommendedOrder ?? Number.MAX_SAFE_INTEGER,
     }))
+}
+
+// The long "About" text comes from the app's own automaton.json at the pinned commit.
+// Only the description field is read; the README is never fetched or rendered (#2041).
+export async function fetchCatalogDescription(app: Pick<CatalogEntry, 'repo' | 'folder' | 'commit'>): Promise<string | null> {
+  const url = assetUrl(app.repo, app.folder, app.commit, 'automaton.json')
+  if (!url) return null
+  try {
+    const response = await fetch(url, { cache: 'no-cache', signal: AbortSignal.timeout(10000) })
+    if (!response.ok) return null
+    const description = (await response.json() as { description?: unknown }).description
+    return typeof description === 'string' && description.trim() ? description.trim() : null
+  } catch {
+    return null
+  }
 }
 
 export function useCatalog() {

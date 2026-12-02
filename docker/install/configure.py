@@ -182,8 +182,9 @@ def ensure_security_headers(root):
 
 
 def store_router(domain, resolver):
+    # store.<domain> is answered by the API (#1931): it redirects to the server's public Front Keeper or shows an install hint.
     return dict(entryPoints=['websecure'], rule=f'Host(`store.{domain}`)', service='store',
-                tls=tls_block(resolver), priority=100, middlewares=['security-headers@file'])
+                tls=tls_block(resolver), priority=100, middlewares=['security-headers@file', 'store-path'])
 
 
 def studio_paths_router(domain, resolver):
@@ -215,33 +216,22 @@ def ensure_studio_paths(root):
 
 
 def ensure_store(root):
-    """Add the public app store to an installation; idempotent and safe for existing installations."""
+    """Route store.<domain> to the API's Front Keeper redirect; idempotent and safe for existing installations."""
     state = json.loads((root / 'installation.json').read_text())
     domain = state['domain']
     resolver = host_resolver(state.get('tls_mode'))
-    urls = public_urls(domain)
-    store_config = root / 'store-runtime-config.js'
-    write_new(store_config, 'globalThis.__AUTOMATON_CONFIG__ = ' + json.dumps(dict(
-        apiBaseUrl=urls['api'], publicAppsBaseUrl=urls['apps'], studioUrl=urls['studio'], storeTitle='App Store')) + ';\n')
-    store_config.chmod(0o644)  # Public URLs only; readable by the nginx worker through its bind mount.
-    settings_path = root / 'appsettings.Production.json'
-    settings = json.loads(settings_path.read_text())
-    origins = settings.setdefault('Cors', {}).setdefault('AllowedOrigins', []) if isinstance(settings, dict) else None
-    if not isinstance(origins, list):
-        raise ValueError(f'{settings_path} must contain Cors.AllowedOrigins as a list.')
-    if urls['store'] not in origins:
-        origins.append(urls['store'])
-        replace_json(settings_path, settings)
     (root / 'dynamic').mkdir(exist_ok=True, mode=0o700)
     # A separate dynamic file: adopted installations may keep a hand-written YAML installation.yml.
     store_yml = root / 'dynamic' / 'store.yml'
     store_content = json.dumps({'http': {
         'routers': {'store': store_router(domain, resolver)},
-        'services': {'store': {'loadBalancer': {'servers': [{'url': 'http://store:80'}]}}},
+        'middlewares': {'store-path': {'replacePath': {'path': '/api/public/store/front'}}},
+        'services': {'store': {'loadBalancer': {'servers': [{'url': 'http://api:8080'}]}}},
     }})
     if store_yml.exists() and store_yml.read_text() != store_content and store_yml.read_text().lstrip().startswith('{'):
-        store_yml.unlink()  # Ours (JSON); earlier versions lacked the security-headers middleware.
+        store_yml.unlink()  # Ours (JSON); earlier versions pointed at the retired store container.
     write_new(store_yml, store_content)
+    (root / 'store-runtime-config.js').unlink(missing_ok=True)  # Only the retired store container read it.
 
 
 def ensure_custom_domain_resolver(root):

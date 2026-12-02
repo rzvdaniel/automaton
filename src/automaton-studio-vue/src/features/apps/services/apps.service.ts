@@ -80,6 +80,16 @@ export type AppActionExecution = {
   completedAtUtc?: string
 }
 
+/** A saved version of an app's source (a restore point). */
+export type AppSavedVersion = {
+  id: string
+  versionNumber: number
+  summary: string
+  reason?: string | null
+  createdAt: string
+  restorable: boolean
+}
+
 export type AppActionVersion = {
   version: string
   contentHash?: string
@@ -444,6 +454,18 @@ class AppsService {
   /** Replaces the app's files with the catalog's newer commit and redeploys it (data, settings, secrets and schedules stay). */
   async applyCatalogUpdate(id: string, confirmEdited: boolean): Promise<DeploymentOperation> {
     const { data } = await apiClient.post<DeploymentOperation>(`/api/catalog/apps/${id}/update`, { confirmEdited })
+    return data
+  }
+
+  /** Saved versions of the app's source, newest first. */
+  async listSavedVersions(id: string): Promise<AppSavedVersion[]> {
+    const { data } = await apiClient.get<AppSavedVersion[]>(`/api/apps/${id}/versions`)
+    return data
+  }
+
+  /** Puts a saved version's files back (the current ones are saved first) and redeploys; returns the pending operation. */
+  async restoreSavedVersion(id: string, versionNumber: number): Promise<DeploymentOperation> {
+    const { data } = await apiClient.post<DeploymentOperation>(`/api/apps/${id}/versions/${versionNumber}/restore`)
     return data
   }
 

@@ -1,7 +1,7 @@
 name: Finish install-check PR
 
 # When a branch Release install check finishes for a PR on any same-repository branch, merge through the gate if green,
-# or quote the failing step and move the card back to Ready for agents if red (#1932).
+# or quote the failing step and stop the card in Inbox if red: nothing retries without the owner (#2016).
 on:
   workflow_run:
     workflows: ['Release install check']

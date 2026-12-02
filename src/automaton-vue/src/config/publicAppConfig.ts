@@ -31,9 +31,11 @@ const defaultStudioUrl = import.meta.env.DEV
   ? 'http://localhost:5173/'
   : 'https://studio.automaton.monster/'
 
+// Old store paths (/apps, /creators) still redirect to our Front Keeper app (#1931);
+// Catalog and Live apps are website pages now (#2041).
 const defaultStoreUrl = import.meta.env.DEV
   ? 'http://localhost:5176/'
-  : 'https://store.automaton.monster/'
+  : 'https://live.automaton.monster/'
 
 const defaultApiBaseUrl = import.meta.env.DEV
   ? 'https://localhost:7091/'

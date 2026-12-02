@@ -697,6 +697,7 @@ internal static class ApiRunnerRegistration
         services.AddScoped<PublishedAppStorageService>();
         services.AddScoped<AppArchiveService>();
         services.AddScoped<AppVersionService>();
+        services.AddScoped<AppVersionRestoreService>();
         services.AddSingleton<PrivateAppLaunchService>();
         services.AddSingleton<RuntimeCookieService>();
         services.AddSingleton<ViewerTokenService>();

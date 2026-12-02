@@ -19,7 +19,7 @@ This page takes you from a fresh server to a Runner that shows as connected in S
 
 ## 1. Point your domain at the server
 
-Create these A records (or AAAA) for the server's public IP, set to **DNS only** (no proxy), with your own domain: `api.example.com`, `studio.example.com`, `store.example.com`, `apps.example.com` and `*.apps.example.com`. The installer checks exactly these names; the bare `example.com` is not needed. If you use Cloudflare or delegated certificates for published apps, the installer prints one more record for `_acme-challenge.apps`.
+Create these A records (or AAAA) for the server's public IP, set to **DNS only** (no proxy), with your own domain: `api.example.com`, `studio.example.com`, `store.example.com` (redirects to your Front Keeper storefront once you install it, otherwise shows how), `apps.example.com` and `*.apps.example.com`. The installer checks exactly these names; the bare `example.com` is not needed. If you use Cloudflare or delegated certificates for published apps, the installer prints one more record for `_acme-challenge.apps`.
 
 ## 2. Install the server
 

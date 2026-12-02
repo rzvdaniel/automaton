@@ -516,13 +516,21 @@ on_failure() {
     low_memory_note
 }
 
-wait_healthy() { # until the API and Studio answer, the install log says finished or time runs out
-    local deadline=$(( $(date +%s) + 2700 ))
+# healthy-wait:begin
+install_gave_up() { # the install stopped on a failed image download (#2014): no point waiting for health
+    remote "grep -q 'image download failed after' /var/log/automaton-install.log" 2>/dev/null
+}
+wait_healthy() { # until the API answers; stops at once when the install gave up, else after 45 minutes
+    local deadline=$(( $(date +%s) + ${HEALTHY_WAIT_SECONDS:-2700} )) n=0
     until [[ "$(curl -s -o /dev/null -w '%{http_code}' "https://api.$domain/health" || true)" == 200 ]]; do
+        if (( ++n % ${GAVE_UP_CHECK_EVERY:-6} == 0 )) && install_gave_up; then
+            on_failure; fail 'image download failed: the install could not pull the images after 3 tries'
+        fi
         (( $(date +%s) < deadline )) || { on_failure; fail 'The server did not become healthy within 45 minutes after first boot'; }
-        sleep 5
+        sleep "${HEALTHY_POLL_SECONDS:-5}"
     done
 }
+# healthy-wait:end
 
 wait_ssh() {
     local n
@@ -579,6 +587,14 @@ checks() { # checks LABEL [SMOKE_LABEL]
     [[ "$(code "https://api.$domain/health")" == 200 ]] || fail "$1: API health is not 200"
     [[ "$(code "https://api.$domain/api/install/status")" == 200 ]] || fail "$1: API install status is not 200"
     [[ "$(code "https://studio.$domain/")" == 200 ]] || fail "$1: Studio is not 200"
+    # The built-in store page is retired (#1931): store.<domain> redirects to Front Keeper or shows the install hint, and no store container runs.
+    # Only a candidate run installs the new code (use_bundle); a run on a published release (a branch dispatch included) tests a release that may still ship the store.
+    if $use_bundle && { [[ "$1" != "fresh install of $first" ]] || [[ "$first" == "$VERSION" ]]; }; then
+        store_code=$(code "https://store.$domain/")
+        [[ "$store_code" == 200 || "$store_code" == 302 ]] || fail "$1: store.$domain answers HTTP $store_code, not a redirect (302) or the install hint (200)"
+        [[ -z "$(remote "docker ps -q --filter label=com.docker.compose.service=store")" ]] || fail "$1: a store container is still running"
+        summary "- $1: store.$domain answers HTTP $store_code and no store container runs"
+    fi
 
     if [[ -z "${password:-}" ]]; then
         step 'Set the administrator password from the one-time link'
@@ -725,7 +741,8 @@ docker compose --project-directory /opt/automaton-server --env-file /opt/automat
     fi
     local scan_rc=0
     # ZAP 40018 (SQL Injection) stays warn-only until the #1916 audit is done (owner, #1911 option C).
-    bash "$(dirname "${BASH_SOURCE[0]}")/release-scan.sh" --warn-rule 40018 "${api_args[@]}" "$domain" "$ip" "$app_url" || scan_rc=$?
+    # ZAP 10062 (PII Disclosure) matches digit runs in generated ids and fired on a different endpoint each run (#2014); warn-only, with the matched evidence printed, until the evidence is confirmed.
+    bash "$(dirname "${BASH_SOURCE[0]}")/release-scan.sh" --warn-rule 40018 --warn-rule 10062 "${api_args[@]}" "$domain" "$ip" "$app_url" || scan_rc=$?
     if [[ "$raised_limits" == 1 ]]; then
         remote 'rm -f /root/ci-scan-ratelimit.yaml && docker compose --project-directory /opt/automaton-server --env-file /opt/automaton-server/release.env --env-file /opt/automaton-server/.env -f /opt/automaton-server/compose.yaml up -d --no-deps api' || true
         wait_healthy
@@ -817,6 +834,120 @@ REMOTE
     summary "- reset mail: passed"
 }
 
+check_schedule_and_secret() {
+    step 'Schedule and secret change without manual restart'
+    remote "bash -s" <<REMOTE || { on_failure; fail 'Schedule or secret check failed (see the lines above)'; }
+set -euo pipefail
+export PATH="\$HOME/.local/bin:\$PATH"
+rm -rf /root/hello-probe && mkdir /root/hello-probe && cd /root/hello-probe
+automaton new "CI Probe" --template node
+python3 -c '
+import json
+with open("automaton.json") as f:
+    d = json.load(f)
+d.setdefault("application", {})["secrets"] = [{"name": "CI_SECRET", "optional": True}]
+with open("automaton.json", "w") as f:
+    json.dump(d, f, indent=2)
+'
+cat > server.mjs <<'JS'
+import { createServer } from 'node:http';
+createServer((request, response) => {
+  response.setHeader('Content-Type', 'text/plain');
+  if (request.url === '/health') return response.end('ok');
+  if (request.url === '/secret') return response.end(process.env.CI_SECRET || '');
+  response.end('Hello from CI Probe!');
+}).listen(Number(process.env.AUTOMATON_PORT), '0.0.0.0');
+JS
+mkdir -p actions/tick
+cat > actions/tick/action.yaml <<'YAML'
+apiVersion: automaton.dev/v1
+kind: Action
+metadata:
+  name: CI Tick
+  key: tick
+spec:
+  runtime: python
+  entrypoint: main.py
+  timeoutSeconds: 60
+  schedulable: true
+  allowedExecutionScopes:
+    - AppRunner
+YAML
+cat > actions/tick/main.py <<'PY'
+import json
+print(json.dumps({"ok": True}))
+PY
+automaton validate
+automaton deploy --non-interactive
+cron_min=\$(date -u -d '+2 minutes' +%-M)
+automaton action schedule add tick --cron "\$cron_min * * * *"
+printf '%s' 'secret-v1-$run_id' | automaton secrets set CI_SECRET
+publish=\$(timeout 600 automaton publish --yes --slug "ci-probe-\$RANDOM")
+probe_url=\$(grep -oE 'https://[^ ]+' <<< "\$publish" | head -1)
+test -n "\$probe_url"
+
+v1_ok=0
+for i in \$(seq 1 30); do
+    if [ "\$(curl -fsS "\$probe_url/secret" 2>/dev/null || true)" = "secret-v1-$run_id" ]; then
+        v1_ok=1; break
+    fi
+    sleep 3
+done
+[ "\$v1_ok" = 1 ] || { echo "Initial secret did not reach \$probe_url/secret: HTTP \$(curl -s -o /dev/null -w '%{http_code}' "\$probe_url/secret" || true), body '\$(curl -s "\$probe_url/secret" | head -c 200 || true)', expected 'secret-v1-$run_id'" >&2; exit 1; }
+echo "PASS: secret set reached the app"
+
+printf '%s' 'secret-v2-$run_id' | automaton secrets set CI_SECRET
+v2_ok=0
+for i in \$(seq 1 30); do
+    if [ "\$(curl -fsS "\$probe_url/secret" 2>/dev/null || true)" = "secret-v2-$run_id" ]; then
+        v2_ok=1; break
+    fi
+    sleep 3
+done
+[ "\$v2_ok" = 1 ] || { echo "Changed secret did not reach \$probe_url/secret without a manual restart: HTTP \$(curl -s -o /dev/null -w '%{http_code}' "\$probe_url/secret" || true), body '\$(curl -s "\$probe_url/secret" | head -c 200 || true)', expected 'secret-v2-$run_id'" >&2; exit 1; }
+echo "PASS: secret changed reached the app without a manual restart"
+
+probe_app_id=\$(automaton apps --json | python3 -c '
+import json, sys
+apps = json.load(sys.stdin).get("apps") or []
+for a in apps:
+    if (a.get("name") or a.get("Name")) == "CI Probe":
+        print(a.get("id") or a.get("Id") or "")
+        break
+')
+test -n "\$probe_app_id"
+pw=\$(cat /root/ci-password)
+token=\$(python3 -c 'import json, sys; print(json.dumps({"email": sys.argv[1], "password": sys.argv[2]}))' '$email' "\$pw" |
+    curl -fsS -X POST "https://api.$domain/api/Account/LoginUser" -H 'Content-Type: application/json' --data-binary @- |
+    python3 -c 'import json, sys; print(json.load(sys.stdin).get("accessToken") or "")')
+test -n "\$token"
+
+sched_ok=0
+for i in \$(seq 1 60); do
+    execs=\$(curl -fsS -H "Authorization: Bearer \$token" "https://api.$domain/api/apps/\$probe_app_id/action-executions" 2>/dev/null || echo '[]')
+    if python3 -c '
+import json, sys
+execs = json.load(sys.stdin)
+if not isinstance(execs, list):
+    sys.exit(1)
+ok = any(
+    (e.get("moduleKey") or e.get("ModuleKey") or e.get("actionKey") or e.get("ActionKey")) == "tick"
+    and (e.get("status") or e.get("Status")) == "Succeeded"
+    for e in execs if isinstance(e, dict)
+)
+sys.exit(0 if ok else 1)
+' <<< "\$execs" 2>/dev/null; then
+        sched_ok=1; break
+    fi
+    sleep 3
+done
+[ "\$sched_ok" = 1 ] || { echo "Scheduled action 'tick' did not record a Succeeded execution within 180s (app \$probe_app_id; last executions response: \$(printf '%s' "\$execs" | head -c 1500))" >&2; exit 1; }
+echo "PASS: schedule ran (action 'tick' recorded a Succeeded execution)"
+REMOTE
+    summary "- secret changed: passed"
+    summary "- schedule ran: passed"
+}
+
 if [[ "$mode" == upgrade || "$mode" == all ]]; then
     step "Write app data marker before upgrade"
     upgrade_app_id=$(remote 'export PATH="$HOME/.local/bin:$PATH"; automaton apps --json' | jq -r '[.apps[] | select((.name // .Name) | startswith("CI Hello"))][0] | (.id // .Id) // empty')
@@ -874,7 +1005,12 @@ REMOTE
     remote "bash -s" <<REMOTE || { on_failure; fail 'Runner upgrade check failed (see the lines above)'; }
 set -euo pipefail
 export PATH="\$HOME/.local/bin:\$PATH"
-automaton runners upgrade main --wait --timeout 600
+for attempt in \$(seq 1 20); do
+    out=\$(automaton runners upgrade main --wait --timeout 600 2>&1) && { printf '%s\\n' "\$out"; break; }
+    printf '%s\\n' "\$out" >&2
+    case "\$out" in *'running a deploy or an Action'*) [ "\$attempt" -lt 20 ] && { sleep 15; continue; } ;; esac
+    exit 1
+done
 for i in \$(seq 1 30); do
     [ "\$(curl -s -o /dev/null -w '%{http_code}' '$first_app_url')" = 200 ] && exit 0
     sleep 5
@@ -939,6 +1075,7 @@ REMOTE
         checks "fresh install of $VERSION" fresh
         scan "fresh install" api
         check_email_delivery
+        check_schedule_and_secret
     fi
 
     step 'Restore the backup with the key'
@@ -991,6 +1128,7 @@ fi
 scan "$mode" "$([[ "$mode" == fresh ]] && echo api)"
 if [[ "$mode" == fresh || "$mode" == upgrade ]]; then
     check_email_delivery
+    check_schedule_and_secret
 fi
 summary "- $mode: passed"
 echo "All checks passed ($mode)"

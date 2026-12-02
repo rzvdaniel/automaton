@@ -47,13 +47,23 @@ class Missing(unittest.TestCase):
         )
         self.assertEqual(
             ic.missing(mixed, set()),
-            ["Done when (each item must say how and where an agent checks it, e.g. test server, install check, CI run)"],
+            ["Done when (each item must say how and where an agent checks it, e.g. test server, install check, CI run)",
+             "Done when (an item needing a human or a browser session must name the check that runs it, e.g. Playwright)"],
         )
         good_multi = FEATURE.replace(
             "- checked on the test server",
             "- verified on the test server\n- install check passes on throwaway host\n- CI run is green",
         )
         self.assertEqual(ic.missing(good_multi, set()), [])
+
+    def test_ui_issue_needs_design_image_or_link(self):
+        for area in ("area:studio", "area:website", "area:apps"):
+            self.assertEqual(ic.missing(FEATURE, {area}), [ic.missing(FEATURE, {area})[0]])
+            self.assertTrue(ic.missing(FEATURE, {area})[0].startswith("Design"))
+            self.assertEqual(ic.missing(FEATURE + "\n**Design**\n![mock](https://x/a.png)\n", {area}), [])
+            self.assertEqual(ic.missing(FEATURE + "\n**Design**\nhttps://claude.ai/design/abc\n", {area}), [])
+            self.assertTrue(ic.missing(FEATURE + "\n**Design**\nlooks nice\n", {area})[0].startswith("Design"))
+        self.assertEqual(ic.missing(FEATURE, {"area:api"}), [])
 
     def test_before_work_unticked_flags_and_ticked_clears(self):
         unticked = FEATURE + "\n**Before work**\n- [ ] Set AGENT_GH_TOKEN\n- [x] Create account\n"
@@ -72,6 +82,52 @@ class Missing(unittest.TestCase):
     def test_words_in_prose_are_not_headings(self):
         body = FEATURE.replace("- z", "- the Goal is to Done when")
         self.assertEqual(ic.missing(body, set()), [])
+
+
+class RuleBreakers(unittest.TestCase):
+    TOOLS = "Tools (names Codex, Gemini or Antigravity as an agent tool to use or keep)"
+    HUMAN = "Done when (an item needing a human or a browser session must name the check that runs it, e.g. Playwright)"
+
+    def test_banned_tool_name_flags_tools(self):
+        for name in ("Codex", "codex", "Gemini CLI", "Antigravity"):
+            body = FEATURE.replace("- z", f"- keep the grid (Claude Code, {name}) as an option")
+            self.assertIn(self.TOOLS, ic.missing(body, set()), name)
+
+    def test_rule_talk_about_banned_names_is_ok(self):
+        body = FEATURE.replace("- z", "- names Codex, Gemini or Antigravity as an agent tool to use or keep")
+        self.assertEqual(ic.missing(body, set()), [])
+        body = FEATURE.replace("**Example**\ny", "**Example**\nIt named Codex and Gemini CLI as tools to keep")
+        self.assertEqual(ic.missing(body, set()), [])
+        body = FEATURE.replace("- z", "- use Claude Code on the test server")
+        self.assertEqual(ic.missing(body, set()), [])
+
+    def test_human_or_browser_done_when_needs_named_check(self):
+        bad = FEATURE.replace(
+            "- checked on the test server",
+            "- pages verified in a browser in light and dark mode (locally or on the test server)",
+        )
+        self.assertIn(self.HUMAN, ic.missing(bad, set()))
+        for item in ("- check manually on the test server",
+                     "- button looks nice on the test server",
+                     "- wording reviewed by the owner on the test server",
+                     "- owner checks the wording on the test server",
+                     "- verified by hand on the test server"):
+            body = FEATURE.replace("- checked on the test server", item)
+            self.assertIn(self.HUMAN, ic.missing(body, set()), item)
+
+    def test_named_check_clears_human_or_browser_item(self):
+        for item in ("- pages render in light and dark mode, screenshots compared (Playwright on the test server)",
+                     "- verified in a browser via Playwright on the test server",
+                     "- pages render in light and dark mode (CI run)",
+                     "- reproduced in Visual Studio on the test server",
+                     "- an app owner can delete their app (verified on the test server)",
+                     "- updated the user manual on the test server"):
+            body = FEATURE.replace("- checked on the test server", item)
+            self.assertEqual(ic.missing(body, set()), [], item)
+
+    def test_ui_issue_without_design_mock_is_flagged(self):
+        self.assertTrue(ic.missing(FEATURE, {"area:website"})[0].startswith("Design"))
+        self.assertEqual(ic.missing(FEATURE + "\n**Design**\n![mock](https://x/a.png)\n", {"area:website"}), [])
 
 
 class Run(unittest.TestCase):
@@ -125,6 +181,43 @@ class Run(unittest.TestCase):
     def test_comment_never_repeats_body(self):
         text = ic.comment_text("feature", ic.missing("**Goal**\n$(rm -rf /) @everyone", set()))
         self.assertNotIn("rm -rf", text); self.assertNotIn("@everyone", text)
+
+    def label_posts(self):
+        return [(m, p, d) for m, p, d in self.calls if m == "POST" and p == "repos/o/r/issues/7/labels"]
+
+    def test_banned_tool_adds_needs_shape(self):
+        body = FEATURE.replace("- z", "- keep Codex in the tools grid")
+        self.assertTrue(ic.run(self.event(body), "o/r").startswith("flagged"))
+        self.assertEqual(self.label_posts(), [("POST", "repos/o/r/issues/7/labels", {"labels": ["needs-shape"]})])
+
+    def test_human_browser_done_when_adds_needs_shape(self):
+        body = FEATURE.replace("- checked on the test server",
+                               "- verified in a browser in light and dark mode on the test server")
+        self.assertTrue(ic.run(self.event(body), "o/r").startswith("flagged"))
+        self.assertEqual(self.label_posts(), [("POST", "repos/o/r/issues/7/labels", {"labels": ["needs-shape"]})])
+
+    def test_ui_design_missing_adds_needs_shape(self):
+        self.assertTrue(ic.run(self.event(FEATURE, ["area:website"]), "o/r").startswith("flagged"))
+        self.assertEqual(self.label_posts(), [("POST", "repos/o/r/issues/7/labels", {"labels": ["needs-shape"]})])
+
+    def test_fixed_removes_needs_shape_on_plain_issue(self):
+        self.assertEqual(ic.run(self.event(FEATURE, ["needs-shape"]), "o/r"), "ok")
+        self.assertIn(("DELETE", "repos/o/r/issues/7/labels/needs-shape", None), self.calls)
+
+
+class LessonGate(unittest.TestCase):
+    def test_lesson_needs_gate_naming_code(self):
+        self.assertTrue(any(n.startswith("Gate") for n in ic.missing(FEATURE, {"lesson"})))
+        docs = FEATURE + "\n**Gate**\nAdd a note to docs/x.md\n"
+        self.assertTrue(any(n.startswith("Gate") for n in ic.missing(docs, {"lesson"})))
+
+    def test_lesson_with_gate_path_is_ok(self):
+        for path in (".agents/tools/merge-gate.py", ".github/workflows/x.yml", "scripts/ci/a.sh", "test_merge_gate.py"):
+            body = FEATURE + f"\n**Gate**\n`{path}` fails it\n"
+            self.assertEqual(ic.missing(body, {"lesson"}), [], path)
+
+    def test_non_lesson_needs_no_gate(self):
+        self.assertEqual(ic.missing(FEATURE, set()), [])
 
 
 if __name__ == "__main__": unittest.main()

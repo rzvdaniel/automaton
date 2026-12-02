@@ -51,7 +51,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-start() { "${compose[@]}" up -d --wait --wait-timeout 600 postgres rabbitmq api worker studio store traefik; }
+start() { "${compose[@]}" up -d --wait --wait-timeout 600 postgres rabbitmq api worker studio traefik; }
 api_address() { echo "http://$("${compose[@]}" port api 8080)"; }
 login() {
     curl -fsS -H 'Content-Type: application/json' -d "{\"email\":\"owner@example.invalid\",\"password\":\"$password\"}" "$(api_address)/api/Account/LoginUser" \

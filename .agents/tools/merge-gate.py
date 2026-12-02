@@ -23,6 +23,7 @@ SECURITY_MARKER = "# --- security pass ---"
 # Skills, AGENTS.md, templates and the guidance shipped to users' agents steer agents, so they are never low.
 PEOPLE_DOCS = ("docs/",)
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
+CLOSING_NUM = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)", re.I)
 PART_OF = re.compile(r"\bpart of\s+#\d+", re.I)
 CLOSING = re.compile(r"\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\s+#\d+", re.I)
 GREEN = {"SUCCESS", "SKIPPED", "NEUTRAL"}
@@ -31,13 +32,13 @@ GREEN = {"SUCCESS", "SKIPPED", "NEUTRAL"}
 REMOVAL_LINES = 500
 # Proof "How verified" must contain, by what the PR changes: (area, matches a changed path, proof kind).
 # Docs, tests, CI and dependency bumps match no rule and need no extra proof.
-UI_ROOTS = ("src/automaton-studio-vue/", "src/automaton-vue/", "src/automaton-store-vue/")
+UI_ROOTS = ("src/automaton-studio-vue/", "src/automaton-vue/")
 SCRIPT_EXT = (".sh", ".ps1", ".mjs", ".py")
 UI_FILES = re.compile(r"\.(vue|css|scss|html|[jt]sx?)$")
 NOT_UI = re.compile(r"/docs/")
 TEST_FILE = re.compile(r"(/UnitTests/|/tests?/|/__tests__/|\.(test|spec)\.(vue|[jt]sx?)$)")
 PROOF_RULES = (
-    ("UI", lambda p: p.startswith(UI_ROOTS) and bool(UI_FILES.search(p)) and not TEST_FILE.search(p) and not NOT_UI.search(p), "image"),
+    ("UI", lambda p: (p.startswith(UI_ROOTS) and bool(UI_FILES.search(p)) or p.endswith(".vue")) and not TEST_FILE.search(p) and not NOT_UI.search(p), "image"),
     ("app UI", lambda p: p.startswith(("app/", "apps/", "wallpapers/")) and bool(UI_FILES.search(p)), "image"),
     ("API/CLI/scripts", lambda p: (p.startswith("src/") and p.endswith(".cs") and not TEST_FILE.search(p))
      or (p.startswith(("scripts/", "docker/")) and p.endswith(SCRIPT_EXT) and not TEST_FILE.search(p))
@@ -161,8 +162,6 @@ def proof_row(pr: dict, body: str) -> tuple[str, str, str] | None:
             + ' (or a line "Proof: not possible, because ...")')
 
 
-INSTALL_CHECK_PATHS = re.compile(r"^(scripts/ci/|\.github/workflows/release-install-check\.yml$)")
-RUN_URL = re.compile(r"/actions/runs/(\d+)")
 ISSUE_REF = re.compile(r"\b(?:refs?|part of|close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)", re.I)
 DONE_WHEN_HEADING = re.compile(r"^[ \t]*(?:#{1,6}[ \t]*)?(?:\*\*|__)?Done when[ \t]*:?(?:\*\*|__)?[ \t]*:?[ \t]*$", re.I)
 ANY_HEADING = re.compile(r"^[ \t]*(?:#{1,6}[ \t]+\S|(?:\*\*|__)[A-Za-z][A-Za-z ]*:?(?:\*\*|__)[ \t]*:?[ \t]*$)")
@@ -213,26 +212,44 @@ def done_when_row(pr: dict, body: str) -> tuple[str, str, str] | None:
             "add one proof line per Done when item")
 
 
-def install_run_ids(body: str) -> list[str]:
-    """Workflow run ids linked under How verified."""
-    return RUN_URL.findall(how_verified(body))
+LESSON_CODE = re.compile(r"^(?:\.agents/tools/|\.github/workflows/|scripts/)|(?:^|/)test_[^/]*\.py$|\.test\.[jt]sx?$|Tests?\.cs$|(?:^|/)test[\w-]*\.sh$")
 
 
-def install_row(pr: dict, body: str) -> tuple[str, str, str] | None:
-    """A change to the install check needs a passing branch run of it on the final commit."""
-    if not any(INSTALL_CHECK_PATHS.search(path) for path in pr["paths"]):
+def lesson_row(pr: dict) -> tuple[str, str, str] | None:
+    """FAIL when the PR closes a lesson issue but changes no gate: nothing under .agents/tools, workflows, scripts or a test."""
+    lessons = pr.get("closing_lessons") or []
+    if not lessons or any(LESSON_CODE.search(path) for path in pr["paths"]):
         return None
-    for run in pr.get("install_runs", []):
-        if (run.get("path") or "").endswith("release-install-check.yml") and run.get("head_sha") == pr["headRefOid"] \
-                and run.get("conclusion") == "success":
-            return ("PASS", "install-check", f"branch run {run.get('id')} passed on the final commit")
-    return ("FAIL", "install-check", "this change touches the install check: run release-install-check.yml on the branch "
-            "(workflow_dispatch with ref) and link the passing run under How verified; it must be for the final commit")
+    return ("FAIL", "lesson", "closes lesson " + ", ".join(f"#{n}" for n in lessons) + " but changes no gate: add or change a file under "
+            ".agents/tools/, .github/workflows/, scripts/ or a test file, or use Part of #N")
+
+
+def hold_row(pr: dict) -> tuple[str, str, str] | None:
+    """FAIL while the PR, or an issue it references, is labelled hold; the reason is that item's latest hold comment."""
+    held = pr.get("holds") or []
+    if not held:
+        return None
+    return ("FAIL", "hold", "on hold: " + "; ".join(f"{h['ref']}: {h['reason']}" for h in held))
+
+
+def hold_reason(comments: list[dict]) -> str:
+    """The latest comment that mentions hold, else the latest comment, else a note that none was written."""
+    texts = [(c.get("body") or "").strip() for c in comments or []]
+    texts = [t for t in texts if t]
+    on_hold = [t for t in texts if re.search(r"\bhold\b", t, re.I)]
+    pick = (on_hold or texts or ["no reason written; ask the owner"])[-1]
+    return " ".join(pick.split())[:300]
 
 
 def check(pr: dict, patterns: list[str], security: list[str] = (), skip_ci: bool = False) -> tuple[str, list[tuple[str, str, str]]]:
     """Return the tier and (result, name, detail) rows; result is PASS, FAIL or WARN."""
     rows = []
+    hold = hold_row(pr)
+    if hold:
+        rows.append(hold)
+    lesson = lesson_row(pr)
+    if lesson:
+        rows.append(lesson)
     head = pr["headRefOid"]
     paths = pr["paths"]
     # Only people with write access review; on a public repository anyone can post a review.
@@ -303,10 +320,6 @@ def check(pr: dict, patterns: list[str], security: list[str] = (), skip_ci: bool
     if done_when:
         rows.append(done_when)
 
-    install = install_row(pr, body)
-    if install:
-        rows.append(install)
-
     code = [path for path in paths if path.startswith("src/") and not path.endswith(".md")]
     tests = [path for path in code if "/UnitTests/" in path or re.search(r"\.(test|spec)\.[jt]s$", path)]
     if code and not tests:
@@ -338,7 +351,7 @@ def main() -> int:
     if len(args) != 1:
         print(__doc__)
         return 2
-    fields = "number,headRefOid,closingIssuesReferences,baseRefName,author,body,reviews,comments,commits"
+    fields = "number,labels,headRefOid,closingIssuesReferences,baseRefName,author,body,reviews,comments,commits"
     pr = json.loads(gh("pr", "view", args[0], "--json", fields, *repo))
     slug = repo[1] if repo else "{owner}/{repo}"
     # GitHub's own latest result per check (filter=latest): an older failed run of a check that passed since is gone.
@@ -353,22 +366,34 @@ def main() -> int:
         name, old, status, deletions = row.split("\t")
         pr["files"].append({"path": name, "status": status, "deletions": int(deletions)})
         pr["paths"] += [name] + ([old] if old else [])
-    pr["install_runs"] = []
-    if any(INSTALL_CHECK_PATHS.search(path) for path in pr["paths"]):
-        for run_id in install_run_ids(pr.get("body") or "")[:10]:
+    pr["holds"] = []
+
+    def note_hold(ref: str, number, labels) -> None:
+        if any((label.get("name") if isinstance(label, dict) else label) == "hold" for label in labels or []):
             try:
-                run = json.loads(gh("api", f"repos/{slug}/actions/runs/{run_id}"))
+                comments = json.loads(gh("api", f"repos/{slug}/issues/{number}/comments?per_page=100"))
             except subprocess.CalledProcessError:
-                continue
-            pr["install_runs"].append({"id": run_id, "path": run.get("path"), "head_sha": run.get("head_sha"),
-                                       "conclusion": run.get("conclusion")})
+                comments = []
+            pr["holds"].append({"ref": ref, "reason": hold_reason(comments)})
+
+    note_hold(f"PR #{pr['number']}", pr["number"], pr.get("labels"))
     pr["done_when"] = []
+    pr["closing_lessons"] = []
+    closing = {c["number"] for c in pr.get("closingIssuesReferences") or []} | {int(n) for n in CLOSING_NUM.findall(pr.get("body") or "")}
+    for issue_num in sorted(closing)[:10]:
+        try:
+            labels = json.loads(gh("api", f"repos/{slug}/issues/{issue_num}")).get("labels") or []
+        except subprocess.CalledProcessError:
+            continue
+        if any(label.get("name") == "lesson" for label in labels):
+            pr["closing_lessons"].append(issue_num)
     for issue_num in issue_refs(pr.get("body") or "")[:5]:
         try:
             issue = json.loads(gh("api", f"repos/{slug}/issues/{issue_num}"))
         except subprocess.CalledProcessError:
             continue
         if "pull_request" not in issue:
+            note_hold(f"issue #{issue_num}", issue_num, issue.get("labels"))
             pr["done_when"].extend(done_when_items(issue.get("body") or ""))
     # The owner's paths come from the base branch, so a pull request cannot shorten its own list.
     try:

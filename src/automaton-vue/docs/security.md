@@ -10,7 +10,7 @@ How an Automaton installation protects apps, secrets and administrator control t
 
 ## Who runs what
 
-- **Your server** runs the API, Worker, Studio and app store in containers behind Traefik with HTTPS. You install and update it; the Automaton project hosts nothing for you.
+- **Your server** runs the API, Worker and Studio in containers behind Traefik with HTTPS. You install and update it; the Automaton project hosts nothing for you.
 - **Self sign-up is disabled.** Accounts are created or invited by an administrator.
 - **Runners** are trusted management services, one per machine. A Runner connects to the server's message broker over TLS (port 5671) with its own credential and receives work only for the deployment targets assigned to it.
 
@@ -56,7 +56,7 @@ Server Keeper shows the same findings as a "needs you" item once the Runner has 
 
 ## Security headers
 
-Studio, the API, the store and the apps address send `Strict-Transport-Security` (one year, subdomains included) and `X-Content-Type-Options: nosniff`. Studio and the store also forbid being framed and send a Content-Security-Policy. The API itself adds what a response lacks, so it works the same after an upgrade: `nosniff` always, and for API data responses `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` plus `X-Frame-Options: DENY`; an app's page without its own policy gets `frame-ancestors` allowing only itself and Studio. The Content-Security-Policy and frame rules the API and apps set themselves are kept. nginx does not reveal its version. The installer and updates add the headers to installations it configured; a hand-edited `dynamic/installation.yml` is left as it is, but an update prints a warning naming each router that has no header middleware; add `security-headers@file` (Studio) or `app-security-headers@file` to those routers yourself. Apps' own responses keep the headers the apps set.
+Studio, the API, `store.<domain>` and the apps address send `Strict-Transport-Security` (one year, subdomains included) and `X-Content-Type-Options: nosniff`. Studio and the store also forbid being framed and send a Content-Security-Policy. The API itself adds what a response lacks, so it works the same after an upgrade: `nosniff` always, and for API data responses `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` plus `X-Frame-Options: DENY`; an app's page without its own policy gets `frame-ancestors` allowing only itself and Studio. The Content-Security-Policy and frame rules the API and apps set themselves are kept. nginx does not reveal its version. The installer and updates add the headers to installations it configured; a hand-edited `dynamic/installation.yml` is left as it is, but an update prints a warning naming each router that has no header middleware; add `security-headers@file` (Studio) or `app-security-headers@file` to those routers yourself. Apps' own responses keep the headers the apps set.
 
 ## Scanners and password guessing
 

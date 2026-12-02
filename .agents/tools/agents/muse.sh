@@ -6,7 +6,7 @@ set -uo pipefail
 export PATH=$HOME/.local/bin:$PATH
 case "${1:-}" in
   run)
-    # muse runs without subagents here, like agy: the finish step (agent-finish-pr.sh) posts the reviews with the runner's other
+    # muse runs without subagents here, like agy: the finish step (agent-issue-finish.sh) posts the reviews with the runner's other
     # logins, one fresh run per review job (PROMPT_FILE .agents/jobs/review-*.md), which must not get the skip-reviews note.
     # muse never sees the Claude token.
     note="

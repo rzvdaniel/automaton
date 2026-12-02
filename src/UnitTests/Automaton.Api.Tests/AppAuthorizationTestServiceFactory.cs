@@ -72,7 +72,7 @@ internal static class AppAuthorizationTestServiceFactory
             new AppAuthorizationNoOpApplicationEventService());
     }
 
-    private static UserContextService CreateUserContextService(Guid userId) => new(new HttpContextAccessor
+    internal static UserContextService CreateUserContextService(Guid userId) => new(new HttpContextAccessor
     {
         HttpContext = new DefaultHttpContext
         {

@@ -65,7 +65,8 @@ class InstallScriptTests(unittest.TestCase):
             volume = tmp / 'volume'
             volume.mkdir()
             (bin_dir / 'fail2ban-client').write_text('#!/bin/sh\n')
-            (bin_dir / 'docker').write_text(f'#!/bin/sh\ncase "$2" in ls) echo automaton-server_certificates;; *) echo {volume};; esac\n')
+            # Traefik runs with a renamed certificates volume: only its container mount reveals it; no compose-labelled volume exists.
+            (bin_dir / 'docker').write_text(f'#!/bin/sh\ncase "$1" in compose) case "$*" in *"ps -q traefik"*) echo abc123;; esac;; ps) echo evil-app-traefik;; inspect) [ "$2" = -f ] && [ "$4" = abc123 ] && echo {volume};; *) exit 0;; esac\n')
             for stub in bin_dir.iterdir():
                 stub.chmod(0o755)
             env = {k: v for k, v in os.environ.items() if k != 'SSH_CONNECTION'} | {'PATH': f'{bin_dir}:{os.environ["PATH"]}', 'AUTOMATON_FAIL2BAN_ETC': str(etc),
@@ -108,6 +109,11 @@ class InstallScriptTests(unittest.TestCase):
             self.assertNotIn('%eth0', jail)
             self.assertIn('198.51.100.10 fe80::1\n', jail)
             self.assertIn('203.0.113.7', (etc / 'jail.local').read_text())
+            # No running Traefik and no labelled volume: the script fails loudly instead of skipping the web jails.
+            (bin_dir / 'docker').write_text('#!/bin/sh\nexit 0\n')
+            failed = run()
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn('web jails automaton-scanner and automaton-signin were not set up', failed.stderr)
 
 if __name__ == '__main__':
     unittest.main()

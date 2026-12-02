@@ -4,7 +4,6 @@ updates:
     directories:
       - /src/automaton-studio-vue
       - /src/automaton-vue
-      - /src/automaton-store-vue
     schedule:
       interval: weekly
     groups:

@@ -40,6 +40,9 @@ For each environment (test, production, temporary servers):
 A dated list of the owner's rules (process, quality bar, what is never done). Add to it whenever the owner decides something
 that should last.
 
+- 2026-12-01: when an install check fails, everything stops. Never re-run, re-dispatch or re-queue a failed install
+  check, or move its card out of Inbox, without the owner's word (#2016).
+
 ## Accounts
 Who does what, one line each, for example `<test login>` = test issues, `<owner>` = releases and production deploys. Reviews need no
 accounts here: any agent posts with any login it has that differs from the other review's (pr-review).
