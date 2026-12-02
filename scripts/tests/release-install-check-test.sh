@@ -300,4 +300,15 @@ CLI_RELEASES='0.2.207 0.2.206'
 CLI_RELEASES=''
 if pick_cli_version 0.2.208 >/dev/null; then fail_test 'pick_cli_version should fail when no release has the CLI'; fi
 
+# prepare_cli: CLI_BINARY set, no CLI on the server, previous release without the asset: copy the binary, pick nothing (#2085).
+installed=0; install_cli_binary() { installed=$((installed+1)); }
+cli_on_server() { return 1; }
+CLI_RELEASES='0.2.207'; CLI_BINARY=/tmp/cli
+out=$(prepare_cli 0.2.208); [[ -z "$out" ]] || fail_test "prepare_cli with CLI_BINARY must not pick a release, got '$out'"
+prepare_cli 0.2.208 >/dev/null; [[ "$installed" == 1 ]] || fail_test 'prepare_cli with CLI_BINARY should copy the binary'
+CLI_BINARY=''
+[[ $(prepare_cli 0.2.208) == 0.2.207 ]] || fail_test 'prepare_cli without CLI_BINARY should fall back to a release with the CLI'
+cli_on_server() { return 0; }
+[[ -z $(prepare_cli 0.2.208) ]] || fail_test 'prepare_cli should do nothing when the server has the CLI'
+
 echo 'release-install-check-test: ok'

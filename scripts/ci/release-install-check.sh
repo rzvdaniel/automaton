@@ -239,6 +239,14 @@ pick_cli_version() {
         --jq '[.[] | select((.isDraft or .isPrerelease) | not) | select(.tagName | startswith("server-v"))] | sort_by(.createdAt) | reverse | .[].tagName' 2>/dev/null)
     return 1
 }
+cli_on_server() { remote 'export PATH="$HOME/.local/bin:$PATH"; command -v automaton >/dev/null' 2>/dev/null; }
+# prepare_cli VERSION: when the server has no CLI, copy CLI_BINARY if set, else choose a release that has the CLI files.
+# Prints the version whose install.sh to download, or nothing when the CLI is already in place (#2085).
+prepare_cli() {
+    cli_on_server && return 0
+    if [[ -n "${CLI_BINARY:-}" ]]; then install_cli_binary; return 0; fi
+    pick_cli_version "$1"
+}
 # cli-pick:end
 
 cf() { # cf METHOD PATH [json]
@@ -635,11 +643,11 @@ checks() { # checks LABEL [SMOKE_LABEL]
     step 'CLI login, Runner, hello app'
     local cli_ver="${3:-$VERSION}"
     # The installer download below needs a release with CLI files; the previous release may have none (#2085).
-    if [[ -z "${CLI_BINARY:-}" ]] && ! remote 'export PATH="$HOME/.local/bin:$PATH"; command -v automaton >/dev/null' 2>/dev/null; then
-        cli_ver=$(pick_cli_version "$cli_ver") || fail "$1: no server release has the CLI files (automaton-linux-x64)"
-    fi
-    # The CLI installer is downloaded only when this server has no CLI yet.
-    remote 'export PATH="$HOME/.local/bin:$PATH"; command -v automaton >/dev/null' 2>/dev/null || report_download install.sh "$cli_ver"
+    local picked
+    picked=$(prepare_cli "$cli_ver") || fail "$1: no server release has the CLI files (automaton-linux-x64)"
+    [[ -z "$picked" ]] || cli_ver="$picked"
+    # The CLI installer is downloaded only when this server still has no CLI.
+    cli_on_server || report_download install.sh "$cli_ver"
     remote "bash -s" <<REMOTE || { on_failure; fail "$1: a CLI check failed (see the lines above)"; }
 set -euo pipefail
 export PATH="\$HOME/.local/bin:\$PATH"
