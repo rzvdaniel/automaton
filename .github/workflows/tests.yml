@@ -97,6 +97,28 @@ jobs:
           sudo apt-get install -y python3-cryptography
           sudo python3 scripts/tests/server-updater-test.py
 
+  updater-previous-release:
+    # #2020: the updater's guards (manifest, image, service, volume) against the real latest published release, not fixtures.
+    # Runs on every pull request, so a change to update-automaton.sh, a compose.yaml or the release.env keys is always covered.
+    name: Updater accepts the latest release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the latest published server bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          previous=$(gh release list --limit 100 --json tagName,isPrerelease --jq '[.[] | select(.isPrerelease | not) | select(.tagName | startswith("server-v"))][0].tagName // empty')
+          [[ -n "$previous" ]] || { echo 'No published server release found.' >&2; exit 1; }
+          mkdir "$RUNNER_TEMP/previous-release"
+          gh release download "$previous" --repo "$GITHUB_REPOSITORY" --pattern automaton-server.tar.gz --pattern automaton-server.tar.gz.sha256 --dir "$RUNNER_TEMP/previous-release"
+          (cd "$RUNNER_TEMP/previous-release" && sha256sum -c automaton-server.tar.gz.sha256)
+          echo "AUTOMATON_PREVIOUS_BUNDLE=$RUNNER_TEMP/previous-release/automaton-server.tar.gz" >> "$GITHUB_ENV"
+      - run: |
+          sudo apt-get install -y python3-cryptography
+          sudo --preserve-env=AUTOMATON_PREVIOUS_BUNDLE python3 scripts/tests/server-updater-previous-release-test.py
+
   action-pins:
     name: Pinned action shas
     if: github.event_name == 'pull_request'
