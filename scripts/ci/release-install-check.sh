@@ -225,21 +225,6 @@ report_download() {
             -H 'Content-Type: application/json' --data-binary @- 2>/dev/null || true
 }
 
-# cli-pick:begin
-# A release made with cli=auto may have no CLI files (no automaton-linux-x64 asset), so its install.sh 404s (#2085).
-release_has_cli() { gh release view "server-v$1" --json assets --jq '[.assets[].name] | index("automaton-linux-x64") != null' 2>/dev/null | grep -qx true; }
-# pick_cli_version VERSION: VERSION when its release has the CLI, else the newest server-v* release that has it.
-pick_cli_version() {
-    local want="$1" t
-    if release_has_cli "$want"; then echo "$want"; return 0; fi
-    while read -r t; do
-        [[ -n "$t" && "$t" != "server-v$want" ]] || continue
-        if release_has_cli "${t#server-v}"; then echo "${t#server-v}"; return 0; fi
-    done < <(gh release list --limit 30 --json tagName,isDraft,isPrerelease,createdAt \
-        --jq '[.[] | select((.isDraft or .isPrerelease) | not) | select(.tagName | startswith("server-v"))] | sort_by(.createdAt) | reverse | .[].tagName' 2>/dev/null)
-    return 1
-}
-# cli-pick:end
 
 cf() { # cf METHOD PATH [json]
     curl -fsS -X "$1" "https://api.cloudflare.com/client/v4/$2" -H "Authorization: Bearer $CLOUDFLARE_DNS_TOKEN" \
@@ -634,10 +619,6 @@ checks() { # checks LABEL [SMOKE_LABEL]
 
     step 'CLI login, Runner, hello app'
     local cli_ver="${3:-$VERSION}"
-    # The installer download below needs a release with CLI files; the previous release may have none (#2085).
-    if [[ -z "${CLI_BINARY:-}" ]] && ! remote 'export PATH="$HOME/.local/bin:$PATH"; command -v automaton >/dev/null' 2>/dev/null; then
-        cli_ver=$(pick_cli_version "$cli_ver") || fail "$1: no server release has the CLI files (automaton-linux-x64)"
-    fi
     # The CLI installer is downloaded only when this server has no CLI yet.
     remote 'export PATH="$HOME/.local/bin:$PATH"; command -v automaton >/dev/null' 2>/dev/null || report_download install.sh "$cli_ver"
     remote "bash -s" <<REMOTE || { on_failure; fail "$1: a CLI check failed (see the lines above)"; }
@@ -700,9 +681,10 @@ REMOTE
 
 step 'Wait for first boot'
 wait_ssh
+# The candidate CLI goes on every first install, also the previous release's, which may have no CLI files (#2085).
+install_cli_binary
 if $first_from_bundle; then
     install_from_bundle
-    install_cli_binary
 fi
 wait_healthy
 password=''

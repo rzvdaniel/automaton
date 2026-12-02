@@ -290,14 +290,10 @@ count=$(python3 -c "import json; print(len(json.load(open('$state_file'))))")
 [[ "$count" == 2 ]] || fail_test "expected a new issue next to the untrusted one, got $count"
 [[ ! -s "$comment_log" ]] || fail_test "must not comment on an untrusted author's issue"
 
-# pick_cli_version (#2085): keep the version when its release has the CLI, else the newest release that has it.
-source <(sed -n '/^# cli-pick:begin/,/^# cli-pick:end/p' "$repo/scripts/ci/release-install-check.sh")
-release_has_cli() { [[ " $CLI_RELEASES " == *" $1 "* ]]; }
-gh() { printf 'server-v0.2.209\nserver-v0.2.208\nserver-v0.2.207\nserver-v0.2.206\n'; }
-CLI_RELEASES='0.2.207 0.2.206'
-[[ $(pick_cli_version 0.2.207) == 0.2.207 ]] || fail_test 'pick_cli_version should keep a version that has the CLI'
-[[ $(pick_cli_version 0.2.208) == 0.2.207 ]] || fail_test 'pick_cli_version should fall back to the newest release with the CLI'
-CLI_RELEASES=''
-if pick_cli_version 0.2.208 >/dev/null; then fail_test 'pick_cli_version should fail when no release has the CLI'; fi
+# The candidate CLI is copied right after the first boot for every first install, also the previous release's (#2085).
+boot=$(sed -n "/^step 'Wait for first boot'/,/^wait_healthy/p" "$repo/scripts/ci/release-install-check.sh")
+[[ "$boot" =~ wait_ssh.*install_cli_binary.*first_from_bundle ]] || [[ $(tr '\n' ' ' <<< "$boot") =~ wait_ssh.*install_cli_binary.*first_from_bundle ]] \
+  || fail_test 'install_cli_binary must run after wait_ssh and before the first_from_bundle branch'
+! grep -q 'pick_cli_version\|release_has_cli' "$repo/scripts/ci/release-install-check.sh" || fail_test 'the release-picking CLI fallback should be gone'
 
 echo 'release-install-check-test: ok'
