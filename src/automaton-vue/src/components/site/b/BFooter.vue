@@ -9,7 +9,7 @@ import { publicAppConfig } from '@/config/publicAppConfig'
     <div class="wrap">
       <div>
         <span class="logo"><img class="logo-mark" :src="logoUrl" alt="" width="28" height="28" />Automaton</span>
-        <p style="margin-top: 10px">Open-source app platform for the apps your AI builds. Apache 2.0.</p>
+        <p style="margin-top: 10px">Open-source app platform for your own server. Apache 2.0.</p>
       </div>
       <div>
         <b>Product</b>

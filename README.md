@@ -19,11 +19,11 @@ Deploy apps, APIs and jobs on servers you own, with backups, monitoring and logs
 
 </div>
 
-Built for AI agents: your AI can put one app on a server. **Automaton runs all of them**: sign-in, sharing, an app store, a catalog for your team, secrets, backups and safe updates. Your data stays where you decide, and the cost is the server you rent.
+Install ready-made apps from open catalogs, or deploy your own. **Automaton runs all of them** on servers you own: sign-in, sharing, an app store, secrets, backups and safe updates. Your data stays where you decide, and the cost is the server you rent. Open source under Apache 2.0.
 
 ## Why Automaton
 
-- **Built for AI agents.** Your agent installs the server and builds, deploys and publishes apps, in your name and with your approval.
+- **Self-hosted first.** Your server, your data, your domain — install from catalogs or deploy with the CLI. Coding agents can drive the same workflows when you use them.
 - **Private by default.** Nothing is public until you share it, with your team or with everyone.
 - **HTTPS out of the box.** Every app gets its own address, with Let's Encrypt certificates requested and renewed for you.
 - **A catalog of ready apps.** Analytics, monitoring, bookmarks and backups, installed in one click, or install any app straight from a GitHub repository.
@@ -32,14 +32,14 @@ Built for AI agents: your AI can put one app on a server. **Automaton runs all o
 
 ## Get started
 
-**With your AI agent.** Give it a Linux server, a domain and an email, and point it to [Work with AI](https://automaton.monster/docs/work-with-ai). It installs Automaton and hands you a one-time link to choose your password.
-
 **By hand.** Point `your-domain.com` and `*.your-domain.com` to the server (DNS only), open ports 80, 443 and 5671, then:
 
 ```bash
 curl -fL https://raw.githubusercontent.com/rzvdaniel/automaton/main/scripts/install-automaton.sh -o install-automaton.sh
 sudo bash install-automaton.sh --domain your-domain.com --email you@your-domain.com
 ```
+
+**With a coding agent.** Give it a Linux server, a domain and an email, and point it to [Work with AI](https://automaton.monster/docs/work-with-ai). It installs Automaton and hands you a one-time link to choose your password.
 
 **The CLI.** No .NET needed:
 
@@ -59,7 +59,7 @@ In our tests, the installer finished in about 2 minutes, and an AI agent went fr
 
 ## Is it for you?
 
-It fits if you build many small apps, tools or automations, often with an AI agent, and want them on servers you control. It does not fit if you need autoscaling, multi-region failover or a hosted service to sign up for.
+It fits if you build or install many small apps, tools or automations and want them on servers you control, whether you write them by hand or with an AI agent. It does not fit if you need autoscaling, multi-region failover or a hosted service to sign up for.
 
 > **Early access.** Automaton runs our own production server and is ready to use, but it is still growing. Read [What is Automaton](https://automaton.monster/docs/what-is-automaton) before you rely on it.
 
