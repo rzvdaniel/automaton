@@ -10,9 +10,11 @@ repo=${AGENT_REPO:?}; number=${NUMBER:?}
 board=${AGENT_BOARD_TOOL:-$tools/agent-board.sh}
 prs_json() { gh pr list -R "$repo" --state "$1" --limit 100 --json number,headRefName,author \
   -q ".[] | select(.headRefName | startswith(\"agent/$number-\")) | select(.author.login == \"rzvdaniel\" or .author.login == \"rzvdaniel-bot\") | .number"; }
-review_run_for() { # newest in-flight agent-pr-review.yml run covering PR $1 (empty when none; #2069)
-  gh run list -R "$repo" -w agent-pr-review.yml --limit 30 --json databaseId,displayTitle,status \
-    -q "[.[] | select(.status != \"completed\") | select((.displayTitle // \"\") | endswith(\"#$1\"))][0].databaseId // empty" 2>/dev/null || true
+review_run_for() { # newest running agent-pr-review.yml dispatch covering PR $1 (empty when none; #2069)
+  # Only a started run yields: a queued one may never start (the runner group may not
+  # list this workflow yet), and then finish starts the reviewers itself as before.
+  gh run list -R "$repo" -w agent-pr-review.yml --limit 30 --json databaseId,displayTitle,status,event \
+    -q "[.[] | select(.event == \"workflow_dispatch\") | select(.status == \"in_progress\") | select((.displayTitle // \"\") | endswith(\"#$1\"))][0].databaseId // empty" 2>/dev/null || true
 }
 gate_lines=""
 step=${STEP:-all}

@@ -34,4 +34,10 @@ sec_at=$(grep -n 'run_piece review-security.md' "$f" | cut -d: -f1)
 [ -n "$main_at" ] && [ -n "$sec_at" ] && [ "$main_at" -lt "$sec_at" ] || fail "security pass does not run after the main review"
 grep -q '\[ "\$tier" = high \]' "$f" || fail "separate security pass is not high-tier-only"
 grep -q -- '--merge' "$f" && fail "review may merge"
+# The finish side of #2069: yield only to a started dispatch for the PR, else start reviewers as before.
+g=$(cd "$(dirname "$0")/../.." && pwd)/.agents/tools/agent-issue-finish.sh
+grep -q 'endswith(' "$g" || fail "finish does not match the review run title"
+grep -q 'select(.status == \\"in_progress\\")' "$g" || fail "finish yields to runs that never started"
+grep -q 'select(.event == \\"workflow_dispatch\\")' "$g" || fail "finish yields to queue runs"
+grep -qF 'gh run watch "$review_run"' "$g" || fail "finish does not wait for the review run"
 echo "agent-pr-review-workflow-test: ok"
