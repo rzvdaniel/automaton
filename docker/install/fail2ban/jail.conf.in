@@ -3,6 +3,7 @@
 # The jails extend the ignoreip you set in [DEFAULT] of jail.local (%(known/ignoreip)s), so a reload picks up changes; sshd also gets the address the installer was run from over SSH.
 # Traefik publishes ports through Docker, so bans go into the DOCKER-USER chain (chain is a jail setting;
 # parameters written after the action name are ignored when fail2ban expands banaction).
+# Debian and Ubuntu default every jail to backend = systemd, which ignores logpath; these jails read Traefik's file, so they say backend = auto (#1817).
 [DEFAULT]
 ignoreip = 127.0.0.1/8 ::1
 
@@ -14,6 +15,7 @@ ignoreip = %(known/ignoreip)s 127.0.0.1/8 ::1 @ADMIN_IPS@
 enabled = true
 filter = automaton-scanner
 logpath = @TRAEFIK_LOG@
+backend = auto
 port = http,https,5671
 banaction = iptables-multiport
 chain = DOCKER-USER
@@ -29,6 +31,7 @@ ignoreip = %(known/ignoreip)s 127.0.0.1/8 ::1
 enabled = true
 filter = automaton-signin
 logpath = @TRAEFIK_LOG@
+backend = auto
 port = http,https
 banaction = iptables-multiport
 chain = DOCKER-USER
