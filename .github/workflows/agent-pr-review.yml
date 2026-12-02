@@ -61,6 +61,7 @@ jobs:
           BRANCH: ${{ github.event.pull_request.head.ref }}
           BODY: ${{ github.event.pull_request.body }}
           SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
           is_agent=false
@@ -93,13 +94,15 @@ jobs:
               return 0
             fi
             # Before this workflow is merged, the default branch has no such file and the
-            # dispatch fails; say so and stay green instead of blocking the PR that adds it.
-            if grep -qiE 'could not find|could not resolve|not found|no workflow' <<<"$out"; then
-              echo "agent-pr-review.yml is not on the default branch yet; the dispatch will work after merge. ($out)"
-              return 0
+            # dispatch fails (HTTP 422); say so and stay green instead of blocking the PR
+            # that adds it. Once the file is on the default branch, any dispatch failure
+            # stays red so broken review automation is loud.
+            if gh api "repos/$REPO/contents/.github/workflows/agent-pr-review.yml?ref=$DEFAULT_BRANCH" >/dev/null 2>&1; then
+              echo "$out"
+              return 1
             fi
-            echo "$out"
-            return 1
+            echo "agent-pr-review.yml is not on the default branch yet; the dispatch will work after merge. ($out)"
+            return 0
           }
           if [ "$is_agent" = true ]; then
             echo "author $AUTHOR is an agent login; dispatching the review run (issue: ${issue:-none})."

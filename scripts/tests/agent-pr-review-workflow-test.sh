@@ -24,6 +24,7 @@ grep -q 'checkout' <<<"$reviewed" && fail "review checks out code onto the self-
 grep -q 'gh workflow run agent-pr-review.yml' "$f" || fail "queue does not dispatch the review run"
 grep -q -- '--ref' "$f" && fail "dispatch pins a ref instead of the default branch"
 grep -q 'not on the default branch yet' "$f" || fail "no graceful skip before merge"
+grep -qF 'contents/.github/workflows/agent-pr-review.yml?ref=$DEFAULT_BRANCH' "$f" || fail "graceful skip is not gated on the file missing from the default branch"
 grep -q 'rzvdaniel|rzvdaniel-bot' "$f" || fail "agent logins missing"
 grep -q "dependabot\[bot\].*app/dependabot" "$f" || fail "dependabot logins missing"
 grep -qF 'queues nothing: author $AUTHOR is not an agent login' "$f" || fail "non-agent PRs are not skipped"
