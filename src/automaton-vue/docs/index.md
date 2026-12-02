@@ -8,16 +8,16 @@ llms: false
 
 **A small cloud of your own.** Deploy apps, APIs and jobs on servers you own, with backups, monitoring and logs built in. No autoscaling or multi-region failover: built for small and medium workloads.
 
-You care about the app. Your AI writes it, deploys it and fixes it. Automaton runs it, gives it an address, decides who can open it, keeps its secrets and backs it up. The tenth app is as easy as the first.
+Install ready-made apps from a catalog, or deploy your own with `automaton deploy`. Automaton runs them, gives each an address, decides who can open it, keeps its secrets and backs it up. The tenth app is as easy as the first.
 
 ## How you work with it
 
-1. **Tell your AI what you want.** "An app that checks my website every 5 minutes and emails me when it is down."
+1. **Install or deploy an app.** Install a ready-made app from the catalog in Studio, or deploy your own with `automaton deploy`.
 2. **Look at the result in Studio.** Open it, try it, see if it is healthy.
-3. **Say what to change.** Your AI changes it and deploys again, until you are happy.
+3. **Change it until it fits.** Edit and deploy again — yourself, or with a coding agent (see [Work with AI](./work-with-ai)).
 4. **Share it when you are ready.** Only you, your team, or everyone.
 
-[Work with AI](./work-with-ai) shows the whole loop.
+Prefer to build with a coding agent? [Work with AI](./work-with-ai) shows that loop as an optional guide.
 
 Claude can also connect to your server over MCP, from Claude Code or from Claude on the web and your phone, to create, deploy and share apps. See [Work with AI](./work-with-ai#let-claude-read-and-manage-your-apps).
 
@@ -26,8 +26,8 @@ Claude can also connect to your server over MCP, from Claude Code or from Claude
 | You want to | Read |
 |---|---|
 | Know if it fits you | [What is Automaton](./what-is-automaton) |
-| Get a server running | [Install Automaton](./install), or [let your AI do it](./work-with-ai) |
-| Build your first app | [Work with AI](./work-with-ai) |
+| Get a server running | [Install Automaton](./install) with the one-command installer (or [let a coding agent do it](./work-with-ai)) |
+| Build your first app | [Build an app](./build-an-app) (or [work with AI](./work-with-ai)) |
 | Find your way in Studio | [A tour of Studio](./studio-tour) |
 | Fix something | [When something goes wrong](./when-something-goes-wrong) |
 
