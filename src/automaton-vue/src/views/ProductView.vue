@@ -49,7 +49,7 @@ useSiteTheme()
   </div>
   <div class="feat flip">
     <div><p class="eyebrow">For you · Studio</p><h3>Your control room in the browser</h3><p class="soft">See every app and who can open it. Invite people, approve what apps may access, add Runners and catalogs, and check backups.</p>
-      <ul><li>Per-app access: private, members, or public</li><li>Invites only; no open sign-up</li><li>Permission requests you approve or decline</li></ul></div>
+      <ul><li>Per-app access: private, specific people, teams, or public</li><li>Invites only; no open sign-up</li><li>Permission requests you approve or decline</li></ul></div>
     <div class="mock"><div class="studio"><aside><b>Studio</b><span class="on">Apps</span><span>People</span><span>Runners</span><span>Catalog</span><span>Backups</span></aside>
       <div class="m"><div class="srow"><span>Lunch Poll</span><span class="pill">team</span><span class="pill live">live</span></div>
         <div class="srow"><span>Untranslatable</span><span class="pill">public</span><span class="pill live">live</span></div>
