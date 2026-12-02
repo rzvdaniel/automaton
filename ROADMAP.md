@@ -11,7 +11,6 @@ Where Automaton is going, in plain words. Each line links to its GitHub issue. T
 
 ### Catalog and hosting
 - The catalog offers the tools admins expect on a managed server ([#1705](https://github.com/rzvdaniel/automaton/issues/1705))
-- Studio shows the exact DNS record for a custom domain and verifies it before requesting a certificate ([#2104](https://github.com/rzvdaniel/automaton/issues/2104))
 - Automaton runs behind the Cloudflare proxy or a Cloudflare Tunnel ([#1712](https://github.com/rzvdaniel/automaton/issues/1712))
 
 ## Next
