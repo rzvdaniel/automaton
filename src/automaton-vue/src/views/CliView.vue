@@ -17,7 +17,7 @@ const setupFlow = [
   'cd iss-tracker',
   setupCommand,
   '',
-  '# Then ask your AI:',
+  '# Build your app — by hand, or ask your AI:',
   '# "Build a live ISS tracker with realtime orbital data."',
   '',
   deployCommand,
@@ -50,12 +50,13 @@ async function copyCode(key: string, code: string) {
       <header class="hero">
         <div class="container hero-grid">
           <div>
-            <span class="eyebrow">AI-native deployment workflow</span>
-            <h1>Your AI already writes code. Automaton ships it.</h1>
+            <span class="eyebrow">The Automaton CLI</span>
+            <h1>One CLI to create, deploy and publish apps on your own server.</h1>
             <p class="hero-copy">
-              Install the Automaton CLI, connect your AI coding workflow, and deploy real
-              applications to your self-hosted Automaton server. Install the server first, or use
-              the API URL supplied by your administrator.
+              Install the Automaton CLI and deploy real applications from your terminal to your
+              self-hosted Automaton server. Install the server first, or use the API URL supplied
+              by your administrator. Working with a coding agent? The CLI generates guidance it
+              can read.
             </p>
 
             <div class="hero-actions">
@@ -108,7 +109,7 @@ async function copyCode(key: string, code: string) {
               </div>
 
               <div class="cmd">
-                <span class="muted"># Then ask your AI:</span> Build a live ISS tracker with Earth
+                <span class="muted"># Build your app (by hand, or ask your AI):</span> Build a live ISS tracker with Earth
                 visualization and realtime orbital data.
               </div>
 
@@ -121,10 +122,10 @@ async function copyCode(key: string, code: string) {
       <section>
         <div class="container">
           <div class="section-head">
-            <h2>Install once. Then just describe the app.</h2>
+            <h2>Install once. Then ship apps.</h2>
             <p>
-              Setup teaches your AI how Automaton apps work. After that, you describe the product —
-              the agent handles structure, deployment, and publishing.
+              Setup prepares your workspace: the app contract, deployment commands, and — when you
+              work with a coding agent — guidance it can read.
             </p>
           </div>
 
@@ -139,15 +140,15 @@ async function copyCode(key: string, code: string) {
               <div class="step-number">2</div>
               <h3>Connect to your instance</h3>
               <p>
-                Connect your workspace and give your AI agent local guidance for building Automaton
-                apps.
+                Connect your workspace to your server. Setup also writes local guidance for coding
+                agents, when you use one.
               </p>
               <div class="step-snippet">{{ setupCommand }}</div>
             </article>
             <article class="step">
               <div class="step-number">3</div>
-              <h3>Ask for the app</h3>
-              <p>Now the prompt becomes the product idea — not deployment instructions.</p>
+              <h3>Build the app</h3>
+              <p>Build it yourself, or hand the prompt to your coding agent — the CLI handles structure, deployment, and publishing either way.</p>
               <div class="prompt-bubble">
                 "Build a live ISS tracker with Earth visualization and realtime orbital data."
               </div>
@@ -159,16 +160,16 @@ async function copyCode(key: string, code: string) {
       <section class="flow-band">
         <div class="container">
           <div class="section-head">
-            <h2>The workflow layer between AI-generated code and deployed software.</h2>
+            <h2>The workflow layer between your app folder and deployed software.</h2>
             <p>
-              Automaton CLI connects local AI tools, Automaton Studio, publishing, and optional
-              server execution.
+              Automaton CLI connects your terminal, Automaton Studio, publishing, and optional
+              server execution — with support for AI coding tools when you use them.
             </p>
           </div>
 
           <div class="flow">
             <div class="flow-item">
-              <strong>AI Agent</strong><span>Generates and edits the app locally.</span>
+              <strong>Your app folder (automaton.json)</strong><span>Build it yourself, or with your AI tools.</span>
             </div>
             <div class="flow-item">
               <strong>Automaton CLI</strong
@@ -194,7 +195,7 @@ async function copyCode(key: string, code: string) {
           <div>
             <div class="section-head">
               <h2>Quickstart workflow.</h2>
-              <p>From local AI workflow to published app.</p>
+              <p>From your terminal to published app.</p>
             </div>
 
             <div class="code-panel">
@@ -233,8 +234,8 @@ iss-tracker/
       <section>
         <div class="container">
           <div class="section-head">
-            <h2>Built for modern AI coding workflows.</h2>
-            <p>Automaton works with your preferred coding tools instead of replacing them.</p>
+            <h2>Compatible with AI coding tools.</h2>
+            <p>Prefer to build with a coding agent? Automaton works with your preferred tools instead of replacing them.</p>
           </div>
 
           <div class="features">
@@ -295,7 +296,7 @@ iss-tracker/
           <div>
             <h2>Build and publish your first app in minutes.</h2>
             <p>
-              Install the server, connect the CLI to your API URL, then tell your AI what to build.
+              Install the server, connect the CLI to your API URL, then build your first app — by hand or with your AI tools.
             </p>
           </div>
 

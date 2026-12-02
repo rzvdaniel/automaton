@@ -42,7 +42,7 @@ useSiteTheme()
     <div class="src"><span class="pill">public</span><b>someone/their-apps</b><span class="soft">Any GitHub repository with a catalog.json that you trust</span></div>
     <div class="src add"><b>+ Add a source</b><span class="soft">Studio → Apps → Catalog → Catalog sources, or ask your agent</span></div>
   </div>
-  <p class="soft"><a :href="publicAppConfig.catalogUrl">Browse the apps in the official catalog →</a></p>
+  <p class="soft"><RouterLink to="/catalog">Browse the apps in the official catalog →</RouterLink></p>
 </div></section>
 <section id="make-your-own" class="band"><div class="wrap">
   <div class="feat" style="padding:0">

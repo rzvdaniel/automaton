@@ -97,6 +97,8 @@ afterwards watch the `main` run for the commit. Everything else goes through a P
 
 ## Merge gate
 
+A PR labelled `hold`, or one that references an issue labelled `hold`, fails the gate with "on hold: <reason>" (the latest comment on the held item that mentions hold). Park a card in Backlog with a PR you must not merge by adding `hold` to the PR and writing the reason in a comment; remove the label to release it (#2021).
+
 Known limit: when every agent uses the owner's GitHub login, the gate cannot tell the author from the reviewer.
 Independence comes from the reviewer being a fresh agent.
 
@@ -105,7 +107,7 @@ python3 .agents/tools/merge-gate.py <N>           # check only
 python3 .agents/tools/merge-gate.py <N> --merge   # check, then squash-merge the checked commit on PASS
 ```
 
-A PR that changes `scripts/ci/` or `release-install-check.yml` also needs a passing branch run of the install check on its final commit (`gh workflow run release-install-check.yml --ref <branch>`), linked under How verified; the gate reads the run from GitHub.
+The gate has no install-check rule (#2034): the hand-started release install check is the only one, and a failure points at the PRs merged since the last release.
 
 Agents merge only with `--merge`, never with `gh pr merge`: running it is the approval. It checks from GitHub that CI
 is green on the final commit, the last review (from an account with write access; a later review replaces an earlier

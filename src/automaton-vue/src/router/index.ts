@@ -10,12 +10,7 @@ function redirectToStore(to: RouteLocationNormalized) {
   return false
 }
 
-// The catalog moved to our Shelf Keeper app (#1931); the server (website.conf) redirects the same way.
-function redirectToCatalog() {
-  if (typeof window === 'undefined') return false
-  window.location.replace(publicAppConfig.catalogUrl)
-  return false
-}
+
 
 export const routes: RouteRecordRaw[] = [
     {
@@ -28,7 +23,7 @@ export const routes: RouteRecordRaw[] = [
       path: '/product',
       name: 'product',
       component: () => import('@/views/ProductView.vue'),
-      meta: { seo: { title: 'Product', description: 'The parts of Automaton: the CLI your AI agent drives, Studio, the app store and catalogs, Runners, and the security and recovery built in.' } },
+      meta: { seo: { title: 'Product', description: 'The parts of Automaton: the CLI, Studio, the app store and catalogs, Runners, and the security and recovery built in.' } },
     },
     {
       path: '/use-cases',
@@ -36,7 +31,30 @@ export const routes: RouteRecordRaw[] = [
       component: () => import('@/views/UseCasesView.vue'),
       meta: { seo: { title: 'Use cases', description: 'How people use one Automaton server: personal tools, team tools, a company app store, in-house data, client sharing and scheduled jobs.' } },
     },
-    { path: '/catalog/:rest(.*)*', name: 'catalog', component: HomeView, beforeEnter: redirectToCatalog },
+    {
+      path: '/catalog',
+      name: 'catalog',
+      component: () => import('@/views/CatalogView.vue'),
+      meta: { seo: { title: 'Catalog', description: 'Every app in the official catalog. Pick one and install it on your own server in one click; no server needed to look.' } },
+    },
+    {
+      path: '/catalog/:id',
+      name: 'catalog-app',
+      component: () => import('@/views/CatalogAppView.vue'),
+      meta: { seo: { title: 'Catalog app', description: 'What the app does, its screenshots, permissions and licence, and how to install it on your own server.' } },
+    },
+    {
+      path: '/live',
+      name: 'live-apps',
+      component: () => import('@/views/LiveAppsView.vue'),
+      meta: { seo: { title: 'Live apps', description: 'Apps running on this server, open in your browser. Every one runs here, and you can run the same apps on your own.' } },
+    },
+    {
+      path: '/live/:id',
+      name: 'live-app',
+      component: () => import('@/views/LiveAppView.vue'),
+      meta: { seo: { title: 'Live app', description: 'A published app running on Automaton right now, with screenshots and a link to open it.' } },
+    },
     {
       path: '/spec',
       name: 'spec',
@@ -53,7 +71,7 @@ export const routes: RouteRecordRaw[] = [
       path: '/how-setup-works',
       name: 'how-setup-works',
       component: () => import('@/views/SetupView.vue'),
-      meta: { seo: { title: 'How setup works', description: 'From a rented server to your first app, mostly done by your AI agent, with measured times for each step.' } },
+      meta: { seo: { title: 'How setup works', description: 'From a rented server to your first app with the one-command installer, with measured times for each step.' } },
     },
     {
       path: '/roadmap',
@@ -65,7 +83,7 @@ export const routes: RouteRecordRaw[] = [
       path: '/get-started',
       name: 'get-started',
       component: () => import('@/views/GetStartedView.vue'),
-      meta: { seo: { title: 'Get started', description: 'Let your AI agent install Automaton, follow the guide yourself, or join a server someone already runs.' } },
+      meta: { seo: { title: 'Get started', description: 'Install Automaton on your server with the one-command installer, with a coding agent, or join a server someone already runs.' } },
     },
     {
       path: '/cli',

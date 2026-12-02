@@ -324,6 +324,21 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
         self.assertEqual((self.config / 'dynamic/installation.yml').read_text(), 'http:\n  routers: {}\n')
         self.assertFalse((self.config / 'store-runtime-config.js').exists())
 
+    def test_upgrade_from_a_release_with_the_retired_store_image_succeeds(self):
+        (self.install / 'release.env').write_text(manifest('1', store=True, age=True))
+        (self.install / 'compose.yaml').write_text(compose(store=True))
+        result = self.update(*self.bundle())
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.install / 'release.env').read_text(), manifest('2'))
+
+    def test_a_release_that_removes_another_image_is_still_refused(self):
+        (self.install / 'release.env').write_text(manifest('1', store=True, age=True))
+        (self.install / 'compose.yaml').write_text(compose(store=True))
+        result = self.update(*self.bundle(target=manifest('2', age=False)))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('removes an image', result.stderr)
+        self.assertFalse((self.install / 'backups').exists())
+
     def test_unhealthy_public_api_prevents_update_completion(self):
         result = self.update(*self.bundle(), extra={'FAKE_API_HEALTH': 'unexpected response'})
         self.assertNotEqual(result.returncode, 0)

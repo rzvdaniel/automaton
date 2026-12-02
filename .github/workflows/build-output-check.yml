@@ -1,0 +1,27 @@
+name: Build output check
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-output-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build-output-check:
+    name: build-output-check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fail when the diff adds dist/, bin/, obj/ or node_modules/ files
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash scripts/check-no-build-output.sh "$BASE_SHA" "$HEAD_SHA"
