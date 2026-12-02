@@ -38,10 +38,17 @@ const runnerOptions = ref<Array<{ label: string; value: string; disabled: boolea
 const runnerId = ref<string | null>(null)
 const installing = ref(false)
 const error = ref<string | null>(null)
-const tab = ref<'settings' | 'secrets'>('settings')
+const tab = ref<'settings' | 'secrets' | 'access'>('settings')
 const filterText = ref('')
 const show = ref<'all' | 'required' | 'filled'>('all')
 const revealed = reactive<Record<string, boolean>>({})
+/** Tells password managers (1Password, LastPass, Bitwarden) the filter box is not a login form. */
+const noAutofill = { 'data-1p-ignore': 'true', 'data-lpignore': 'true', 'data-bwignore': 'true', 'data-form-type': 'other' }
+
+function setTab(next: 'settings' | 'secrets' | 'access') {
+  tab.value = next
+  filterText.value = ''
+}
 
 const manifest = computed<InstallManifest>(() => source.value?.application ?? {})
 const isAdministrator = computed(() => authStore.user?.roles?.includes('SysAdmin') ?? false)
@@ -65,6 +72,7 @@ onMounted(async () => {
     for (const item of manifest.value.settings ?? []) settings[item.name] = item.default ?? ''
     for (const item of manifest.value.schedules ?? []) schedules[item.name] = true
     if (!manifest.value.settings?.length && manifest.value.secrets?.length) tab.value = 'secrets'
+    else if (!manifest.value.settings?.length && !manifest.value.secrets?.length && ((manifest.value.permissions?.length ?? 0) > 0 || (manifest.value.schedules?.length ?? 0) > 0)) tab.value = 'access'
   } catch (failure) {
     loadError.value = message(failure, gitSource ? 'This app cannot be installed from that source.' : 'This app cannot be installed: it is not published, not forkable, or has no source.')
   }
@@ -107,26 +115,53 @@ const settingsFilled = computed(() => settingItems.value.filter((item) => settin
 const secretsFilled = computed(() => secretItems.value.filter((item) => secrets[item.name]).length)
 const requiredTotal = computed(() => settingItems.value.filter(settingRequired).length + secretItems.value.filter(secretRequired).length)
 const requiredFilled = computed(() => requiredTotal.value - missingRequired.value.length)
+const hasAccess = computed(() => permissions.value.length > 0 || (manifest.value.schedules?.length ?? 0) > 0)
+const accessCount = computed(() => permissions.value.length + (manifest.value.schedules?.length ?? 0))
 const statusLine = computed(() => {
-  if (missingRequired.value.length > 0) return `Fill ${missingRequired.value.join(', ')} to install`
+  const unapproved = permissions.value.length && (!isAdministrator.value || !approvePermissions.value) ? permissions.value : []
+  const permSuffix = unapproved.length ? ` · Permissions need approval: ${unapproved.join(', ')}` : ''
+  if (missingRequired.value.length > 0) return `Fill ${missingRequired.value.join(', ')} to install${permSuffix}`
   const parts = [`Required ${requiredFilled.value} of ${requiredTotal.value} filled`]
   if (settingItems.value.length) parts.push(`Settings ${settingsFilled.value} of ${settingItems.value.length}`)
   if (secretItems.value.length) parts.push(`Secrets ${secretsFilled.value} of ${secretItems.value.length}`)
-  return parts.join(' · ')
+  return parts.join(' · ') + permSuffix
+})
+
+const isGitHubRepo = (repo: string) => /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) && !repo.includes('://')
+/** The app's docs at the pinned commit: docs/README.md when the install shows one, else the folder. Git installs use their own repo and ref; non-GitHub hosts link the repository. */
+const docsUrl = computed<string | null>(() => {
+  const git = source.value?.git
+  if (!git?.repo?.trim() || !git?.commit?.trim()) return null
+  const repo = git.repo.trim()
+  const commit = git.commit.trim()
+  const folder = (git.folder ?? '').trim().replace(/^\/+|\/+$/g, '')
+  if (!isGitHubRepo(repo)) return repo.includes('://') ? repo : `https://${repo}`
+  if (source.value?.readme?.trim()) {
+    const path = folder ? `${folder}/docs/README.md` : 'docs/README.md'
+    return `https://github.com/${repo}/blob/${commit}/${path}`
+  }
+  return folder ? `https://github.com/${repo}/tree/${commit}/${folder}` : `https://github.com/${repo}/tree/${commit}`
+})
+const docsAboutLabel = computed(() => {
+  const git = source.value?.git
+  if (!git) return ''
+  if (!isGitHubRepo(git.repo.trim())) return 'Repository ↗'
+  return source.value?.readme?.trim() ? 'README on GitHub ↗' : 'Repository on GitHub ↗'
 })
 
 interface Row { name: string; description?: string | null; required: boolean; note?: string }
-const rows = computed<Row[]>(() =>
-  tab.value === 'settings'
-    ? settingItems.value.map((item) => ({ name: item.name, description: item.description, required: settingRequired(item) }))
-    : secretItems.value.map((item) => ({
-        name: item.name,
-        description: item.description,
-        required: secretRequired(item),
-        note: item.from ? `Can come from your ${item.from.split(':')[0]} vault` : item.optional ? 'Optional' : undefined,
-      })),
-)
-const valueOf = (row: Row) => (tab.value === 'settings' ? settings[row.name] : secrets[row.name]) ?? ''
+const rows = computed<Row[]>(() => {
+  if (tab.value === 'settings') return settingItems.value.map((item) => ({ name: item.name, description: item.description, required: settingRequired(item) }))
+  if (tab.value === 'secrets')
+    return secretItems.value.map((item) => ({
+      name: item.name,
+      description: item.description,
+      required: secretRequired(item),
+      note: item.from ? `Can come from your ${item.from.split(':')[0]} vault` : item.optional ? 'Optional' : undefined,
+    }))
+  return []
+})
+const valueOf = (row: Row) => (tab.value === 'settings' ? settings[row.name] : tab.value === 'secrets' ? secrets[row.name] : '') ?? ''
 const isEmptyRequired = (row: Row) => row.required && !valueOf(row).trim()
 const groupOf = (name: string) => {
   const prefix = name.split('_')[0]
@@ -156,7 +191,7 @@ const counts = computed(() => ({
 }))
 function setValue(row: Row, value: string) {
   if (tab.value === 'settings') settings[row.name] = value
-  else secrets[row.name] = value
+  else if (tab.value === 'secrets') secrets[row.name] = value
 }
 
 async function install() {
@@ -212,6 +247,7 @@ const scheduleSummary = (item: { cron?: string | null; timeZone?: string | null;
           <h1>Install {{ source.name }}</h1>
           <p v-if="source.summary">{{ source.summary }}</p>
           <p v-else-if="source.creatorDisplayName">by {{ source.creatorDisplayName }}</p>
+          <a v-if="docsUrl" :href="docsUrl" target="_blank" rel="noopener" class="docs-link" data-testid="install-docs-header">Read the docs ↗</a>
         </div>
         <div class="install-actions">
           <div class="install-buttons">
@@ -250,14 +286,15 @@ const scheduleSummary = (item: { cron?: string | null; timeZone?: string | null;
             </div>
           </section>
 
-          <section v-if="settingItems.length || secretItems.length" class="card install-list-card">
+          <section v-if="settingItems.length || secretItems.length || hasAccess" class="card install-list-card">
             <div class="tools">
               <div class="tabs" role="tablist">
-                <button type="button" role="tab" class="tab" :class="{ on: tab === 'settings' }" :aria-selected="tab === 'settings'" @click="tab = 'settings'">Settings<span class="cnt">{{ settingItems.length }}</span></button>
-                <button type="button" role="tab" class="tab" :class="{ on: tab === 'secrets' }" :aria-selected="tab === 'secrets'" @click="tab = 'secrets'">Secrets<span class="cnt">{{ secretItems.length }}</span></button>
+                <button type="button" role="tab" class="tab" :class="{ on: tab === 'settings' }" :aria-selected="tab === 'settings'" @click="setTab('settings')">Settings<span class="cnt">{{ settingItems.length }}</span></button>
+                <button type="button" role="tab" class="tab" :class="{ on: tab === 'secrets' }" :aria-selected="tab === 'secrets'" @click="setTab('secrets')">Secrets<span class="cnt">{{ secretItems.length }}</span></button>
+                <button v-if="hasAccess" type="button" role="tab" class="tab" :class="{ on: tab === 'access' }" :aria-selected="tab === 'access'" @click="setTab('access')">Access<span class="cnt">{{ accessCount }}</span></button>
               </div>
-              <div class="filters">
-                <InputText v-model="filterText" :placeholder="tab === 'settings' ? 'Filter settings' : 'Filter secrets'" aria-label="Filter" class="filter-box" />
+              <div v-if="tab !== 'access'" class="filters">
+                <InputText v-model="filterText" type="search" autocomplete="off" name="install-app-filter" data-testid="install-filter" :placeholder="tab === 'settings' ? 'Filter settings' : 'Filter secrets'" aria-label="Filter" class="filter-box" v-bind="noAutofill" />
                 <div class="seg" role="group" aria-label="Show">
                   <button type="button" :class="{ on: show === 'all' }" @click="show = 'all'">All {{ counts.all }}</button>
                   <button type="button" :class="{ on: show === 'required' }" @click="show = 'required'">Required {{ counts.required }}</button>
@@ -267,53 +304,57 @@ const scheduleSummary = (item: { cron?: string | null; timeZone?: string | null;
             </div>
             <p v-if="tab === 'secrets'" class="help m-0">Stored encrypted and never shown again.</p>
             <div class="list" role="tabpanel">
-              <p v-if="!groups.length" class="help">Nothing matches.</p>
-              <template v-for="group in groups" :key="group.title">
-                <div class="grp">{{ group.title }}</div>
-                <div v-for="row in group.items" :key="row.name" class="srow">
-                  <div class="sname">
-                    <label :for="`${tab}-${row.name}`" class="mono">{{ row.name }}</label>
-                    <span v-if="row.required" class="pill">Required</span>
+              <template v-if="tab === 'access'">
+                <template v-if="permissions.length">
+                  <div class="grp">Permissions</div>
+                  <div class="perm-list"><code v-for="permission in permissions" :key="permission">{{ permission }}</code></div>
+                  <div v-if="isAdministrator" class="check">
+                    <Checkbox v-model="approvePermissions" input-id="approve-permissions" binary :disabled="installing" />
+                    <label for="approve-permissions">Approve these permissions for this install</label>
                   </div>
-                  <div class="value">
-                    <InputText
-                      :id="`${tab}-${row.name}`"
-                      :model-value="valueOf(row)"
-                      :type="tab === 'secrets' && !revealed[row.name] ? 'password' : 'text'"
-                      :autocomplete="tab === 'secrets' ? 'off' : undefined"
-                      :placeholder="'Empty'"
-                      :class="{ 'is-missing': isEmptyRequired(row) }"
-                      :disabled="installing"
-                      @update:model-value="(value) => setValue(row, String(value ?? ''))"
-                    />
-                    <button v-if="tab === 'secrets'" type="button" class="show" :aria-label="`${revealed[row.name] ? 'Hide' : 'Show'} ${row.name}`" @click="revealed[row.name] = !revealed[row.name]">{{ revealed[row.name] ? 'Hide' : 'Show' }}</button>
+                  <p v-else class="help m-0">A system administrator must approve these before the app can use them.</p>
+                </template>
+                <template v-if="manifest.schedules?.length">
+                  <div class="grp">Schedules</div>
+                  <div v-for="item in manifest.schedules" :key="item.name" class="check">
+                    <Checkbox v-model="schedules[item.name]" :input-id="`schedule-${item.name}`" binary :disabled="installing" />
+                    <label :for="`schedule-${item.name}`">
+                      {{ item.name }}
+                      <small class="help block">Runs <code>{{ item.action }}</code> {{ scheduleSummary(item) }}<template v-if="item.description"> · {{ item.description }}</template></small>
+                    </label>
                   </div>
-                  <span class="help" :title="row.description ?? row.note ?? undefined">{{ row.description ?? row.note }}</span>
-                </div>
+                </template>
+              </template>
+              <template v-else>
+                <p v-if="!groups.length" class="help block" data-testid="install-empty">
+                  <template v-if="filterText.trim()">No {{ tab }} match '{{ filterText.trim() }}'. <button type="button" class="show" data-testid="clear-filter" @click="filterText = ''">Clear filter</button></template>
+                  <template v-else>No {{ tab }} yet.</template>
+                </p>
+                <template v-for="group in groups" :key="group.title">
+                  <div class="grp">{{ group.title }}</div>
+                  <div v-for="row in group.items" :key="row.name" class="srow">
+                    <div class="sname">
+                      <label :for="`${tab}-${row.name}`" class="mono">{{ row.name }}</label>
+                      <span v-if="row.required" class="pill">Required</span>
+                    </div>
+                    <div class="value">
+                      <InputText
+                        :id="`${tab}-${row.name}`"
+                        :model-value="valueOf(row)"
+                        :type="tab === 'secrets' && !revealed[row.name] ? 'password' : 'text'"
+                        :autocomplete="tab === 'secrets' ? 'off' : undefined"
+                        :placeholder="'Empty'"
+                        :class="{ 'is-missing': isEmptyRequired(row) }"
+                        :disabled="installing"
+                        @update:model-value="(value) => setValue(row, String(value ?? ''))"
+                      />
+                      <button v-if="tab === 'secrets'" type="button" class="show" :aria-label="`${revealed[row.name] ? 'Hide' : 'Show'} ${row.name}`" @click="revealed[row.name] = !revealed[row.name]">{{ revealed[row.name] ? 'Hide' : 'Show' }}</button>
+                    </div>
+                    <span class="help" :title="row.description ?? row.note ?? undefined">{{ row.description ?? row.note }}</span>
+                  </div>
+                </template>
               </template>
             </div>
-          </section>
-
-          <section v-if="permissions.length || manifest.schedules?.length" class="card install-extras">
-            <template v-if="permissions.length">
-              <h2>Permissions</h2>
-              <div class="perm-list"><code v-for="permission in permissions" :key="permission">{{ permission }}</code></div>
-              <div v-if="isAdministrator" class="check">
-                <Checkbox v-model="approvePermissions" input-id="approve-permissions" binary :disabled="installing" />
-                <label for="approve-permissions">Approve these permissions for this install</label>
-              </div>
-              <p v-else class="help m-0">A system administrator must approve these before the app can use them.</p>
-            </template>
-            <template v-if="manifest.schedules?.length">
-              <h2>Schedules</h2>
-              <div v-for="item in manifest.schedules" :key="item.name" class="check">
-                <Checkbox v-model="schedules[item.name]" :input-id="`schedule-${item.name}`" binary :disabled="installing" />
-                <label :for="`schedule-${item.name}`">
-                  {{ item.name }}
-                  <small class="help block">Runs <code>{{ item.action }}</code> {{ scheduleSummary(item) }}<template v-if="item.description"> · {{ item.description }}</template></small>
-                </label>
-              </div>
-            </template>
           </section>
         </div>
 
@@ -334,7 +375,8 @@ const scheduleSummary = (item: { cron?: string | null; timeZone?: string | null;
           <section class="card">
             <h2>About this app</h2>
             <dl v-if="source.git" class="install-source">
-              <div class="kv first"><dt>Source</dt><dd><a :href="`https://github.com/${source.git.repo}`" target="_blank" rel="noopener">{{ source.git.repo }}</a><template v-if="source.git.folder"> / {{ source.git.folder }}</template></dd></div>
+              <div v-if="docsUrl" class="kv first"><dt>Docs</dt><dd><a :href="docsUrl" target="_blank" rel="noopener" data-testid="install-docs-about">{{ docsAboutLabel }}</a></dd></div>
+              <div class="kv" :class="{ first: !docsUrl }"><dt>Source</dt><dd><a :href="`https://github.com/${source.git.repo}`" target="_blank" rel="noopener">{{ source.git.repo }}</a><template v-if="source.git.folder"> / {{ source.git.folder }}</template></dd></div>
               <div class="kv"><dt>Pinned commit</dt><dd><a :href="`https://github.com/${source.git.repo}/tree/${source.git.commit}/${source.git.folder}`" target="_blank" rel="noopener"><code>{{ source.git.commit.slice(0, 12) }}</code></a></dd></div>
               <div class="kv"><dt>Permissions</dt><dd>{{ permissions.length ? `${permissions.length} requested` : 'None requested' }}</dd></div>
             </dl>
@@ -361,6 +403,8 @@ const scheduleSummary = (item: { cron?: string | null; timeZone?: string | null;
 h1 { margin: 0; font-family: var(--display); font-size: 26px; line-height: 1.15; }
 h2 { margin: 0; font-family: var(--display); font-size: 16px; }
 .install-title p { margin: 2px 0 0; color: var(--ink-soft); font-size: 13px; }
+.docs-link { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 13px; font-weight: 600; color: var(--signal-ink); text-decoration: none; }
+.docs-link:hover { text-decoration: underline; }
 .install-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex: none; }
 .install-buttons { display: flex; gap: 10px; }
 .install-state { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ink-soft); }
@@ -369,7 +413,7 @@ h2 { margin: 0; font-family: var(--display); font-size: 16px; }
 .install-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; }
 .install-col { display: flex; flex-direction: column; gap: 16px; min-height: 0; min-width: 0; }
 .card { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; box-sizing: border-box; min-width: 0; }
-.install-basics, .install-extras { flex: none; }
+.install-basics { flex: none; }
 .install-list-card { flex: 1; min-height: 0; padding-bottom: 0; }
 .install-side { overflow-y: auto; }
 .install-readme { max-height: 14rem; overflow: auto; }
