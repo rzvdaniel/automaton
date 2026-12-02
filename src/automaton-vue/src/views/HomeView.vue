@@ -8,9 +8,9 @@ import '@/assets/site-b.css'
 import { computed, ref } from 'vue'
 
 const audiences = [
-  { h: 'Creators', p: 'Build small things with your AI and keep them in one place.', l: ['Every idea gets its own link in minutes', 'Publish the good ones to your app store', 'One small server instead of many subscriptions'], q: 'I build a new tool most weekends. They all live on one small server, and my friends open them from my store.' },
+  { h: 'Creators', p: 'Build or install small things and keep them in one place.', l: ['Every idea gets its own link in minutes', 'Publish the good ones to your app store', 'One small server instead of many subscriptions'], q: 'I build a new tool most weekends. They all live on one small server, and my friends open them from my store.' },
   { h: 'Teams', p: 'Internal tools, dashboards and jobs your team actually uses.', l: ['Sign-in and per-app access for your people', 'A shared catalog to install tools from', 'Scheduled jobs and backups included'], q: 'Our team catalog has twelve tools. New people sign in and install what they need on day one.' },
-  { h: 'Organizations', p: 'Keep apps and data in-house, with costs you can predict.', l: ['Data stays on servers you choose, in the country you choose', 'Administrators approve what each app may access', 'Your own app store, inside or outside the company'], q: 'We needed AI-built apps without sending data to another cloud. Automaton runs them on our own machines.' },
+  { h: 'Organizations', p: 'Keep apps and data in-house, with costs you can predict.', l: ['Data stays on servers you choose, in the country you choose', 'Administrators approve what each app may access', 'Your own app store, inside or outside the company'], q: 'We needed our apps without sending data to another cloud. Automaton runs them on our own machines.' },
 ]
 const audience = ref(0)
 const current = computed(() => audiences[audience.value] ?? audiences[0]!)
@@ -27,17 +27,17 @@ useSiteTheme()
     <p class="eyebrow">Open-source app platform · self-hosted</p>
     <h1>A small cloud of your own.</h1>
     <p class="lede">Deploy apps, APIs and jobs on servers you own, with backups, monitoring and logs built in. No autoscaling or multi-region failover: built for small and medium workloads.</p>
-    <p class="lede">Built for AI agents: your AI builds the apps, Automaton runs all of them, with sign-in, sharing, an app store, secrets and safe updates. Your data stays where you decide, and the cost is the server you rent.</p>
-    <div class="row"><RouterLink class="btn primary" to="/get-started">Let your AI set it up →</RouterLink><RouterLink class="btn" to="/live">Browse live apps</RouterLink></div>
+    <p class="lede">Run apps you build or install from catalogs, all in one place, with sign-in, sharing, secrets and backups built in. Your data stays where you decide, and the cost is the server you rent.</p>
+    <div class="row"><RouterLink class="btn primary" to="/get-started">Get started →</RouterLink><RouterLink class="btn" to="/live">Browse live apps</RouterLink></div>
     <div class="trust"><span>Apache 2.0</span><span>No Automaton account</span><span>One server to start</span></div>
   </div>
   <svg class="dia" viewBox="0 0 560 440" role="img" aria-labelledby="eco-t">
-    <title id="eco-t">Your AI agent deploys apps to your Automaton server, which shares them privately with your team, publishes them in your app store and installs apps from catalogs.</title>
-    <path class="wire" d="M150 220H210M350 220H410M280 150V90M280 290V350M350 180L420 110M350 260L420 330" />
+    <title id="eco-t">You deploy apps to your Automaton server with the CLI, Git or optionally an AI agent; the server shares them privately with your team, publishes them in your app store and installs apps from catalogs.</title>
+    <path class="wire" d="M180 220H210M350 220H410M280 150V90M280 290V350M350 180L420 110M350 260L420 330" />
     <rect class="hub" x="210" y="150" width="140" height="140" rx="22" />
     <text class="hubt" x="236" y="208">Automaton</text><text class="hubs" x="236" y="230">your server</text>
     <circle class="pulse" cx="324" cy="176" r="6" />
-    <rect class="box" x="10" y="180" width="140" height="80" rx="14" /><text class="t" x="26" y="214">Your AI agent</text><text class="s" x="26" y="236">Claude, Codex, any</text>
+    <rect class="box" x="10" y="180" width="170" height="80" rx="14" /><text class="t" x="26" y="214">Your apps</text><text class="s" x="26" y="236">CLI · Git · optional AI</text>
     <rect class="box" x="200" y="20" width="160" height="70" rx="14" /><text class="t" x="216" y="50">Studio</text><text class="s" x="216" y="70">apps · people · access</text>
     <rect class="hotb" x="410" y="70" width="140" height="80" rx="14" /><text class="t" x="426" y="104">App store</text><text class="s" x="426" y="126">store.your-domain</text>
     <rect class="box" x="410" y="180" width="140" height="80" rx="14" /><text class="t" x="426" y="214">Team only</text><text class="s" x="426" y="236">sign-in required</text>
@@ -48,9 +48,9 @@ useSiteTheme()
 </div></header>
 
 <section class="band alt"><div class="wrap">
-  <div class="head"><p class="eyebrow">Why not just a server?</p><h2>Deploying one app is easy. Running fifty, for real people, is the work.</h2><p>Ask an AI to copy an app to a VPS and you get one app. Automaton gives you the platform around it, so the tenth app is as easy as the first and every app has the same sharing, security and recovery.</p></div>
+  <div class="head"><p class="eyebrow">Why not just a server?</p><h2>Deploying one app is easy. Running fifty, for real people, is the work.</h2><p>Copy an app to a VPS and you get one app. Automaton gives you the platform around it, so the tenth app is as easy as the first and every app has the same sharing, security and recovery.</p></div>
   <div class="cmp-scroll"><table class="cmp">
-    <thead><tr><th></th><th>AI + a bare server</th><th class="us">Automaton</th></tr></thead>
+    <thead><tr><th></th><th>A bare Linux server</th><th class="us">Automaton</th></tr></thead>
     <tbody>
       <tr><td>Address and HTTPS</td><td class="raw">DNS, ports, proxy and certificates wired by hand for each app</td><td class="us">Every app gets its own HTTPS address automatically</td></tr>
       <tr><td>Who can open it</td><td class="raw">Public, or a password you build yourself</td><td class="us">Per app: private, signed-in members, or public</td></tr>
@@ -67,7 +67,7 @@ useSiteTheme()
 <section class="band"><div class="wrap">
   <div class="head"><p class="eyebrow">One platform</p><h2>Everything an app needs after it is built</h2></div>
   <div class="grid">
-    <div class="cap"><svg viewBox="0 0 36 36"><rect class="l" x="5" y="7" width="26" height="20" rx="4"/><path class="l" d="M11 15l4 3-4 3M18 22h7"/><circle class="d" cx="30" cy="8" r="4"/></svg><h3>Built for AI agents</h3><p>A command line your agent drives, with generated guidance: how to build, deploy and prove an app works.</p></div>
+    <div class="cap"><svg viewBox="0 0 36 36"><rect class="l" x="5" y="7" width="26" height="20" rx="4"/><path class="l" d="M11 15l4 3-4 3M18 22h7"/><circle class="d" cx="30" cy="8" r="4"/></svg><h3>One file, any stack</h3><p>Any app that runs in a container, described in one automaton.json. Deploy it with the CLI, with generated guidance when you work with an AI agent.</p></div>
     <div class="cap"><svg viewBox="0 0 36 36"><circle class="l" cx="13" cy="13" r="5"/><circle class="l" cx="25" cy="15" r="4"/><path class="l" d="M4 30c1-6 5-9 9-9s8 3 9 9M20 30c1-4 3-7 6-7s5 2 6 6"/><circle class="d" cx="25" cy="15" r="2"/></svg><h3>People and access</h3><p>Invite people, choose who can open each app, and approve what apps may do.</p></div>
     <div class="cap"><svg viewBox="0 0 36 36"><path class="l" d="M6 12h24l-2 18H8z"/><path class="l" d="M12 12a6 6 0 0 1 12 0"/><circle class="d" cx="18" cy="21" r="3"/></svg><h3>Your app store</h3><p>Publish apps with a cover and a description at store.your-domain, for your team or the world.</p></div>
     <div class="cap"><svg viewBox="0 0 36 36"><rect class="l" x="5" y="5" width="11" height="11" rx="3"/><rect class="l" x="20" y="5" width="11" height="11" rx="3"/><rect class="l" x="5" y="20" width="11" height="11" rx="3"/><rect class="l" x="20" y="20" width="11" height="11" rx="3"/><circle class="d" cx="25.5" cy="25.5" r="3"/></svg><h3>Catalogs</h3><p>Point Studio at a GitHub repository of apps. Your team installs from it in one click.</p></div>
@@ -104,11 +104,6 @@ useSiteTheme()
 </div></section>
 
 <section class="band"><div class="wrap">
-  <div class="head"><p class="eyebrow">Claude</p><h2>Connect Claude to your server</h2><p>Add your server's /mcp address to Claude Code, or as a custom connector in Claude on the web or your phone. Claude can then create, deploy, share and pause your apps and read how they run. Secrets never pass through it.</p></div>
-  <p style="margin-top:24px"><a class="btn" href="/docs/work-with-ai#let-claude-read-and-manage-your-apps">How to connect Claude →</a></p>
-</div></section>
-
-<section class="band"><div class="wrap">
   <div class="head"><p class="eyebrow">Who it is for</p><h2>From one curious builder to a whole company</h2></div>
   <div class="tabs" role="tablist" aria-label="Audience">
     <button v-for="(a, i) in audiences" :key="a.h" class="tab" role="tab" type="button" :aria-selected="i === audience" @click="audience = i">{{ a.h }}</button>
@@ -120,11 +115,11 @@ useSiteTheme()
 </div></section>
 
 <section class="band alt"><div class="wrap">
-  <div class="head"><p class="eyebrow">Setup</p><h2>Your AI installs it. You just say where.</h2><p>Rent a small Linux server, point a domain at it, and hand your agent the address. It follows the public guide and reports back. A working server took 2-3 minutes in test runs.</p></div>
+  <div class="head"><p class="eyebrow">Setup</p><h2>Two minutes on a Linux server.</h2><p>Rent a small Linux server, point a domain at it, and run the one-command installer. A working server took 2-3 minutes in test runs. Prefer to delegate? A coding agent can follow the public guide for you.</p></div>
   <div class="setup">
     <div class="step"><h3>Rent a server and a domain</h3><p>Any x86_64 Ubuntu or Debian machine with 4 GB of memory. About €7 a month at common providers.</p></div>
-    <div class="step"><h3>Ask your agent</h3><p>Give it SSH access, your domain and an email. It reads automaton.monster/llms.txt and does the rest.</p><div class="chat"><b>You</b>Install Automaton on my server (ssh root@203.0.113.10) at example.com, use me@example.com for certificates, and deploy a small app.</div></div>
-    <div class="step"><h3>Start building</h3><p>Open Studio, invite your people, and ask for your first app. It shows up with its own address.</p><div class="chat"><b>You</b>Build a lunch poll for my team and share it with them.</div></div>
+    <div class="step"><h3>Run the installer</h3><p>One command with your domain and an email for certificates. It prints a setup link when it is done.</p><div class="chat"><b>Terminal</b>curl -fL https://raw.githubusercontent.com/rzvdaniel/automaton/main/scripts/install-automaton.sh -o install-automaton.sh<br>sudo bash install-automaton.sh --domain example.com --email me@example.com</div></div>
+    <div class="step"><h3>Install your first app</h3><p>Open Studio, install an app from the catalog in one click, and invite your people. Each app gets its own address.</p></div>
   </div>
   <p style="margin-top:24px"><RouterLink class="btn" to="/how-setup-works">How setup works, step by step →</RouterLink></p>
 </div></section>

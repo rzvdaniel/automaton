@@ -25,9 +25,11 @@ What should be true, in plain words: "An app owner can delete their app after lo
 
 The section names are those of the issue forms in `.github/ISSUE_TEMPLATE/` (`feature.yml`, `bug.yml`), the one source;
 `.agents/tools/issue-check.py` comments on an issue when a required section is missing, a **Done when** item
-names no check, or a **Before work** box is unticked. `Before work` and `Related` are optional.
+names no check, a **Done when** item needs a human or a browser session without naming the check that runs it
+(e.g. Playwright), the body names Codex, Gemini or Antigravity as an agent tool to use or keep, or a **Before work**
+box is unticked. `Before work` and `Related` are optional.
 
-An issue labelled `area:studio`, `area:website` or `area:apps` needs a **Design** section with an image or a link to the design (and the files an agent can read); without it `issue-check.py` adds `needs-shape`.
+An issue labelled `area:studio`, `area:website` or `area:apps` needs a **Design** section with an image or a link to the design (and the files an agent can read); without it `issue-check.py` adds `needs-shape`, as it does for banned tool names and for human-or-browser **Done when** items without a named check.
 
 For a bug:
 

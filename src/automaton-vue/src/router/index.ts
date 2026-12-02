@@ -23,7 +23,7 @@ export const routes: RouteRecordRaw[] = [
       path: '/product',
       name: 'product',
       component: () => import('@/views/ProductView.vue'),
-      meta: { seo: { title: 'Product', description: 'The parts of Automaton: the CLI your AI agent drives, Studio, the app store and catalogs, Runners, and the security and recovery built in.' } },
+      meta: { seo: { title: 'Product', description: 'The parts of Automaton: the CLI, Studio, the app store and catalogs, Runners, and the security and recovery built in.' } },
     },
     {
       path: '/use-cases',
@@ -71,7 +71,7 @@ export const routes: RouteRecordRaw[] = [
       path: '/how-setup-works',
       name: 'how-setup-works',
       component: () => import('@/views/SetupView.vue'),
-      meta: { seo: { title: 'How setup works', description: 'From a rented server to your first app, mostly done by your AI agent, with measured times for each step.' } },
+      meta: { seo: { title: 'How setup works', description: 'From a rented server to your first app with the one-command installer, with measured times for each step.' } },
     },
     {
       path: '/roadmap',
@@ -83,7 +83,7 @@ export const routes: RouteRecordRaw[] = [
       path: '/get-started',
       name: 'get-started',
       component: () => import('@/views/GetStartedView.vue'),
-      meta: { seo: { title: 'Get started', description: 'Let your AI agent install Automaton, follow the guide yourself, or join a server someone already runs.' } },
+      meta: { seo: { title: 'Get started', description: 'Install Automaton on your server with the one-command installer, with a coding agent, or join a server someone already runs.' } },
     },
     {
       path: '/cli',
