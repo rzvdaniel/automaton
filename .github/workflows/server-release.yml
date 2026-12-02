@@ -369,7 +369,8 @@ jobs:
             -f version="$VERSION" \
             -f candidate_run_id="$GITHUB_RUN_ID" \
             -f candidate_sha="$GITHUB_SHA" \
-            -f mode=all 2>&1)
+            -f mode=all \
+            -f depth=quick 2>&1)
           echo "$out"
           url=$(grep -oE "https://[^ ]*/runs/[0-9]+" <<< "$out" | head -1 || true)
           # Fail closed: never guess the run, a wrong one could be an older passing check.

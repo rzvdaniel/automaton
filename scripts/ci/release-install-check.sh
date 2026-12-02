@@ -14,7 +14,7 @@
 #                                             run only the named steps against an already installed test server
 #                                             (skips install and teardown; never runs install, upgrade or restore).
 #                                             Steps: install, upgrade, smoke, scan, restore, data, runner, email, api
-# Environment: HCLOUD_TOKEN (project "automaton-ci" only), CLOUDFLARE_DNS_TOKEN (Zone.DNS edit on the test domain only),
+# Environment: DEPTH=quick|full (default full; quick skips the ZAP scans and destructive checks, #2090), HCLOUD_TOKEN (project "automaton-ci" only), CLOUDFLARE_DNS_TOKEN (Zone.DNS edit on the test domain only),
 # API_SPEC (path of the release's openapi.json: the fresh scan also scans the whole API signed in), VERSION / PREVIOUS (X.Y.Z), optional CI_DOMAIN (automatontest.fyi), CI_EMAIL, SERVER_TYPES ("cx23 cpx12"),
 # LOCATIONS ("nbg1 fsn1 hel1"), CI_TLS_CERT / CI_TLS_KEY (PEM of the wildcard for *.ci.$CI_DOMAIN and *.apps.ci.$CI_DOMAIN, from
 # ci-certificate.yml: installs with --tls-mode custom on the fixed ci names and asks Let's Encrypt for nothing; an installer
@@ -75,6 +75,10 @@ VALID_STEPS=(install upgrade smoke scan restore data runner email schedules secr
 TARGET_FORBIDDEN_STEPS=(install upgrade restore)
 ONLY_STEPS=()
 TARGET_DOMAIN=''
+# DEPTH=quick (#2090) skips the ZAP scans and the destructive checks (the nightly run covers them); full (default) runs everything.
+DEPTH="${DEPTH:-full}"
+depth_is_full() { [[ "$DEPTH" == full ]]; }
+SKIPPED_BY_DEPTH='the ZAP baseline and signed-in API scans and the destructive checks'
 
 normalize_target() {
     local t="${1,,}"
@@ -204,6 +208,11 @@ elif [[ -z "$mode" ]]; then
     fail 'Usage: release-install-check.sh fresh|upgrade|restore|all|fullscan|sweep | --only <steps> --target <domain>'
 fi
 
+[[ "$DEPTH" == quick || "$DEPTH" == full ]] || fail "DEPTH must be quick or full, not '$DEPTH'"
+if ! depth_is_full; then
+    summary "- Depth quick: skipped $SKIPPED_BY_DEPTH; the nightly full run covers them."
+fi
+
 zone_name="${CI_DOMAIN:-automatontest.fyi}"
 # One sub-domain per run and mode: Let's Encrypt allows five certificates a week for the same set of names, and every
 # throwaway install asks for new ones.
@@ -322,6 +331,10 @@ run_target_steps() {
                 echo "Checks passed (target $domain)"
                 ;;
             scan)
+                if ! depth_is_full; then
+                    summary "- target $domain: scan skipped (depth quick)"
+                    continue
+                fi
                 step "External scan (target $domain)"
                 target_ip=$(getent ahostsv4 "studio.$domain" 2>/dev/null | awk 'NR==1{print $1}' || true)
                 [[ -n "$target_ip" ]] || fail "target $domain: could not resolve IPv4 address for studio.$domain"
@@ -466,7 +479,7 @@ install_cli_binary() {
 }
 
 # Pre-pull the ZAP image in the background while the throwaway server boots so the first scan starts immediately.
-if [[ "$mode" != restore ]] && command -v docker >/dev/null 2>&1; then
+if [[ "$mode" != restore ]] && depth_is_full && command -v docker >/dev/null 2>&1; then
     docker pull -q "${ZAP_IMAGE:-ghcr.io/zaproxy/zaproxy:stable}" >/dev/null 2>&1 &
     zap_pull_pid=$!
 fi
@@ -696,6 +709,7 @@ fi
 
 scan() { # scan LABEL [api]: "api" adds the signed-in scan of the whole API (fresh installs only)
     step_selected scan || return 0
+    depth_is_full || return 0
     step "External scan ($1)"
     if [[ -n "$zap_pull_pid" ]]; then
         wait "$zap_pull_pid" 2>/dev/null || true
@@ -1079,9 +1093,11 @@ REMOTE
         scan "fresh install" api
         check_email_delivery
         check_schedule_and_secret
+        if depth_is_full; then
         step 'Destructive checks (Docker restart, full disk, SSH and firewall, ban)'
         DOMAIN="$domain" EMAIL="$email" PASSWORD="$password" SERVER_IP="$ip" SSH_KEY="$work/key" \
             bash "$(dirname "${BASH_SOURCE[0]}")/destructive-checks.sh" || fail 'A destructive check failed (see the lines above)'
+        fi
     fi
 
     step 'Restore the backup with the key'

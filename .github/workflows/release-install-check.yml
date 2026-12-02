@@ -4,7 +4,8 @@ name: Release install check
 # same server (rebuilt, so one server per run), then deletes it. Needs the repository secrets
 # HCLOUD_TOKEN and CLOUDFLARE_DNS_TOKEN; without them the run fails at the first step.
 on:
-  # Weekly Sunday Let's Encrypt certificate check (fresh mode only; no nightly run).
+  # Weekly Sunday Let's Encrypt certificate check (fresh mode only, quick depth). The nightly full check (#2090) is
+  # dispatched with depth full by Agent Keeper, not scheduled here.
   schedule:
     - cron: '17 22 * * 0'
   workflow_dispatch:
@@ -24,6 +25,11 @@ on:
       locations:
         description: 'Locations to try in order'
         default: 'nbg1 fsn1 hel1'
+      depth:
+        description: 'quick skips the ZAP scans and the destructive checks (release runs, about 10 minutes); full runs everything (nightly)'
+        type: choice
+        options: [quick, full]
+        default: quick
       mode:
         description: 'What to run: all (one server, rebuilt between steps), or fresh, upgrade or restore alone'
         type: choice
@@ -180,8 +186,8 @@ jobs:
       HEAD_COUNTER_TOKEN: ${{ secrets.HEAD_COUNTER_TOKEN }}
       # The shared wildcard from ci-certificate.yml: installs with --tls-mode custom, no Let's Encrypt request per run.
       # A scheduled run and tls=letsencrypt leave them empty: the install then asks Let's Encrypt (the default path).
-      CI_TLS_CERT: ${{ (github.event_name == 'schedule' || inputs.tls == 'letsencrypt') && '' || secrets.CI_TLS_CERT }}
-      CI_TLS_KEY: ${{ (github.event_name == 'schedule' || inputs.tls == 'letsencrypt') && '' || secrets.CI_TLS_KEY }}
+      CI_TLS_CERT: ${{ (github.event.schedule == '17 22 * * 0' || inputs.tls == 'letsencrypt') && '' || secrets.CI_TLS_CERT }}
+      CI_TLS_KEY: ${{ (github.event.schedule == '17 22 * * 0' || inputs.tls == 'letsencrypt') && '' || secrets.CI_TLS_KEY }}
       SERVER_TYPES: ${{ inputs.server_types || 'cx23 cpx12' }}
       LOCATIONS: ${{ inputs.locations || 'nbg1 fsn1 hel1' }}
       RUN_ID: ${{ github.run_id }}
@@ -276,8 +282,10 @@ jobs:
           UPGRADE_REMOVE_MARKER: ${{ inputs.upgrade_remove_marker && '1' || '' }}
           API_CHECKS_BREAK: ${{ inputs.api_checks_break || '' }}
           # The weekly run is fresh only: the upgrade and restore paths do not depend on the certificate.
-          MODE: ${{ github.event_name == 'schedule' && 'fresh' || inputs.mode || 'all' }}
-          TLS_MODE: ${{ (github.event_name == 'schedule' || inputs.tls == 'letsencrypt') && 'letsencrypt' || 'custom' }}
+          MODE: ${{ github.event.schedule == '17 22 * * 0' && 'fresh' || inputs.mode || 'all' }}
+          # The weekly certificate check and a dispatch without depth run quick; Agent Keeper dispatches full nightly.
+          DEPTH: ${{ inputs.depth || 'quick' }}
+          TLS_MODE: ${{ (github.event.schedule == '17 22 * * 0' || inputs.tls == 'letsencrypt') && 'letsencrypt' || 'custom' }}
         run: bash scripts/ci/release-install-check.sh "$MODE"
       - name: Upload Studio smoke screenshots
         if: always()
@@ -293,3 +301,34 @@ jobs:
         run: |
           for id in $(hcloud server list -l "automaton-ci=true,run=$RUN_ID" -o json | jq -r '.[].id'); do hcloud server delete "$id"; done
           for id in $(hcloud ssh-key list -l automaton-ci=true -o json | jq -r --arg r "automaton-ci-$RUN_ID-" '.[] | select(.name | startswith($r)) | .id'); do hcloud ssh-key delete "$id"; done
+  # A failed nightly run files or comments on one issue labelled nightly-check, in Inbox on board 17.
+  report-nightly:
+    needs: [openapi, check]
+    if: always() && inputs.depth == 'full' && inputs.candidate_run_id == '' && contains(needs.*.result, 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Report the failed nightly check
+        env:
+          REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+          VERSION: ${{ needs.openapi.outputs.version }}
+          RELEASE_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CHECK_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          ISSUE_LABEL: nightly-check
+          ISSUE_TITLE: Nightly install check failed
+          AGENT_GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          FAILED_STEP=$(gh run view "${{ github.run_id }}" --repo "$REPO" --json jobs \
+            --jq '[.jobs[] | select(.conclusion == "failure") | .steps[] | select(.conclusion == "failure") | .name][0] // "Release install check"' 2>/dev/null || echo "Release install check")
+          FAILED_STEP="$FAILED_STEP" bash scripts/ci/report-install-check-failure.sh
