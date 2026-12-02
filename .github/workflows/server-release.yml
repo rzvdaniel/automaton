@@ -6,7 +6,7 @@ on:
         description: 'Server version, e.g. 0.1.0 (creates server-v0.1.0)'
         required: true
       cli:
-        description: 'Publish the CLI to NuGet: auto (when src/Automaton.Cli or src/Automaton.Core changed since the previous server release), always, or never'
+        description: 'Publish the CLI to NuGet only (CLI binaries are attached to every release): auto (when src/Automaton.Cli or src/Automaton.Core changed since the previous server release), always, or never'
         type: choice
         options: [auto, always, never]
         default: auto
