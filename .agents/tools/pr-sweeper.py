@@ -13,14 +13,22 @@ Checks still running, and a mergeability GitHub is still computing, mean "wait f
 
 Usage:
   python3 .agents/tools/pr-sweeper.py [--repo owner/name] [--pr N] [--apply]
+  python3 .agents/tools/pr-sweeper.py --pr N --apply --follow-up-minutes 25
 Default is a dry run: print what it would do. Needs an authenticated `gh` with repo and project
 access (on the agent runners: the machine login; a workflow GITHUB_TOKEN cannot move user-board cards).
+
+After updating a branch, the failure that triggered this run belongs to a stale commit, so a
+single pass never reruns in the same pass as an update. --follow-up-minutes N (for targeted
+--pr runs) waits up to N minutes for the new commit's checks to settle and then sweeps the PR
+again, so one run can show update plus rerun. Full sweeps leave this off: the daily and
+after-merge triggers follow up soon enough.
 """
 import argparse
 import json
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 TOOLS_DIR = Path(__file__).resolve().parent
@@ -127,7 +135,27 @@ def short(sha):
     return (sha or "")[:12]
 
 
-def sweep_pr(repo, pr, apply, run_url=""):
+def wait_for_settled(repo, number, old_head, minutes):
+    """Poll until the PR head changes and its checks settle; return the new head, or "" on timeout."""
+    deadline = time.time() + minutes * 60
+    head = old_head
+    while time.time() < deadline:
+        try:
+            head = api(f"repos/{repo}/pulls/{number}").get("head", {}).get("sha") or head
+            if head == old_head:
+                time.sleep(15)
+                continue
+            runs = api(f"repos/{repo}/commits/{head}/check-runs?filter=latest&per_page=100").get("check_runs", [])
+        except (RuntimeError, ValueError, AttributeError):
+            time.sleep(30)
+            continue
+        if runs and not in_flight(runs):
+            return head
+        time.sleep(30)
+    return ""
+
+
+def sweep_pr(repo, pr, apply, run_url="", follow_up_minutes=0):
     """Sweep one PR dict from list_open_prs(). Returns an error string, or "" on success."""
     number = str(pr["number"])
     branch = pr.get("headRefName") or ""
@@ -166,6 +194,15 @@ def sweep_pr(repo, pr, apply, run_url=""):
         except RuntimeError as error:
             return f"{tag}: ERROR updating branch: {error}"
         print(f"{tag}: updated with {base}.")
+        if follow_up_minutes > 0:
+            print(f"{tag}: waiting up to {follow_up_minutes}m for the new checks to settle...")
+            new_head = wait_for_settled(repo, number, head, follow_up_minutes)
+            if not new_head:
+                print(f"{tag}: follow-up timed out; the next sweep continues.")
+                return ""
+            again = dict(pr, headRefOid=new_head)
+            print(f"{tag}: follow-up sweep at {short(new_head)}:")
+            return sweep_pr(repo, again, apply, run_url)
         return ""
     if action == "rerun":
         errors = []
@@ -237,9 +274,14 @@ def main(argv=None):
     p.add_argument("--pr", default="", help="sweep only this PR number (testing)")
     p.add_argument("--apply", action="store_true", help="change things (default is a dry run)")
     p.add_argument("--run-url", default="", help="sweeper run URL, quoted in escalation comments")
+    p.add_argument("--follow-up-minutes", type=int, default=0,
+                   help="after an update, wait up to N minutes for the new checks and sweep again")
     a = p.parse_args(argv)
     if a.pr and not re.fullmatch(r"\d+", a.pr):
         print(f"bad --pr value: {a.pr}")
+        return 2
+    if a.follow_up_minutes and not a.pr:
+        print("--follow-up-minutes needs --pr (full sweeps never wait).")
         return 2
     try:
         prs = list_open_prs(a.repo)
@@ -259,7 +301,7 @@ def main(argv=None):
     print(f"pr-sweeper: {len(prs)} open agent PR(s) in {a.repo}   mode: {'APPLY' if a.apply else 'dry run'}")
     errors = 0
     for pr in sorted(prs, key=lambda item: item["number"]):
-        err = sweep_pr(a.repo, pr, a.apply, a.run_url)
+        err = sweep_pr(a.repo, pr, a.apply, a.run_url, a.follow_up_minutes)
         if err:
             print(err)
             errors += 1

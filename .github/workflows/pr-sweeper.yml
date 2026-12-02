@@ -37,7 +37,7 @@ concurrency:
 jobs:
   sweep:
     runs-on: [self-hosted, agent]
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,7 +48,9 @@ jobs:
         run: |
           set -euo pipefail
           args=(--run-url "$RUN_URL")
-          [[ -n "${{ inputs.pr }}" ]] && args+=(--pr "${{ inputs.pr }}")
+          # A targeted dispatch follows up after an update (one run shows update plus
+          # rerun); full sweeps never wait, the triggers follow up soon enough.
+          [[ -n "${{ inputs.pr }}" ]] && args+=(--pr "${{ inputs.pr }}" --follow-up-minutes 25)
           if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.apply }}" != "true" ]]; then
             echo "dry run (dispatch without apply=true)"
           else
