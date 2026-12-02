@@ -30,4 +30,19 @@ describe('catalog and live routes', () => {
     expect(router.resolve(catalog!.path!).name).toBe('catalog')
     expect(router.resolve(live!.path!).name).toBe('live-apps')
   })
+
+  it('shows Blog between Docs and GitHub with the blog address', () => {
+    const nav = buildSiteNav({
+      docsUrl: 'https://automaton.monster/docs',
+      blogUrl: 'https://blog.automaton.monster',
+      githubUrl: 'https://github.com/rzvdaniel/automaton',
+    })
+    expect(nav.map((item) => item.key).slice(-3)).toEqual(['docs', 'blog', 'github'])
+    expect(nav.find((item) => item.key === 'blog')?.href).toBe('https://blog.automaton.monster')
+  })
+
+  it('defaults the Blog link so shared-menu consumers without a blog URL keep building', () => {
+    const nav = buildSiteNav({ docsUrl: 'https://automaton.monster/docs', githubUrl: 'https://github.com/rzvdaniel/automaton' })
+    expect(nav.find((item) => item.key === 'blog')?.href).toBe('https://blog.automaton.monster')
+  })
 })
