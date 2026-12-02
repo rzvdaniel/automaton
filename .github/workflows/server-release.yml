@@ -11,7 +11,7 @@ on:
         options: [auto, always, never]
         default: auto
       skip_install_check:
-        description: 'Emergency only: written reason to skip the candidate install check'
+        description: 'Written reason to skip the Hetzner install check (refused when install or upgrade paths changed)'
         required: false
         default: ''
 permissions:
@@ -26,6 +26,10 @@ jobs:
       skip_install_check: ${{ steps.check.outputs.skip_install_check }}
       skip_reason: ${{ steps.check.outputs.skip_reason }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - name: Validate release inputs
         id: check
         env:
@@ -42,9 +46,16 @@ jobs:
           fi
           lower=${reason,,}
           if [[ ${#reason} -lt 4 || "$lower" =~ ^(true|false|yes|no|1|0|ok|skip|none)$ ]]; then
-            echo "::error::skip_install_check must be a written emergency reason (not '$reason')."
+            echo "::error::skip_install_check must be a written reason (not '$reason')."
             exit 1
           fi
+          # A skip is allowed only when no install or upgrade path changed since the previous
+          # release (#2051). The newest tag other than this run's own (a rerun finds it already there).
+          git fetch --tags --force --quiet
+          previous=$(git tag --list 'server-v*' --sort=-creatordate | grep -vx "server-v$VERSION" | head -1 || true)
+          guard_out=$(bash scripts/ci/install-check-skip-guard.sh "$previous" "$GITHUB_SHA" 2>&1) \
+            || { echo "::error::$guard_out"; exit 1; }
+          echo "$guard_out"
           echo "::warning::Skipping candidate install check: $reason"
           echo "skip_install_check=true" >> "$GITHUB_OUTPUT"
           echo "skip_reason=$reason" >> "$GITHUB_OUTPUT"
