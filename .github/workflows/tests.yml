@@ -92,6 +92,7 @@ jobs:
       - run: bash -n scripts/ci/release-install-check.sh
       - run: bash scripts/tests/release-install-check-test.sh
       - run: bash scripts/tests/pull-and-scan-retry-test.sh
+      - run: bash scripts/tests/audit-compare-test.sh
       - run: |
           sudo apt-get install -y python3-cryptography
           sudo python3 scripts/tests/server-updater-test.py
@@ -147,11 +148,25 @@ jobs:
         run: npm run lint:check -- --quiet
       - run: npm test
       # Shipped packages only; dev tools are covered by the nightly audit (docs/maintainers/dependency-audit.md).
+      # Pull requests fail only on advisories they add versus the base branch (#2070);
+      # pushes to main keep the full audit, so a merged advisory still breaks the build.
+      - name: Fetch the base branch for the audit comparison
+        if: github.event_name == 'pull_request'
+        run: git fetch --quiet --no-tags --depth=1 origin "${{ github.base_ref }}"
+      - name: Audit packages (advisories the PR adds fail)
+        if: github.event_name == 'pull_request'
+        run: bash ../../scripts/audit-compare.sh src/automaton-studio-vue --base-ref=origin/${{ github.base_ref }}
       - name: Audit packages (high or critical advisories fail)
+        if: github.event_name != 'pull_request'
         run: npm audit --omit=dev --audit-level=high
       # The website lists its build tools (vite-ssg, vitepress) as dependencies, so the picomatch advisory
       # (#1287, no fix yet) is in this audit. Only critical fails until that is resolved; then use "high".
+      - name: Audit website packages (advisories the PR adds fail)
+        if: github.event_name == 'pull_request'
+        run: bash ../../scripts/audit-compare.sh src/automaton-vue --audit-level=critical --base-ref=origin/${{ github.base_ref }}
+        working-directory: src/automaton-vue
       - name: Audit website packages
+        if: github.event_name != 'pull_request'
         run: npm audit --omit=dev --audit-level=critical
         working-directory: src/automaton-vue
 
