@@ -62,10 +62,11 @@ describe('AppListView', () => {
     const wrapper = await mountView(apps)
     expect(wrapper.find('h1').text()).toBe('Apps')
     const links = wrapper.findAll('.app-row__main')
-    // A web app opens the app itself; apps with no screen open their Automaton page.
-    expect(links.map((link) => link.attributes('href'))).toEqual([expect.stringContaining('/apps/a/application'), '/apps/b', '/apps/c'])
-    expect(links[0]!.attributes('target')).toBe('_blank')
-    expect(wrapper.findAll('[data-testid="app-settings"]').map((gear) => gear.attributes('href'))).toEqual(['/apps/a'])
+    // Every row opens its Automaton page; live web apps also get a quick Open app button.
+    expect(links.map((link) => link.attributes('href'))).toEqual(['/apps/a', '/apps/b', '/apps/c'])
+    const openLinks = wrapper.findAll('[data-testid="app-open"]')
+    expect(openLinks.map((link) => link.attributes('href'))).toEqual([expect.stringContaining('/apps/a/application')])
+    expect(openLinks[0]!.attributes('target')).toBe('_blank')
     expect(links[0]!.text()).toContain('Web app · Take notes')
     expect(links[0]!.text()).not.toContain('private')
     expect(links[0]!.text()).toContain('live')

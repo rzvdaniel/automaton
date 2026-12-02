@@ -164,19 +164,19 @@ const handleRetry = async () => {
             :id="app.id"
             :key="app.id"
             :to="`/apps/${app.id}`"
-            :href="appOpenUrl(app)"
             :name="app.name"
             :line="appDescription(app)"
             :image-url="app.thumbnailUrl"
             :state="appState(app)"
           >
             <template #action>
-              <RouterLink
-                v-if="appOpenUrl(app)" :to="`/apps/${app.id}`" class="p-button p-button-text p-button-secondary p-button-icon-only mr-1"
-                :aria-label="`${app.name} settings`" title="Automaton page" data-testid="app-settings"
+              <a
+                v-if="appOpenUrl(app)" :href="appOpenUrl(app)" target="_blank" rel="noopener"
+                class="p-button p-button-text p-button-secondary p-button-icon-only mr-1"
+                :aria-label="`Open ${app.name}`" title="Open app" data-testid="app-open"
               >
-                <i class="pi pi-cog" />
-              </RouterLink>
+                <i class="pi pi-external-link" />
+              </a>
               <PinToHomeButton :app-id="app.id" :app-name="app.name" compact class="mr-2" />
               <Button
                 v-if="app.canUpdate"
