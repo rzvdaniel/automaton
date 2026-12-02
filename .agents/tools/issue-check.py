@@ -18,6 +18,33 @@ HEADING = re.compile(r"^[ \t]*(?:#{1,6}[ \t]*)?(?:\*\*|__)?([A-Za-z][A-Za-z ]*?)
 EMPTY = {"", "_no response_", "no response", "n/a", "none", "tbd", "todo"}
 UNTICKED_BOX = re.compile(r"^[ \t]*(?:[-*+]|\d+\.)[ \t]*\[[ \t]*\]", re.MULTILINE)
 LIST_ITEM = re.compile(r"^[ \t]*(?:[-*+]|\d+\.)[ \t]+(?:\[[ xX]\][ \t]+)?(.*)")
+BANNED_TOOL = re.compile(r"\b(codex|gemini|antigravity)\b", re.IGNORECASE)
+BANNED_TOOL_META = re.compile(r"\b(names?|named|banned?|forbidden|blocklist|denylist)\b", re.IGNORECASE)
+HUMAN_BROWSER = re.compile(
+    r"\b(?:"
+    r"manually|manual\s+(?:check|test|verif|review|confirm|inspect)\w*|"
+    r"eyeball(?:ed|ing|s)?|"
+    r"visually|visual(?!\s+studio\b)(?:\s+(?:check|verify|verification|inspect|inspection|confirm|confirmation|review))?|"
+    r"in\s+a\s+browser|via\s+browser|browser\s+(?:check|verification|test|session)|browser|"
+    r"(?:light\s+and\s+dark\s+mode|dark\s+mode|light\s+mode)|"
+    r"by\s+hand|"
+    r"looks?\s+(?:nice|good|right|correct|ok(?:ay)?|fine)"
+    r")\b|"
+    r"\b(?:human|owner|someone|reviewer)\b[^.\n]{0,20}?\b(?:checks?|verif(?:y|ies|ication)|validat(?:e[sd]?|ion)|"
+    r"confirms?|reviews?|tests?|looks?|approves?|signs?\s+off)\b|"
+    r"\b(?:checked|verified|validated|confirmed|reviewed|tested|approved)\s+by\s+(?:the\s+)?(?:human|owner|someone|reviewer)\b",
+    re.IGNORECASE,
+)
+AUTOMATED_CHECK = re.compile(
+    r"\b(?:"
+    r"playwright|screenshots?|snapshot(?:\s+tests?)?|curl|"
+    r"dotnet\s+test|pytest|unittest|npm\s+(?:run|test)|vue-tsc|"
+    r"unit\s+tests?|integration\s+tests?|smoke\s+tests?|"
+    r"install[- ]check|issue-check|merge[- ]gate|"
+    r"ci(?:\s+run)?|github\s+actions"
+    r")\b",
+    re.IGNORECASE,
+)
 CHECK_RE = re.compile(
     r"\b(?:"
     r"test[- ]server|install[- ]check|ci(?:\s+run)?|workflow|github\s+actions|"
@@ -64,6 +91,14 @@ def done_when_items(text):
     return [i for i in items if i]
 
 
+def banned_tool_use(body):
+    """True when a line names Codex, Gemini or Antigravity as a tool, outside rule-talk about the names."""
+    for line in (body or "").split("\n"):
+        if BANNED_TOOL.search(line) and not BANNED_TOOL_META.search(line):
+            return True
+    return False
+
+
 def missing(body, labels):
     """Names of required sections that are absent, plus Done when and Before work readiness checks."""
     secs = sections(body)
@@ -73,12 +108,18 @@ def missing(body, labels):
         dw = secs["done when"].strip()
         if dw.lower() in EMPTY:
             out.append("Done when (empty)")
-        elif any(not CHECK_RE.search(item) for item in done_when_items(dw)):
-            out.append("Done when (each item must say how and where an agent checks it, e.g. test server, install check, CI run)")
+        else:
+            items = done_when_items(dw)
+            if any(not CHECK_RE.search(item) for item in items):
+                out.append("Done when (each item must say how and where an agent checks it, e.g. test server, install check, CI run)")
+            if any(HUMAN_BROWSER.search(item) and not AUTOMATED_CHECK.search(item) for item in items):
+                out.append("Done when (an item needing a human or a browser session must name the check that runs it, e.g. Playwright)")
     if "lesson" in labels and not GATE_PATH.search(secs.get("gate", "")):
         out.append("Gate (a lesson names the file it adds or changes under .agents/tools/, .github/workflows/, scripts/ or a test file)")
     if UI_AREAS & set(labels) and not DESIGN_REF.search(secs.get("design", "")):
         out.append("Design (a UI issue holds an image or a link to the design, plus the files an agent can read)")
+    if banned_tool_use(body):
+        out.append("Tools (names Codex, Gemini or Antigravity as an agent tool to use or keep)")
     if "before work" in secs and UNTICKED_BOX.search(secs["before work"]):
         out.append("Before work (unticked prerequisite)")
     return out
@@ -127,11 +168,11 @@ def run(event, repo):
         return "skipped"
     number, names = issue["number"], missing(issue.get("body"), labels)
     existing = find_comment(repo, number)
-    shape = ("lesson" in labels and any(n.startswith("Gate") for n in names)) or (UI_AREAS & labels and any(n.startswith("Design") for n in names))
+    shape = any(n.startswith(("Gate", "Design", "Tools", "Done when (an item needing")) for n in names)
     if shape and "needs-shape" not in labels:
         api("POST", f"repos/{repo}/issues/{number}/labels", {"labels": ["needs-shape"]})
     if not names:
-        if ("lesson" in labels or UI_AREAS & labels) and "needs-shape" in labels:
+        if "needs-shape" in labels:
             api("DELETE", f"repos/{repo}/issues/{number}/labels/needs-shape")
         if existing:
             api("DELETE", f"repos/{repo}/issues/comments/{existing['id']}")
