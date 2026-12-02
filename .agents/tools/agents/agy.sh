@@ -6,7 +6,7 @@ set -uo pipefail
 export PATH=$HOME/.local/bin:$PATH
 case "${1:-}" in
   run)
-    # agy cannot start subagents: the finish step (agent-finish-pr.sh) posts the reviews with the runner's other logins,
+    # agy cannot start subagents: the finish step (agent-issue-finish.sh) posts the reviews with the runner's other logins,
     # one fresh run per review job (PROMPT_FILE .agents/jobs/review-*.md), which must not get the skip-reviews note (#1914).
     # agy never sees the Claude token.
     note="

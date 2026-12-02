@@ -658,6 +658,22 @@ jobs:
           UPGRADE_CANDIDATE: 'true'
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: bash .agents/tools/upgrade-test-server.sh "$VERSION"
+      # The test server also serves the website from the released commit (#2056), so release verification can open the public pages.
+      - name: Deploy the website on the test server
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ ! -x /usr/local/bin/automaton-deploy-website ]]; then
+            echo "::warning::/usr/local/bin/automaton-deploy-website is missing: the test server has no website yet (needs a website-green container, docs/maintainers/deploy-from-github.md). Skipping so the release check still starts (#2056)."
+            exit 0
+          fi
+          sudo /usr/local/bin/automaton-deploy-website "$VERSION"
+          site="$(grep -m1 '^AUTOMATON_WEBSITE_SITE_URL=' /opt/automaton/.env | cut -d= -f2- | tr -d '\r' || true)"
+          site="${site:-https://runner-01.automaton.monster/}"
+          code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "${site%/}/catalog" || true)"
+          echo "${site%/}/catalog -> $code (website for server-v$VERSION)"
+          [[ "$code" == 200 ]]
       # Start the release check right after the upgrade; Verify release's daily poll only catches missed or manual upgrades.
       - name: Start the release check
         env:

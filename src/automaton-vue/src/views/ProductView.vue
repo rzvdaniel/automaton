@@ -3,7 +3,6 @@ import { RouterLink } from 'vue-router'
 import BHeader from '@/components/site/b/BHeader.vue'
 import BFooter from '@/components/site/b/BFooter.vue'
 import BFinal from '@/components/site/b/BFinal.vue'
-import { publicAppConfig } from '@/config/publicAppConfig'
 import { useSiteTheme } from '@/composables/useSiteTheme'
 import '@/assets/site-b.css'
 
@@ -19,12 +18,12 @@ useSiteTheme()
   <div>
     <p class="eyebrow">Product</p>
     <h1>Five parts. <em>One place for all your apps.</em></h1>
-    <p class="lede">Your agent talks to the CLI. You and your people use Studio and the app store. Runners run the apps on the machines you choose. Everything else, from certificates to backups, is handled for you.</p>
+    <p class="lede">You deploy with the CLI, from your terminal or your automation. You and your people use Studio and the app store. Runners run the apps on the machines you choose. Everything else, from certificates to backups, is handled for you.</p>
     <div class="row"><RouterLink class="btn primary" to="/get-started">Get started</RouterLink><RouterLink class="btn" to="/use-cases">See use cases</RouterLink></div>
   </div>
   <svg class="dia" viewBox="0 0 540 400" role="img" aria-labelledby="stack-t">
-    <title id="stack-t">The Automaton stack: your agent and the CLI on top, then Studio and the app store, the Automaton server, Runners, and apps at the bottom.</title>
-    <rect class="lay" x="20" y="16" width="500" height="58" rx="14"/><text class="t" x="40" y="42">You and your AI agent</text><text class="s" x="40" y="60">CLI · Claude Code, Codex or any agent</text>
+    <title id="stack-t">The Automaton stack: you and your tools with the CLI on top, then Studio and the app store, the Automaton server, Runners, and apps at the bottom.</title>
+    <rect class="lay" x="20" y="16" width="500" height="58" rx="14"/><text class="t" x="40" y="42">You and your tools</text><text class="s" x="40" y="60">CLI · Git · optional AI agent</text>
     <rect class="lay" x="20" y="90" width="242" height="58" rx="14"/><text class="t" x="40" y="116">Studio</text><text class="s" x="40" y="134">apps · people · access</text>
     <rect class="layh" x="278" y="90" width="242" height="58" rx="14"/><text class="t" x="298" y="116">App store and catalogs</text><text class="s" x="298" y="134">publish · install</text>
     <rect class="hub" x="20" y="164" width="500" height="64" rx="14"/><text class="hubt" x="40" y="192">Automaton server</text><text class="hubs" x="40" y="212">API · sign-in · secrets · backups · updates</text>
@@ -38,9 +37,9 @@ useSiteTheme()
 
 <section class="band alt"><div class="wrap">
   <div class="feat">
-    <div><p class="eyebrow">For your AI · the CLI</p><h3>The tool your agent drives</h3><p class="soft">Every app starts with a guide written for agents: how the app must start, where data lives, how to deploy and how to prove it works. Your agent reads it and gets on with the job.</p>
+    <div><p class="eyebrow">For developers · the CLI</p><h3>One CLI to create, deploy and publish</h3><p class="soft">Create, deploy and publish apps from your terminal or your automation. Each app ships with generated guidance, so a coding agent can drive the same commands when you work with one.</p>
       <ul><li>Create, deploy, publish and roll forward</li><li>Read logs and app status</li><li>Set secrets without pasting them into chat</li><li>Update the server and Runners</li></ul></div>
-    <div class="mock"><pre class="term"><span class="d"># what your agent runs, so you don't have to</span>
+    <div class="mock"><pre class="term"><span class="d"># create, deploy, publish — from your terminal</span>
 <span class="p">$</span> automaton deploy
 <span class="d">  build · upload · start · health check</span>
 <span class="g">  ✓ lunch-poll is live</span>
@@ -59,7 +58,7 @@ useSiteTheme()
   </div>
   <div class="feat">
     <div><p class="eyebrow">For everyone · App store and catalogs</p><h3>Share apps like products</h3><p class="soft">Publish an app with a cover and a description to your own store. Add catalogs from GitHub so your team can install ready-made tools in one click.</p>
-      <ul><li>Your store at store.your-domain</li><li>Catalogs from any GitHub repository, public or private</li><li>Fork an app to make it your own</li></ul><p style="margin-top:18px"><a class="btn" :href="publicAppConfig.catalogUrl">Apps you can install →</a> <RouterLink class="btn" to="/how-catalogs-work">How catalogs work</RouterLink> <RouterLink class="btn" to="/roadmap">Roadmap</RouterLink></p></div>
+      <ul><li>Your store at store.your-domain</li><li>Catalogs from any GitHub repository, public or private</li><li>Fork an app to make it your own</li></ul><p style="margin-top:18px"><RouterLink class="btn" to="/catalog">Apps you can install →</RouterLink> <RouterLink class="btn" to="/how-catalogs-work">How catalogs work</RouterLink> <RouterLink class="btn" to="/roadmap">Roadmap</RouterLink></p></div>
     <div class="mock"><div class="store" style="grid-template-columns:1fr 1fr;gap:12px">
       <div class="appc"><div class="cover" style="background:#f26a1b">Aa</div><div class="bd"><h3 style="font-size:1rem">Untranslatable</h3><p style="font-size:.85rem">Bluffing word game</p></div></div>
       <div class="appc"><div class="cover" style="background:#f8c4a0">♥</div><div class="bd"><h3 style="font-size:1rem">Website Monitor</h3><p style="font-size:.85rem">Outage alerts</p></div></div></div></div>

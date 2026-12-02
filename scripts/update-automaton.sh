@@ -250,7 +250,8 @@ def read(path):
         raise SystemExit('Invalid release image manifest.')
     return entries
 old, new = read(sys.argv[1]), read(sys.argv[2])
-if not set(old) <= set(new):
+# The built-in store page was retired (#1931), so STORE_IMAGE may disappear. Nothing else may.
+if not set(old) - {'STORE_IMAGE'} <= set(new):
     raise SystemExit('This release removes an image. A reviewed migration is required.')
 for name in ('POSTGRES_IMAGE', 'RABBITMQ_IMAGE', 'TRAEFIK_IMAGE'):
     if old[name] != new[name]:

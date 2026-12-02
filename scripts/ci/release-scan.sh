@@ -32,6 +32,19 @@ trap 'rm -rf "$work"' EXIT
 # Pull the image once before starting parallel containers so they do not race on docker pull.
 docker image inspect "$zap_image" >/dev/null 2>&1 || docker pull -q "$zap_image" >/dev/null
 
+# zap-retry:begin
+# ZAP sometimes exits without writing a report (#2017); run that one scan once more in the same run. A second miss stays a miss.
+run_zap_with_retry() { # run_zap_with_retry REPORT LOG COMMAND...: the command's exit code, from the last try
+    local report="$1" log="$2" rc=0; shift 2
+    "$@" >"$log" 2>&1 || rc=$?
+    if [[ ! -s "$report" ]]; then
+        echo "ZAP produced no report (exit $rc); running that scan once more." >&2
+        rc=0; "$@" >"$log" 2>&1 || rc=$?
+    fi
+    return "$rc"
+}
+# zap-retry:end
+
 nmap_args=(); nmap_pid=''
 if [[ -z "$zap_only" ]]; then
     nmap -Pn -p- --open -T4 -oG "$work/nmap.gnmap" "$ip" >/dev/null &
@@ -44,7 +57,7 @@ for idx in "${!zap_targets[@]}"; do
     i=$((idx + 1))
     target="${zap_targets[$idx]}"
     # Exit codes 1 and 2 only mean alerts were raised; the report decides. Anything else is a scan error.
-    docker run --rm -v "$work:/zap/wrk:rw" "$zap_image" zap-baseline.py -t "$target" -J "z$i.json" -m 2 -I >"$work/z$i.log" 2>&1 &
+    run_zap_with_retry "$work/z$i.json" "$work/z$i.log" docker run --rm -v "$work:/zap/wrk:rw" "$zap_image" zap-baseline.py -t "$target" -J "z$i.json" -m 2 -I &
     zap_pids+=($!)
 done
 
@@ -69,8 +82,8 @@ if [[ -n "$api_spec" ]]; then
         zopts+=(-config "globalexcludeurl.url_list.url($n).regex=$rx" -config "globalexcludeurl.url_list.url($n).enabled=true"); n=$((n + 1))
     done < "$here/api-scan-exclude.txt"
     # -T: at most 15 minutes of scanning; -I: alerts do not fail the script, the report decides.
-    docker run --rm -v "$work:/zap/wrk:rw" "$zap_image" zap-api-scan.py -t /zap/wrk/openapi.json -f openapi -O "https://api.$domain" \
-        -J zapi.json -T 15 -I -z "$(printf '%q ' "${zopts[@]}")" >"$work/zapi.log" 2>&1 &
+    run_zap_with_retry "$work/zapi.json" "$work/zapi.log" docker run --rm -v "$work:/zap/wrk:rw" "$zap_image" zap-api-scan.py -t /zap/wrk/openapi.json -f openapi -O "https://api.$domain" \
+        -J zapi.json -T 15 -I -z "$(printf '%q ' "${zopts[@]}")" &
     api_pid=$!
     api_note="API scan: $endpoints of $all_endpoints endpoints in the OpenAPI file scanned signed in with a CLI key (the rest are destructive, see api-scan-exclude.txt)"
 fi

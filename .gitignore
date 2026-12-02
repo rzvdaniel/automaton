@@ -52,8 +52,7 @@ wwwroot/app-thumbnails/**
 
 #npm
 node_modules/
-src/automaton-vue/dist/
-src/automaton-studio-vue/dist/
+src/*/dist/
 #volatile
 App_Data/
 *.db

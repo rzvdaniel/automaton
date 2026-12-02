@@ -25,6 +25,21 @@ def failed(result):
     return sorted(name for outcome, name, _ in result[1] if outcome == "FAIL")
 
 
+class Hold(unittest.TestCase):
+    def test_held_item_fails_with_its_reason(self):
+        result = gate.check({**pr(["docs/a.md"]), "holds": [{"ref": "issue #5", "reason": "wait for the audit"}]}, PATTERNS)
+        self.assertEqual(failed(result), ["hold"])
+        self.assertIn("on hold: issue #5: wait for the audit", [d for o, n, d in result[1] if n == "hold"][0])
+
+    def test_no_hold_adds_no_row(self):
+        self.assertNotIn("hold", [n for _, n, _ in gate.check(pr(["docs/a.md"]), PATTERNS)[1]])
+
+    def test_reason_is_the_latest_hold_comment(self):
+        comments = [{"body": "Hold: audit first"}, {"body": "Hold: plan changed"}, {"body": "unrelated"}]
+        self.assertEqual(gate.hold_reason(comments), "Hold: plan changed")
+        self.assertIn("no reason", gate.hold_reason([]))
+
+
 class Tier(unittest.TestCase):
     def test_patterns_skip_comments(self):
         self.assertEqual(PATTERNS, ["/src/Automaton.Identity/", "/scripts/update-automaton.sh"])
@@ -188,6 +203,11 @@ class Proof(unittest.TestCase):
         self.assertEqual(self.verdict(ui, IMG)[0][0], "PASS")
         self.assertEqual(self.verdict(ui, '<img src="a.png">')[0][0], "PASS")
 
+    def test_any_vue_file_needs_an_image(self):
+        for path in ("src/automaton-vue/src/a.vue", "apps/x/web/src/B.vue", "somewhere/C.vue"):
+            self.assertEqual(self.verdict([path], "ran it")[0][0], "FAIL", path)
+            self.assertEqual(self.verdict([path], IMG)[0][0], "PASS", path)
+
     def test_api_cli_and_scripts_need_a_code_block(self):
         for path in ("src/Automaton.Api/A.cs", "src/Automaton.Cli/B.cs", "scripts/x.sh", "docker/install/backup.sh", "docker/Dockerfile.server", "scripts/x.ps1", "docker-compose.prod.yml"):
             self.assertEqual(self.verdict([path], "ran it")[0][0], "FAIL", path)
@@ -220,34 +240,13 @@ class Proof(unittest.TestCase):
         self.assertIn("proof", failed(gate.check(item, PATTERNS)))
 
 
-class InstallCheck(unittest.TestCase):
-    RUN = {"id": "9", "path": ".github/workflows/release-install-check.yml", "head_sha": "abc", "conclusion": "success"}
+class NoInstallCheckRule(unittest.TestCase):
+    def test_install_check_paths_need_no_branch_run(self):
+        for path in ("scripts/ci/x.sh", ".github/workflows/release-install-check.yml"):
+            self.assertNotIn("install-check", [n for _, n, _ in gate.check(pr([path]), PATTERNS)[1]])
 
-    def item(self, path, runs):
-        item = pr([path])
-        item["install_runs"] = runs
-        return item
-
-    def test_ci_script_without_a_branch_run_fails(self):
-        self.assertIn("install-check", failed(gate.check(self.item("scripts/ci/x.sh", []), PATTERNS)))
-
-    def test_passing_run_on_the_final_commit_passes(self):
-        self.assertNotIn("install-check", failed(gate.check(self.item("scripts/ci/x.sh", [self.RUN]), PATTERNS)))
-
-    def test_workflow_change_needs_it_too(self):
-        path = ".github/workflows/release-install-check.yml"
-        self.assertIn("install-check", failed(gate.check(self.item(path, []), PATTERNS)))
-
-    def test_stale_or_failed_run_fails(self):
-        for bad in ({**self.RUN, "head_sha": "old"}, {**self.RUN, "conclusion": "failure"}, {**self.RUN, "path": ".github/workflows/tests.yml"}):
-            self.assertIn("install-check", failed(gate.check(self.item("scripts/ci/x.sh", [bad]), PATTERNS)))
-
-    def test_other_paths_need_no_run(self):
-        self.assertNotIn("install-check", [n for _, n, _ in gate.check(pr(["src/a.cs"]), PATTERNS)[1]])
-
-    def test_run_ids_come_from_how_verified(self):
-        body = "**How verified:** https://github.com/o/r/actions/runs/123\n**Risk:** low"
-        self.assertEqual(gate.install_run_ids(body), ["123"])
+    def test_gate_has_no_install_check_rule(self):
+        self.assertFalse(hasattr(gate, "install_row"))
 
 
 class DoneWhenProof(unittest.TestCase):
@@ -286,6 +285,20 @@ class DoneWhenProof(unittest.TestCase):
     def test_skipped_when_no_done_when_or_dependabot(self):
         self.assertEqual(self.verdict([], "ran it"), [])
         self.assertEqual(self.verdict(["First item"], "ran it", author="dependabot[bot]"), [])
+
+
+class Lesson(unittest.TestCase):
+    def test_docs_only_cannot_close_a_lesson(self):
+        result = gate.check({**pr(["docs/a.md", ".agents/skills/x/SKILL.md"]), "closing_lessons": [7]}, PATTERNS)
+        self.assertIn("lesson", failed(result))
+
+    def test_gate_file_lets_a_lesson_close(self):
+        for path in (".agents/tools/merge-gate.py", ".github/workflows/a.yml", "scripts/a.sh", ".agents/tools/test_x.py"):
+            result = gate.check({**pr([path, "docs/a.md"]), "closing_lessons": [7]}, PATTERNS)
+            self.assertNotIn("lesson", failed(result), path)
+
+    def test_no_lesson_no_row(self):
+        self.assertNotIn("lesson", failed(gate.check(pr(["docs/a.md"]), PATTERNS)))
 
 
 if __name__ == "__main__":

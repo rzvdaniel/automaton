@@ -83,6 +83,7 @@ jobs:
       - run: python3 scripts/tests/server-restart-request-test.py
       - run: python3 scripts/tests/server-os-update-request-test.py
       - run: bash scripts/tests/deploy-website-test.sh
+      - run: bash scripts/tests/verify-release-website-test.sh
       - run: bash -n docker/install/backup.sh docker/install/restore.sh
       - run: bash scripts/tests/backup-app-data-test.sh
       - run: bash scripts/tests/backup-key-test.sh
@@ -90,6 +91,7 @@ jobs:
       - run: bash scripts/tests/uninstall-automaton-test.sh
       - run: bash -n scripts/ci/release-install-check.sh
       - run: bash scripts/tests/release-install-check-test.sh
+      - run: bash scripts/tests/pull-and-scan-retry-test.sh
       - run: |
           sudo apt-get install -y python3-cryptography
           sudo python3 scripts/tests/server-updater-test.py
@@ -109,6 +111,8 @@ jobs:
       - run: python3 .agents/tools/test_auto_release.py
       - run: python3 .agents/tools/test_release_summary.py
       - run: bash .agents/tools/test-agent-board.sh
+      - run: bash scripts/tests/agent-issue-finish-test.sh
+      - run: bash scripts/tests/agent-issue-workflow-test.sh
       - run: bash .agents/tools/test-agent-run.sh
       - run: python3 .agents/tools/check-action-pins.py
         env:
@@ -150,6 +154,23 @@ jobs:
       - name: Audit website packages
         run: npm audit --omit=dev --audit-level=critical
         working-directory: src/automaton-vue
+
+  website:
+    name: Website tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: src/automaton-vue
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: src/automaton-vue/package-lock.json
+      - run: npm ci
+      - run: npm test
 
   dotnet-packages:
     name: Vulnerable .NET packages

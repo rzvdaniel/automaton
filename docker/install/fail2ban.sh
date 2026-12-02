@@ -32,9 +32,26 @@ if ! command -v fail2ban-client >/dev/null; then
     DEBIAN_FRONTEND=noninteractive apt-get install -y fail2ban
 fi
 command -v docker >/dev/null || { echo 'Docker is required.' >&2; exit 1; }
-volume=$(docker volume ls -q --filter label=com.docker.compose.project=automaton-server --filter label=com.docker.compose.volume=certificates | head -n1)
-[[ -n "$volume" ]] || { echo 'The server certificates volume was not found.' >&2; exit 1; }
-traefik_log="$(docker volume inspect -f '{{.Mountpoint}}' "$volume")/logs/access.log"
+# Traefik's /certificates mount is the truth: an adopted install (compose.override.yaml) may name the volume anything.
+certs_dir=
+# Only this install's Traefik counts: an app's own compose file may also name a service "traefik".
+compose=(docker compose --project-directory "$install_dir" --env-file "$install_dir/release.env" --env-file "$install_dir/.env" -f "$install_dir/compose.yaml")
+[[ ! -f "$install_dir/compose.override.yaml" ]] || compose+=(-f "$install_dir/compose.override.yaml")
+traefik_id=$("${compose[@]}" ps -q traefik 2>/dev/null | head -n1 || true)
+if [[ -n "$traefik_id" ]]; then
+    certs_dir=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/certificates"}}{{.Source}}{{end}}{{end}}' "$traefik_id" 2>/dev/null || true)
+fi
+if [[ -z "$certs_dir" ]]; then
+    volume=$(docker volume ls -q --filter label=com.docker.compose.project=automaton-server --filter label=com.docker.compose.volume=certificates | head -n1 || true)
+    [[ -z "$volume" ]] || certs_dir=$(docker volume inspect -f '{{.Mountpoint}}' "$volume")
+fi
+if [[ -z "$certs_dir" ]]; then
+    msg='Automaton fail2ban: the volume Traefik mounts at /certificates was not found (is Traefik running?); the web jails automaton-scanner and automaton-signin were not set up. Run: sudo bash fail2ban.sh'
+    echo "$msg" >&2
+    command -v logger >/dev/null && logger -p user.err -t automaton-fail2ban "$msg" || true
+    exit 1
+fi
+traefik_log="$certs_dir/logs/access.log"
 # fail2ban refuses to start a jail whose log does not exist yet; Traefik appends to this file.
 install -d -m 0755 "$(dirname "$traefik_log")"
 [[ -e "$traefik_log" ]] || install -m 0640 /dev/null "$traefik_log"
