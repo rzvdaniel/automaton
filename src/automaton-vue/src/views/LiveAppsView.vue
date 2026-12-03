@@ -61,7 +61,7 @@ useSiteTheme()
                 :author="app.author"
                 :summary="app.summary"
                 :icon-url="null"
-                :cover-url="app.icon || app.screenshots[0] || null"
+                :cover-url="app.screenshots[0] || app.icon || null"
                 :category="app.category"
                 :detail-to="`/live/${app.slug}`"
                 :open-url="app.openUrl"
