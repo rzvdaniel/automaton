@@ -1,4 +1,5 @@
-import importlib.util, os, unittest
+import importlib.util, json, os, tempfile, unittest
+from unittest import mock
 
 spec = importlib.util.spec_from_file_location("gate", os.path.join(os.path.dirname(__file__), "merge-gate.py"))
 gate = importlib.util.module_from_spec(spec)
@@ -16,13 +17,15 @@ OLD = "b" * 40
 WARDEN = "rzvdaniel-warden"
 
 
-def review(kind="main", verdict="approve", commit=HEAD, at="2026-01-01T00:00:00Z", who=WARDEN, tier="medium"):
-    """A review record comment, as the finish script posts it."""
-    return {"body": f"automaton-review: {kind} {commit} {verdict}\nTier: {tier}\n", "createdAt": at, "author": {"login": who}}
+def review(kind="main", verdict="approve", commit=HEAD, at="2026-01-01T00:00:00Z", who=WARDEN, tier="medium", **extra):
+    """A review record, as the finish script posts it (GraphQL shape)."""
+    return {"body": f"automaton-review: {kind} {commit} {verdict}\nTier: {tier}\n", "submittedAt": at, "author": {"login": who},
+            "state": "APPROVED" if verdict == "approve" else "CHANGES_REQUESTED", "commit": {"oid": commit},
+            "lastEditedAt": None, "includesCreatedEdit": False, **extra}
 
 
 def pr(paths, reviews=(), labels=(), body=BODY, checks=GREEN, author="rzvdaniel-bot"):
-    return {"headRefOid": HEAD, "body": body, "paths": list(paths), "comments": list(reviews), "author": {"login": author},
+    return {"headRefOid": HEAD, "body": body, "paths": list(paths), "reviews": list(reviews), "comments": [], "author": {"login": author},
             "labels": [{"name": n} for n in labels], "checks": checks, "commits": []}
 
 
@@ -120,13 +123,41 @@ class Gate(unittest.TestCase):
         self.assertEqual(failed(gate.check(pr(code, [review(who="rzvdaniel")]), PATTERNS)), ["review"])
         self.assertEqual(failed(gate.check(pr(code, [review(who="stranger")]), PATTERNS)), ["review"])
 
-    def test_free_text_and_formal_reviews_do_not_count(self):
+    def test_free_text_reviews_and_comments_do_not_count(self):
         code = ["src/Automaton.Identity/a.cs"]
-        text = {"body": "APPROVE\nTier: high\nSecurity: left to the separate pass", "createdAt": "2026-01-01T00:00:00Z", "author": {"login": WARDEN}}
-        formal = {"body": "APPROVE", "state": "APPROVED", "commit": {"oid": HEAD}, "authorAssociation": "OWNER", "author": {"login": WARDEN}}
-        p = pr(code, [text])
-        p["reviews"] = [formal]
+        p = pr(code, [review(body="APPROVE\nTier: high\nSecurity: left to the separate pass")])
+        p["comments"] = [{"body": review()["body"], "createdAt": "x", "author": {"login": WARDEN}}]
         self.assertEqual(failed(gate.check(p, PATTERNS)), ["review", "security"])
+
+    def test_header_sha_must_be_the_reviewed_commit(self):
+        moved = {**review(), "commit": {"oid": OLD}}
+        self.assertEqual(failed(gate.check(pr(["src/a.cs"], [moved]), PATTERNS)), ["review"])
+
+    def test_edited_reviews_are_rejected(self):
+        code = ["src/a.cs"]
+        for edit in ({"lastEditedAt": "2026-01-02T00:00:00Z"}, {"includesCreatedEdit": True}):
+            self.assertIn("review", failed(gate.check(pr(code, [review(**edit)]), PATTERNS)), edit)
+        # editing an objection away does not bring back an older approval, even with the header removed
+        gutted = review("security", "changes", at="2026-01-02T00:00:00Z", body="never mind", lastEditedAt="x")
+        self.assertIn("edited", failed(gate.check(pr(code, [review(), gutted]), PATTERNS)))
+        # on an older commit: no block of its own, but the tier it may have raised is assumed
+        tier, rows = gate.check(pr(code, [review(), review(commit=OLD, lastEditedAt="x")]), PATTERNS)
+        self.assertEqual((tier, failed((tier, rows))), ("high", ["security"]))
+
+    def test_dismissed_changes_still_block_and_dismissed_approval_does_not_count(self):
+        for verdict in ("approve", "changes"):
+            dismissed = review(verdict=verdict, state="DISMISSED")
+            self.assertEqual(failed(gate.check(pr(["src/a.cs"], [dismissed]), PATTERNS)), ["review"], verdict)
+
+    def test_security_approval_does_not_unblock_main_changes(self):
+        reviews = [review("main", "changes"), review("security", at="2026-01-02T00:00:00Z")]
+        for paths in (["src/a.cs"], ["src/Automaton.Identity/a.cs"]):
+            self.assertIn("review", failed(gate.check(pr(paths, reviews), PATTERNS)))
+
+    def test_security_changes_block_a_medium_security_path(self):
+        reviews = [review(), review("security", "changes")]
+        result = gate.check(pr([".github/workflows/tests.yml"], reviews), PATTERNS, SECURITY)
+        self.assertEqual((result[0], failed(result)), ("medium", ["security"]))
 
     def test_high_needs_both_records_approving(self):
         paths = ["src/Automaton.Identity/a.cs"]
@@ -163,11 +194,6 @@ class Gate(unittest.TestCase):
         paths = [".github/workflows/tests.yml"]
         self.assertEqual(failed(gate.check(pr(paths), PATTERNS, SECURITY)), ["review", "security"])
         self.assertEqual(failed(gate.check(pr(paths, [review()]), PATTERNS, SECURITY)), [])
-
-    def test_records_are_not_late_comments(self):
-        p = pr(["src/a.cs"], [review()])
-        p["commits"] = [{"committedDate": "2025-01-01T00:00:00Z"}]
-        self.assertNotIn("comments", [name for _, name, _ in gate.check(p, PATTERNS)[1]])
 
     def test_skip_ci_ignores_checks(self):
         self.assertEqual(failed(gate.check(pr(["README.md"], checks=[]), PATTERNS, skip_ci=True)), [])
@@ -316,10 +342,6 @@ class Lesson(unittest.TestCase):
         self.assertNotIn("lesson", failed(gate.check(pr(["docs/a.md"]), PATTERNS)))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class Result(unittest.TestCase):
     OK = '{"verdict": "changes", "tier": "high", "findings": [{"severity": "important", "file": "a.py", "line": 3, "summary": "bad"}]}'
 
@@ -327,7 +349,7 @@ class Result(unittest.TestCase):
         result = gate.parse_result(self.OK)
         self.assertEqual(result["verdict"], "changes")
         body = gate.record_body("security", HEAD, result)
-        record = gate.read_record({"body": body, "createdAt": "x", "author": {"login": WARDEN}}, "rzvdaniel-bot")
+        record = gate.read_record(review("security", "changes", body=body), "rzvdaniel-bot")
         self.assertEqual((record["kind"], record["commit"], record["verdict"], record["tier"]), ("security", HEAD, "changes", "high"))
 
     def test_malformed_results_are_rejected(self):
@@ -338,3 +360,36 @@ class Result(unittest.TestCase):
                     '{"verdict": "approve", "tier": "low", "findings": [{"severity": "nit", "file": "a", "line": "1", "summary": "x"}]}'):
             self.assertIsNone(gate.parse_result(bad), bad)
         self.assertIsNotNone(gate.parse_result('{"verdict": "approve", "tier": "low", "findings": []}'))
+
+
+class Record(unittest.TestCase):
+    def post(self, verdict):
+        calls = []
+        findings = [{"severity": "important", "file": "a\nb", "line": 1, "summary": "x"}] if verdict == "changes" else []
+        with tempfile.TemporaryDirectory() as folder:
+            result = os.path.join(folder, "r.json")
+            with open(result, "w") as out:
+                json.dump({"verdict": verdict, "tier": "high", "findings": findings}, out)
+
+            def run(cmd, **kwargs):
+                calls.append((cmd, kwargs))
+                return mock.Mock(stdout="token\n")
+
+            with mock.patch.object(gate, "gh", return_value='{"author": {"login": "rzvdaniel-bot"}, "number": 7}'), \
+                    mock.patch.object(gate.subprocess, "run", run):
+                self.assertEqual(gate.record(["--record", "security", "--result", result, "--commit", HEAD, "--repo", "o/r", "7"]), 0)
+        cmd, kwargs = calls[-1]
+        self.assertIn("repos/o/r/pulls/7/reviews", cmd)
+        self.assertEqual(kwargs["env"]["GH_TOKEN"], "token")
+        return json.loads(kwargs["input"])
+
+    def test_posts_a_formal_review_of_the_commit(self):
+        for verdict, event in (("approve", "APPROVE"), ("changes", "REQUEST_CHANGES")):
+            sent = self.post(verdict)
+            self.assertEqual((sent["event"], sent["commit_id"]), (event, HEAD))
+            self.assertTrue(sent["body"].startswith(f"automaton-review: security {HEAD} {verdict}\n"))
+        self.assertIn("`a b:1`", self.post("changes")["body"])
+
+
+if __name__ == "__main__":
+    unittest.main()

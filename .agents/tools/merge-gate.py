@@ -9,11 +9,12 @@ With --merge it also squash-merges the checked commit, and only when every check
 this way, never with gh pr merge directly.
 With --skip-ci the "ci" row is not evaluated: the CI job running the gate uses it, because the other checks are
 required by branch protection and the gate job would otherwise wait for itself.
-Reviews count only as records (#2119): --record validates a reviewer's result file ({"verdict": "approve"|"changes",
-"tier": "low"|"medium"|"high", "findings": [{"severity": "important"|"nit"|"pre-existing", "file", "line", "summary"}]}) and posts it
-on the PR as rzvdaniel-warden for <sha> (a PR opened outside the agent runs is recorded the same way). Exit 3: the
-result is missing or malformed, nothing is posted. The gate accepts a record only from that login, never from the PR's
-author, and only for the final commit; a new commit invalidates it.
+Reviews count only as records (#2119): GitHub reviews (approve or request changes) by rzvdaniel-warden whose first line is
+"automaton-review: <main|security> <sha> <approve|changes>". --record validates a reviewer's result file ({"verdict":
+"approve"|"changes", "tier": "low"|"medium"|"high", "findings": [{"severity": "important"|"nit"|"pre-existing", "file",
+"line", "summary"}]}) and posts it as such a review of <sha> (a PR opened outside the agent runs is recorded the same
+way). Exit 3: the result is missing or malformed, nothing is posted. The gate never counts the PR's author, counts only
+the final commit (a new commit invalidates the records) and rejects edited reviews.
 Requires the gh CLI.
 """
 import fnmatch
@@ -121,26 +122,37 @@ def read_review(review: dict) -> dict:
             "commit": (review.get("commit") or {}).get("oid")}
 
 
-RECORD_HEAD = re.compile(r"\Aautomaton-review: (main|security) ([0-9a-f]{40}) (approve|changes)[ \t]*(?:\n|\Z)")
+RECORD_HEAD = re.compile(r"\Aautomaton-review: (main|security) ([0-9a-f]{40}) (approve|changes)[ \t]*(?:\r?\n|\Z)")
 SEVERITIES = ("important", "nit", "pre-existing")
 RESULT_VERDICTS = ("approve", "changes")
 
 
-def read_record(comment: dict, author: str) -> dict | None:
-    """A review record: a comment from REVIEWER whose first line is 'automaton-review: <main|security> <sha> <verdict>'.
-    Comments from any other login, and from the PR's author, are not records (#2119)."""
-    login = (comment.get("author") or {}).get("login")
-    body = comment.get("body") or ""
-    found = RECORD_HEAD.match(body)
-    if not found or login != REVIEWER or login == author:
+def login_of(item: dict) -> str | None:
+    return (item.get("author") or {}).get("login")
+
+
+def is_edited(review: dict) -> bool:
+    """GraphQL's fields; `gh pr view --json reviews` reports includesCreatedEdit false even for an edited review."""
+    return bool(review.get("lastEditedAt") or review.get("includesCreatedEdit"))
+
+
+def read_record(review: dict, author: str) -> dict | None:
+    """A review record: an unedited GitHub review by REVIEWER whose first line is 'automaton-review: <main|security>
+    <sha> <verdict>' and was submitted on that sha. Other logins and the PR's author never count (#2119). A request for
+    changes stays one even when dismissed; an approval counts only while GitHub still shows it as APPROVED."""
+    login = login_of(review)
+    found = RECORD_HEAD.match(review.get("body") or "")
+    commit = (review.get("commit") or {}).get("oid")
+    if not found or login != REVIEWER or login == author or is_edited(review) or found.group(2) != commit:
         return None
-    tier = re.search(r"^\W*Tier\W+(low|medium|high)\b", body, re.I | re.M)
-    return {"kind": found.group(1), "commit": found.group(2), "verdict": found.group(3),
-            "tier": tier.group(1).lower() if tier else None, "at": comment.get("createdAt") or ""}
-
-
-def is_record(comment: dict) -> bool:
-    return bool(RECORD_HEAD.match(comment.get("body") or ""))
+    state = review.get("state")
+    if found.group(3) == "changes" or state == "CHANGES_REQUESTED":
+        verdict = "changes"
+    else:
+        verdict = "approve" if state == "APPROVED" else "none"
+    tier = re.search(r"^\W*Tier\W+(low|medium|high)\b", review["body"], re.I | re.M)
+    return {"kind": found.group(1), "commit": commit, "verdict": verdict,
+            "tier": tier.group(1).lower() if tier else None, "at": review.get("submittedAt") or ""}
 
 
 def parse_result(text: str) -> dict | None:
@@ -171,7 +183,7 @@ def record_body(kind: str, commit: str, result: dict) -> str:
     counts = {sev: sum(1 for item in result["findings"] if item["severity"] == sev) for sev in SEVERITIES}
     lines = [f"automaton-review: {kind} {commit} {result['verdict']}", f"Tier: {result['tier']}",
              f"Important: {counts['important']}, Nit: {counts['nit']}, Pre-existing: {counts['pre-existing']}", ""]
-    lines += [f"- **{item['severity'].capitalize()}** `{item['file']}:{item['line']}`: {' '.join(item['summary'].split())}"
+    lines += [f"- **{item['severity'].capitalize()}** `{' '.join(item['file'].split())}:{item['line']}`: {' '.join(item['summary'].split())}"
               for item in result["findings"]]
     return "\n".join(lines) + "\n"
 
@@ -190,21 +202,25 @@ def review_rows(tier: str, records: list[dict], head: str, needs_security: bool)
         rows.append(("FAIL", "review", f"no review/main record by {REVIEWER} on {head[:8]}"))
     elif main["verdict"] == "changes":
         rows.append(("FAIL", "review", "the main review asks for changes"))
+    elif main["verdict"] != "approve":
+        rows.append(("FAIL", "review", "the main approval was dismissed"))
     else:
         rows.append(("PASS", "review", f"reviewed at {head[:8]}"))
-    if needs_security:
-        if tier != "high":
-            ok = main and main["verdict"] == "approve"
-            rows.append(("PASS", "security", "covered by the main review") if ok else
-                        ("FAIL", "security", "this change needs the main review record of the final commit"))
-        elif not sec:
-            rows.append(("FAIL", "security", f"no review/security record by {REVIEWER} on {head[:8]}"))
-        elif sec["verdict"] == "changes":
-            rows.append(("FAIL", "security", "the security review asks for changes"))
-        else:
-            rows.append(("PASS", "security", "separate security review recorded"))
-    elif sec and sec["verdict"] == "changes":
+    # A security objection blocks at every tier, whether or not this change needed a security pass.
+    if sec and sec["verdict"] == "changes":
         rows.append(("FAIL", "security", "the security review asks for changes"))
+    elif not needs_security:
+        pass
+    elif tier != "high":
+        ok = main and main["verdict"] == "approve"
+        rows.append(("PASS", "security", "covered by the main review") if ok else
+                    ("FAIL", "security", "this change needs the main review record of the final commit"))
+    elif not sec:
+        rows.append(("FAIL", "security", f"no review/security record by {REVIEWER} on {head[:8]}"))
+    elif sec["verdict"] != "approve":
+        rows.append(("FAIL", "security", "the security approval was dismissed"))
+    else:
+        rows.append(("PASS", "security", "separate security review recorded"))
     return rows
 
 
@@ -326,9 +342,14 @@ def check(pr: dict, patterns: list[str], security: list[str] = (), skip_ci: bool
         rows.append(lesson)
     head = pr["headRefOid"]
     paths = pr["paths"]
-    # Reviews are records the finish script posts as REVIEWER; free text and formal reviews do not count (#2119).
-    author = (pr.get("author") or {}).get("login")
-    records = [r for r in (read_record(item, author) for item in pr.get("comments", [])) if r]
+    # Reviews are records the finish script posts as REVIEWER; free text does not count (#2119).
+    author = login_of(pr)
+    reviews = pr.get("reviews", [])
+    records = [r for r in (read_record(item, author) for item in reviews) if r]
+    # An edit can hide an objection or a raised tier, so an edited REVIEWER review is never just skipped.
+    edited = [item for item in reviews if login_of(item) == REVIEWER and is_edited(item)]
+    if any((item.get("commit") or {}).get("oid") == head for item in edited):
+        rows.append(("FAIL", "edited", f"a review by {REVIEWER} on {head[:8]} was edited; push a new commit and review again"))
 
     # A tier a reviewer raised stays raised: a later, shorter review cannot lower it.
     tier = path_tier(paths, patterns)
@@ -336,7 +357,7 @@ def check(pr: dict, patterns: list[str], security: list[str] = (), skip_ci: bool
     if big:
         tier = "high"
     raised = {item["tier"] for item in records}
-    if "high" in raised:
+    if "high" in raised or edited:  # an edited review's tier cannot be trusted
         tier = "high"
     elif "medium" in raised and tier == "low":
         tier = "medium"
@@ -385,7 +406,7 @@ def check(pr: dict, patterns: list[str], security: list[str] = (), skip_ci: bool
         rows.append(("WARN", "tests", "code changed but no test file is in the diff; the review must say why"))
 
     pushed = max((item.get("committedDate") or "" for item in pr.get("commits", [])), default="")
-    late = [item for item in pr.get("comments", []) if (item.get("createdAt") or "") > pushed and not is_record(item)]
+    late = [item for item in pr.get("comments", []) if (item.get("createdAt") or "") > pushed]
     if late:
         rows.append(("WARN", "comments", f"{len(late)} comment(s) newer than the last commit; read them before merging"))
     return tier, rows
@@ -393,6 +414,19 @@ def check(pr: dict, patterns: list[str], security: list[str] = (), skip_ci: bool
 
 def gh(*args: str) -> str:
     return subprocess.run(["gh", *args], check=True, capture_output=True, text=True, encoding="utf-8").stdout
+
+
+REVIEWS_QUERY = """query($owner: String!, $repo: String!, $number: Int!, $endCursor: String) {
+  repository(owner: $owner, name: $repo) { pullRequest(number: $number) { reviews(first: 100, after: $endCursor) {
+    nodes { author { login } body state submittedAt lastEditedAt includesCreatedEdit commit { oid } }
+    pageInfo { hasNextPage endCursor } } } } }"""
+
+
+def fetch_reviews(number: int, repo: str | None) -> list[dict]:
+    owner, name = repo.split("/")[-2:] if repo else ("{owner}", "{repo}")
+    out = gh("api", "graphql", "--paginate", "-F", f"owner={owner}", "-F", f"repo={name}", "-F", f"number={number}",
+             "-f", f"query={REVIEWS_QUERY}", "-q", ".data.repository.pullRequest.reviews.nodes[]")
+    return [json.loads(line) for line in out.splitlines() if line.strip()]
 
 
 def record(args: list[str]) -> int:
@@ -414,14 +448,18 @@ def record(args: list[str]) -> int:
     if not result:
         print(f"review result {result_file} is missing or malformed; not recorded")
         return 3
-    author = json.loads(gh("pr", "view", args[0], "--json", "author", *repo))["author"]["login"]
+    pr = json.loads(gh("pr", "view", args[0], "--json", "author,number", *repo))
+    author = pr["author"]["login"]
     if author == REVIEWER:
         print(f"{REVIEWER} opened this PR; its reviews cannot count")
         return 2
     token = subprocess.run(["gh", "auth", "token", "-u", REVIEWER], check=True, capture_output=True, text=True).stdout.strip()
     env = {**os.environ, "GH_TOKEN": token}
-    subprocess.run(["gh", "pr", "comment", args[0], "--body-file", "-", *repo], input=record_body(kind, commit, result),
-                   text=True, check=True, env=env, stdout=subprocess.DEVNULL)
+    slug = repo[1] if repo else "{owner}/{repo}"
+    event = "APPROVE" if result["verdict"] == "approve" else "REQUEST_CHANGES"
+    review = {"commit_id": commit, "event": event, "body": record_body(kind, commit, result)}
+    subprocess.run(["gh", "api", "-X", "POST", f"repos/{slug}/pulls/{pr['number']}/reviews", "--input", "-"],
+                   input=json.dumps(review), text=True, check=True, env=env, stdout=subprocess.DEVNULL)
     print(f"recorded review/{kind} {result['verdict']} for {commit[:8]}")
     return 0
 
@@ -443,9 +481,10 @@ def main() -> int:
     if len(args) != 1:
         print(__doc__)
         return 2
-    fields = "number,labels,headRefOid,closingIssuesReferences,baseRefName,author,body,reviews,comments,commits"
+    fields = "number,labels,headRefOid,closingIssuesReferences,baseRefName,author,body,comments,commits"
     pr = json.loads(gh("pr", "view", args[0], "--json", fields, *repo))
     slug = repo[1] if repo else "{owner}/{repo}"
+    pr["reviews"] = fetch_reviews(pr["number"], repo[1] if repo else None)
     # GitHub's own latest result per check (filter=latest): an older failed run of a check that passed since is gone.
     pr["checks"] = json.loads(gh("api", f"repos/{slug}/commits/{pr['headRefOid']}/check-runs?filter=latest&per_page=100"))["check_runs"]
     for item in pr["checks"]:

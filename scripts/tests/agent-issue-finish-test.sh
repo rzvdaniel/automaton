@@ -3,6 +3,8 @@
 # merged PR -> Done; failing gate -> Inbox with the failing gate lines in the comment; no PR -> Inbox; review-only gap starts reviewers;
 # a failing non-review row gets one fix run first; still failing -> Inbox, no second fix.
 set -euo pipefail
+# The caller's agent settings must not leak into the script under test.
+for v in $(compgen -e AGENT_) STEP NUMBER RUN_URL RESULT REVIEW_RESULT_FILE; do unset "$v"; done
 root=$(cd "$(dirname "$0")/../.." && pwd)
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 mkdir "$t/bin" "$t/tools"
@@ -26,12 +28,14 @@ cat > "$t/tools/merge-gate.py" <<'PY'
 import os, sys
 pr = sys.argv[1]; d = os.environ["FAKE_DIR"]
 has = lambda n: os.path.exists(f"{d}/{n}")
-if "--record" in sys.argv:  # --record <kind> --result <file> --commit <sha>: PR 41 is always malformed, PR 42 only on the first try
+if "--record" in sys.argv:  # --record <kind> --result <file> --commit <sha>: PR 41 is always malformed, PR 42 only on the first try, PR 43 cannot be posted
     kind = sys.argv[sys.argv.index("--record") + 1]
     open(d + "/records", "a").write(f"{pr} {kind} {sys.argv[sys.argv.index('--commit') + 1][:4]}\n")
     tries = sum(1 for l in open(d + "/records") if l.split()[:2] == [pr, kind])
     if pr == "41" or (pr == "42" and tries == 1):
         sys.exit(3)
+    if pr == "43":
+        sys.exit(1)
     open(d + f"/{'rmain' if kind == 'main' else 'rsec'}{pr}", "w").close(); sys.exit(0)
 if "--merge" in sys.argv and (pr in os.environ.get("GATE_OK", "").split() or (pr in ("21", "23", "41", "42") and has(f"rmain{pr}") and has(f"rsec{pr}"))):
     open(d + "/merged", "a").write(pr + "\n"); sys.exit(0)
@@ -43,7 +47,7 @@ if pr == "13":  # CI stays red whatever the fix round does
     print("FAIL  ci: not green: unit-tests\nMERGE GATE: FAIL"); sys.exit(1)
 if pr == "21" and not has("fixed21"):  # red CI until the fix round ran, then only the reviews are missing
     print("FAIL  ci: not green: unit-tests\nFAIL  review: none\nMERGE GATE: FAIL"); sys.exit(1)
-if pr in ("21", "23", "41", "42") and not (has(f"rmain{pr}") and has(f"rsec{pr}")):
+if pr in ("21", "23", "41", "42", "43") and not (has(f"rmain{pr}") and has(f"rsec{pr}")):
     print("PASS  ci: green\nFAIL  review: none\nFAIL  security: none\nMERGE GATE: FAIL"); sys.exit(1)
 sys.exit(0 if pr in ("21", "23") or pr in os.environ.get("GATE_OK", "").split() else 1)
 PY
@@ -51,6 +55,7 @@ cat > "$t/tools/agent-run.sh" <<'SH'
 #!/bin/sh
 n=${PR_URL##*/}
 echo "$(basename "$PROMPT_FILE") $AGENT_CLI $AGENT_MODEL $n" >> "$FAKE_DIR/started"
+echo "$(basename "$PROMPT_FILE") ${AGENT_FALLBACK_MODEL:-}" >> "$FAKE_DIR/fallbacks"
 case "$PROMPT_FILE" in
   *fix-pr.md) touch "$FAKE_DIR/fixed$n" ;;
 esac
@@ -59,7 +64,7 @@ SH
 printf '#!/bin/sh\necho "$*" >> "$FAKE_DIR/board"\n' > "$t/tools/board.sh"
 chmod +x "$t/tools/agent-run.sh" "$t/tools/board.sh"
 run() { # resets state, runs with the given env
-  rm -f "$t/comments" "$t/board" "$t/started" "$t/records" "$t/merged" "$t"/fixed* "$t"/rmain* "$t"/rsec*
+  rm -f "$t/comments" "$t/board" "$t/started" "$t/records" "$t/fallbacks" "$t/merged" "$t"/fixed* "$t"/rmain* "$t"/rsec*
   env PATH="$t/bin:$PATH" FAKE_DIR="$t" AGENT_BOARD_TOOL="$t/tools/board.sh" AGENT_REPO=o/r NUMBER=5 "$@" \
     bash "$t/tools/agent-issue-finish.sh" >/dev/null
 }
@@ -111,6 +116,12 @@ grep -q '^move o/r 5 Inbox' "$t/board" || fail "3d: card not Inbox"
 run FAKE_OPEN=42 FAKE_MERGED=42 FAKE_CLOSED=
 [ "$(grep -c 'review-main.md' "$t/started")" = 2 ] && [ "$(grep -c 'review-security.md' "$t/started")" = 2 ] || fail "3e: runs: $(cat "$t/started")"
 grep -q '^42$' "$t/merged" || fail "3e: not merged"
+# A result that is valid but cannot be posted does not rerun the review.
+run FAKE_OPEN=43 FAKE_MERGED= FAKE_CLOSED=
+[ "$(grep -c 'review-main.md' "$t/started")" = 1 ] || fail "3e: a posting failure reran the review: $(cat "$t/started")"
+# A review that falls back to claude stays on opus, whatever the implementation fallback model is.
+run FAKE_OPEN=23 FAKE_MERGED=23 FAKE_CLOSED= AGENT_REVIEW_CLI=agy AGENT_FALLBACK_MODEL=sonnet
+grep -q '^review-main.md opus$' "$t/fallbacks" || fail "3e: review fallback model: $(cat "$t/fallbacks")"
 # 3f. The review model is the given one, else opus for claude.
 run FAKE_OPEN=23 FAKE_MERGED=23 FAKE_CLOSED= AGENT_REVIEW_MODEL=sonnet
 grep -q 'review-main.md claude sonnet 23' "$t/started" || fail "3f: model: $(cat "$t/started")"

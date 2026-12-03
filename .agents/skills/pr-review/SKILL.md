@@ -37,9 +37,15 @@ second fresh session (see Who records a review). For a medium change it is part 
 the security-pass paths and whenever the change adds or changes an endpoint, a permission check, secret handling, a
 file path or shell command built from input, or anything an app or anonymous visitor can reach.
 
-**Who records a review (#2119).** The gate counts only review records, never free text or formal `gh pr review` reviews. Three fresh sessions work on a PR: the implementation (`rzvdaniel-bot`), the main review and the security review (both recorded as `rzvdaniel-warden`, on Opus unless the run names a review model). The reviewer posts nothing: it writes a fixed JSON result (verdict `approve` or `changes`, tier, findings with severity, file, line, summary) to `$REVIEW_RESULT_FILE`. `agent-issue-finish.sh` validates it, posts it as a PR comment starting `automaton-review: <main|security> <sha> <verdict>` by `rzvdaniel-warden` and starts the reviewer once more if the result is missing or malformed; a second failure counts as not reviewed. The gate accepts a record only from `rzvdaniel-warden`, never from the PR's author, and only for the final commit: a new commit invalidates both. High tier needs both records approving; any `changes` record fails. Other tiers need the main record, which covers security. Same path for `claude` and `agy`.
+**Who records a review (#2119).** The gate counts only review records: GitHub reviews (approve or request changes) by `rzvdaniel-warden` whose first line is `automaton-review: <main|security> <sha> <verdict>`. Free text, `Security:` lines, comments and reviews by anyone else do not count. Three fresh sessions work on a PR: the implementation (`rzvdaniel-bot`), the main review and the security review (both recorded as `rzvdaniel-warden`, on Opus unless the run names a review model). The reviewer posts nothing: it writes a fixed JSON result (verdict `approve` or `changes`, tier, findings with severity, file, line, summary) to `$REVIEW_RESULT_FILE`. `agent-issue-finish.sh` decides the kind, validates the result, posts it as the review and starts the reviewer once more if the result is missing or malformed; a second failure counts as not reviewed.
+
+The gate reads the latest record of each kind on the final commit, never one from the PR's author; a new commit invalidates both. High tier needs both approving; other tiers need the main record, which covers security. A `changes` record of either kind blocks at every tier. A dismissed request for changes still blocks. An edited `rzvdaniel-warden` review is rejected: on the final commit it fails the gate until a new commit is pushed, and it raises the tier to high. Same path for `claude` and `agy`.
+
+GitHub's branch rule looks only at a reviewer's latest review, so a security approval posted after a main request for changes makes GitHub show the PR as approved. The merge gate still blocks it; that is why agents merge only through the gate.
 
 For a PR opened outside the agent runs, a reviewer who has the result file records it the same way: `python3 .agents/tools/merge-gate.py <N> --record main|security --result review.json --commit <final sha>` (needs the `rzvdaniel-warden` login in `gh auth status`; exit 3 means the file is malformed, nothing was posted).
+
+**Known limit.** The login check is not proof of independence. The implementer runs on the same machine, as the same user, where the `rzvdaniel-warden` token is reachable, so it (or text injected into its session) could record its own approval. Until the token is moved out of its reach (#2128), independence rests on the process.
 
 **Confirm before posting.** For each Important finding, reproduce it when that is cheap (a failing test, a command and
 its output); otherwise say what would confirm it and how sure you are. Drop guesses. A wrong finding costs a commit and
@@ -50,7 +56,7 @@ security passes run on Opus 5.5 by default; a Nit-only re-check or a docs-only d
 
 ## Post the result
 
-Write the result file; do not run `gh pr review`:
+Write the result file; do not run `gh pr review` yourself, `--record` posts the review:
 
 ```json
 {"verdict": "changes", "tier": "medium", "findings": [
@@ -87,7 +93,7 @@ afterwards watch the `main` run for the commit. Everything else goes through a P
 
 A PR labelled `hold`, or one that references an issue labelled `hold`, fails the gate with "on hold: <reason>" (the latest comment on the held item that mentions hold). Park a card in Backlog with a PR you must not merge by adding `hold` to the PR and writing the reason in a comment; remove the label to release it (#2021).
 
-The gate rejects records from the PR's author, so reviews cannot come from the implementer's login.
+The gate rejects records from the PR's author (see the known limit under Who records a review).
 
 ```bash
 python3 .agents/tools/merge-gate.py <N>           # check only

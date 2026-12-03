@@ -3,8 +3,8 @@
 # review run per missing review / security pass, merge through the gate. Then settle the card: it follows its own PR
 # only. Merged -> Done. Anything else (open, closed unmerged, no PR) -> Inbox with a comment naming the failing gate lines.
 # STEP=review (reviews and merge only), settle (move the card only) or all (default; tests).
-# Reviews (#2119): the reviewer writes a fixed JSON result to $REVIEW_RESULT_FILE; this script validates and posts it as the record
-# the gate reads (merge-gate.py --record) for the commit it started on; a malformed or missing result is retried once, then counts as not reviewed.
+# Reviews (#2119): the reviewer writes a fixed JSON result to $REVIEW_RESULT_FILE; this script decides the kind and posts it as a GitHub review
+# by rzvdaniel-warden (merge-gate.py --record) of the commit it started on; a malformed or missing result is retried once, then counts as not reviewed.
 # Env: AGENT_CLI/AGENT_MODEL (fix round), AGENT_REVIEW_CLI/AGENT_REVIEW_MODEL (reviews; opus for claude when unset), AGENT_REPO (owner/repo), NUMBER (issue number), RUN_URL (optional), RESULT (implement job result, optional).
 set -uo pipefail
 tools=$(cd "$(dirname "$0")" && pwd)
@@ -22,15 +22,17 @@ run_job() {
 }
 # review_piece <job.md> <main|security> <pr>: one fresh reviewer for the commit the PR has now, one retry on a malformed result.
 review_piece() {
-  local head result attempt model="${AGENT_REVIEW_MODEL:-}" cli="${AGENT_REVIEW_CLI:-claude}"
+  local head result attempt rc model="${AGENT_REVIEW_MODEL:-}" cli="${AGENT_REVIEW_CLI:-claude}" fallback="${AGENT_FALLBACK_MODEL:-}"
+  [ "${AGENT_FALLBACK_CLI:-claude}" != claude ] || fallback=${AGENT_REVIEW_MODEL:-opus}  # a review that falls back to claude stays on opus
   [ -n "$model" ] || [ "$cli" != claude ] || model=opus
   head=$(gh pr view "$3" -R "$repo" --json headRefOid -q .headRefOid 2>/dev/null) || head=
   [ -n "$head" ] || return 0
   result=$(mktemp)
   for attempt in 1 2; do
     : > "$result"
-    REVIEW_RESULT_FILE="$result" run_job "$1" "$cli" "$model" "$3"
-    python3 "$tools/merge-gate.py" "$3" --repo "$repo" --record "$2" --result "$result" --commit "$head" && break
+    REVIEW_RESULT_FILE="$result" AGENT_FALLBACK_MODEL="$fallback" run_job "$1" "$cli" "$model" "$3"
+    rc=0; python3 "$tools/merge-gate.py" "$3" --repo "$repo" --record "$2" --result "$result" --commit "$head" || rc=$?
+    [ "$rc" = 3 ] || break  # only a missing or malformed result is worth another review
   done
   rm -f "$result"
 }
@@ -40,8 +42,8 @@ gate_out() {
   python3 "$tools/merge-gate.py" "$1" --repo "$repo" 2>&1
 }
 # non_review_rows: FAIL rows other than review and security (a traceback has no FAIL rows)
-# A hold row is not fixable by code (#2118): it starts no fix round and keeps the PR unmerged with its reason.
-non_review_rows() { grep '^FAIL ' <<<"$1" | grep -v -E '^FAIL +(review|security|hold):' || true; }
+# A hold row (#2118) and an edited-review row are not fixable by a fix round: the PR stays unmerged with the reason.
+non_review_rows() { grep '^FAIL ' <<<"$1" | grep -v -E '^FAIL +(review|security|hold|edited):' || true; }
 # One pipeline for every tool (#2116): check, one fix round, review, merge, or Inbox with the reason.
 for pr in $(prs_json open); do
   out=$(gate_out "$pr") && { python3 "$tools/merge-gate.py" "$pr" --repo "$repo" --merge >/dev/null 2>&1 || true; continue; }
