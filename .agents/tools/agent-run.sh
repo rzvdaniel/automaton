@@ -131,7 +131,9 @@ has_pr() {
 # wrong_branch_pr: prints "#N (branch)" for an open or merged PR of the issue on a branch the finish step does not accept
 wrong_branch_pr() {
   [ -n "$branch" ] || return 0
-  gh pr list -R "${AGENT_REPO:-rzvdaniel/automaton}" --state all --limit 50 --json number,state,title,body,headRefName     --jq ".[] | select(.state != \"CLOSED\") | select((.title + \" \" + .body) | test(\"#$issue_number([^0-9]|\$)\")) | select(.headRefName | startswith(\"agent/$issue_number-\") | not) | \"#\\(.number) (branch \\(.headRefName))\"" 2>/dev/null | grep "^#" | head -n 1 || true
+  local since; since=$(date -u -d "@$started" +%Y-%m-%dT%H:%M:%SZ)
+  # only PRs created by this run, and none when a correctly named PR for the issue exists
+  gh pr list -R "${AGENT_REPO:-rzvdaniel/automaton}" --state all --limit 50 --json number,state,title,body,headRefName,createdAt --jq "[.[] | select(.state != \"CLOSED\") | select((.title + \" \" + .body) | test(\"#$issue_number([^0-9]|\$)\"))] | if any(.[]; .headRefName | startswith(\"agent/$issue_number-\")) then empty else .[] | select(.createdAt >= \"$since\") | \"#\\(.number) (branch \\(.headRefName))\" end" 2>/dev/null | grep "^#" | head -n 1 || true
 }
 started=$(date +%s); deadline=$(( started + total_sec )); fallback=no
 # The retry after a failed agy run: AGENT_FALLBACK_CLI claude (Claude Code, the default) or agy (Claude models through
