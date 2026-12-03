@@ -7,19 +7,15 @@ Usage:
       [--run-url URL] [--dry-run] [--summary-file PATH]
 """
 import argparse
-import importlib.util
 import json
 import os
 import re
 import subprocess
 import sys
-from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-_spec = importlib.util.spec_from_file_location("auto_release", HERE / "auto-release.py")
-ar = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(ar)
-
+SEMVER_TAG = re.compile(r"^server-v(\d+)\.(\d+)\.(\d+)$")
+TITLE_ISSUE_NUM = re.compile(r"\(#(\d+)\)")
+PR_SUBJECT_NUM = re.compile(r"\(#(\d+)\)\s*$")
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(?:[.-][A-Za-z0-9.-]+)?$")
 MARKER_PREFIX = "<!-- release-summary:"
 PINNED_QUERY = """query($o:String!,$r:String!){repository(owner:$o,name:$r){pinnedIssues(first:10){nodes{issue{number title state url author{login}}}}}}"""
@@ -29,12 +25,47 @@ TRUSTED_LOGINS = {"rzvdaniel", "rzvdaniel-bot"}
 TRUSTED_ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
 
 
+def run_cmd(cmd: list[str]) -> str:
+    """Run a command and return stdout, raising RuntimeError with concise stderr on failure."""
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()[:300]
+        raise RuntimeError(f"{' '.join(cmd[:4])} failed: {detail}")
+    return proc.stdout
+
+
+def parse_semver_tag(tag: str) -> tuple[int, int, int] | None:
+    m = SEMVER_TAG.match(tag or "")
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
+
+
+def referenced_issues(pr: dict, repo: str) -> set[int]:
+    """Extract issue numbers referenced by a PR's title (#N) or body (Refs/Part of/Closes/Fixes #N)."""
+    found: set[int] = set()
+    title = pr.get("title") or ""
+    for m in TITLE_ISSUE_NUM.finditer(title):
+        found.add(int(m.group(1)))
+    body = pr.get("body") or ""
+    escaped = re.escape(repo)
+    item = rf"(?:{escaped})?#(\d+)"
+    for run in re.finditer(rf"\b(?:Refs|Part of|Closes|Fixes|Resolves)\s+(?:{escaped})?#\d+(?:\s*(?:,\s*(?:and\s+|&\s*)?|and\s+|&\s*)(?:{escaped})?#\d+)*", body, re.I):
+        for m in re.finditer(item, run.group(0), re.I):
+            found.add(int(m.group(1)))
+    return found
+
+
 def _is_trusted_author(login: str | None, association: str | None) -> bool:
     return (login or "") in TRUSTED_LOGINS or (association or "") in TRUSTED_ASSOCIATIONS
 
 
-class SummaryClient(ar.GitHubClient):
-    """GitHub CLI client extended with issue, comment, artifact, and pin operations."""
+class SummaryClient:
+    """GitHub CLI client for issue, comment, artifact, and pin operations."""
+
+    def __init__(self, gh_bin: str = "gh"):
+        self.gh_bin = gh_bin
+
+    def api(self, path: str) -> object:
+        return json.loads(run_cmd([self.gh_bin, "api", path]) or "null")
 
     def api_method(self, method: str, path: str, data: dict | None = None) -> object:
         cmd = [self.gh_bin, "api", "-X", method, path]
@@ -57,7 +88,7 @@ class SummaryClient(ar.GitHubClient):
         cmd = [self.gh_bin, "api", "graphql", "-f", f"query={query}"]
         for k, v in variables.items():
             cmd += ["-f", f"{k}={v}"]
-        return json.loads(ar.run_cmd(cmd) or "{}")
+        return json.loads(run_cmd(cmd) or "{}")
 
     def search_merged_prs(self, repo: str, number: int) -> list[dict]:
         q = f'repo:{repo} is:pr is:merged "#{number}"'
@@ -90,7 +121,7 @@ class SummaryClient(ar.GitHubClient):
             pass
 
         for login in sorted(TRUSTED_LOGINS):
-            out = ar.run_cmd([
+            out = run_cmd([
                 self.gh_bin, "issue", "list", "-R", repo, "--state", "all",
                 "--author", login,
                 "--search", f'"{title}" in:title', "--limit", "20",
@@ -105,18 +136,18 @@ class SummaryClient(ar.GitHubClient):
         return None
 
     def create_issue(self, repo: str, title: str, body: str) -> dict:
-        url = ar.run_cmd([self.gh_bin, "issue", "create", "-R", repo, "--title", title, "--body", body]).strip()
+        url = run_cmd([self.gh_bin, "issue", "create", "-R", repo, "--title", title, "--body", body]).strip()
         number = int(url.rstrip("/").rsplit("/", 1)[-1])
         return {"number": number, "title": title, "state": "OPEN", "url": url}
 
     def reopen_issue(self, repo: str, number: int) -> None:
-        ar.run_cmd([self.gh_bin, "issue", "reopen", str(number), "-R", repo])
+        run_cmd([self.gh_bin, "issue", "reopen", str(number), "-R", repo])
 
     def pin_issue(self, repo: str, number: int) -> None:
-        ar.run_cmd([self.gh_bin, "issue", "pin", str(number), "-R", repo])
+        run_cmd([self.gh_bin, "issue", "pin", str(number), "-R", repo])
 
     def unpin_issue(self, repo: str, number: int) -> None:
-        ar.run_cmd([self.gh_bin, "issue", "unpin", str(number), "-R", repo])
+        run_cmd([self.gh_bin, "issue", "unpin", str(number), "-R", repo])
 
     def list_comments(self, repo: str, number: int) -> list[dict]:
         return self.api(f"repos/{repo}/issues/{number}/comments?per_page=100") or []
@@ -202,7 +233,7 @@ def inspect_install_check(client: SummaryClient, repo: str, tag_sha: str | None)
 
 def find_previous_release_tag(client: SummaryClient, repo: str, target_tag: str) -> str | None:
     """Return the highest published server-v* release tag strictly older than target_tag."""
-    target_ver = ar.parse_semver_tag(target_tag)
+    target_ver = parse_semver_tag(target_tag)
     if not target_ver:
         return None
     releases = client.api(f"repos/{repo}/releases?per_page=50") or []
@@ -211,7 +242,7 @@ def find_previous_release_tag(client: SummaryClient, repo: str, target_tag: str)
         if rel.get("draft") or rel.get("prerelease"):
             continue
         tag = rel.get("tag_name") or ""
-        ver = ar.parse_semver_tag(tag)
+        ver = parse_semver_tag(tag)
         if ver and ver < target_ver:
             candidates.append((ver, tag))
     return max(candidates, key=lambda pair: pair[0])[1] if candidates else None
@@ -238,7 +269,7 @@ def collect_release_status(
         commit_pr_nums: set[int] = set()
         for c in commits:
             subj = ((c.get("commit") or {}).get("message") or "").splitlines()[0]
-            m = ar.PR_SUBJECT_NUM.search(subj)
+            m = PR_SUBJECT_NUM.search(subj)
             if m:
                 commit_pr_nums.add(int(m.group(1)))
 
@@ -260,7 +291,7 @@ def collect_release_status(
 
     issue_nums: set[int] = set()
     for pr in release_prs.values():
-        issue_nums.update(ar.referenced_issues(pr, repo))
+        issue_nums.update(referenced_issues(pr, repo))
 
     verified: list[dict] = []
     verified_env_gap: list[dict] = []

@@ -134,7 +134,6 @@ jobs:
       - run: python3 .agents/tools/test_deploy_notice.py
       - run: python3 .agents/tools/test_install_check_finish.py
       - run: python3 .agents/tools/test_issue_check.py
-      - run: python3 .agents/tools/test_auto_release.py
       - run: python3 .agents/tools/test_release_summary.py
       - run: bash .agents/tools/test-agent-board.sh
       - run: bash scripts/tests/agent-issue-finish-test.sh
