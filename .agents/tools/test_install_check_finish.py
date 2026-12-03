@@ -208,7 +208,7 @@ class InstallCheckFinishTests(unittest.TestCase):
             tools_dir=TOOLS_DIR,
         )
         self.assertEqual(rc, 0)
-        self.assertEqual(calls, [])
+        self.assertEqual(len(calls), 1)  # only gh pr list
 
     def test_ignores_stale_head_sha(self):
         prs = [{"number": 42, "body": "Part of #1932", "author": {"login": "rzvdaniel"}, "headRefOid": "newsha222"}]
@@ -291,6 +291,45 @@ class InstallCheckFinishTests(unittest.TestCase):
             run_id="1", run_url="https://example/runs/1", run_cmd=run_cmd, tools_dir=TOOLS_DIR)
         self.assertEqual(rc, 0)
         self.assertEqual([c for c in calls if len(c) >= 2 and c[1].endswith("merge-gate.py")], [])
+
+    def _finish(self, conclusion, runs=(), merge_rc=0):
+        marker = [{"author": {"login": "rzvdaniel-bot"}, "body": "<!-- automaton-deferred abc run=77 -->"}]
+        pr = {"number": 42, "body": "Part of #1932", "author": {"login": "rzvdaniel"}, "headRefOid": "abc",
+              "comments": marker}
+        inner, calls = self._make_runner([pr], merge_rc=merge_rc, merge_out="FAIL  review: the main review asks for changes")
+
+        def run_cmd(cmd):
+            if cmd[:3] == ["gh", "run", "list"]:
+                calls.append(cmd)
+                return 0, json.dumps(list(runs))
+            return inner(cmd)
+
+        rc = icf.finish_install_check(
+            repo="o/r", branch="agent/1932-x", conclusion=conclusion, head_sha="abc", run_id="5",
+            run_url="https://example/runs/5", run_cmd=run_cmd, tools_dir=TOOLS_DIR)
+        moves = [c[-1] for c in calls if "move" in c]
+        return rc, moves, calls
+
+    def test_deferred_green_merges_and_moves_done(self):
+        rc, moves, _ = self._finish("success")
+        self.assertEqual((rc, moves), (0, ["Done"]))
+
+    def test_deferred_green_with_failing_gate_goes_to_inbox_with_reason(self):
+        rc, moves, calls = self._finish("success", merge_rc=1)
+        self.assertEqual((rc, moves), (0, ["Inbox"]))
+        comment = [c for c in calls if c[:3] == ["gh", "issue", "comment"]][0][-1]
+        self.assertIn("asks for changes", comment)
+
+    def test_deferred_cancelled_goes_to_inbox_without_rerun(self):
+        rc, moves, calls = self._finish("cancelled")
+        self.assertEqual((rc, moves), (0, ["Inbox"]))
+        self.assertEqual([c for c in calls if c[:3] in (["gh", "run", "rerun"], ["gh", "workflow", "run"])], [])
+
+    def test_another_running_check_of_the_head_means_no_verdict(self):
+        for conclusion in ("success", "failure", "cancelled"):
+            rc, moves, calls = self._finish(conclusion, runs=[{"databaseId": 6, "status": "queued"}])
+            self.assertEqual((rc, moves), (0, []))
+            self.assertEqual([c for c in calls if "comment" in c], [])
 
 
 if __name__ == "__main__":

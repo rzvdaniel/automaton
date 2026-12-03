@@ -18,7 +18,7 @@ jobs:
       && contains(fromJSON('["rzvdaniel","rzvdaniel-bot"]'), github.actor)
       && contains(fromJSON('["rzvdaniel","rzvdaniel-bot"]'), github.event.workflow_run.actor.login)
     runs-on: [self-hosted, agent]
-    timeout-minutes: 10
+    timeout-minutes: 40
     steps:
       - name: Merge on pass or re-queue on failure
         env:

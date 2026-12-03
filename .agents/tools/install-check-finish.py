@@ -4,6 +4,10 @@
 Usage:
   install-check-finish.py --repo owner/name --branch <branch> --conclusion <conclusion> --run-id <id> --run-url <url>
 
+While another branch check of the same head is queued or running, does nothing.
+A "deferred" PR comment for the head (written by agent-issue-finish.sh, #2134) means this script owns the card:
+it ends in Done (merged) or Inbox (anything else, with the reason).
+
 When conclusion is "success", runs merge-gate.py --merge for the open PR on that branch.
 Otherwise quotes the failing step(s) on the PR and linked issue and stops the card in Inbox:
 nothing retries automatically, and only a person moves it back to Ready (#2016).
@@ -57,7 +61,7 @@ def find_open_pr(repo: str, branch: str, run_cmd=_run_cmd) -> dict | None:
     rc, out = run_cmd([
         "gh", "pr", "list", "-R", repo,
         "--head", branch, "--state", "open",
-        "--json", "number,body,author,headRefOid,isCrossRepository",
+        "--json", "number,body,author,headRefOid,isCrossRepository,comments",
     ])
     if rc != 0 or not out:
         return None
@@ -72,6 +76,31 @@ def find_open_pr(repo: str, branch: str, run_cmd=_run_cmd) -> dict | None:
         if login in TRUSTED_AUTHORS:
             return pr
     return None
+
+
+def is_deferred(pr: dict) -> bool:
+    """True when the agent finish step left this head commit to this script."""
+    marker = f"<!-- automaton-deferred {pr.get('headRefOid')} "
+    return any(
+        (c.get("author") or {}).get("login") in TRUSTED_AUTHORS and marker in (c.get("body") or "")
+        for c in pr.get("comments") or []
+    )
+
+
+def check_still_running(repo: str, head: str, run_id: str, run_cmd=_run_cmd) -> bool:
+    if not head:
+        return False
+    rc, out = run_cmd([
+        "gh", "run", "list", "-R", repo, "--workflow", "release-install-check.yml", "--commit", head,
+        "--event", "workflow_dispatch", "--limit", "20", "--json", "databaseId,status",
+    ])
+    if rc != 0 or not out:
+        return False
+    try:
+        runs = json.loads(out)
+    except json.JSONDecodeError:
+        return False
+    return any(r.get("status") != "completed" and str(r.get("databaseId")) != str(run_id) for r in runs)
 
 
 def fetch_failing_steps(repo: str, run_id: str, run_cmd=_run_cmd) -> str:
@@ -96,10 +125,6 @@ def finish_install_check(
     run_cmd=_run_cmd,
     tools_dir: Path = TOOLS_DIR,
 ) -> int:
-    if conclusion == "cancelled":
-        print(f"install-check-finish: run {run_id} on {branch!r} was cancelled; ignoring.")
-        return 0
-
     pr = find_open_pr(repo, branch, run_cmd=run_cmd)
     if not pr:
         print(f"install-check-finish: no open trusted PR for branch {branch!r}; nothing to do.")
@@ -110,10 +135,21 @@ def finish_install_check(
         print(f"install-check-finish: stale run SHA {head_sha[:12]} != PR head {pr_head_sha[:12]}; ignoring.")
         return 0
 
+    deferred = is_deferred(pr)
+    if conclusion == "cancelled" and not deferred:
+        print(f"install-check-finish: run {run_id} on {branch!r} was cancelled; ignoring.")
+        return 0
+    if check_still_running(repo, pr_head_sha, run_id, run_cmd=run_cmd):
+        print(f"install-check-finish: another branch check of {branch!r} is still running; waiting for it.")
+        return 0
+
     pr_num = str(pr["number"])
     issue_num = extract_issue_number(pr.get("body") or "")
 
     if conclusion == "success":
+        if deferred:
+            # Nobody else waits any more: let the other checks of the commit finish before the gate judges.
+            run_cmd(["timeout", "30m", "gh", "pr", "checks", pr_num, "-R", repo, "--watch"])
         rc, gate_out = run_cmd([
             sys.executable, str(tools_dir / "merge-gate.py"),
             pr_num, "--repo", repo, "--merge",
@@ -123,8 +159,17 @@ def finish_install_check(
             run_cmd(["gh", "pr", "comment", pr_num, "-R", repo, "--body", msg])
             if issue_num:
                 run_cmd(["gh", "issue", "comment", issue_num, "-R", repo, "--body", msg])
+            if deferred and issue_num:
+                run_cmd(["bash", str(tools_dir / "agent-board.sh"), "move", repo, issue_num, "Done"])
+                run_cmd(["bash", str(tools_dir / "agent-board.sh"), "kick", repo, issue_num])
             print(msg)
             return 0
+        if deferred and issue_num:
+            msg = (
+                f"Branch install check passed ({run_url}), but the merge gate fails for PR #{pr_num}:\n\n"
+                f"```\n{gate_out}\n```\n"
+            )
+            return stop_in_inbox(repo, issue_num, pr_num, msg, run_cmd, tools_dir)
         lines = [l.strip() for l in gate_out.splitlines()]
         failing = [l for l in lines if l.startswith("FAIL ")]
         if failing and any(l.startswith("PASS") and "install-check" in l for l in lines) \
@@ -152,6 +197,11 @@ def finish_install_check(
         f"Failing step (untrusted workflow metadata): `{safe_failing}`\n"
         "Nothing retries automatically: the card stays stopped until a person moves it back to Ready for agents (#2016).\n"
     )
+    return stop_in_inbox(repo, issue_num, pr_num, msg, run_cmd, tools_dir)
+
+
+def stop_in_inbox(repo: str, issue_num: str | None, pr_num: str, msg: str, run_cmd, tools_dir: Path) -> int:
+    """Move the card to Inbox (it needs the owner) and say why on the issue and the PR."""
     board_rc = 0
     if issue_num:
         board_rc, _ = run_cmd(["bash", str(tools_dir / "agent-board.sh"), "move", repo, issue_num, "Inbox"])

@@ -18,7 +18,10 @@ case "$1 $2" in
       *"--state merged"*) echo "$FAKE_MERGED" ;;
       *) echo "$FAKE_CLOSED" ;;
     esac ;;
-  "pr view") if [ -e "$FAKE_DIR/fixed51" ]; then echo bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb; else echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; fi ;;
+  "run list") if [ -n "${FAKE_CHECK_AFTER_FIX:-}" ] && ls "$FAKE_DIR"/fixed* >/dev/null 2>&1; then echo "$FAKE_CHECK_AFTER_FIX"; else echo "${FAKE_CHECK:-none}"; fi ;;
+  "pr comment") echo "$*" >> "$FAKE_DIR/prcomments" ;;
+  "pr view") case "$*" in *comments*) cat "$FAKE_DIR/prcomments" 2>/dev/null; exit 0 ;; esac
+    if [ -e "$FAKE_DIR/fixed51" ]; then echo bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb; else echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; fi ;;
   "issue comment") echo "$*" >> "$FAKE_DIR/comments" ;;
 esac
 exit 0
@@ -87,8 +90,8 @@ SH
 printf '#!/bin/sh\necho "$*" >> "$FAKE_DIR/board"\n' > "$t/tools/board.sh"
 chmod +x "$t/tools/agent-run.sh" "$t/tools/board.sh"
 run() { # resets state, runs with the given env
-  rm -f "$t/events" "$t/fixfile"* "$t/prev"* "$t/comments" "$t/board" "$t/started" "$t/records" "$t/fallbacks" "$t/merged" "$t"/fixed* "$t"/rmain* "$t"/rsec*
-  env PATH="$t/bin:$PATH" FAKE_DIR="$t" AGENT_BOARD_TOOL="$t/tools/board.sh" AGENT_REPO=o/r NUMBER=5 "$@" \
+  rm -f "$t/prcomments" "$t/events" "$t/fixfile"* "$t/prev"* "$t/comments" "$t/board" "$t/started" "$t/records" "$t/fallbacks" "$t/merged" "$t"/fixed* "$t"/rmain* "$t"/rsec*
+  env PATH="$t/bin:$PATH" FAKE_DIR="$t" AGENT_BOARD_TOOL="$t/tools/board.sh" AGENT_REPO=o/r NUMBER=5 GITHUB_RUN_ID=77 "$@" \
     bash "$t/tools/agent-issue-finish.sh" >/dev/null
 }
 fail() { echo "FAIL $1"; exit 1; }
@@ -177,4 +180,25 @@ grep -q 'without an agent/5- pull request' "$t/comments" || fail "4: reason"
 run FAKE_OPEN= FAKE_MERGED= FAKE_CLOSED=9
 grep -q 'closed without merging' "$t/comments" || fail "4: closed reason"
 grep -q '^move o/r 5 Inbox' "$t/board" || fail "4: card not Inbox"
+# 5. A running branch check (#2134): no fix round, merge, Inbox comment or card move; reviews run; a deferred comment on the PR.
+run FAKE_OPEN=13 FAKE_MERGED= FAKE_CLOSED= FAKE_CHECK=pending
+! grep -q fix-pr "$t/started" 2>/dev/null || fail "5: fix round while the check runs"
+[ ! -f "$t/comments" ] && ! grep -q '^move' "$t/board" && [ ! -f "$t/merged" ] || fail "5: judged while the check runs"
+run FAKE_OPEN=12 FAKE_MERGED= FAKE_CLOSED= FAKE_CHECK=pending
+[ "$(sort "$t/started")" = "$(printf 'review-main.md claude opus 12\nreview-security.md claude opus 12')" ] || fail "5: reviews: $(sort "$t/started")"
+[ "$(grep -c 'automaton-deferred a* run=77' "$t/prcomments")" = 1 ] || fail "5: not exactly one deferred comment"
+! grep -q ci-done "$t/events" || fail "5: waited for CI while the check runs"
+[ ! -f "$t/comments" ] && ! grep -q '^move' "$t/board" || fail "5: judged while the check runs"
+# 5a. A check found running after the fix round also keeps the card Running.
+run FAKE_OPEN=52 FAKE_MERGED= FAKE_CLOSED= FAKE_CHECK_AFTER_FIX=pending
+[ ! -f "$t/comments" ] && ! grep -q '^move' "$t/board" || fail "5a: judged while the check runs"
+# 5b. The check completed after this run deferred the PR: the settle step still leaves the card to install-check-finish.
+echo '<!-- automaton-deferred aaaa run=77 -->' > "$t/prcomments"; rm -f "$t/board" "$t/comments"
+env PATH="$t/bin:$PATH" FAKE_DIR="$t" AGENT_BOARD_TOOL="$t/tools/board.sh" AGENT_REPO=o/r NUMBER=5 GITHUB_RUN_ID=77 STEP=settle \
+  FAKE_OPEN=12 FAKE_MERGED= FAKE_CLOSED= bash "$t/tools/agent-issue-finish.sh" >/dev/null
+[ ! -f "$t/comments" ] && ! grep -q '^move' "$t/board" || fail "5b: settle moved a deferred card"
+# 5c. A failed branch check: no fix round, Inbox.
+run FAKE_OPEN=13 FAKE_MERGED= FAKE_CLOSED= FAKE_CHECK=failed
+! grep -q fix-pr "$t/started" 2>/dev/null || fail "5c: fix round after a failed check"
+grep -q '^move o/r 5 Inbox' "$t/board" || fail "5c: card not Inbox"
 echo PASS
