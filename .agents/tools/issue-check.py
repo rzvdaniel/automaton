@@ -99,10 +99,14 @@ def banned_tool_use(body):
     return False
 
 
-BRANCH_CHECK = re.compile(
-    r"branch[^.\n]{0,40}(?:install[- ]check|release-install-check)|(?:install[- ]check|release-install-check)[^.\n]{0,40}\bbranch\b",
-    re.IGNORECASE,
-)
+INSTALL_CHECK = re.compile(r"release-install-check|install[- ]check", re.IGNORECASE)
+BRANCH_RUN = re.compile(r"\bbranch (?:run|install[- ]check)\b|\b(?:on|of|from) (?:a|the|this|its) branch\b", re.IGNORECASE)
+BRANCH_META = re.compile(r"\b(?:refuses?|never|no|without)\b[^.]{0,60}\bbranch\b", re.IGNORECASE)
+
+
+def asks_branch_check(item):
+    """True when a Done when item asks for a branch run of the install check (#2141)."""
+    return bool(INSTALL_CHECK.search(item) and BRANCH_RUN.search(item) and not BRANCH_META.search(item))
 
 
 def missing(body, labels):
@@ -120,7 +124,7 @@ def missing(body, labels):
                 out.append("Done when (each item must say how and where an agent checks it, e.g. test server, install check, CI run)")
             if any(HUMAN_BROWSER.search(item) and not AUTOMATED_CHECK.search(item) for item in items):
                 out.append("Done when (an item needing a human or a browser session must name the check that runs it, e.g. Playwright)")
-            if any(BRANCH_CHECK.search(item) for item in items):
+            if any(asks_branch_check(item) for item in items):
                 out.append("Done when (no branch run of the install check: the release runs it once for everything merged)")
     if "lesson" in labels and not GATE_PATH.search(secs.get("gate", "")):
         out.append("Gate (a lesson names the file it adds or changes under .agents/tools/, .github/workflows/, scripts/ or a test file)")
