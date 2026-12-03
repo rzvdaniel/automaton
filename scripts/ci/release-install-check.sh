@@ -670,6 +670,14 @@ checks() { # checks LABEL [SMOKE_LABEL]
         summary "- $1: store.$domain answers HTTP $store_code and no store container runs"
     fi
 
+    # The fail2ban web jails read Traefik's access log: the requests above must have reached it (#2138).
+    # Only a candidate run installs the new code; a published release may predate the access log.
+    if $use_bundle; then
+        log_bytes=$(remote 'dir=$(docker inspect -f "{{range .Mounts}}{{if eq .Destination \"/certificates\"}}{{.Source}}{{end}}{{end}}" $(docker ps -q --filter label=com.docker.compose.service=traefik | head -n1)); wc -c < "$dir/logs/access.log"' 2>/dev/null || true)
+        [[ "${log_bytes//[[:space:]]/}" =~ ^[0-9]+$ && "${log_bytes//[[:space:]]/}" -gt 0 ]] || fail "$1: Traefik's access log stays empty after requests, so the web ban jails would never see an attacker"
+        summary "- $1: Traefik's access log has ${log_bytes//[[:space:]]/} bytes after requests"
+    fi
+
     if [[ -z "${password:-}" ]]; then
         step 'Set the administrator password from the one-time link'
         # The installer writes the link after the API turns healthy: wait for it (up to 5 minutes).
