@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Test .agents/tools/agent-issue-finish.sh with fake gh, merge-gate, agent-run and board:
-# merged PR -> Done; failing gate -> Inbox with the failing gate lines in the comment; no PR -> Inbox; review-only gap starts reviewers.
+# merged PR -> Done; failing gate -> Inbox with the failing gate lines in the comment; no PR -> Inbox; review-only gap starts reviewers;
+# a failing non-review row gets one fix run first; still failing -> Inbox, no second fix.
 set -euo pipefail
+# The caller's agent settings must not leak into the script under test.
+for v in $(compgen -e AGENT_) STEP NUMBER RUN_URL RESULT REVIEW_RESULT_FILE; do unset "$v"; done
 root=$(cd "$(dirname "$0")/../.." && pwd)
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 mkdir "$t/bin" "$t/tools"
@@ -15,27 +18,76 @@ case "$1 $2" in
       *"--state merged"*) echo "$FAKE_MERGED" ;;
       *) echo "$FAKE_CLOSED" ;;
     esac ;;
+  "pr view") if [ -e "$FAKE_DIR/fixed51" ]; then echo bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb; else echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; fi ;;
   "issue comment") echo "$*" >> "$FAKE_DIR/comments" ;;
 esac
 exit 0
 SH
-chmod +x "$t/bin/gh"; printf '#!/bin/sh\nshift; shift\nexit 0\n' > "$t/bin/timeout"; chmod +x "$t/bin/timeout"
+chmod +x "$t/bin/gh"; printf '#!/bin/sh\nsleep 0.5\necho ci-done >> "$FAKE_DIR/events"\nexit 0\n' > "$t/bin/timeout"; chmod +x "$t/bin/timeout"
 cat > "$t/tools/merge-gate.py" <<'PY'
 import os, sys
 pr = sys.argv[1]; d = os.environ["FAKE_DIR"]
-if "--merge" in sys.argv and pr in os.environ.get("GATE_OK", "").split():
+has = lambda n: os.path.exists(f"{d}/{n}")
+if pr in ("51", "52") and "--record" not in sys.argv:  # red CI and a changes review until the fix round; 52 stays red
+    ok = has(f"fixed{pr}") and pr == "51" and has("rmain51") and has("rsec51")
+    if "--merge" in sys.argv and ok:
+        open(d + "/merged", "a").write(pr + "\n"); sys.exit(0)
+    if not ok:
+        if not has(f"fixed{pr}") or pr == "52": print("FAIL  ci: not green: unit-tests")
+        if not has(f"rmain{pr}"): print("FAIL  review: none")
+        if not has(f"rsec{pr}"): print("FAIL  security: none")
+        print("MERGE GATE: FAIL"); sys.exit(1)
+    sys.exit(0)
+if "--record" in sys.argv:  # --record <kind> --result <file> --commit <sha>: PR 41 is always malformed, PR 42 only on the first try, PR 43 cannot be posted
+    kind = sys.argv[sys.argv.index("--record") + 1]
+    open(d + "/records", "a").write(f"{pr} {kind} {sys.argv[sys.argv.index('--commit') + 1][:4]}\n")
+    tries = sum(1 for l in open(d + "/records") if l.split()[:2] == [pr, kind])
+    if pr == "41" or (pr == "42" and tries == 1):
+        sys.exit(3)
+    if pr == "43":
+        sys.exit(1)
+    if pr == "51" and kind == "main" and not has("fixed51"): sys.exit(0)  # a changes review is recorded but does not pass the gate
+    open(d + f"/{'rmain' if kind == 'main' else 'rsec'}{pr}", "w").close(); sys.exit(0)
+if "--merge" in sys.argv and (pr in os.environ.get("GATE_OK", "").split() or (pr in ("21", "23", "41", "42") and has(f"rmain{pr}") and has(f"rsec{pr}"))):
     open(d + "/merged", "a").write(pr + "\n"); sys.exit(0)
 if pr == "12":
     print("PASS  ci: green\nFAIL  review: none\nFAIL  security: none\nMERGE GATE: FAIL"); sys.exit(1)
-if pr == "13":
+if pr == "31":  # held and missing reviews: no fix round, reviews run, never merged
+    print("PASS  ci: green\nFAIL  hold: on hold: #5: waiting for the owner\nFAIL  review: none\nFAIL  security: none\nMERGE GATE: FAIL"); sys.exit(1)
+if pr == "13":  # CI stays red whatever the fix round does
     print("FAIL  ci: not green: unit-tests\nMERGE GATE: FAIL"); sys.exit(1)
-sys.exit(0 if pr in os.environ.get("GATE_OK", "").split() else 1)
+if pr == "21" and not has("fixed21"):  # red CI until the fix round ran, then only the reviews are missing
+    print("FAIL  ci: not green: unit-tests\nFAIL  review: none\nMERGE GATE: FAIL"); sys.exit(1)
+if pr == "44" and not has("rsec44"):  # the security row appears only once the main review raised the tier
+    print("FAIL  security: none" if has("rmain44") else "FAIL  review: none"); sys.exit(1)
+if pr == "44" and "--merge" in sys.argv:
+    open(d + "/merged", "a").write(pr + "\n"); sys.exit(0)
+if pr in ("21", "23", "41", "42", "43") and not (has(f"rmain{pr}") and has(f"rsec{pr}")):
+    print("PASS  ci: green" + ("" if has(f"rmain{pr}") else "\nFAIL  review: none") + ("" if has(f"rsec{pr}") else "\nFAIL  security: none") + "\nMERGE GATE: FAIL"); sys.exit(1)
+sys.exit(0 if pr in ("21", "23") or pr in os.environ.get("GATE_OK", "").split() else 1)
 PY
-printf '#!/bin/sh\necho "$PR_URL" >> "$FAKE_DIR/started"\n' > "$t/tools/agent-run.sh"
+cat > "$t/tools/agent-run.sh" <<'SH'
+#!/bin/sh
+n=${PR_URL##*/}
+echo "$(basename "$PROMPT_FILE") $AGENT_CLI $AGENT_MODEL $n" >> "$FAKE_DIR/started"
+echo "$(basename "$PROMPT_FILE") ${AGENT_FALLBACK_MODEL:-}" >> "$FAKE_DIR/fallbacks"
+case "$PROMPT_FILE" in
+  *fix-pr.md) touch "$FAKE_DIR/fixed$n"; cp "$FIX_FINDINGS_FILE" "$FAKE_DIR/fixfile$n" ;;
+esac
+echo "start $(basename "$PROMPT_FILE")" >> "$FAKE_DIR/events"
+case "$PROMPT_FILE" in *review-*) sleep 1 ;; esac
+case "$n$PROMPT_FILE" in
+  51*review-main.md) if [ -e "$FAKE_DIR/fixed51" ]; then echo "prev=${REVIEW_PREVIOUS_FINDINGS:+$(cat "$REVIEW_PREVIOUS_FINDINGS")} commit=$REVIEW_PREVIOUS_COMMIT" > "$FAKE_DIR/prev51"
+      else echo '{"verdict":"changes","tier":"medium","findings":[{"severity":"important","file":"a.cs","line":7,"summary":"breaks on null"}]}' > "$REVIEW_RESULT_FILE"; fi ;;
+  52*review-main.md) echo '{"verdict":"changes","tier":"medium","findings":[{"severity":"important","file":"a.cs","line":7,"summary":"breaks on null"}]}' > "$REVIEW_RESULT_FILE" ;;
+esac
+echo "end $(basename "$PROMPT_FILE")" >> "$FAKE_DIR/events"
+case "$PROMPT_FILE" in *review-*) [ -n "${REVIEW_RESULT_FILE:-}" ] || echo "no result file" >> "$FAKE_DIR/started" ;; esac
+SH
 printf '#!/bin/sh\necho "$*" >> "$FAKE_DIR/board"\n' > "$t/tools/board.sh"
 chmod +x "$t/tools/agent-run.sh" "$t/tools/board.sh"
 run() { # resets state, runs with the given env
-  rm -f "$t/comments" "$t/board" "$t/started" "$t/merged"
+  rm -f "$t/events" "$t/fixfile"* "$t/prev"* "$t/comments" "$t/board" "$t/started" "$t/records" "$t/fallbacks" "$t/merged" "$t"/fixed* "$t"/rmain* "$t"/rsec*
   env PATH="$t/bin:$PATH" FAKE_DIR="$t" AGENT_BOARD_TOOL="$t/tools/board.sh" AGENT_REPO=o/r NUMBER=5 "$@" \
     bash "$t/tools/agent-issue-finish.sh" >/dev/null
 }
@@ -46,17 +98,78 @@ run FAKE_OPEN=11 GATE_OK=11 FAKE_MERGED=11 FAKE_CLOSED=
 grep -q '^move o/r 5 Done' "$t/board" || fail "1: card not Done"
 [ ! -f "$t/comments" ] || fail "1: unexpected comment"
 
-# 2. A PR that fails on CI is not merged: card to Inbox, comment names the failing gate line, no reviewers.
+# 2. CI still red after the one fix round: exactly one fix run, no reviews, no second fix, card to Inbox with the failing row.
 run FAKE_OPEN=13 FAKE_MERGED= FAKE_CLOSED=
+[ "$(sort "$t/started")" = "fix-pr.md claude sonnet 13" ] || fail "2: expected exactly one fix run, got: $(sort "$t/started")"
 grep -q '^move o/r 5 Inbox' "$t/board" || fail "2: card not Inbox"
 grep -q 'FAIL  ci: not green: unit-tests' "$t/comments" || fail "2: comment lacks the failing gate line"
-[ ! -f "$t/started" ] || fail "2: reviewers started for a CI failure"
 
-# 3. A review-only gap starts the reviewers; if the gate still fails the card goes to Inbox.
+# 3. A review-only gap starts one run per missing review (no fix run); if the gate still fails the card goes to Inbox.
 run FAKE_OPEN=12 FAKE_MERGED= FAKE_CLOSED=
-[ "$(cat "$t/started")" = "https://github.com/o/r/pull/12" ] || fail "3: reviewers not started"
+[ "$(sort "$t/started")" = "$(printf 'review-main.md claude opus 12\nreview-security.md claude opus 12')" ] || fail "3: reviewers: $(sort "$t/started")"
 grep -q '^move o/r 5 Inbox' "$t/board" || fail "3: card not Inbox"
 grep -q 'FAIL  review: none' "$t/comments" || fail "3: comment lacks review line"
+
+# 3a. A failing non-review row starts one fix run, then the reviews once the rows pass; the PR merges.
+run FAKE_OPEN=21 FAKE_MERGED=21 FAKE_CLOSED= AGENT_CLI=agy AGENT_MODEL=m1 AGENT_REVIEW_CLI=claude AGENT_REVIEW_MODEL=m2
+[ "$(sort "$t/started")" = "$(printf 'fix-pr.md agy m1 21\nreview-main.md claude m2 21\nreview-security.md claude m2 21')" ] || fail "3a: sequence: $(sort "$t/started")"
+grep -q '^21$' "$t/merged" || fail "3a: not merged"
+grep -q '^move o/r 5 Done' "$t/board" || fail "3a: card not Done"
+
+# 3b. claude and agy take the same review path: one run per missing review, the same jobs.
+for tool in claude agy; do
+  run FAKE_OPEN=23 FAKE_MERGED=23 FAKE_CLOSED= AGENT_REVIEW_CLI=$tool
+  model=opus; [ "$tool" = agy ] && model=  # agy has its own default model
+  [ "$(sort "$t/started")" = "$(printf 'review-main.md %s %s 23\nreview-security.md %s %s 23' $tool "$model" $tool "$model")" ] || fail "3b: $tool: $(sort "$t/started")"
+done
+
+# 3c. A PR failing only on hold and reviews (#2118): no fix run, reviews start, not merged, card to Inbox with the hold reason.
+run FAKE_OPEN=31 FAKE_MERGED= FAKE_CLOSED=
+[ "$(sort "$t/started")" = "$(printf 'review-main.md claude opus 31\nreview-security.md claude opus 31')" ] || fail "3c: started: $(sort "$t/started")"
+[ ! -f "$t/merged" ] || fail "3c: held PR merged"
+grep -q '^move o/r 5 Inbox' "$t/board" || fail "3c: card not Inbox"
+grep -q 'on hold: #5: waiting for the owner' "$t/comments" || fail "3c: comment lacks the hold reason"
+
+# 3d. A malformed result is retried once and then counts as missing: two runs of the review, nothing recorded, no merge, Inbox.
+run FAKE_OPEN=41 FAKE_MERGED= FAKE_CLOSED=
+[ "$(grep -c 'review-main.md' "$t/started")" = 2 ] || fail "3d: main review not run exactly twice: $(sort "$t/started")"
+[ ! -f "$t/rmain41" ] && [ ! -f "$t/merged" ] || fail "3d: a malformed result counted"
+grep -q '^move o/r 5 Inbox' "$t/board" || fail "3d: card not Inbox"
+# 3e. A result that is malformed once and valid on the retry counts, and the PR merges.
+run FAKE_OPEN=42 FAKE_MERGED=42 FAKE_CLOSED=
+[ "$(grep -c 'review-main.md' "$t/started")" = 2 ] && [ "$(grep -c 'review-security.md' "$t/started")" = 2 ] || fail "3e: runs: $(sort "$t/started")"
+grep -q '^42$' "$t/merged" || fail "3e: not merged"
+# A result that is valid but cannot be posted does not rerun the review.
+run FAKE_OPEN=43 FAKE_MERGED= FAKE_CLOSED=
+[ "$(grep -c 'review-main.md' "$t/started")" = 1 ] || fail "3e: a posting failure reran the review: $(sort "$t/started")"
+# A review that falls back to claude stays on opus, whatever the implementation fallback model is.
+run FAKE_OPEN=23 FAKE_MERGED=23 FAKE_CLOSED= AGENT_REVIEW_CLI=agy AGENT_REVIEW_MODEL=gemini-4-hydrogen-high AGENT_FALLBACK_MODEL=sonnet
+grep -q '^review-main.md opus$' "$t/fallbacks" || fail "3e: review fallback model: $(cat "$t/fallbacks")"
+# A main review that raises the tier starts the security review in the same run.
+run FAKE_OPEN=44 FAKE_MERGED=44 FAKE_CLOSED=
+[ "$(sort "$t/started")" = "$(printf 'review-main.md claude opus 44\nreview-security.md claude opus 44')" ] || fail "3e: raised tier: $(sort "$t/started")"
+grep -q '^44$' "$t/merged" || fail "3e: raised tier not merged"
+# 3f. The review model is the given one, else opus for claude.
+run FAKE_OPEN=23 FAKE_MERGED=23 FAKE_CLOSED= AGENT_REVIEW_MODEL=sonnet
+grep -q 'review-main.md claude sonnet 23' "$t/started" || fail "3f: model: $(sort "$t/started")"
+run FAKE_OPEN=23 FAKE_MERGED=23 FAKE_CLOSED=
+grep -q 'review-main.md claude opus 23' "$t/started" || fail "3f: default model: $(sort "$t/started")"
+
+# 3g. Both reviews start before either ends and before CI completes (#2120).
+run FAKE_OPEN=12 FAKE_MERGED= FAKE_CLOSED=
+[ "$(grep -v '^start fix' "$t/events" | tr '\n' ' ')" = "start review-main.md start review-security.md ci-done end review-main.md end review-security.md " ] ||
+  [ "$(grep -v '^start fix' "$t/events" | tr '\n' ' ')" = "start review-security.md start review-main.md ci-done end review-security.md end review-main.md " ] ||
+  [ "$(head -2 "$t/events" | grep -c '^start review')" = 2 ] && [ "$(sed -n 3p "$t/events")" = ci-done ] || fail "3g: events: $(tr '\n' ' ' < "$t/events")"
+# 3h. Red CI and an Important finding reach exactly one fix run together; the re-review gets the earlier findings and the previous commit; it merges.
+run FAKE_OPEN=51 FAKE_MERGED=51 FAKE_CLOSED=
+[ "$(grep -c '^fix-pr.md' "$t/started")" = 1 ] || fail "3h: fix runs: $(sort "$t/started")"
+grep -q 'unit-tests' "$t/fixfile51" && grep -q 'a.cs:7 breaks on null' "$t/fixfile51" || fail "3h: fix run lacks rows or findings: $(cat "$t/fixfile51")"
+grep -q 'a.cs' "$t/prev51" && grep -q 'commit=aaaaaaaa' "$t/prev51" || fail "3h: re-review input: $(cat "$t/prev51")"
+grep -q '^51$' "$t/merged" || fail "3h: not merged"
+# 3i. A second failure after the one fix round: no second fix run, card to Inbox.
+run FAKE_OPEN=52 FAKE_MERGED= FAKE_CLOSED=
+[ "$(grep -c '^fix-pr.md' "$t/started")" = 1 ] || fail "3i: fix runs: $(sort "$t/started")"
+grep -q '^move o/r 5 Inbox' "$t/board" || fail "3i: card not Inbox"
 
 # 4. No PR at all: Inbox with a reason. A PR closed unmerged: Inbox too.
 run FAKE_OPEN= FAKE_MERGED= FAKE_CLOSED=

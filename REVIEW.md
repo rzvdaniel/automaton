@@ -32,6 +32,8 @@ in production, add one line here (or a test, or an analyzer rule) instead of a n
 
 ## Findings
 
+You post nothing yourself: findings go into the result JSON the finish script records (`.agents/skills/pr-review/SKILL.md`).
+
 - Every finding has a file, a line and a concrete failure case: this input or state gives this wrong result. Not a
   guess from a name. If you can run it, run it.
 - Tag each finding:

@@ -49,12 +49,18 @@ describe('AppCard', () => {
     const summary = wrapper.find('.app-card-summary')
     expect(summary.text()).toBe(LONG_SUMMARY.trim())
 
-    // The footer stays below the text block however long the summary is,
+    // The byline stays below the summary however long it is,
     // so flexbox pins it to the card's bottom line across the row.
     const body = wrapper.find('.app-card-body').element
     const order = [...body.children].map((child) => child.className)
-    expect(order).toEqual(['app-card-top', 'app-card-main', 'app-card-foot'])
-    expect(wrapper.find('.app-card-foot').text()).toContain('Apache 2.0')
+    expect(order).toEqual(['app-card-top', 'app-card-summary', 'app-card-by'])
+    expect(wrapper.find('.app-card-by').text()).toBe('by Automaton · Apache 2.0')
+  })
+
+  it('omits the licence text when no licence is stated', () => {
+    const wrapper = mountCard({ licence: '' })
+    expect(wrapper.find('.app-card-by').text()).toBe('by Automaton')
+    expect(wrapper.text()).not.toContain('Licence not stated')
   })
 
   it('shows a two-letter mark on the wash without an icon, and a category cover without a screenshot', () => {

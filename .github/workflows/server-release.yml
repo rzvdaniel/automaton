@@ -343,10 +343,59 @@ jobs:
             automaton-server.tar.gz.sha256
           retention-days: 3
 
+  # The CLI binaries for all five platforms (self-contained, no .NET needed). Each is built on its own platform, must answer
+  # --help and --version, and is kept as the run artifact cli-<rid>. The install check installs linux-x64 and `promote`
+  # attaches all of them to the release, so a release cannot go out without them.
+  cli-build:
+    needs: validate
+    timeout-minutes: 30
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { rid: linux-x64, os: ubuntu-24.04, ext: '' }
+          - { rid: linux-arm64, os: ubuntu-24.04-arm, ext: '' }
+          - { rid: osx-arm64, os: macos-15, ext: '' }
+          - { rid: osx-x64, os: macos-15-intel, ext: '' }
+          - { rid: win-x64, os: windows-2025, ext: '.exe' }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Publish and smoke test
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          RID: ${{ matrix.rid }}
+          EXT: ${{ matrix.ext }}
+        run: |
+          set -euo pipefail
+          dotnet publish src/Automaton.Cli/Automaton.Cli.csproj -c Release -r "$RID" --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:Version="$VERSION" -p:AssemblyVersion=1.0.0.0 -p:FileVersion=1.0.0.0 -o publish
+          mkdir dist
+          cp "publish/automaton$EXT" "dist/automaton-$RID$EXT"
+          # The binary is self-contained, so it must run without the .NET SDK or runtime.
+          export DOTNET_ROOT=/nonexistent DOTNET_ROOT_X64=/nonexistent
+          "./dist/automaton-$RID$EXT" --help
+          out=$("./dist/automaton-$RID$EXT" --version)
+          echo "$out"
+          grep -q "^Version: $VERSION" <<< "$out"
+          cd dist
+          if command -v sha256sum >/dev/null; then sha256sum "automaton-$RID$EXT" > "automaton-$RID$EXT.sha256"; else shasum -a 256 "automaton-$RID$EXT" > "automaton-$RID$EXT.sha256"; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.rid }}
+          path: dist/*
+          retention-days: 3
+          if-no-files-found: error
+
   # Runs the full install check (upgrade, fresh install, scans, Studio smoke check, backup/restore) on a throwaway
   # Hetzner server against the candidate bundle before any GitHub release is published (#1888; the tag is pinned at the start, #1959).
   install-check:
-    needs: [validate, bundle]
+    needs: [validate, bundle, cli-build]
     if: needs.validate.outputs.skip_install_check != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 220
@@ -411,8 +460,8 @@ jobs:
   # stable tag and creates the GitHub release only after the install check passed; `withdraw` removes the candidate
   # when it failed.
   publish:
-    needs: [validate, bundle]
-    if: ${{ !cancelled() && needs.bundle.result == 'success' }}
+    needs: [validate, bundle, cli-build]
+    if: ${{ !cancelled() && needs.bundle.result == 'success' && needs.cli-build.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -447,8 +496,8 @@ jobs:
   # The candidate install check passed (or was skipped with a written reason): the candidate image gets the stable tag
   # and the GitHub release is published.
   promote:
-    needs: [validate, publish, install-check]
-    if: ${{ !cancelled() && needs.publish.result == 'success' && (needs.install-check.result == 'success' || needs.validate.outputs.skip_install_check == 'true') }}
+    needs: [validate, publish, install-check, cli-build]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.cli-build.result == 'success' && (needs.install-check.result == 'success' || needs.validate.outputs.skip_install_check == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -465,6 +514,11 @@ jobs:
         continue-on-error: true
         with:
           name: release-body
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cli-*
+          path: cli-dist
+          merge-multiple: true
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -495,7 +549,8 @@ jobs:
           # The body is the release report; fall back to generated notes if the report job produced nothing.
           notes=(--generate-notes)
           [[ -s release-body.md ]] && notes=(--notes-file release-body.md)
-          gh release create "server-v$VERSION" --verify-tag --title "Automaton Server $VERSION" "${notes[@]}" automaton-server.tar.gz automaton-server.tar.gz.sha256 scripts/install-automaton.sh scripts/update-automaton.sh scripts/cli/install.sh scripts/cli/install.ps1
+          # The CLI files go in the same command that creates the release: a release cannot exist without them.
+          gh release create "server-v$VERSION" --verify-tag --title "Automaton Server $VERSION" "${notes[@]}" cli-dist/* automaton-server.tar.gz automaton-server.tar.gz.sha256 scripts/install-automaton.sh scripts/update-automaton.sh scripts/cli/install.sh scripts/cli/install.ps1
 
   # The install check failed or was cancelled: remove the candidate image (best effort). No stable tag or GitHub
   # release was ever created. The git tag stays (a rerun reuses it).
@@ -523,60 +578,10 @@ jobs:
           fi
           echo "::error::The install check did not pass, so server-v$VERSION was not released. If the test server already installed the candidate, treat that version as failed."
 
-  # Standalone CLI binaries (self-contained, no .NET needed), attached to the release the publish job created.
-  # Each one is built on its own platform and must answer --help and --version before it is uploaded.
-  cli-binaries:
-    needs: promote
-    # Not the implicit success(): a skipped install-check (quick release) upstream of promote would skip this job too (#2092).
-    if: ${{ !cancelled() && needs.promote.result == 'success' }}
-    timeout-minutes: 30
-    runs-on: ${{ matrix.os }}
-    permissions:
-      contents: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { rid: linux-x64, os: ubuntu-24.04, ext: '' }
-          - { rid: linux-arm64, os: ubuntu-24.04-arm, ext: '' }
-          - { rid: osx-arm64, os: macos-15, ext: '' }
-          - { rid: osx-x64, os: macos-15-intel, ext: '' }
-          - { rid: win-x64, os: windows-2025, ext: '.exe' }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.x
-      - name: Publish and smoke test
-        shell: bash
-        env:
-          VERSION: ${{ inputs.version }}
-          RID: ${{ matrix.rid }}
-          EXT: ${{ matrix.ext }}
-        run: |
-          set -euo pipefail
-          dotnet publish src/Automaton.Cli/Automaton.Cli.csproj -c Release -r "$RID" --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:Version="$VERSION" -p:AssemblyVersion=1.0.0.0 -p:FileVersion=1.0.0.0 -o publish
-          mkdir dist
-          cp "publish/automaton$EXT" "dist/automaton-$RID$EXT"
-          # The binary is self-contained, so it must run without the .NET SDK or runtime.
-          export DOTNET_ROOT=/nonexistent DOTNET_ROOT_X64=/nonexistent
-          "./dist/automaton-$RID$EXT" --help
-          out=$("./dist/automaton-$RID$EXT" --version)
-          echo "$out"
-          grep -q "^Version: $VERSION" <<< "$out"
-          cd dist
-          if command -v sha256sum >/dev/null; then sha256sum "automaton-$RID$EXT" > "automaton-$RID$EXT.sha256"; else shasum -a 256 "automaton-$RID$EXT" > "automaton-$RID$EXT.sha256"; fi
-      - name: Attach to the release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ inputs.version }}
-        run: gh release upload "server-v$VERSION" dist/* --clobber
-
   # Keeps the newest KEEP server releases (the ones still worth rolling back to) and deletes older ones with their
   # files. Tags stay: no --cleanup-tag. Drafts and the release just published are never deleted. It never fails a release.
   prune:
-    needs: [promote, cli-binaries]
+    needs: promote
     if: always() && needs.promote.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10

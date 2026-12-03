@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Run one agent prompt on an agent machine (called by the agent workflows) through an agent tool adapter (agents/<tool>.sh: claude, agy, muse).
+# Run one agent prompt on an agent machine (called by the agent workflows) through an agent tool adapter (agents/<tool>.sh: claude, agy).
 # Env: PROMPT_FILE (repo path), PR_URL (replaces PR_URL in the prompt), AGENT_REPO (owner/repo of the issue; its checkout ~/<repo> is the work base), ISSUE_URL (replaces ISSUE_URL in the prompt), AGENT_TASK_TIMEOUT (default 90m),
-# AGENT_CLI (an adapter name: claude, agy, muse; unknown names run claude), AGENT_MODEL (sonnet for claude, gemini-4-hydrogen-high for agy, muse-spark-1.3 for muse), AGENT_FALLBACK_CLI and AGENT_FALLBACK_MODEL (the retry after a failed agy or muse run), AGENT_EFFORT (low for claude; low, medium or high becomes --reasoning-effort for muse), CLAUDE_CODE_OAUTH_TOKEN (never printed),
+# AGENT_CLI (an adapter name: claude, agy; unknown names run claude), AGENT_MODEL (sonnet for claude, gemini-4-hydrogen-high for agy), AGENT_FALLBACK_CLI and AGENT_FALLBACK_MODEL (the retry after a failed agy run), AGENT_EFFORT (low for claude), CLAUDE_CODE_OAUTH_TOKEN (never printed),
 # AGENT_RECORD=1: post one line on the issue with the tool, model, minutes and whether the Claude fallback ran (#1864).
-# With agy or muse, a failed run, a usage limit or a run that leaves no pull request for the issue runs once more on claude.
+# With agy, a failed run, a usage limit or a run that leaves no pull request for the issue runs once more on claude.
 set -euo pipefail
 export PATH=$HOME/.local/bin:$HOME/.dotnet/tools:$PATH DOTNET_ROOT=$HOME/.dotnet
 unset CLAUDE_CONFIG_DIR
@@ -35,14 +35,27 @@ if [ -z "$(git status --porcelain --untracked-files=no)" ]; then
 else
   echo "agent-run: shared checkout is not a clean main; leaving it alone" >&2
 fi
-# prune stale worktrees from earlier runs (the agent queue runs one job at a time)
+# Two runs can share this folder (#2118): each run records its PID beside its worktree (<name>.pid) before creating it,
+# and removes only worktrees whose run is no longer alive (no pid file, or a dead PID).
 mkdir -p "$work_root"
-for d in "$work_root"/*/; do [ -d "$d" ] && { git worktree remove --force "$d" 2>/dev/null || rm -rf "$d"; }; done
-git worktree prune
 wt="$work_root/${GITHUB_RUN_ID:-$$}-${GITHUB_RUN_ATTEMPT:-1}"
+echo $$ > "$wt.pid"
+for d in "$work_root"/*/; do
+  d=${d%/}
+  [ -d "$d" ] || continue
+  [ "$d" = "$wt" ] && continue
+  pid=$(cat "$d.pid" 2>/dev/null || true)
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then continue; fi
+  git worktree remove --force "$d" 2>/dev/null || rm -rf "$d"
+  rm -f "$d.pid"
+done
+for f in "$work_root"/*.pid; do
+  [ -e "$f" ] && [ "$f" != "$wt.pid" ] && [ ! -d "${f%.pid}" ] && ! kill -0 "$(cat "$f" 2>/dev/null)" 2>/dev/null && rm -f "$f"
+done
+git worktree prune
 run_log=$(mktemp)
 git worktree add -q --detach "$wt" origin/main
-cleanup() { rm -f "$run_log"; cd "$base" && { git worktree remove --force "$wt" 2>/dev/null || rm -rf "$wt"; git worktree prune; }; }
+cleanup() { rm -f "$run_log" "$wt.pid"; cd "$base" && { git worktree remove --force "$wt" 2>/dev/null || rm -rf "$wt"; git worktree prune; }; }
 trap cleanup EXIT
 cd "$wt"
 # Another repository's worktree has no Automaton agent definitions or skills: bring them from the shared checkout
@@ -70,10 +83,9 @@ to_seconds() {
 }
 timeout_after=${AGENT_TASK_TIMEOUT:-90m}
 total_sec=$(to_seconds "$timeout_after")
-# With agy or muse, keep time for one fallback inside the job's limit: the tool gets AGENT_AGY_TIMEOUT or AGENT_MUSE_TIMEOUT
+# With agy, keep time for one fallback inside the job's limit: the tool gets AGENT_AGY_TIMEOUT
 # (default 60m, capped at total_sec), and the fallback gets what is left of AGENT_TASK_TIMEOUT, not a new budget.
 agy_timeout=${AGENT_AGY_TIMEOUT:-60m}
-[ "$cli" = muse ] && agy_timeout=${AGENT_MUSE_TIMEOUT:-60m}
 agy_sec=$(to_seconds "$agy_timeout")
 [ "$agy_sec" -gt "$total_sec" ] && agy_sec=$total_sec
 issue_number=${ISSUE_URL:-}; issue_number=${issue_number##*/}; [[ $issue_number =~ ^[0-9]+$ ]] || issue_number=
@@ -105,17 +117,17 @@ has_pr() {
   [ "${n:-0}" -gt 0 ]
 }
 started=$(date +%s); deadline=$(( started + total_sec )); fallback=no
-# The retry after a failed agy or muse run: AGENT_FALLBACK_CLI claude (Claude Code, the default) or agy (Claude models through
+# The retry after a failed agy run: AGENT_FALLBACK_CLI claude (Claude Code, the default) or agy (Claude models through
 # Antigravity, a separate quota from Gemini and from Claude Code), with AGENT_FALLBACK_MODEL.
 fb_cli=${AGENT_FALLBACK_CLI:-claude}; [[ $fb_cli =~ ^[a-z0-9-]+$ && -f "$adapters/$fb_cli.sh" ]] || fb_cli=claude
-case "$fb_cli" in agy) fb_model=${AGENT_FALLBACK_MODEL:-claude-sonnet-5-5-low} ;; muse) fb_model=${AGENT_FALLBACK_MODEL:-muse-spark-1.3} ;; *) fb_model=${AGENT_FALLBACK_MODEL:-sonnet} ;; esac
-case "$cli" in agy) model=${AGENT_MODEL:-gemini-4-hydrogen-high} ;; muse) model=${AGENT_MODEL:-muse-spark-1.3} ;; *) model=${AGENT_MODEL:-sonnet} ;; esac
-# agy and muse start no subagents and can hit a limit: their runs get their own cap and a fallback
-limited=no; { [ "$cli" = agy ] || [ "$cli" = muse ]; } && limited=yes
+case "$fb_cli" in agy) fb_model=${AGENT_FALLBACK_MODEL:-claude-sonnet-5-5-low} ;; *) fb_model=${AGENT_FALLBACK_MODEL:-sonnet} ;; esac
+case "$cli" in agy) model=${AGENT_MODEL:-gemini-4-hydrogen-high} ;; *) model=${AGENT_MODEL:-sonnet} ;; esac
+# agy starts no subagents and can hit a limit: their runs get their own cap and a fallback
+limited=no; [ "$cli" = agy ] && limited=yes
 first_limit=$total_sec; [ "$limited" = yes ] && first_limit=$agy_sec
 set +e
 run_cli "$cli" "$model" "$first_limit"; rc=$?
-# A usage limit ends agy or muse with an error, or with no pull request; the log's wording is not trusted (it echoes the task).
+# A usage limit ends agy with an error, or with no pull request; the log's wording is not trusted (it echoes the task).
 if [ "$limited" = yes ] && { [ "$rc" != 0 ] || ! has_pr; }; then
   remaining=$(( deadline - $(date +%s) ))
   if [ "$remaining" -gt 0 ]; then

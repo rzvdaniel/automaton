@@ -90,6 +90,7 @@ jobs:
       - run: bash -n scripts/uninstall-automaton.sh
       - run: bash scripts/tests/uninstall-automaton-test.sh
       - run: bash -n scripts/ci/release-install-check.sh scripts/ci/destructive-checks.sh
+      - run: python3 scripts/tests/server-release-cli-test.py
       - run: bash scripts/tests/release-install-check-test.sh
       - run: bash scripts/tests/install-check-skip-guard-test.sh
       - run: bash scripts/tests/install-check-depth-test.sh
@@ -131,10 +132,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 .agents/tools/test_check_action_pins.py
+      - run: python3 .agents/tools/test_merge_gate.py
       - run: python3 .agents/tools/test_deploy_notice.py
       - run: python3 .agents/tools/test_install_check_finish.py
       - run: python3 .agents/tools/test_issue_check.py
-      - run: python3 .agents/tools/test_auto_release.py
       - run: python3 .agents/tools/test_release_summary.py
       - run: bash .agents/tools/test-agent-board.sh
       - run: bash scripts/tests/agent-issue-finish-test.sh

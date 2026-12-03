@@ -21,6 +21,11 @@ def section_value(notes, heading, key):
     return m.group(1) if m else "unavailable"
 
 
+def needs_attention(deploy, report):
+    """True unless the deploy and the release report job both succeeded."""
+    return not (deploy == "success" and report == "success")
+
+
 def build(version, notes, deploy, report, run_url):
     outcome = {"success": "deployed, public routes answered 200",
                "failure": "FAILED (not rolled back automatically; check the run)",
@@ -44,7 +49,12 @@ def main(argv):
     ap.add_argument("--deploy", required=True)
     ap.add_argument("--report", default="")
     ap.add_argument("--run-url", default="")
+    ap.add_argument("--needs-attention", action="store_true",
+                    help="print true or false (whether an issue should be opened) instead of the notice")
     a = ap.parse_args(argv)
+    if a.needs_attention:
+        sys.stdout.write("true\n" if needs_attention(a.deploy, a.report) else "false\n")
+        return 0
     try:
         notes = open(a.notes_file, encoding="utf-8").read()
     except OSError:
