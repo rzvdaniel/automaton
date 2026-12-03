@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Last step of agent-issue.yml (#2034). For each open agent/<N>- PR of the issue: wait for CI, if a row other than review/security fails run one fix round (fix-pr.md), then start one
-# review run per missing review / security pass, merge through the gate. Then settle the card: it follows its own PR
+# Last step of agent-issue.yml (#2034). For each open agent/<N>- PR of the issue (#2120): start the main and security reviews at once, without waiting for CI, and wait for both
+# and CI; if a row other than review/security fails or a review has Important findings, run one fix round (fix-pr.md) that gets both; review the new commits
+# again (the reviewers get the earlier findings and commit), merge through the gate. Then settle the card: it follows its own PR
 # only. Merged -> Done. Anything else (open, closed unmerged, no PR) -> Inbox with a comment naming the failing gate lines.
 # STEP=review (reviews and merge only), settle (move the card only) or all (default; tests).
 # Reviews (#2119): the reviewer writes a fixed JSON result to $REVIEW_RESULT_FILE; this script decides the kind and posts it as a GitHub review
@@ -28,45 +29,77 @@ review_piece() {
   [ -n "$model" ] || [ "$cli" != claude ] || model=opus
   head=$(gh pr view "$3" -R "$repo" --json headRefOid -q .headRefOid 2>/dev/null) || head=
   [ -n "$head" ] || return 0
+  # A re-review gets the earlier findings and the commit that review saw (#2120).
+  local prev="$work/$3.$2.json" prevcommit=""
+  [ -s "$prev" ] && prevcommit=$(cat "$work/$3.$2.commit" 2>/dev/null) || prev=
   result=$(mktemp)
   for attempt in 1 2; do
     : > "$result"
-    REVIEW_RESULT_FILE="$result" AGENT_FALLBACK_MODEL="$fallback" run_job "$1" "$cli" "$model" "$3"
+    REVIEW_RESULT_FILE="$result" REVIEW_PREVIOUS_FINDINGS="$prev" REVIEW_PREVIOUS_COMMIT="$prevcommit" AGENT_FALLBACK_MODEL="$fallback" run_job "$1" "$cli" "$model" "$3"
     rc=0; python3 "$tools/merge-gate.py" "$3" --repo "$repo" --record "$2" --result "$result" --commit "$head" || rc=$?
     [ "$rc" = 3 ] || break  # only a missing or malformed result is worth another review
   done
+  [ "$rc" != 0 ] || { cp "$result" "$work/$3.$2.json"; echo "$head" > "$work/$3.$2.commit"; }
   rm -f "$result"
 }
-# gate_out <pr>: the gate output (CI on a new or just-pushed PR is usually still running; the gate fails on an empty or pending list)
-gate_out() {
-  timeout 30m gh pr checks "$1" -R "$repo" --watch >/dev/null 2>&1 || true
-  python3 "$tools/merge-gate.py" "$1" --repo "$repo" 2>&1
-}
+# ci_wait <pr>: CI on a new or just-pushed PR is usually still running; the gate fails on an empty or pending list.
+ci_wait() { timeout 30m gh pr checks "$1" -R "$repo" --watch >/dev/null 2>&1 || true; }
+gate() { python3 "$tools/merge-gate.py" "$1" --repo "$repo" 2>&1; }
 # non_review_rows: FAIL rows other than review and security (a traceback has no FAIL rows)
 # A hold row (#2118) and an edited-review row are not fixable by a fix round: the PR stays unmerged with the reason.
 non_review_rows() { grep '^FAIL ' <<<"$1" | grep -v -E '^FAIL +(review|security|hold|edited):' || true; }
-# One pipeline for every tool (#2116): check, one fix round, review, merge, or Inbox with the reason.
+# important_findings <pr>: the Important findings of the reviews recorded in $work, one line each.
+important_findings() {
+  python3 - "$work" "$1" <<'PY'
+import glob, json, sys
+for f in sorted(glob.glob(f"{sys.argv[1]}/{sys.argv[2]}.*.json")):
+    try:
+        for x in json.load(open(f)).get("findings", []):
+            if x.get("severity") == "important":
+                print(f"- {x.get('file')}:{x.get('line')} {x.get('summary')}")
+    except (ValueError, OSError, AttributeError):
+        pass
+PY
+}
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+# review_and_check <pr>: the reviews for every missing row start at once, without waiting for CI, and run while CI runs (#2120); then the gate
+# is read into $out. A re-review (a result of the earlier round exists) gets that round's findings and commit.
+review_and_check() {
+  local pr=$1 piece started=""
+  out=$(gate "$pr") || true
+  for piece in review security; do
+    grep -q -E "^FAIL +$piece:" <<<"$out" || continue
+    start_piece "$pr" "$piece"; started+=" $piece"
+  done
+  ci_wait "$pr"; wait
+  out=$(gate "$pr") || true
+  # The main review can raise the tier: a security row that appeared only now starts its review.
+  if [[ " $started " != *" security "* ]] && grep -q -E '^FAIL +security:' <<<"$out"; then
+    start_piece "$pr" security; wait; out=$(gate "$pr") || true
+  fi
+}
+start_piece() { # <pr> <review|security>
+  local job=review-main.md kind=main
+  [ "$2" = security ] && { job=review-security.md; kind=security; }
+  echo "agent-issue-finish: PR $1 lacks $2; starting a reviewer"
+  review_piece "$job" "$kind" "$1" &
+}
+# One pipeline for every tool (#2116, #2120): reviews and CI together, then at most one fix round for the failing gate rows and the review
+# findings together, then the reviews again for the new commits, then merge, or Inbox with the reason.
 for pr in $(prs_json open); do
-  out=$(gate_out "$pr") && { python3 "$tools/merge-gate.py" "$pr" --repo "$repo" --merge >/dev/null 2>&1 || true; continue; }
-  if [ -n "$(non_review_rows "$out")" ]; then
-    echo "agent-issue-finish: PR $pr fails the gate beyond review/security; one fix round"
-    run_job fix-pr.md "${AGENT_CLI:-${AGENT_REVIEW_CLI:-claude}}" "${AGENT_MODEL:-${AGENT_REVIEW_MODEL:-sonnet}}" "$pr"
-    out=$(gate_out "$pr") && { python3 "$tools/merge-gate.py" "$pr" --repo "$repo" --merge >/dev/null 2>&1 || true; continue; }
+  out=$(gate "$pr") && { python3 "$tools/merge-gate.py" "$pr" --repo "$repo" --merge >/dev/null 2>&1 || true; continue; }
+  review_and_check "$pr"
+  rows=$(non_review_rows "$out"); findings=$(important_findings "$pr")
+  if [ -n "$rows" ] || [ -n "$findings" ]; then
+    echo "agent-issue-finish: PR $pr has failing rows or review findings; one fix round"
+    printf 'Failing gate rows:\n%s\n\nReview findings (Important):\n%s\n' "$rows" "$findings" > "$work/$pr.fix"
+    FIX_FINDINGS_FILE="$work/$pr.fix" run_job fix-pr.md "${AGENT_CLI:-${AGENT_REVIEW_CLI:-claude}}" "${AGENT_MODEL:-${AGENT_REVIEW_MODEL:-sonnet}}" "$pr"
+    review_and_check "$pr"
     if [ -n "$(non_review_rows "$out")" ]; then
       gate_lines+="PR #$pr: $(grep -E '^FAIL ' <<<"$out" | head -10 | tr '\n' ';')"$'\n'
       continue
     fi
   fi
-  # Only review and/or security fail: one fresh run per missing piece, the same for every tool.
-  for piece in review security; do
-    # The main review can raise the tier, so the security row is read again after it.
-    [ "$piece" = review ] || out=$(python3 "$tools/merge-gate.py" "$pr" --repo "$repo" 2>&1) || true
-    grep -q -E "^FAIL +$piece:" <<<"$out" || continue
-    job=review-main.md; [ "$piece" = security ] && job=review-security.md
-    kind=main; [ "$piece" = security ] && kind=security
-    echo "agent-issue-finish: PR $pr lacks $piece; starting a reviewer"
-    review_piece "$job" "$kind" "$pr"
-  done
   out=$(python3 "$tools/merge-gate.py" "$pr" --repo "$repo" --merge 2>&1) || gate_lines+="PR #$pr: $(grep -E '^FAIL ' <<<"$out" | head -10 | tr '\n' ';')"$'\n'
 done
 fi
