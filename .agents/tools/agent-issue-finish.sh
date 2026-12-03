@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Last step of agent-issue.yml (#2034). For each open agent/<N>- PR of the issue: wait for CI, start the missing
-# review / security pass when only those fail, merge through the gate. Then settle the card: it follows its own PR
+# Last step of agent-issue.yml (#2034). For each open agent/<N>- PR of the issue: wait for CI, if a row other than review/security fails run one fix round (fix-pr.md), then start one
+# review run per missing review / security pass, merge through the gate. Then settle the card: it follows its own PR
 # only. Merged -> Done. Anything else (open, closed unmerged, no PR) -> Inbox with a comment naming the failing gate lines.
 # STEP=review (reviews and merge only), settle (move the card only) or all (default; tests).
-# Env: AGENT_REPO (owner/repo), NUMBER (issue number), RUN_URL (optional), RESULT (implement job result, optional).
+# Env: AGENT_CLI/AGENT_MODEL (fix round), AGENT_REVIEW_CLI/AGENT_REVIEW_MODEL (reviews), AGENT_REPO (owner/repo), NUMBER (issue number), RUN_URL (optional), RESULT (implement job result, optional).
 set -uo pipefail
 tools=$(cd "$(dirname "$0")" && pwd)
 repo=${AGENT_REPO:?}; number=${NUMBER:?}
@@ -13,29 +13,37 @@ prs_json() { gh pr list -R "$repo" --state "$1" --limit 100 --json number,headRe
 gate_lines=""
 step=${STEP:-all}
 if [ "$step" != settle ]; then
+# One run of a job through agent-run.sh, the same for every tool: run_job <job.md> <cli> <model> <pr>
+run_job() {
+  PROMPT_FILE=.agents/jobs/$1 AGENT_REPO="$repo" AGENT_CLI="$2" AGENT_MODEL="$3" \
+    ISSUE_URL="https://github.com/$repo/issues/$number" PR_URL="https://github.com/$repo/pull/$4" bash "$tools/agent-run.sh" || true
+}
+# gate_out <pr>: the gate output (CI on a new or just-pushed PR is usually still running; the gate fails on an empty or pending list)
+gate_out() {
+  timeout 30m gh pr checks "$1" -R "$repo" --watch >/dev/null 2>&1 || true
+  python3 "$tools/merge-gate.py" "$1" --repo "$repo" 2>&1
+}
+# non_review_rows: FAIL rows other than review and security (a traceback has no FAIL rows)
+non_review_rows() { grep '^FAIL ' <<<"$1" | grep -v -E '^FAIL +(review|security):' || true; }
+# One pipeline for every tool (#2116): check, one fix round, review, merge, or Inbox with the reason.
 for pr in $(prs_json open); do
-  # CI on a new PR is usually still running; the gate fails on an empty or pending list.
-  timeout 30m gh pr checks "$pr" -R "$repo" --watch >/dev/null 2>&1 || true
-  out=$(python3 "$tools/merge-gate.py" "$pr" --repo "$repo" 2>&1) && { python3 "$tools/merge-gate.py" "$pr" --repo "$repo" --merge >/dev/null 2>&1 || true; continue; }
-  # Start reviewers only when review and/or security fail and nothing else does (a traceback has no FAIL rows).
-  if grep -q -E '^FAIL +(review|security):' <<<"$out" && ! grep '^FAIL ' <<<"$out" | grep -qv -E '^FAIL +(review|security):'; then
-    echo "agent-issue-finish: PR $pr lacks only review/security; starting reviewers"
-    if [ "${AGENT_REVIEW_CLI:-claude}" = claude ]; then
-      # Claude Code starts one automaton-reviewer subagent per missing piece and merges through the gate.
-      PROMPT_FILE=.agents/jobs/finish-pr.md AGENT_REPO="$repo" AGENT_CLI=claude AGENT_MODEL=${AGENT_REVIEW_MODEL:-sonnet} \
-        ISSUE_URL="https://github.com/$repo/issues/$number" \
-        PR_URL="https://github.com/$repo/pull/$pr" bash "$tools/agent-run.sh" || true
-    else
-      # Tools without subagents (agy, muse): each missing piece is its own fresh run, so the two reviews stay independent.
-      for piece in review security; do
-        grep -q -E "^FAIL +$piece:" <<<"$out" || continue
-        job=review-main.md; [ "$piece" = security ] && job=review-security.md
-        PROMPT_FILE=.agents/jobs/$job AGENT_REPO="$repo" AGENT_CLI="$AGENT_REVIEW_CLI" AGENT_MODEL=${AGENT_REVIEW_MODEL:-gemini-4-neon-high} \
-          ISSUE_URL="https://github.com/$repo/issues/$number" \
-          PR_URL="https://github.com/$repo/pull/$pr" bash "$tools/agent-run.sh" || true
-      done
+  out=$(gate_out "$pr") && { python3 "$tools/merge-gate.py" "$pr" --repo "$repo" --merge >/dev/null 2>&1 || true; continue; }
+  if [ -n "$(non_review_rows "$out")" ]; then
+    echo "agent-issue-finish: PR $pr fails the gate beyond review/security; one fix round"
+    run_job fix-pr.md "${AGENT_CLI:-${AGENT_REVIEW_CLI:-claude}}" "${AGENT_MODEL:-${AGENT_REVIEW_MODEL:-sonnet}}" "$pr"
+    out=$(gate_out "$pr") && { python3 "$tools/merge-gate.py" "$pr" --repo "$repo" --merge >/dev/null 2>&1 || true; continue; }
+    if [ -n "$(non_review_rows "$out")" ]; then
+      gate_lines+="PR #$pr: $(grep -E '^FAIL ' <<<"$out" | head -10 | tr '\n' ';')"$'\n'
+      continue
     fi
   fi
+  # Only review and/or security fail: one fresh run per missing piece, the same for every tool.
+  for piece in review security; do
+    grep -q -E "^FAIL +$piece:" <<<"$out" || continue
+    job=review-main.md; [ "$piece" = security ] && job=review-security.md
+    echo "agent-issue-finish: PR $pr lacks $piece; starting a reviewer"
+    run_job "$job" "${AGENT_REVIEW_CLI:-claude}" "${AGENT_REVIEW_MODEL:-sonnet}" "$pr"
+  done
   out=$(python3 "$tools/merge-gate.py" "$pr" --repo "$repo" --merge 2>&1) || gate_lines+="PR #$pr: $(grep -E '^FAIL ' <<<"$out" | head -10 | tr '\n' ';')"$'\n'
 done
 fi

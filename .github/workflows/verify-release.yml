@@ -67,7 +67,7 @@ jobs:
           PROMPT_FILE: .agents/jobs/verify-release.md
           ISSUE_URL: ${{ needs.check.outputs.version }}  # agent-run.sh puts it where the prompt says ISSUE_URL
           AGENT_TASK_TIMEOUT: 180m
-          # Repo variables: AGENT_VERIFY_CLI claude|agy|muse and AGENT_VERIFY_MODEL (claude: opus); the agy or muse fallback as for agent issues.
+          # Repo variables: AGENT_VERIFY_CLI claude|agy and AGENT_VERIFY_MODEL (claude: opus); the agy fallback as for agent issues.
           AGENT_CLI: ${{ vars.AGENT_VERIFY_CLI }}
           AGENT_MODEL: ${{ vars.AGENT_VERIFY_MODEL || 'opus' }}
           AGENT_FALLBACK_CLI: ${{ vars.AGENT_FALLBACK_CLI }}

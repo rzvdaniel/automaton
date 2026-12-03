@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Test .agents/tools/agent-issue-finish.sh with fake gh, merge-gate, agent-run and board:
-# merged PR -> Done; failing gate -> Inbox with the failing gate lines in the comment; no PR -> Inbox; review-only gap starts reviewers.
+# merged PR -> Done; failing gate -> Inbox with the failing gate lines in the comment; no PR -> Inbox; review-only gap starts reviewers;
+# a failing non-review row gets one fix run first; still failing -> Inbox, no second fix.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
@@ -23,19 +24,33 @@ chmod +x "$t/bin/gh"; printf '#!/bin/sh\nshift; shift\nexit 0\n' > "$t/bin/timeo
 cat > "$t/tools/merge-gate.py" <<'PY'
 import os, sys
 pr = sys.argv[1]; d = os.environ["FAKE_DIR"]
-if "--merge" in sys.argv and pr in os.environ.get("GATE_OK", "").split():
+has = lambda n: os.path.exists(f"{d}/{n}")
+if "--merge" in sys.argv and (pr in os.environ.get("GATE_OK", "").split() or (pr in ("21", "23") and has(f"rmain{pr}") and has(f"rsec{pr}"))):
     open(d + "/merged", "a").write(pr + "\n"); sys.exit(0)
 if pr == "12":
     print("PASS  ci: green\nFAIL  review: none\nFAIL  security: none\nMERGE GATE: FAIL"); sys.exit(1)
-if pr == "13":
+if pr == "13":  # CI stays red whatever the fix round does
     print("FAIL  ci: not green: unit-tests\nMERGE GATE: FAIL"); sys.exit(1)
-sys.exit(0 if pr in os.environ.get("GATE_OK", "").split() else 1)
+if pr == "21" and not has("fixed21"):  # red CI until the fix round ran, then only the reviews are missing
+    print("FAIL  ci: not green: unit-tests\nFAIL  review: none\nMERGE GATE: FAIL"); sys.exit(1)
+if pr in ("21", "23") and not (has(f"rmain{pr}") and has(f"rsec{pr}")):
+    print("PASS  ci: green\nFAIL  review: none\nFAIL  security: none\nMERGE GATE: FAIL"); sys.exit(1)
+sys.exit(0 if pr in ("21", "23") or pr in os.environ.get("GATE_OK", "").split() else 1)
 PY
-printf '#!/bin/sh\necho "$PR_URL" >> "$FAKE_DIR/started"\n' > "$t/tools/agent-run.sh"
+cat > "$t/tools/agent-run.sh" <<'SH'
+#!/bin/sh
+n=${PR_URL##*/}
+echo "$(basename "$PROMPT_FILE") $AGENT_CLI $AGENT_MODEL $n" >> "$FAKE_DIR/started"
+case "$PROMPT_FILE" in
+  *fix-pr.md) touch "$FAKE_DIR/fixed$n" ;;
+  *review-main.md) touch "$FAKE_DIR/rmain$n" ;;
+  *review-security.md) touch "$FAKE_DIR/rsec$n" ;;
+esac
+SH
 printf '#!/bin/sh\necho "$*" >> "$FAKE_DIR/board"\n' > "$t/tools/board.sh"
 chmod +x "$t/tools/agent-run.sh" "$t/tools/board.sh"
 run() { # resets state, runs with the given env
-  rm -f "$t/comments" "$t/board" "$t/started" "$t/merged"
+  rm -f "$t/comments" "$t/board" "$t/started" "$t/merged" "$t"/fixed* "$t"/rmain* "$t"/rsec*
   env PATH="$t/bin:$PATH" FAKE_DIR="$t" AGENT_BOARD_TOOL="$t/tools/board.sh" AGENT_REPO=o/r NUMBER=5 "$@" \
     bash "$t/tools/agent-issue-finish.sh" >/dev/null
 }
@@ -46,17 +61,29 @@ run FAKE_OPEN=11 GATE_OK=11 FAKE_MERGED=11 FAKE_CLOSED=
 grep -q '^move o/r 5 Done' "$t/board" || fail "1: card not Done"
 [ ! -f "$t/comments" ] || fail "1: unexpected comment"
 
-# 2. A PR that fails on CI is not merged: card to Inbox, comment names the failing gate line, no reviewers.
+# 2. CI still red after the one fix round: exactly one fix run, no reviews, no second fix, card to Inbox with the failing row.
 run FAKE_OPEN=13 FAKE_MERGED= FAKE_CLOSED=
+[ "$(cat "$t/started")" = "fix-pr.md claude sonnet 13" ] || fail "2: expected exactly one fix run, got: $(cat "$t/started")"
 grep -q '^move o/r 5 Inbox' "$t/board" || fail "2: card not Inbox"
 grep -q 'FAIL  ci: not green: unit-tests' "$t/comments" || fail "2: comment lacks the failing gate line"
-[ ! -f "$t/started" ] || fail "2: reviewers started for a CI failure"
 
-# 3. A review-only gap starts the reviewers; if the gate still fails the card goes to Inbox.
+# 3. A review-only gap starts one run per missing review (no fix run); if the gate still fails the card goes to Inbox.
 run FAKE_OPEN=12 FAKE_MERGED= FAKE_CLOSED=
-[ "$(cat "$t/started")" = "https://github.com/o/r/pull/12" ] || fail "3: reviewers not started"
+[ "$(cat "$t/started")" = "$(printf 'review-main.md claude sonnet 12\nreview-security.md claude sonnet 12')" ] || fail "3: reviewers: $(cat "$t/started")"
 grep -q '^move o/r 5 Inbox' "$t/board" || fail "3: card not Inbox"
 grep -q 'FAIL  review: none' "$t/comments" || fail "3: comment lacks review line"
+
+# 3a. A failing non-review row starts one fix run, then the reviews once the rows pass; the PR merges.
+run FAKE_OPEN=21 FAKE_MERGED=21 FAKE_CLOSED= AGENT_CLI=agy AGENT_MODEL=m1 AGENT_REVIEW_CLI=claude AGENT_REVIEW_MODEL=m2
+[ "$(cat "$t/started")" = "$(printf 'fix-pr.md agy m1 21\nreview-main.md claude m2 21\nreview-security.md claude m2 21')" ] || fail "3a: sequence: $(cat "$t/started")"
+grep -q '^21$' "$t/merged" || fail "3a: not merged"
+grep -q '^move o/r 5 Done' "$t/board" || fail "3a: card not Done"
+
+# 3b. claude and agy take the same review path: one run per missing review, the same jobs.
+for tool in claude agy; do
+  run FAKE_OPEN=23 FAKE_MERGED=23 FAKE_CLOSED= AGENT_REVIEW_CLI=$tool
+  [ "$(cat "$t/started")" = "$(printf 'review-main.md %s sonnet 23\nreview-security.md %s sonnet 23' $tool $tool)" ] || fail "3b: $tool: $(cat "$t/started")"
+done
 
 # 4. No PR at all: Inbox with a reason. A PR closed unmerged: Inbox too.
 run FAKE_OPEN= FAKE_MERGED= FAKE_CLOSED=
