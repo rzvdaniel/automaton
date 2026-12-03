@@ -114,5 +114,28 @@ class Tests(unittest.TestCase):
         self.assertIn(b'ANSWER True False', out)
 
 
+class WebBans(unittest.TestCase):
+    def host(self, jails, traefik):
+        host = Host('PasswordAuthentication no\n', ports=[('00000000', 80)], ufw=True)
+        root = Path(host.root)
+        if jails:
+            (root / 'etc/fail2ban/jail.d').mkdir(parents=True)
+            (root / 'etc/fail2ban/jail.d/automaton.conf').write_text('[automaton-scanner]\nenabled = true\n')
+        if traefik is not None:
+            (root / 'etc/automaton').mkdir(parents=True)
+            (root / 'etc/automaton/traefik.yml').write_text(traefik)
+        return host
+
+    def test_finding_when_web_jails_exist_and_traefik_has_no_access_log(self):
+        found = self.host(True, 'entryPoints:\n  web:\n    address: ":80"\n').ids()
+        self.assertEqual(set(found), {'web-bans-off'})
+        self.assertIn('filePath: /certificates/logs/access.log', found['web-bans-off']['detail'])
+
+    def test_no_finding_with_an_access_log_without_jails_or_without_traefik_config(self):
+        self.assertEqual(self.host(True, 'accessLog:\n  format: json\n').ids(), {})
+        self.assertEqual(self.host(False, 'entryPoints: {}\n').ids(), {})
+        self.assertEqual(self.host(True, None).ids(), {})
+
+
 if __name__ == '__main__':
     unittest.main()
