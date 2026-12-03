@@ -166,8 +166,8 @@ jobs:
             --assignee "${GITHUB_REPOSITORY_OWNER}" || true
           exit 1
 
-  # Always runs, even when the deploy failed or was never approved. Opens an issue assigned to the repository owner,
-  # so GitHub sends the owner an email or push notification (no extra service or secret). A failure here never
+  # Always runs, even when the deploy failed or was never approved. Opens an issue assigned to the repository owner
+  # only when the deploy or its report did not succeed, so GitHub sends the owner an email or push notification (no extra service or secret). A failure here never
   # changes the deploy result.
   notice:
     name: Notify the owner
@@ -196,5 +196,8 @@ jobs:
           python3 .agents/tools/deploy-notice.py "$VERSION" release-notes.md --deploy "$DEPLOY_RESULT" --report "$REPORT_RESULT" --run-url "$RUN_URL" > notice.md
           title="$(head -n1 notice.md)"
           tail -n +3 notice.md > notice-body.md
-          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file notice-body.md --assignee "$OWNER"
+          # A clean deploy and report leave the result in the run summary only; an issue is for what needs attention.
+          if [ "$(python3 .agents/tools/deploy-notice.py "$VERSION" release-notes.md --deploy "$DEPLOY_RESULT" --report "$REPORT_RESULT" --needs-attention)" = "true" ]; then
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file notice-body.md --assignee "$OWNER"
+          fi
           cat notice.md >> "$GITHUB_STEP_SUMMARY"
