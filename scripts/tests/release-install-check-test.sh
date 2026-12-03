@@ -82,6 +82,13 @@ msg=$(restore_failure_message "$work/other.log")
 
 echo 'release-install-check-test: restore-wait ok'
 
+# Restore runs at full depth and in mode restore, not in a quick release check.
+source <(sed -n '/^# restore-depth:begin/,/^# restore-depth:end/p' "$repo/scripts/ci/release-install-check.sh")
+( depth_is_full() { false; }; mode=all; ! with_restore ) || { echo 'quick run must skip restore'; exit 1; }
+( depth_is_full() { true; }; mode=all; with_restore ) || { echo 'full run must restore'; exit 1; }
+( depth_is_full() { false; }; mode=restore; with_restore ) || { echo 'mode restore must restore'; exit 1; }
+echo 'release-install-check-test: restore depth ok'
+
 # 5. Step selection (--only / --target).
 source <(sed -n '/^# step-selection:begin/,/^# step-selection:end/p' "$repo/scripts/ci/release-install-check.sh")
 

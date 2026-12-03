@@ -78,7 +78,11 @@ TARGET_DOMAIN=''
 # DEPTH=quick (#2090) skips the ZAP scans and the destructive checks (the nightly run covers them); full (default) runs everything.
 DEPTH="${DEPTH:-full}"
 depth_is_full() { [[ "$DEPTH" == full ]]; }
-SKIPPED_BY_DEPTH='the ZAP baseline and signed-in API scans and the destructive checks'
+# restore-depth:begin
+# Backup and restore run in the nightly full check (#2090) and whenever mode restore is asked for.
+with_restore() { [[ "$mode" == restore ]] || depth_is_full; }
+# restore-depth:end
+SKIPPED_BY_DEPTH='the ZAP baseline and signed-in API scans, the destructive checks and the backup restore'
 
 normalize_target() {
     local t="${1,,}"
@@ -1041,6 +1045,7 @@ REMOTE
 fi
 if [[ "$mode" == restore || "$mode" == all ]]; then
     [[ "$mode" == all ]] && scan "upgrade"
+    if with_restore; then
     step 'Create an app marker and a backup on the first install'
     app_id=$(remote 'export PATH="$HOME/.local/bin:$PATH"; automaton apps --json' | jq -r '[.apps[] | select((.name // .Name) | startswith("CI Hello"))][0] | (.id // .Id) // empty')
     [[ -n "$app_id" ]] || fail 'Restore check: the CI Hello app is not on the first install'
@@ -1060,6 +1065,7 @@ REMOTE
     [[ -s "$work/backup-key" ]] || fail 'Restore check: the backup key is empty'
     scp "${ssh_opts[@]}" "root@$ip:$archive_path" "$work/backup.tar.age" >/dev/null
     old_password="$password"
+    fi
 
     step "Rebuild the same server (fresh install of $VERSION)"
     tag="server-v$VERSION"
@@ -1098,6 +1104,11 @@ REMOTE
         DOMAIN="$domain" EMAIL="$email" PASSWORD="$password" SERVER_IP="$ip" SSH_KEY="$work/key" \
             bash "$(dirname "${BASH_SOURCE[0]}")/destructive-checks.sh" || fail 'A destructive check failed (see the lines above)'
         fi
+    fi
+
+    if ! with_restore; then
+        echo "All checks passed ($mode)"
+        exit 0
     fi
 
     step 'Restore the backup with the key'
