@@ -77,11 +77,11 @@ def find_pr(repo: str, branch: str, run_cmd=_run_cmd) -> dict | None:
                 pass
     else:
         raise RuntimeError(f"gh pr list failed for branch {branch!r}")
-    trusted = [
+    own_prs = [
         pr for pr in prs
         if not pr.get("isCrossRepository") and (pr.get("author") or {}).get("login") in TRUSTED_AUTHORS
     ]
-    return next((pr for pr in trusted if pr.get("state", "OPEN") == "OPEN"), trusted[0] if trusted else None)
+    return next((pr for pr in own_prs if pr.get("state", "OPEN") == "OPEN"), own_prs[0] if own_prs else None)
 
 
 def is_deferred(pr: dict) -> bool:
