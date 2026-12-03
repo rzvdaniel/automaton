@@ -10,9 +10,7 @@ MARKER = "<!-- issue-check -->"
 SKIP_LABELS = {"handover", "lessons", "dependencies", "dependency-advisory", "question"}
 BUG = ["Problem", "Steps", "Result", "Expected", "Done when"]
 FEATURE = ["Goal", "Example", "Suggestion", "Done when"]
-OPTIONAL = ["Related", "Before work", "Gate", "Design"]
-UI_AREAS = {"area:studio", "area:website", "area:apps"}
-DESIGN_REF = re.compile(r"!\[[^\]]*\]\([^)\s]+\)|<img\b|https?://\S+|\b[\w./-]+\.(?:png|jpe?g|gif|webp|svg|html|fig)\b", re.IGNORECASE)
+OPTIONAL = ["Related", "Before work", "Gate"]
 GATE_PATH = re.compile(r"(?:\.agents/tools/|\.github/workflows/|(?<![\w.-])scripts/|\btest_[\w.-]+\.py|[\w.-]+\.test\.[jt]sx?|[\w.-]+Tests?\.cs\b|\btest[\w-]*\.sh\b)")
 HEADING = re.compile(r"^[ \t]*(?:#{1,6}[ \t]*)?(?:\*\*|__)?([A-Za-z][A-Za-z ]*?)[ \t]*:?(?:\*\*|__)?[ \t]*:?[ \t]*$")
 EMPTY = {"", "_no response_", "no response", "n/a", "none", "tbd", "todo"}
@@ -116,8 +114,6 @@ def missing(body, labels):
                 out.append("Done when (an item needing a human or a browser session must name the check that runs it, e.g. Playwright)")
     if "lesson" in labels and not GATE_PATH.search(secs.get("gate", "")):
         out.append("Gate (a lesson names the file it adds or changes under .agents/tools/, .github/workflows/, scripts/ or a test file)")
-    if UI_AREAS & set(labels) and not DESIGN_REF.search(secs.get("design", "")):
-        out.append("Design (a UI issue holds an image or a link to the design, plus the files an agent can read)")
     if banned_tool_use(body):
         out.append("Tools (names Codex, Gemini or Antigravity as an agent tool to use or keep)")
     if "before work" in secs and UNTICKED_BOX.search(secs["before work"]):
@@ -168,7 +164,7 @@ def run(event, repo):
         return "skipped"
     number, names = issue["number"], missing(issue.get("body"), labels)
     existing = find_comment(repo, number)
-    shape = any(n.startswith(("Gate", "Design", "Tools", "Done when (an item needing")) for n in names)
+    shape = any(n.startswith(("Gate", "Tools", "Done when (an item needing")) for n in names)
     if shape and "needs-shape" not in labels:
         api("POST", f"repos/{repo}/issues/{number}/labels", {"labels": ["needs-shape"]})
     if not names:
