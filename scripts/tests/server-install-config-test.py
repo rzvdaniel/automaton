@@ -273,8 +273,17 @@ class InstallationConfigurationTests(unittest.TestCase):
         before['accessLog'] = {'filePath': '/elsewhere.log', 'format': 'common'}
         traefik_path.write_text(json.dumps(before))
         self.assertEqual(module.ensure_access_log(self.root), 'unchanged')
-        traefik_path.write_text('entryPoints: {}  # hand written\n')
-        self.assertEqual(module.ensure_access_log(self.root), 'skipped')
+        yaml_text = 'entryPoints:\n  web:\n    address: ":80"  # hand written\nlog:\n  level: INFO'
+        traefik_path.write_text(yaml_text)
+        self.assertEqual(module.ensure_access_log(self.root), 'changed')
+        added = traefik_path.read_text()
+        self.assertTrue(added.startswith(yaml_text + '\n'))
+        self.assertEqual(added[len(yaml_text) + 1:], 'accessLog: ' + json.dumps(module.ACCESS_LOG) + '\n')
+        self.assertEqual(module.ensure_access_log(self.root), 'unchanged')
+        for unsafe in ('{"entryPoints": {}, ', '---\nentryPoints: {}\n', '# only a comment\n'):
+            traefik_path.write_text(unsafe)
+            self.assertEqual(module.ensure_access_log(self.root), 'skipped')
+            self.assertEqual(traefik_path.read_text(), unsafe)
 
     def test_ensure_custom_domain_resolver_skips_hand_written_traefik_and_http_mode(self):
         module.configure(self.root, 'example.com', 'owner@example.com', 'cloudflare')
