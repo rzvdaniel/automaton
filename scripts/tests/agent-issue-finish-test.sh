@@ -29,6 +29,8 @@ if "--merge" in sys.argv and (pr in os.environ.get("GATE_OK", "").split() or (pr
     open(d + "/merged", "a").write(pr + "\n"); sys.exit(0)
 if pr == "12":
     print("PASS  ci: green\nFAIL  review: none\nFAIL  security: none\nMERGE GATE: FAIL"); sys.exit(1)
+if pr == "31":  # held and missing reviews: no fix round, reviews run, never merged
+    print("PASS  ci: green\nFAIL  hold: on hold: #5: waiting for the owner\nFAIL  review: none\nFAIL  security: none\nMERGE GATE: FAIL"); sys.exit(1)
 if pr == "13":  # CI stays red whatever the fix round does
     print("FAIL  ci: not green: unit-tests\nMERGE GATE: FAIL"); sys.exit(1)
 if pr == "21" and not has("fixed21"):  # red CI until the fix round ran, then only the reviews are missing
@@ -84,6 +86,13 @@ for tool in claude agy; do
   run FAKE_OPEN=23 FAKE_MERGED=23 FAKE_CLOSED= AGENT_REVIEW_CLI=$tool
   [ "$(cat "$t/started")" = "$(printf 'review-main.md %s sonnet 23\nreview-security.md %s sonnet 23' $tool $tool)" ] || fail "3b: $tool: $(cat "$t/started")"
 done
+
+# 3c. A PR failing only on hold and reviews (#2118): no fix run, reviews start, not merged, card to Inbox with the hold reason.
+run FAKE_OPEN=31 FAKE_MERGED= FAKE_CLOSED=
+[ "$(cat "$t/started")" = "$(printf 'review-main.md claude sonnet 31\nreview-security.md claude sonnet 31')" ] || fail "3c: started: $(cat "$t/started")"
+[ ! -f "$t/merged" ] || fail "3c: held PR merged"
+grep -q '^move o/r 5 Inbox' "$t/board" || fail "3c: card not Inbox"
+grep -q 'on hold: #5: waiting for the owner' "$t/comments" || fail "3c: comment lacks the hold reason"
 
 # 4. No PR at all: Inbox with a reason. A PR closed unmerged: Inbox too.
 run FAKE_OPEN= FAKE_MERGED= FAKE_CLOSED=

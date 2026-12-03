@@ -35,14 +35,27 @@ if [ -z "$(git status --porcelain --untracked-files=no)" ]; then
 else
   echo "agent-run: shared checkout is not a clean main; leaving it alone" >&2
 fi
-# prune stale worktrees from earlier runs (the agent queue runs one job at a time)
+# Two runs can share this folder (#2118): each run records its PID beside its worktree (<name>.pid) before creating it,
+# and removes only worktrees whose run is no longer alive (no pid file, or a dead PID).
 mkdir -p "$work_root"
-for d in "$work_root"/*/; do [ -d "$d" ] && { git worktree remove --force "$d" 2>/dev/null || rm -rf "$d"; }; done
-git worktree prune
 wt="$work_root/${GITHUB_RUN_ID:-$$}-${GITHUB_RUN_ATTEMPT:-1}"
+echo $$ > "$wt.pid"
+for d in "$work_root"/*/; do
+  d=${d%/}
+  [ -d "$d" ] || continue
+  [ "$d" = "$wt" ] && continue
+  pid=$(cat "$d.pid" 2>/dev/null || true)
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then continue; fi
+  git worktree remove --force "$d" 2>/dev/null || rm -rf "$d"
+  rm -f "$d.pid"
+done
+for f in "$work_root"/*.pid; do
+  [ -e "$f" ] && [ "$f" != "$wt.pid" ] && [ ! -d "${f%.pid}" ] && ! kill -0 "$(cat "$f" 2>/dev/null)" 2>/dev/null && rm -f "$f"
+done
+git worktree prune
 run_log=$(mktemp)
 git worktree add -q --detach "$wt" origin/main
-cleanup() { rm -f "$run_log"; cd "$base" && { git worktree remove --force "$wt" 2>/dev/null || rm -rf "$wt"; git worktree prune; }; }
+cleanup() { rm -f "$run_log" "$wt.pid"; cd "$base" && { git worktree remove --force "$wt" 2>/dev/null || rm -rf "$wt"; git worktree prune; }; }
 trap cleanup EXIT
 cd "$wt"
 # Another repository's worktree has no Automaton agent definitions or skills: bring them from the shared checkout
