@@ -11,8 +11,6 @@ import { appOpenUrl, appState } from '@/features/apps/utils/app-list-display'
 import { useAuthStore } from '@/features/auth/stores/auth.store'
 import { serverConsoleService } from '@/features/server/services/server-console.service'
 import type { HomeCard, HomePinnedApp } from '../types/home.types'
-import PublisherBadge from '@/features/apps/components/PublisherBadge.vue'
-import { usePublishers } from '@/features/apps/composables/usePublishers'
 import HomeAppCard from '../components/HomeAppCard.vue'
 import { appsService } from '@/features/apps/services/apps.service'
 import { approvalWaitCount } from '@/features/apps/utils/approval-waits'
@@ -23,9 +21,41 @@ import { usePermissionRequests } from '@/features/admin/composables/usePermissio
 
 const router = useRouter()
 const store = useHomeStore()
-const { publisherOf } = usePublishers()
 const auth = useAuthStore()
 const toast = useToast()
+
+const COLLAPSED_STORAGE_KEY = 'automaton.home.collapsedCards'
+function readCollapsed(): Set<string> {
+  try {
+    const raw = localStorage.getItem(COLLAPSED_STORAGE_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return new Set(Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [])
+  } catch {
+    return new Set()
+  }
+}
+const collapsedIds = ref<Set<string>>(readCollapsed())
+function saveCollapsed(next: Set<string>) {
+  collapsedIds.value = next
+  try { localStorage.setItem(COLLAPSED_STORAGE_KEY, JSON.stringify([...next])) } catch { /* ignore storage quota */ }
+}
+function toggleCollapse(appId: string) {
+  const next = new Set(collapsedIds.value)
+  if (next.has(appId)) next.delete(appId)
+  else next.add(appId)
+  saveCollapsed(next)
+}
+const hasCollapsibleCards = computed(() => store.pinned.some((item) => Boolean(item.card)))
+const allCollapsed = computed(() =>
+  hasCollapsibleCards.value && store.pinned.every((item) => !item.card || collapsedIds.value.has(item.app.id)),
+)
+function toggleCollapseAll() {
+  if (allCollapsed.value) {
+    saveCollapsed(new Set())
+  } else {
+    saveCollapsed(new Set(store.pinned.filter((item) => item.card).map((item) => item.app.id)))
+  }
+}
 
 const isAdmin = computed(() => auth.user?.roles?.includes('SysAdmin') === true)
 const empty = computed(() => store.pinned.length === 0 && store.needsYou.length === 0 && store.notifications.length === 0)
@@ -453,26 +483,35 @@ onBeforeUnmount(() => {
         <div class="home-section-row">
           <h2 id="pinned-title" class="home-section">Pinned apps</h2>
           <div class="view-switch" role="group" aria-label="Home view">
+            <Button
+              v-if="!store.listView && hasCollapsibleCards"
+              :label="allCollapsed ? 'Expand all' : 'Collapse all'"
+              size="small" text severity="secondary"
+              data-testid="toggle-collapse-all"
+              @click="toggleCollapseAll"
+            />
             <Button label="Cards" size="small" text :severity="store.listView ? 'secondary' : undefined" :aria-pressed="!store.listView" data-testid="view-cards" @click="setView(false)" />
             <Button label="List" size="small" text :severity="store.listView ? undefined : 'secondary'" :aria-pressed="store.listView" data-testid="view-list" @click="setView(true)" />
           </div>
         </div>
         <p class="sr-only" role="status" aria-live="polite" data-testid="move-announcement">{{ announcement }}</p>
         <ul v-if="store.listView" class="pin-list" data-testid="pinned-list">
-          <li v-for="item in store.pinned" :key="item.app.id">
+          <li v-for="item in store.pinned" :key="item.app.id" class="pin-row">
             <component
-              :is="appOpenUrl(item.app) ? 'a' : RouterLink" class="pin-row" :aria-label="`Open ${item.app.name}`" data-testid="pinned-row"
+              :is="appOpenUrl(item.app) ? 'a' : RouterLink" class="pin-row__link" :aria-label="`Open ${item.app.name}`" data-testid="pinned-row"
               v-bind="appOpenUrl(item.app) ? { href: appOpenUrl(item.app), target: '_blank', rel: 'noopener' } : { to: `/apps/${item.app.id}` }"
             >
               <AppMark :id="item.app.id" :name="item.app.name" :image-url="item.app.thumbnailUrl" />
               <span class="pin__name">{{ item.app.name }}</span>
-              <PublisherBadge v-if="publisherOf(item.app.id)" :publisher="publisherOf(item.app.id)!" />
               <span class="pin__state" :class="`pin__state--${appState(item.app).tone}`">{{ appState(item.app).label }}</span>
               <span class="pin-row__summary">{{ item.card?.card.status ?? '' }}</span>
             </component>
-            <RouterLink v-if="appOpenUrl(item.app)" :to="`/apps/${item.app.id}`" class="pin-row__gear" :aria-label="`${item.app.name} settings`" title="Automaton page" data-testid="pinned-row-settings">
-              <i class="pi pi-cog" />
-            </RouterLink>
+            <div class="pin-row__actions">
+              <Button icon="pi pi-bookmark-fill" size="small" text severity="secondary" class="pin__icon pin__icon--hover" :aria-label="`Unpin ${item.app.name}`" title="Unpin" data-testid="unpin-row" @click="store.unpin(item.app.id)" />
+              <RouterLink v-if="appOpenUrl(item.app)" :to="`/apps/${item.app.id}`" class="p-button p-button-text p-button-secondary p-button-icon-only p-button-sm pin__icon pin__gear" :aria-label="`${item.app.name} settings`" title="Automaton page" data-testid="pinned-row-settings">
+                <i class="pi pi-cog" />
+              </RouterLink>
+            </div>
           </li>
         </ul>
         <div v-else ref="board" class="home-cards home-cards--apps" :class="{ 'home-cards--mosaic': measured }" :style="measured ? { height: `${boardHeight}px` } : undefined">
@@ -502,30 +541,40 @@ onBeforeUnmount(() => {
               v-if="store.pinned.length > 1" type="button" class="pin__grip" :aria-label="`Drag ${item.app.name} to reorder (or Alt+arrow keys)`" title="Drag to reorder"
               data-testid="pin-grip" @pointerdown="onPointerDown($event, index)" @dragstart.prevent
             ><i class="pi pi-ellipsis-h" aria-hidden="true" /></button>
-            <PublisherBadge v-if="publisherOf(item.app.id)" class="pin__above" :publisher="publisherOf(item.app.id)!" />
             <RouterLink v-if="needsApproval[item.app.id]" :to="`/apps/${item.app.id}`" class="pin__approval" data-testid="pin-needs-approval"><span class="pin__dot" />Needs approval</RouterLink>
-            <HomeAppCard v-if="item.card" :app-id="item.app.id" :item="item.card" />
-            <p class="pin__footer" data-testid="app-card-time">{{ footerLine(item.app, item.card) }}</p>
+            <HomeAppCard v-if="item.card && !collapsedIds.has(item.app.id)" :app-id="item.app.id" :item="item.card" />
+            <p class="pin__footer" data-testid="app-card-time">
+              <template v-if="item.card && collapsedIds.has(item.app.id) && item.card.card.status">{{ item.card.card.status }} · </template>{{ footerLine(item.app, item.card) }}
+            </p>
             <div class="pin__actions">
-              <RouterLink v-if="appOpenUrl(item.app)" :to="`/apps/${item.app.id}`" class="p-button p-button-text p-button-secondary p-button-icon-only p-button-sm pin__icon pin__gear" :aria-label="`${item.app.name} settings`" title="Automaton page" data-testid="pin-settings">
-                <i class="pi pi-cog" />
-              </RouterLink>
+              <Button icon="pi pi-arrow-left" size="small" text severity="secondary" class="pin__icon pin__icon--hover" :disabled="index === 0" :aria-label="`Move ${item.app.name} earlier`" @click="shift(index, -1)" />
+              <Button icon="pi pi-arrow-right" size="small" text severity="secondary" class="pin__icon pin__icon--hover" :disabled="index === store.pinned.length - 1" :aria-label="`Move ${item.app.name} later`" @click="shift(index, 1)" />
+              <Button
+                :icon="item.wide ? 'pi pi-window-minimize' : 'pi pi-window-maximize'" size="small" text severity="secondary" class="pin__icon pin__icon--hover pin__wide"
+                :aria-label="item.wide ? `Make ${item.app.name} normal width` : `Make ${item.app.name} wide`" :title="item.wide ? 'Normal width' : 'Wide'"
+                data-testid="toggle-wide" @click="toggleWide(item.app.id, !item.wide)"
+              />
+              <Button icon="pi pi-bookmark-fill" size="small" text severity="secondary" class="pin__icon pin__icon--hover" :aria-label="`Unpin ${item.app.name}`" title="Unpin" data-testid="unpin" @click="store.unpin(item.app.id)" />
               <Button
                 v-if="item.card && item.app.canUpdate"
-                icon="pi pi-refresh" size="small" text severity="secondary" class="pin__icon"
+                icon="pi pi-refresh" size="small" text severity="secondary" class="pin__icon pin__icon--hover"
                 :class="{ 'pin__icon--busy': store.refreshing.has(item.app.id) }"
                 :disabled="store.refreshing.has(item.app.id)"
                 :aria-label="`Refresh the card of ${item.app.name}`" :title="store.refreshing.has(item.app.id) ? 'Refreshing…' : 'Refresh card'" data-testid="refresh-card"
                 @click="refreshCard(item.app.id)"
               />
-              <Button icon="pi pi-arrow-left" size="small" text severity="secondary" class="pin__icon" :disabled="index === 0" :aria-label="`Move ${item.app.name} earlier`" @click="shift(index, -1)" />
-              <Button icon="pi pi-arrow-right" size="small" text severity="secondary" class="pin__icon" :disabled="index === store.pinned.length - 1" :aria-label="`Move ${item.app.name} later`" @click="shift(index, 1)" />
+              <RouterLink v-if="appOpenUrl(item.app)" :to="`/apps/${item.app.id}`" class="p-button p-button-text p-button-secondary p-button-icon-only p-button-sm pin__icon pin__gear" :aria-label="`${item.app.name} settings`" title="Automaton page" data-testid="pin-settings">
+                <i class="pi pi-cog" />
+              </RouterLink>
               <Button
-                :icon="item.wide ? 'pi pi-window-minimize' : 'pi pi-window-maximize'" size="small" text severity="secondary" class="pin__icon pin__wide"
-                :aria-label="item.wide ? `Make ${item.app.name} normal width` : `Make ${item.app.name} wide`" :title="item.wide ? 'Normal width' : 'Wide'"
-                data-testid="toggle-wide" @click="toggleWide(item.app.id, !item.wide)"
+                v-if="item.card"
+                :icon="collapsedIds.has(item.app.id) ? 'pi pi-chevron-down' : 'pi pi-chevron-up'"
+                size="small" text severity="secondary" class="pin__icon"
+                :aria-label="collapsedIds.has(item.app.id) ? `Expand ${item.app.name} preview` : `Collapse ${item.app.name} preview`"
+                :title="collapsedIds.has(item.app.id) ? 'Expand preview' : 'Collapse preview'"
+                data-testid="toggle-collapse"
+                @click="toggleCollapse(item.app.id)"
               />
-              <Button icon="pi pi-bookmark-fill" size="small" text severity="secondary" class="pin__icon" :aria-label="`Unpin ${item.app.name}`" title="Unpin" data-testid="unpin" @click="store.unpin(item.app.id)" />
             </div>
           </article>
         </div>
@@ -559,10 +608,11 @@ onBeforeUnmount(() => {
 .view-switch { display: flex; gap: 2px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .pin-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.pin-list li { display: flex; align-items: center; gap: 4px; }
-.pin-row { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; color: inherit; text-decoration: none; }
+.pin-row { display: flex; align-items: center; gap: 8px; padding: 10px 10px 10px 14px; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; }
 .pin-row:hover { border-color: var(--signal); }
+.pin-row__link { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; color: inherit; text-decoration: none; }
 .pin-row__summary { flex: 1; min-width: 0; text-align: right; color: var(--ink-soft); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pin-row__actions { display: flex; align-items: center; gap: 2px; flex: none; }
 .home-cards--mosaic { display: block; position: relative; }
 .pin--wide { grid-column: span 2; }
 .home-skeleton, .home-cards { display: flex; flex-direction: column; gap: 8px; }
@@ -607,6 +657,9 @@ onBeforeUnmount(() => {
 .pin-row__gear { color: var(--ink-soft); padding: 8px; text-decoration: none; }
 .pin-row__gear:hover { color: var(--ink); }
 .pin__actions { display: flex; justify-content: flex-end; gap: 2px; }
+.pin__icon--hover { opacity: 0; transition: opacity 150ms ease; }
+.pin:hover .pin__icon--hover, .pin:focus-within .pin__icon--hover,
+.pin-row:hover .pin__icon--hover, .pin-row:focus-within .pin__icon--hover { opacity: 1; }
 .pin__icon--busy { opacity: 0.5; }
 .pin--dragging { z-index: 20; transform: rotate(1.2deg) scale(1.02); box-shadow: 0 18px 40px rgb(0 0 0 / 0.18); cursor: grabbing; pointer-events: none; transition: transform 160ms ease-out, box-shadow 160ms ease-out; }
 .pin-slot { --slot-accent: #ea580c; --slot-fill: #fff7ed; box-sizing: border-box; border: 2px dashed var(--slot-accent); border-radius: 14px; background: var(--slot-fill); animation: slot-pulse 1.4s ease-in-out infinite; }
@@ -624,6 +677,7 @@ onBeforeUnmount(() => {
   .pin__wide { display: none; }
   .pin--wide { grid-column: auto; }
   .pin__grip { opacity: 1; width: 44px; height: 20px; }
+  .pin__icon--hover { opacity: 1; }
   .pin__actions .p-button { min-width: 44px; min-height: 44px; }
   .pin-row__gear { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
   .home-cards--apps { grid-template-columns: minmax(0, 1fr); }
