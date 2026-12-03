@@ -343,13 +343,54 @@ jobs:
             automaton-server.tar.gz.sha256
           retention-days: 3
 
-  # The CLI binaries for all five platforms, built and smoke-tested once, before the install check, and kept as run
-  # artifacts. The install check installs them and `promote` attaches them to the release (one build, one path).
+  # The CLI binaries for all five platforms (self-contained, no .NET needed). Each is built on its own platform, must answer
+  # --help and --version, and is kept as the run artifact cli-<rid>. The install check installs linux-x64 and `promote`
+  # attaches all of them to the release, so a release cannot go out without them.
   cli-build:
     needs: validate
-    uses: ./.github/workflows/cli-binaries.yml
-    with:
-      version: ${{ inputs.version }}
+    timeout-minutes: 30
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { rid: linux-x64, os: ubuntu-24.04, ext: '' }
+          - { rid: linux-arm64, os: ubuntu-24.04-arm, ext: '' }
+          - { rid: osx-arm64, os: macos-15, ext: '' }
+          - { rid: osx-x64, os: macos-15-intel, ext: '' }
+          - { rid: win-x64, os: windows-2025, ext: '.exe' }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Publish and smoke test
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          RID: ${{ matrix.rid }}
+          EXT: ${{ matrix.ext }}
+        run: |
+          set -euo pipefail
+          dotnet publish src/Automaton.Cli/Automaton.Cli.csproj -c Release -r "$RID" --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:Version="$VERSION" -p:AssemblyVersion=1.0.0.0 -p:FileVersion=1.0.0.0 -o publish
+          mkdir dist
+          cp "publish/automaton$EXT" "dist/automaton-$RID$EXT"
+          # The binary is self-contained, so it must run without the .NET SDK or runtime.
+          export DOTNET_ROOT=/nonexistent DOTNET_ROOT_X64=/nonexistent
+          "./dist/automaton-$RID$EXT" --help
+          out=$("./dist/automaton-$RID$EXT" --version)
+          echo "$out"
+          grep -q "^Version: $VERSION" <<< "$out"
+          cd dist
+          if command -v sha256sum >/dev/null; then sha256sum "automaton-$RID$EXT" > "automaton-$RID$EXT.sha256"; else shasum -a 256 "automaton-$RID$EXT" > "automaton-$RID$EXT.sha256"; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.rid }}
+          path: dist/*
+          retention-days: 3
+          if-no-files-found: error
 
   # Runs the full install check (upgrade, fresh install, scans, Studio smoke check, backup/restore) on a throwaway
   # Hetzner server against the candidate bundle before any GitHub release is published (#1888; the tag is pinned at the start, #1959).
@@ -509,9 +550,7 @@ jobs:
           notes=(--generate-notes)
           [[ -s release-body.md ]] && notes=(--notes-file release-body.md)
           # The CLI files go in the same command that creates the release: a release cannot exist without them.
-          bash scripts/ci/collect-cli-assets.sh cli-dist > cli-assets.txt
-          mapfile -t cli_assets < cli-assets.txt
-          gh release create "server-v$VERSION" --verify-tag --title "Automaton Server $VERSION" "${notes[@]}" "${cli_assets[@]}" automaton-server.tar.gz automaton-server.tar.gz.sha256 scripts/install-automaton.sh scripts/update-automaton.sh scripts/cli/install.sh scripts/cli/install.ps1
+          gh release create "server-v$VERSION" --verify-tag --title "Automaton Server $VERSION" "${notes[@]}" cli-dist/* automaton-server.tar.gz automaton-server.tar.gz.sha256 scripts/install-automaton.sh scripts/update-automaton.sh scripts/cli/install.sh scripts/cli/install.ps1
 
   # The install check failed or was cancelled: remove the candidate image (best effort). No stable tag or GitHub
   # release was ever created. The git tag stays (a rerun reuses it).
