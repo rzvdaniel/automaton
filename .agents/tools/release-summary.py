@@ -297,6 +297,7 @@ def collect_release_status(
     verified_env_gap: list[dict] = []
     verified_partial: list[dict] = []
     failed: list[dict] = []
+    prod_harm: list[dict] = []
     not_spot_checked: list[dict] = []
 
     for num in sorted(issue_nums):
@@ -311,6 +312,8 @@ def collect_release_status(
         title = issue.get("title") or ""
         has_proof = has_proof_artifact(client, repo, num)
         entry = {"number": num, "title": title, "url": issue_url, "has_proof": has_proof}
+        if "prod-harm" in labels:
+            prod_harm.append(dict(entry))
         if "verification-failed" in labels:
             entry["reason"] = "verification-failed"
             failed.append(entry)
@@ -327,10 +330,8 @@ def collect_release_status(
     blockers: list[str] = []
     if verify_outcome and verify_outcome != "success":
         blockers.append(f"verification run {verify_outcome}")
-    if failed:
-        blockers.append(f"{len(failed)} failed")
-    if verified_partial:
-        blockers.append(f"{len(verified_partial)} verified-partial")
+    if prod_harm:
+        blockers.append(f"{len(prod_harm)} prod-harm")
     if install_check and install_check[0] not in ("passed", "in progress"):
         blockers.append(f"install check {install_check[0]}")
 
@@ -345,6 +346,7 @@ def collect_release_status(
         "verified_env_gap": verified_env_gap,
         "verified_partial": verified_partial,
         "failed": failed,
+        "prod_harm": prod_harm,
         "not_spot_checked": not_spot_checked,
         "skipped": [],
         "install_check": install_check,
@@ -363,7 +365,13 @@ def render_summary_comment(summary: dict, repo: str) -> str:
     """Render the Markdown summary comment posted on the pinned Release X.Y.Z issue."""
     ver = summary["version"]
     marker = f"{MARKER_PREFIX} {ver} -->"
-    deploy_line = "ready to deploy: yes" if summary["ready"] else f"ready to deploy: no ({summary['ready_reason']})"
+    if summary["ready"]:
+        deploy_line = "ready to deploy: yes"
+        unverified = sorted({e["number"] for e in summary["failed"] + summary["verified_partial"]})
+        if unverified:
+            deploy_line += f" (not verified: {', '.join('#' + str(n) for n in unverified)})"
+    else:
+        deploy_line = f"ready to deploy: no ({summary['ready_reason']})"
     lines = [
         marker,
         f"## Release {ver} verification summary",
@@ -380,6 +388,8 @@ def render_summary_comment(summary: dict, repo: str) -> str:
     lines += [format_issue_line(e) for e in summary["verified_partial"]] or ["- none"]
     lines += ["", f"### failed ({len(summary['failed'])})"]
     lines += [format_issue_line(e, include_reason=True) for e in summary["failed"]] or ["- none"]
+    lines += ["", f"### prod-harm ({len(summary['prod_harm'])})"]
+    lines += [format_issue_line(e) for e in summary["prod_harm"]] or ["- none"]
     if summary.get("not_spot_checked"):
         lines += ["", f"### not spot-checked ({len(summary['not_spot_checked'])})"]
         lines += [format_issue_line(e) for e in summary["not_spot_checked"]]

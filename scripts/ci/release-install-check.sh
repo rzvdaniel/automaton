@@ -635,13 +635,14 @@ checks() { # checks LABEL [SMOKE_LABEL]
     fi
 
     step 'CLI login, Runner, hello app'
-    local cli_ver="${3:-$VERSION}"
-    # The CLI installer is downloaded only when this server has no CLI yet.
-    remote 'export PATH="$HOME/.local/bin:$PATH"; command -v automaton >/dev/null' 2>/dev/null || report_download install.sh "$cli_ver"
+    # The CLI installer is downloaded only when this server has no CLI yet. It always comes from the release under
+    # check: a base install of the previous release never downloads that older release's CLI, which may have no CLI
+    # files (#2097). Candidate runs already put the candidate CLI on every install with install_cli_binary.
+    remote 'export PATH="$HOME/.local/bin:$PATH"; command -v automaton >/dev/null' 2>/dev/null || report_download install.sh "$VERSION"
     remote "bash -s" <<REMOTE || { on_failure; fail "$1: a CLI check failed (see the lines above)"; }
 set -euo pipefail
 export PATH="\$HOME/.local/bin:\$PATH"
-command -v automaton >/dev/null || curl -fsSL https://github.com/rzvdaniel/automaton/releases/download/server-v$cli_ver/install.sh | AUTOMATON_VERSION=server-v$cli_ver sh
+command -v automaton >/dev/null || curl -fsSL https://github.com/rzvdaniel/automaton/releases/download/server-v$VERSION/install.sh | AUTOMATON_VERSION=server-v$VERSION sh
 automaton login --server https://api.$domain --email '$email' < /root/ci-password >/dev/null
 automaton whoami
 for i in \$(seq 1 60); do automaton runners | grep -qw connected && break; sleep 5; done
@@ -706,9 +707,9 @@ fi
 wait_healthy
 password=''
 if [[ "$mode" == fresh ]]; then
-    checks "fresh install of $first" fresh "$first"
+    checks "fresh install of $first" fresh
 else
-    checks "fresh install of $first" "" "$first"
+    checks "fresh install of $first" ""
 fi
 
 scan() { # scan LABEL [api]: "api" adds the signed-in scan of the whole API (fresh installs only)
