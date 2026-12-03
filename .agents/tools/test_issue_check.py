@@ -35,6 +35,12 @@ class Missing(unittest.TestCase):
             body = FEATURE.replace("- checked on the test server", empty)
             self.assertEqual(ic.missing(body, set()), ["Done when (empty)"], repr(empty))
 
+    def test_done_when_refuses_a_branch_install_check(self):
+        body = FEATURE.replace("- checked on the test server", "- a branch run of release-install-check.yml passes (CI run)")
+        self.assertEqual(ic.missing(body, set()), ["Done when (no branch run of the install check: the release runs it once for everything merged)"])
+        body = FEATURE.replace("- checked on the test server", "- the release install check passes (install check)")
+        self.assertEqual(ic.missing(body, set()), [])
+
     def test_done_when_requires_check_per_item(self):
         body = FEATURE.replace("- checked on the test server", "- feature works")
         self.assertEqual(
