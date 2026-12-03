@@ -29,8 +29,6 @@ names no check, a **Done when** item needs a human or a browser session without 
 (e.g. Playwright), the body names Codex, Gemini or Antigravity as an agent tool to use or keep, or a **Before work**
 box is unticked. `Before work` and `Related` are optional.
 
-An issue labelled `area:studio`, `area:website` or `area:apps` needs a **Design** section with an image or a link to the design (and the files an agent can read); without it `issue-check.py` adds `needs-shape`, as it does for banned tool names and for human-or-browser **Done when** items without a named check.
-
 For a bug:
 
 ```markdown
@@ -105,11 +103,10 @@ PR that closes a lesson but changes none of those files (use `Part of #N` for a 
 
 Keep it short. Link related issues and PRs by number. No credentials, hostnames from secrets, or customer data.
 
-## UI changes: attach the mock
+## UI changes
 
-Agents cannot open private claude.ai artifacts. For any issue that changes a screen, commit the mock to the repo and
-link it from **Example**: the HTML under `docs/design/mocks/<slug>.html` and a screenshot of each main state next to it
-(`<slug>-<state>.png`). The issue text still describes every state, so it stands without the mock.
+No mock is required. Describe each state of the screen in words and name the existing page or component to reuse.
+If the owner asks for a mock first, put the decisions in the issue text; do not commit mock files.
 
 ## Formatting
 
