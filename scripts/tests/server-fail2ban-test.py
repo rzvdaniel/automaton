@@ -68,8 +68,8 @@ class InstallScriptTests(unittest.TestCase):
                     lines.append(line)
             return '\n'.join(lines)
 
-        for name, retry, find, ban in (('automaton-scanner', '30', '60', '1h'),
-                                       ('automaton-signin', '20', '600', '1h')):
+        for name, retry, find, ban in (('automaton-scanner', '20', '60', '1h'),
+                                       ('automaton-signin', '10', '600', '1h')):
             part = section(name)
             self.assertIn(f'maxretry = {retry}', part, name)
             self.assertIn(f'findtime = {find}', part, name)

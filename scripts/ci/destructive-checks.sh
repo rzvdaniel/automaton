@@ -147,7 +147,7 @@ signin_ban=no; signin_blocked=no; signin_unbanned=no
 key_429=no
 if [[ "$test_ip_usable" == yes ]]; then
     banned_ip="$test_ip"
-    # Scanner jail: 60 junk-path 404s from the server (the jail needs 30 in 60 seconds).
+    # Scanner jail: 60 junk-path 404s from the server (the jail needs 20 in 60 seconds).
     remote "bash -s" "$DOMAIN" <<'REMOTE' >/dev/null 2>&1 || true
 curl() { docker run --rm --network ci-ban-net --ip 172.29.77.10 curlimages/curl "$@"; }
 for i in $(seq 1 60); do
@@ -160,7 +160,7 @@ REMOTE
         remote "fail2ban-client set automaton-scanner unbanip $test_ip" >/dev/null 2>&1 || true
         [[ "$(server_health)" == 200 ]] && scanner_unbanned=yes
     fi
-    # Sign-in jail: bad API keys from the server until 429, then more rejected keys (the jail needs 20 failure
+    # Sign-in jail: bad API keys from the server until 429, then more rejected keys (the jail needs 10 failure
     # lines in its window; the 429 lines count too).
     key_429_out=$(remote "bash -s" "$DOMAIN" <<'REMOTE' 2>/dev/null || true
 curl() { docker run --rm --network ci-ban-net --ip 172.29.77.10 curlimages/curl "$@"; }

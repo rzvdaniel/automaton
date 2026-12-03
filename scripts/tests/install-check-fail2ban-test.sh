@@ -61,7 +61,7 @@ check_jail() { # $1 jail $2 maxretry $3 findtime $4 bantime
     grep -qF "| $1 | $2 | $3 | $4 |" "$docs" \
         || fail_test "docs/maintainers/fail2ban.md must document [$1] as $2/$3/$4"
 }
-check_jail automaton-scanner 30 60 1h
-check_jail automaton-signin 20 600 1h
+check_jail automaton-scanner 20 60 1h
+check_jail automaton-signin 10 600 1h
 
 echo 'install-check-fail2ban-test: ok'
