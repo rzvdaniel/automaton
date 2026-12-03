@@ -53,7 +53,8 @@ describe('CatalogPanel', () => {
     expect(open.text()).toBe('Open')
     expect(open.attributes('target')).toBe('_blank')
     expect(open.attributes('href')).toContain('/apps/app-7/application')
-    expect(wrapper.find('.catalog-installed').text()).toBe('Manage')
+    expect(wrapper.find('.catalog-installed').attributes('aria-label')).toBe('Manage Off-site Backup')
+    expect(wrapper.find('.catalog-installed .pi-cog').exists()).toBe(true)
     expect(wrapper.find('.catalog-install').exists()).toBe(false)
     wrapper.unmount()
   })
@@ -253,18 +254,18 @@ describe('CatalogPanel', () => {
     expect(replace).toHaveBeenCalledWith({ query: {} })
   })
 
-  it('shows Update available with an Update button on an installed app whose catalog version is newer', async () => {
+  it('shows an Update button without a duplicate Update available pill on an installed app whose catalog version is newer', async () => {
     getCatalog.mockResolvedValue({ apps: [{ ...entry, installedAppId: 'app-7' }], fetchedAt: null, stale: false, unavailable: false, message: null })
     getCatalogUpdate.mockResolvedValue({ available: true, installedCommit: 'aaaaaaa1', latestCommit: 'bbbbbbb2', edited: false })
     applyCatalogUpdate.mockResolvedValue({})
     const wrapper = mountPanel()
     await flushPromises()
     expect(getCatalogUpdate).toHaveBeenCalledWith('app-7')
-    expect(wrapper.get('[data-testid="catalog-update"]').text()).toContain('Update available')
+    expect(wrapper.find('[data-testid="catalog-update"]').exists()).toBe(false)
     await wrapper.get('button[aria-label="Update Off-site Backup"]').trigger('click')
     await flushPromises()
     expect(applyCatalogUpdate).toHaveBeenCalledWith('app-7', false)
-    expect(wrapper.find('[data-testid="catalog-update"]').exists()).toBe(false)
+    expect(wrapper.find('button[aria-label="Update Off-site Backup"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
