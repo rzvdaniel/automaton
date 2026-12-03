@@ -89,7 +89,9 @@ Optional: issues, PRs and files by path.
 
 **Done when** names an end-to-end check, not "tests pass": each item must say how an agent checks it and where (test
 server, install check, CI run). If only a unit test can cover it (for example it needs a fresh server), say so; the
-issue then gets `verified-partial` until someone runs the real check.
+issue then gets `verified-partial` until someone runs the real check. A Done when item never uses a timing target
+(minutes, timeouts) as pass/fail for a CI check; report the duration instead (#2090: a 15-minute target failed a
+check that took 18m51s without finding a product fault).
 
 **Before work** holds owner-only prerequisites (tokens, accounts, console clicks) with one checkbox (`- [ ]`) each.
 `.agents/tools/issue-check.py` comments while any **Before work** box is unticked (or when a **Done when**
