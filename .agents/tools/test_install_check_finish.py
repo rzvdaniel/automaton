@@ -2,6 +2,7 @@ import importlib.util
 import json
 import pathlib
 import unittest
+from unittest import mock
 
 TOOLS_DIR = pathlib.Path(__file__).parent
 spec = importlib.util.spec_from_file_location("icf", TOOLS_DIR / "install-check-finish.py")
@@ -292,11 +293,12 @@ class InstallCheckFinishTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual([c for c in calls if len(c) >= 2 and c[1].endswith("merge-gate.py")], [])
 
-    def _finish(self, conclusion, runs=(), merge_rc=0):
+    def _finish(self, conclusion, runs=(), merge_rc=0, body="Part of #1932", state="OPEN", board_rc=0):
         marker = [{"author": {"login": "rzvdaniel-bot"}, "body": "<!-- automaton-deferred abc run=77 -->"}]
-        pr = {"number": 42, "body": "Part of #1932", "author": {"login": "rzvdaniel"}, "headRefOid": "abc",
-              "comments": marker}
-        inner, calls = self._make_runner([pr], merge_rc=merge_rc, merge_out="FAIL  review: the main review asks for changes")
+        pr = {"number": 42, "body": body, "author": {"login": "rzvdaniel"}, "headRefOid": "abc",
+              "comments": marker, "state": state}
+        inner, calls = self._make_runner([pr], merge_rc=merge_rc, merge_out="FAIL  review: the main review asks for changes",
+                                         board_rc=board_rc)
 
         def run_cmd(cmd):
             if cmd[:3] == ["gh", "run", "list"]:
@@ -308,6 +310,7 @@ class InstallCheckFinishTests(unittest.TestCase):
             repo="o/r", branch="agent/1932-x", conclusion=conclusion, head_sha="abc", run_id="5",
             run_url="https://example/runs/5", run_cmd=run_cmd, tools_dir=TOOLS_DIR)
         moves = [c[-1] for c in calls if "move" in c]
+        self.assertEqual({c[-2] for c in calls if "move" in c} - {"1932"}, set())
         return rc, moves, calls
 
     def test_deferred_green_merges_and_moves_done(self):
@@ -330,6 +333,35 @@ class InstallCheckFinishTests(unittest.TestCase):
             rc, moves, calls = self._finish(conclusion, runs=[{"databaseId": 6, "status": "queued"}])
             self.assertEqual((rc, moves), (0, []))
             self.assertEqual([c for c in calls if "comment" in c], [])
+
+    def test_deferred_card_comes_from_the_branch_not_the_body(self):
+        for body in ("Resolves #1932", "Part of #1800, Closes #1932"):
+            self.assertEqual(self._finish("success", body=body)[:2], (0, ["Done"]))
+
+    def test_deferred_failed_done_move_fails_the_job(self):
+        rc, moves, calls = self._finish("success", board_rc=2)
+        self.assertEqual((rc, moves), (1, ["Done"]))
+        comment = [c for c in calls if c[:3] == ["gh", "issue", "comment"]][0][-1]
+        self.assertIn("Failed to move #1932 to Done (exit 2).", comment)
+
+    def test_deferred_pr_merged_or_closed_by_hand_is_settled(self):
+        for state, column in (("MERGED", "Done"), ("CLOSED", "Inbox")):
+            rc, moves, calls = self._finish("success", state=state)
+            self.assertEqual((rc, moves), (0, [column]))
+            self.assertEqual([c for c in calls if len(c) >= 2 and c[1].endswith("merge-gate.py")], [])
+
+    def test_pr_lookup_error_is_retried_then_fails(self):
+        calls = []
+
+        def run_cmd(cmd):
+            calls.append(cmd)
+            return 1, "HTTP 502"
+
+        with mock.patch.object(icf.time, "sleep"):
+            rc = icf.finish_install_check(
+                repo="o/r", branch="agent/1932-x", conclusion="success", run_id="5",
+                run_url="https://example/runs/5", run_cmd=run_cmd, tools_dir=TOOLS_DIR)
+        self.assertEqual((rc, len(calls)), (1, 3))
 
 
 if __name__ == "__main__":
