@@ -89,7 +89,7 @@ jobs:
       - run: bash scripts/tests/backup-key-test.sh
       - run: bash -n scripts/uninstall-automaton.sh
       - run: bash scripts/tests/uninstall-automaton-test.sh
-      - run: bash -n scripts/ci/release-install-check.sh
+      - run: bash -n scripts/ci/release-install-check.sh scripts/ci/release-install-check-parallel.sh scripts/ci/delete-run-resources.sh
       - run: bash scripts/tests/release-install-check-test.sh
       - run: bash scripts/tests/install-check-skip-guard-test.sh
       - run: bash scripts/tests/install-check-depth-test.sh
