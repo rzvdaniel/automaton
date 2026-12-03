@@ -66,7 +66,7 @@ Create a to-do item for each step and tick them off.
      `GuidanceOutput_IsByteForByteTheOutputOfTheDatabaseBackedRuntime` fails after an intended change, copy the new SHA-256
      values from its failure output into the `expected` list in `AiGuidanceSeedExportTests.cs`.
    - Docs (`src/automaton-vue/docs`, `docs/`): `node scripts/check-doc-links.mjs`.
-   - Install check (`scripts/ci/release-install-check.sh`): iterate against the test server with `--only <steps> --target <test server>` (e.g. `scripts/ci/release-install-check.sh --only smoke --target <test server>`, never `restore`) to get feedback in minutes. Do not dispatch a branch run: the release runs the check once for everything merged.
+   - Install check (`scripts/ci/release-install-check.sh`): iterate against the test server with `--only <steps> --target <test server>` (e.g. `scripts/ci/release-install-check.sh --only smoke --target <test server>`, never `restore`) to get feedback in minutes.
 4. **Docs.** Find every user page the change makes wrong: search `src/automaton-vue/docs` for the feature's words
    (commands, labels, messages). Update them in this PR and name them on the Docs line; "none" only with a real reason.
    An app's own `docs/` (apps repository) are part of that app's change too. There is no separate docs walk before a release.
