@@ -293,7 +293,7 @@ def append_access_log(traefik_path):
     """A YAML traefik.yml (adopted or hand-edited) without any accessLog is given the block as a new last top-level key, which leaves every other line as it was. Anything else (flow style, document markers, an existing accessLog) is skipped."""
     text = traefik_path.read_text()
     lines = [line for line in text.splitlines() if line.strip() and not line.lstrip().startswith('#')]
-    if 'accessLog' in text and lines:
+    if any('accessLog' in line.split('#')[0] for line in lines):
         return 'unchanged'
     if not lines or lines[0].lstrip()[0] in '{[' or any(line.startswith(('---', '...', '\t')) for line in lines):
         return 'skipped'

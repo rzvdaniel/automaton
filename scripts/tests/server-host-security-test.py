@@ -131,6 +131,9 @@ class WebBans(unittest.TestCase):
         self.assertEqual(set(found), {'web-bans-off'})
         self.assertIn('filePath: /certificates/logs/access.log', found['web-bans-off']['detail'])
 
+    def test_a_commented_access_log_does_not_count(self):
+        self.assertEqual(set(self.host(True, 'entryPoints: {}\n# accessLog:\n').ids()), {'web-bans-off'})
+
     def test_no_finding_with_an_access_log_without_jails_or_without_traefik_config(self):
         self.assertEqual(self.host(True, 'accessLog:\n  format: json\n').ids(), {})
         self.assertEqual(self.host(False, 'entryPoints: {}\n').ids(), {})
