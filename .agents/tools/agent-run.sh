@@ -55,9 +55,22 @@ done
 git worktree prune
 run_log=$(mktemp)
 git worktree add -q --detach "$wt" origin/main
+issue_number=${ISSUE_URL:-}; issue_number=${issue_number##*/}; [[ $issue_number =~ ^[0-9]+$ ]] || issue_number=
+# #2159: an implement run starts on agent/<issue>-..., the prefix the finish step looks for. An existing branch of the issue
+# (a retry) is reused; otherwise agent/<issue>-work starts from origin/main. Review, fix and verify jobs stay detached.
+branch=
+case "${PROMPT_FILE:-}" in *review-*|*fix-*|*verify-*) ;; *) [ -z "$issue_number" ] || branch="agent/$issue_number-work" ;; esac
+start_branch() {
+  [ -n "$branch" ] || return 0
+  local existing
+  existing=$(git for-each-ref --format='%(refname:short)' "refs/remotes/origin/agent/$issue_number-*" | head -n 1)
+  if [ -n "$existing" ]; then git checkout -q -B "${existing#origin/}" "$existing"; else git checkout -q -B "$branch" origin/main; fi
+}
+git fetch -q origin "+refs/heads/agent/$issue_number-*:refs/remotes/origin/agent/$issue_number-*" 2>/dev/null || true
 cleanup() { rm -f "$run_log" "$wt.pid"; cd "$base" && { git worktree remove --force "$wt" 2>/dev/null || rm -rf "$wt"; git worktree prune; }; }
 trap cleanup EXIT
 cd "$wt"
+start_branch
 # Another repository's worktree has no Automaton agent definitions or skills: bring them from the shared checkout
 # (copied only where missing, and removed with the worktree) so reviews and implementers start there too.
 bring_agents() {
@@ -70,7 +83,7 @@ bring_agents() {
   git ls-files --others --exclude-standard .claude/agents .agents/skills | sed 's|^|/|' >> "$exclude"; sort -u -o "$exclude" "$exclude"
 }
 bring_agents
-prompt=$(cat "$prompt_base/$PROMPT_FILE"); prompt=${prompt//ISSUE_URL/${ISSUE_URL:-}}; prompt=${prompt//PR_URL/${PR_URL:-}}
+prompt=$(cat "$prompt_base/$PROMPT_FILE"); prompt=${prompt//ISSUE_URL/${ISSUE_URL:-}}; prompt=${prompt//PR_URL/${PR_URL:-}}; prompt=${prompt//BRANCH_NAME/${branch:-agent/N-work}}
 adapters="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/agents"
 cli=${AGENT_CLI:-claude}; [[ $cli =~ ^[a-z0-9-]+$ && -f "$adapters/$cli.sh" ]] || cli=claude
 to_seconds() {
@@ -88,7 +101,6 @@ total_sec=$(to_seconds "$timeout_after")
 agy_timeout=${AGENT_AGY_TIMEOUT:-60m}
 agy_sec=$(to_seconds "$agy_timeout")
 [ "$agy_sec" -gt "$total_sec" ] && agy_sec=$total_sec
-issue_number=${ISSUE_URL:-}; issue_number=${issue_number##*/}; [[ $issue_number =~ ^[0-9]+$ ]] || issue_number=
 # run_cli <tool> <model> <limit_sec>: one run in this worktree through the tool's adapter (agents/<tool>.sh); returns its exit code (124/137 = timed out)
 run_cli() {
   local limit=$3 rc
@@ -116,6 +128,11 @@ has_pr() {
   n=$(gh pr list -R "${AGENT_REPO:-rzvdaniel/automaton}" --state all --limit 50 --json state,title,body     --jq "[.[] | select(.state != \"CLOSED\") | select((.title + \" \" + .body) | test(\"#$issue_number([^0-9]|\$)\"))] | length" 2>/dev/null) || return 0
   [ "${n:-0}" -gt 0 ]
 }
+# wrong_branch_pr: prints "#N (branch)" for an open or merged PR of the issue on a branch the finish step does not accept
+wrong_branch_pr() {
+  [ -n "$branch" ] || return 0
+  gh pr list -R "${AGENT_REPO:-rzvdaniel/automaton}" --state all --limit 50 --json number,state,title,body,headRefName     --jq ".[] | select(.state != \"CLOSED\") | select((.title + \" \" + .body) | test(\"#$issue_number([^0-9]|\$)\")) | select(.headRefName | startswith(\"agent/$issue_number-\") | not) | \"#\\(.number) (branch \\(.headRefName))\"" 2>/dev/null | grep "^#" | head -n 1 || true
+}
 started=$(date +%s); deadline=$(( started + total_sec )); fallback=no
 # The retry after a failed agy run: AGENT_FALLBACK_CLI claude (Claude Code, the default) or agy (Claude models through
 # Antigravity, a separate quota from Gemini and from Claude Code), with AGENT_FALLBACK_MODEL.
@@ -133,7 +150,7 @@ if [ "$limited" = yes ] && { [ "$rc" != 0 ] || ! has_pr; }; then
   if [ "$remaining" -gt 0 ]; then
     echo "agent-run: $cli did not finish the job (exit $rc); running it again on $fb_cli ($fb_model) with ${remaining}s left" >&2
     # a clean worktree (the first tool's leftovers gone), then the agents and skills again: clean -x removes the copies too
-    if git checkout -q -f --detach origin/main && git clean -qfdx && bring_agents; then
+    if git checkout -q -f --detach origin/main && git clean -qfdx && start_branch && bring_agents; then
       fallback=yes; cli=$fb_cli; model=$fb_model
       run_cli "$cli" "$model" "$remaining"; rc=$?
     else
@@ -157,6 +174,14 @@ if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
       fi
       ;;
   esac
+fi
+if [ "$rc" = 0 ] && [ -n "$branch" ]; then
+  bad=$(wrong_branch_pr)
+  if [ -n "$bad" ]; then
+    echo "agent-run: pull request $bad is not on an agent/$issue_number- branch; the finish step will not see it" >&2
+    gh issue comment "$issue_number" -R "${AGENT_REPO:-rzvdaniel/automaton}" --body "The run failed: pull request $bad is not on a branch starting with \`agent/$issue_number-\`, so the finish step cannot review it. Rename the branch (or reopen the PR from \`agent/$issue_number-...\`)." >/dev/null 2>&1 || true
+    rc=1
+  fi
 fi
 if [ "${AGENT_RECORD:-}" = 1 ] && [ -n "$issue_number" ]; then
   minutes=$(( ($(date +%s) - started + 59) / 60 ))

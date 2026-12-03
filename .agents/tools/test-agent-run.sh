@@ -182,4 +182,18 @@ for c in claude agy; do
 done
 [ ! -e "$tools/agents/muse.sh" ] || { echo "FAIL: Muse adapter still exists"; exit 1; }
 ! grep -rIli muse "$tools" "$tools/../../.github/workflows" | grep -v test-agent-run.sh || { echo "FAIL: Muse still referenced"; exit 1; }
+# #2159: an implement run starts on agent/<issue>-..., reuses an existing agent/<issue>- branch, and a PR on another branch fails it
+printf '#!/bin/sh\ngit branch --show-current > "%s/br"\n' "$t" > "$t/bin/claude"
+printf '#!/bin/sh\ncase "$1 $2" in "pr list") echo "${FAKE_PR_HEAD:-}";; "issue comment") echo "$*" >> "%s/comments";; esac\n' "$t" > "$t/bin/gh"
+chmod +x "$t/bin/claude" "$t/bin/gh"
+run_br() { rm -f "$t/comments"; HOME="$t/home" PATH="$t/bin:$PATH" AGENT_WORKDIR="$t/base" AGENT_WORK_ROOT="$t/work" PROMPT_FILE=prompt.md ISSUE_URL=https://github.com/o/automaton/issues/77 GITHUB_RUN_ID=$1 "${@:2}" bash "$tools/agent-run.sh"; }
+run_br 20 env   # the real query drops a PR on agent/77-x
+[ "$(cat "$t/br")" = agent/77-work ] || { echo "FAIL: branch $(cat "$t/br")"; exit 1; }
+[ ! -e "$t/comments" ] || { echo "FAIL: good PR commented: $(cat "$t/comments")"; exit 1; }
+git -C "$t/base" push -q origin origin/main:refs/heads/agent/77-mine
+run_br 21 env
+[ "$(cat "$t/br")" = agent/77-mine ] || { echo "FAIL: existing branch not reused: $(cat "$t/br")"; exit 1; }
+rc=0; run_br 22 env FAKE_PR_HEAD="#98 (branch issue-77-x)" || rc=$?
+[ "$rc" = 1 ] || { echo "FAIL: wrong-branch PR gave exit $rc"; exit 1; }
+grep -q '#98 (branch issue-77-x)' "$t/comments" || { echo "FAIL: comment lacks PR and branch: $(cat "$t/comments" 2>&1)"; exit 1; }
 echo "PASS"
