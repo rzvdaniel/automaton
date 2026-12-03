@@ -33,44 +33,40 @@ the change, is an Important finding.
 Pinned action shas (`uses: owner/repo@<sha>`) are checked by CI (`.agents/tools/check-action-pins.py`). When pinning, use the commit: `git ls-remote` shows it on the `^{}` (peeled) line, not the tag object line.
 
 **Security pass.** Looks only for security problems (in Claude Code: `/security-review`). For the high tier it is a
-second fresh agent, posting with a different login than the main review (see Different logins). For a medium change it is part of the same review (one agent, one more section), required on
+second fresh session (see Who records a review). For a medium change it is part of the same review (one agent, one more section), required on
 the security-pass paths and whenever the change adds or changes an endpoint, a permission check, secret handling, a
 file path or shell command built from input, or anything an app or anonymous visitor can reach.
 
-**Different logins.** Reviewers and security passes start as the `automaton-reviewer` agent
-([`.claude/agents/automaton-reviewer.md`](../../../.claude/agents/automaton-reviewer.md)), never a generic agent.
-`merge-gate.py` requires the main review and the separate security pass to come from different GitHub logins. Any `automaton-reviewer` agent (never the agent that
-wrote the change) may post either one with any login it has, but one agent posts only one of the two on a PR. Before posting, list who already reviewed the PR, then pick a login with `gh auth status` that has not posted the other one on this PR and post with `GH_TOKEN=$(gh auth token -u <login>) gh pr review ...` (never `gh auth switch`: it changes the login for every agent on the machine). If no login you have fits, stop and say another agent with a different login must post it. A re-review after a rebase
-or fixes counts as a main review.
+**Who records a review (#2119).** The gate counts only review records: GitHub reviews (approve or request changes) by `rzvdaniel-warden` whose first line is `automaton-review: <main|security> <sha> <verdict>`. Free text, `Security:` lines, comments and reviews by anyone else do not count. Three fresh sessions work on a PR: the implementation (`rzvdaniel-bot`), the main review and the security review (both recorded as `rzvdaniel-warden`, on Opus unless the run names a review model). The reviewer posts nothing: it writes a fixed JSON result (verdict `approve` or `changes`, tier, findings with severity, file, line, summary) to `$REVIEW_RESULT_FILE`. `agent-issue-finish.sh` decides the kind, validates the result, posts it as the review and starts the reviewer once more if the result is missing or malformed; a second failure counts as not reviewed.
+
+Both kinds of record come from the same login. The gate checks the kind and the commit of each record, not that two different reviewers or sessions wrote them; running them as separate fresh sessions is up to the finish script or whoever starts the reviews.
+
+The gate reads the latest record of each kind on the final commit, never one from the PR's author; a new commit invalidates both. High tier needs both approving; other tiers need the main record, which covers security. A `changes` record of either kind blocks at every tier. A dismissed request for changes still blocks. An edited `rzvdaniel-warden` review is rejected: on the final commit it fails the gate until a new commit is pushed, and it raises the tier to high. Same path for `claude` and `agy`.
+
+GitHub's branch rule looks only at a reviewer's latest review, so a security approval posted after a main request for changes makes GitHub show the PR as approved. The merge gate still blocks it; that is why agents merge only through the gate.
+
+For a PR opened outside the agent runs, a reviewer who has the result file records it the same way: `python3 .agents/tools/merge-gate.py <N> --record main|security --result review.json --commit <final sha>` (needs the `rzvdaniel-warden` login in `gh auth status`; exit 3 means the file is malformed, nothing was posted).
+
+**Known limit.** The login check is not proof of independence. The implementer runs on the same machine, as the same user, where the `rzvdaniel-warden` token is reachable, so it (or text injected into its session) could record its own approval. Until the token is moved out of its reach (#2128), independence rests on the process.
 
 **Confirm before posting.** For each Important finding, reproduce it when that is cheap (a failing test, a command and
 its output); otherwise say what would confirm it and how sure you are. Drop guesses. A wrong finding costs a commit and
 another round.
 
 **Keep it cheap.** The reviewer reads the diff and the files it touches, not the whole repository. Reviews and
-security passes run on Opus 5.5; a Nit-only re-check or a docs-only diff can use Sonnet 5.5. A re-review after Nit-only fixes is not needed; the gate still wants the last review to cover
-the final commit, so post a short review on it with the same first lines as before (verdict, `Tier:`, and `Security:`
-when the change needed one) plus "Nits fixed, no new code". A tier a reviewer raised stays raised.
+security passes run on Opus 5.5 by default; a Nit-only re-check or a docs-only diff can name Sonnet 5.5. A re-review after Nit-only fixes is not needed for a low tier; for the others a new commit invalidates the records, so the finish script starts the reviews again. A tier a reviewer raised stays raised.
 
 ## Post the result
 
-Post a formal GitHub review, not a conversation comment; the merge gate reads the review:
+Write the result file; do not run `gh pr review` yourself, `--record` posts the review:
 
-```bash
-gh pr review <N> --request-changes --body-file review.md   # any Important finding
-gh pr review <N> --approve --body-file review.md           # none
-gh pr review <N> --comment --body-file review.md           # your own PR: GitHub refuses the two above
+```json
+{"verdict": "changes", "tier": "medium", "findings": [
+  {"severity": "important", "file": "src/a.cs", "line": 12, "summary": "who gets 403 here: the failing case"},
+  {"severity": "nit", "file": "src/b.cs", "line": 3, "summary": "..."}]}
 ```
 
-The body starts like this, then lists the findings in the `REVIEW.md` format:
-
-```markdown
-CHANGES NEEDED     (only when it does; any other first line counts as no objection)
-Tier: medium - ordinary Studio change
-Important: 0, Nit: 2, Pre-existing: 1
-Security: checked who can call the new endpoint / not needed, no reachable surface
-Not checked: the update script was not run
-```
+`verdict` is `changes` exactly when there is an `important` finding. Severities are `important`, `nit`, `pre-existing` (see `REVIEW.md`); put "not checked" notes in the summary of a finding or leave them to the handoff.
 
 ## Check after release
 
@@ -99,8 +95,7 @@ afterwards watch the `main` run for the commit. Everything else goes through a P
 
 A PR labelled `hold`, or one that references an issue labelled `hold`, fails the gate with "on hold: <reason>" (the latest comment on the held item that mentions hold). Park a card in Backlog with a PR you must not merge by adding `hold` to the PR and writing the reason in a comment; remove the label to release it (#2021).
 
-Known limit: when every agent uses the owner's GitHub login, the gate cannot tell the author from the reviewer.
-Independence comes from the reviewer being a fresh agent.
+The gate rejects records from the PR's author (see the known limit under Who records a review).
 
 ```bash
 python3 .agents/tools/merge-gate.py <N>           # check only
@@ -110,9 +105,8 @@ python3 .agents/tools/merge-gate.py <N> --merge   # check, then squash-merge the
 The gate has no install-check rule (#2034): the hand-started release install check is the only one, and a failure points at the PRs merged since the last release.
 
 Agents merge only with `--merge`, never with `gh pr merge`: running it is the approval. It checks from GitHub that CI
-is green on the final commit, the last review (from an account with write access; a later review replaces an earlier
-one) covers that commit and does not start with CHANGES NEEDED, a high-tier change
-has its security pass, and the description says how the change was verified and how to
+is green on the final commit, the main review record (see Who records a review) covers that commit and approves, a high-tier change
+also has an approving security record, and the description says how the change was verified and how to
 revert it. It merges only on `MERGE GATE: PASS`; paste the output in a PR comment. Read its warnings (no test in the
 diff, comments newer than the last commit) and act on them.
 

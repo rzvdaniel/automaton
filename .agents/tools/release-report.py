@@ -102,7 +102,13 @@ def pr_facts(pr: dict, files: list[str], migration_texts: dict[str, str], high: 
                       if r.get("authorAssociation") in gate.TRUSTED and r.get("state") != "DISMISSED"),
                      key=lambda r: r.get("submittedAt") or "")
     last = gate.read_review(trusted[-1]) if trusted else None
+    # Reviews of PRs merged before review records (#2119) raised the tier in their text; records raise it inside gate.check.
+    if any(gate.read_review(r)["tier"] == "high" for r in trusted):
+        tier = "high"
+    elif tier == "low" and any(gate.read_review(r)["tier"] == "medium" for r in trusted):
+        tier = "medium"
     last_body = (trusted[-1].get("body") or "") if trusted else ""
+    records = [gate.read_record(r, gate.login_of(pr)) for r in trusted]
     base_tier = gate.path_tier(files, high)
     notes = [migration_note(Path(p).stem, migration_texts[p]) for p in files if p in migration_texts]
     body = pr.get("body") or ""
@@ -115,7 +121,8 @@ def pr_facts(pr: dict, files: list[str], migration_texts: dict[str, str], high: 
                      "high": "touches a protected path or the reviewer raised it"}[tier]
                     + (" (raised by the reviewer)" if tier != base_tier and tier == "high" else ""),
         "verdict": ("commented" if last["verdict"] == "none" else last["verdict"]) if last else "none", "findings": findings_count(last_body) if last else None,
-        "security": bool(last and last["security"]), "proofs": proofs, "migrations": notes,
+        "security": bool(last and last["security"])
+                    or any(r and r["kind"] == "security" and r["verdict"] == "approve" for r in records), "proofs": proofs, "migrations": notes,
         "revert": section(body, "How to revert") or "revert this PR",
         "risks": risk_reasons(files, tier, base_tier, notes, security, high),
     }
@@ -150,7 +157,7 @@ def run(*cmd: str) -> str:
 def fetch_pr(number: int, repo: str | None) -> dict:
     flag = ["--repo", repo] if repo else []
     pr = json.loads(run("gh", "pr", "view", str(number), "--json",
-                        "number,title,url,body,labels,reviews,statusCheckRollup,comments,commits,headRefOid,baseRefName", *flag))
+                        "number,title,url,body,author,labels,reviews,statusCheckRollup,comments,commits,headRefOid,baseRefName", *flag))
     return pr
 
 

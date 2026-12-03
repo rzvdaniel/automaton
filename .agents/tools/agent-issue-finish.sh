@@ -3,7 +3,9 @@
 # review run per missing review / security pass, merge through the gate. Then settle the card: it follows its own PR
 # only. Merged -> Done. Anything else (open, closed unmerged, no PR) -> Inbox with a comment naming the failing gate lines.
 # STEP=review (reviews and merge only), settle (move the card only) or all (default; tests).
-# Env: AGENT_CLI/AGENT_MODEL (fix round), AGENT_REVIEW_CLI/AGENT_REVIEW_MODEL (reviews), AGENT_REPO (owner/repo), NUMBER (issue number), RUN_URL (optional), RESULT (implement job result, optional).
+# Reviews (#2119): the reviewer writes a fixed JSON result to $REVIEW_RESULT_FILE; this script decides the kind and posts it as a GitHub review
+# by rzvdaniel-warden (merge-gate.py --record) of the commit it started on; a malformed or missing result is retried once, then counts as not reviewed.
+# Env: AGENT_CLI/AGENT_MODEL (fix round), AGENT_REVIEW_CLI/AGENT_REVIEW_MODEL (reviews; opus for claude when unset), AGENT_REPO (owner/repo), NUMBER (issue number), RUN_URL (optional), RESULT (implement job result, optional).
 set -uo pipefail
 tools=$(cd "$(dirname "$0")" && pwd)
 repo=${AGENT_REPO:?}; number=${NUMBER:?}
@@ -18,14 +20,31 @@ run_job() {
   PROMPT_FILE=.agents/jobs/$1 AGENT_REPO="$repo" AGENT_CLI="$2" AGENT_MODEL="$3" \
     ISSUE_URL="https://github.com/$repo/issues/$number" PR_URL="https://github.com/$repo/pull/$4" bash "$tools/agent-run.sh" || true
 }
+# review_piece <job.md> <main|security> <pr>: one fresh reviewer for the commit the PR has now, one retry on a malformed result.
+review_piece() {
+  local head result attempt rc model="${AGENT_REVIEW_MODEL:-}" cli="${AGENT_REVIEW_CLI:-claude}" fallback="${AGENT_FALLBACK_MODEL:-}"
+  # A review that falls back to claude needs a claude model: the named review model only when it is one for claude, else opus.
+  if [ "${AGENT_FALLBACK_CLI:-claude}" = claude ]; then fallback=opus; [ "$cli" != claude ] || fallback=${AGENT_REVIEW_MODEL:-opus}; fi
+  [ -n "$model" ] || [ "$cli" != claude ] || model=opus
+  head=$(gh pr view "$3" -R "$repo" --json headRefOid -q .headRefOid 2>/dev/null) || head=
+  [ -n "$head" ] || return 0
+  result=$(mktemp)
+  for attempt in 1 2; do
+    : > "$result"
+    REVIEW_RESULT_FILE="$result" AGENT_FALLBACK_MODEL="$fallback" run_job "$1" "$cli" "$model" "$3"
+    rc=0; python3 "$tools/merge-gate.py" "$3" --repo "$repo" --record "$2" --result "$result" --commit "$head" || rc=$?
+    [ "$rc" = 3 ] || break  # only a missing or malformed result is worth another review
+  done
+  rm -f "$result"
+}
 # gate_out <pr>: the gate output (CI on a new or just-pushed PR is usually still running; the gate fails on an empty or pending list)
 gate_out() {
   timeout 30m gh pr checks "$1" -R "$repo" --watch >/dev/null 2>&1 || true
   python3 "$tools/merge-gate.py" "$1" --repo "$repo" 2>&1
 }
 # non_review_rows: FAIL rows other than review and security (a traceback has no FAIL rows)
-# A hold row is not fixable by code (#2118): it starts no fix round and keeps the PR unmerged with its reason.
-non_review_rows() { grep '^FAIL ' <<<"$1" | grep -v -E '^FAIL +(review|security|hold):' || true; }
+# A hold row (#2118) and an edited-review row are not fixable by a fix round: the PR stays unmerged with the reason.
+non_review_rows() { grep '^FAIL ' <<<"$1" | grep -v -E '^FAIL +(review|security|hold|edited):' || true; }
 # One pipeline for every tool (#2116): check, one fix round, review, merge, or Inbox with the reason.
 for pr in $(prs_json open); do
   out=$(gate_out "$pr") && { python3 "$tools/merge-gate.py" "$pr" --repo "$repo" --merge >/dev/null 2>&1 || true; continue; }
@@ -40,10 +59,13 @@ for pr in $(prs_json open); do
   fi
   # Only review and/or security fail: one fresh run per missing piece, the same for every tool.
   for piece in review security; do
+    # The main review can raise the tier, so the security row is read again after it.
+    [ "$piece" = review ] || out=$(python3 "$tools/merge-gate.py" "$pr" --repo "$repo" 2>&1) || true
     grep -q -E "^FAIL +$piece:" <<<"$out" || continue
     job=review-main.md; [ "$piece" = security ] && job=review-security.md
+    kind=main; [ "$piece" = security ] && kind=security
     echo "agent-issue-finish: PR $pr lacks $piece; starting a reviewer"
-    run_job "$job" "${AGENT_REVIEW_CLI:-claude}" "${AGENT_REVIEW_MODEL:-sonnet}" "$pr"
+    review_piece "$job" "$kind" "$pr"
   done
   out=$(python3 "$tools/merge-gate.py" "$pr" --repo "$repo" --merge 2>&1) || gate_lines+="PR #$pr: $(grep -E '^FAIL ' <<<"$out" | head -10 | tr '\n' ';')"$'\n'
 done

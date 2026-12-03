@@ -10,7 +10,7 @@ on:
       number:
         description: 'Issue number'
         required: true
-      # Set by Agent Keeper's AGENT_POOL; empty agent_* fall back to repo variables AGENT_CLI and AGENT_MODEL, empty review_* to the implementation tool and model.
+      # Set by Agent Keeper's AGENT_POOL; empty agent_* fall back to repo variables AGENT_CLI and AGENT_MODEL, empty review_cli to the implementation tool; an empty review_model never takes the implementation model (#2119).
       agent_cli:
         description: 'Implementation tool: claude or agy (empty: repo variable AGENT_CLI)'
         required: false
@@ -21,7 +21,7 @@ on:
         description: 'Review tool: claude or agy (empty: the implementation tool)'
         required: false
       review_model:
-        description: 'Review model (empty: the implementation model)'
+        description: 'Review model (empty: opus for claude, the tool default for agy)'
         required: false
 
 permissions:
@@ -73,7 +73,7 @@ jobs:
           AGENT_CLI: ${{ inputs.agent_cli || vars.AGENT_CLI }}
           AGENT_MODEL: ${{ inputs.agent_model || vars.AGENT_MODEL }}
           AGENT_REVIEW_CLI: ${{ inputs.review_cli || inputs.agent_cli || vars.AGENT_CLI }}
-          AGENT_REVIEW_MODEL: ${{ inputs.review_model || inputs.agent_model || vars.AGENT_MODEL }}
+          AGENT_REVIEW_MODEL: ${{ inputs.review_model }}
           AGENT_FALLBACK_CLI: ${{ vars.AGENT_FALLBACK_CLI }}
           AGENT_FALLBACK_MODEL: ${{ vars.AGENT_FALLBACK_MODEL }}
         run: bash "$HOME/automaton/.agents/tools/agent-issue-finish.sh"
