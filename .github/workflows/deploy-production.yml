@@ -197,7 +197,7 @@ jobs:
           title="$(head -n1 notice.md)"
           tail -n +3 notice.md > notice-body.md
           # A clean deploy and report leave the result in the run summary only; an issue is for what needs attention.
-          if [ "$(python3 .agents/tools/deploy-notice.py "$VERSION" release-notes.md --deploy "$DEPLOY_RESULT" --report "$REPORT_RESULT" --needs-attention)" = "true" ]; then
+          if [ "$(python3 .agents/tools/deploy-notice.py "$VERSION" release-notes.md --deploy "$DEPLOY_RESULT" --report "$REPORT_RESULT" --needs-attention)" != "false" ]; then
             gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file notice-body.md --assignee "$OWNER"
           fi
           cat notice.md >> "$GITHUB_STEP_SUMMARY"
