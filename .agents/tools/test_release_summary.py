@@ -171,7 +171,7 @@ class ReleaseSummaryTests(unittest.TestCase):
         self.assertEqual(c.updated_comments, [])
         self.assertEqual(len(c.posted_comments), 1)
 
-        orig_run_cmd = rs.ar.run_cmd
+        orig_run_cmd = rs.run_cmd
         calls = []
 
         def fake_run_cmd(args):
@@ -188,12 +188,12 @@ class ReleaseSummaryTests(unittest.TestCase):
             return "[]"
 
         try:
-            rs.ar.run_cmd = fake_run_cmd
+            rs.run_cmd = fake_run_cmd
             found = rs.SummaryClient("gh").find_issue_by_title(REPO, "Release 0.2.200")
             self.assertIsNotNone(found)
             self.assertEqual(found["number"], 2002)
         finally:
-            rs.ar.run_cmd = orig_run_cmd
+            rs.run_cmd = orig_run_cmd
 
 
 if __name__ == "__main__":
