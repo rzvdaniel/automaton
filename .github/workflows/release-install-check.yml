@@ -1,7 +1,7 @@
 name: Release install check
 # Installs each published server release on a throwaway Hetzner server (separate project "automaton-ci"), checks it by
 # script, installs the previous release and upgrades it, restores a backup of one install onto a fresh install of the
-# same server (rebuilt, so one server per run), then deletes it. Needs the repository secrets
+# same server (rebuilt), then deletes it. Mode all runs the upgrade path and the fresh install + restore path in parallel on two servers. Needs the repository secrets
 # HCLOUD_TOKEN and CLOUDFLARE_DNS_TOKEN; without them the run fails at the first step.
 on:
   # Weekly Sunday Let's Encrypt certificate check (fresh mode only, quick depth). The nightly full check (#2090) is
@@ -283,8 +283,8 @@ jobs:
           gh run download "$src_run" --repo "$GH_REPO" -n cli-linux-x64 -D "$RUNNER_TEMP/candidate-cli"
           chmod +x "$RUNNER_TEMP/candidate-cli/automaton-linux-x64"
           echo "CLI_BINARY=$RUNNER_TEMP/candidate-cli/automaton-linux-x64" >> "$GITHUB_ENV"
-      # One server for the run: upgrade and scan, back up, rebuild, fresh install and scan, restore, delete.
-      - name: Upgrade, fresh install and restore on one rebuilt server
+      # mode all: two servers in parallel, the upgrade path and (install, back up, rebuild, fresh install and scan, restore); both deleted at the end.
+      - name: Upgrade path and fresh install + restore path (parallel)
         env:
           VERSION: ${{ steps.versions.outputs.version }}
           PREVIOUS: ${{ steps.versions.outputs.previous }}
@@ -298,7 +298,9 @@ jobs:
           # The weekly certificate check and a dispatch without depth run quick; Agent Keeper dispatches full nightly.
           DEPTH: ${{ inputs.depth || 'quick' }}
           TLS_MODE: ${{ (github.event.schedule == '17 22 * * 0' || inputs.tls == 'letsencrypt') && 'letsencrypt' || 'custom' }}
-        run: bash scripts/ci/release-install-check.sh "$MODE"
+        run: |
+          # "all" runs the upgrade path and the fresh install + restore path in parallel on two servers (#2125).
+          if [[ "$MODE" == all ]]; then bash scripts/ci/release-install-check-parallel.sh; else bash scripts/ci/release-install-check.sh "$MODE"; fi
       - name: Upload Studio smoke screenshots
         if: always()
         uses: actions/upload-artifact@v4
@@ -310,9 +312,7 @@ jobs:
       # The scripts delete what they create; this also covers a cancelled run.
       - name: Delete leftover servers of this run
         if: always()
-        run: |
-          for id in $(hcloud server list -l "automaton-ci=true,run=$RUN_ID" -o json | jq -r '.[].id'); do hcloud server delete "$id"; done
-          for id in $(hcloud ssh-key list -l automaton-ci=true -o json | jq -r --arg r "automaton-ci-$RUN_ID-" '.[] | select(.name | startswith($r)) | .id'); do hcloud ssh-key delete "$id"; done
+        run: bash scripts/ci/delete-run-resources.sh
   # A failed nightly run files or comments on one issue labelled nightly-check, in Inbox on board 17.
   report-nightly:
     needs: [openapi, check]
