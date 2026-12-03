@@ -22,8 +22,8 @@ allow_full=$(grep -n 'allowlist_runner' <<< "$full_block" | head -n1 | cut -d: -
 scan_full=$(grep -n 'release-full-scan.sh' <<< "$full_block" | head -n1 | cut -d: -f1)
 [[ -n "$allow_full" && -n "$scan_full" && "$allow_full" -lt "$scan_full" ]] \
     || fail_test 'fullscan must call allowlist_runner before release-full-scan.sh'
-[[ $(grep -c 'allowlist_runner' "$script") == 3 ]] \
-    || fail_test 'allowlist_runner must appear exactly 3 times (definition, scan(), fullscan)'
+[[ $(grep -c 'allowlist_runner' "$script") == 4 ]] \
+    || fail_test 'allowlist_runner must appear exactly 4 times (definition, scan(), fullscan, destructive)'
 
 # 2. The allowlist lands in jail.local [DEFAULT] ignoreip, reloads fail2ban, verifies, and fails the run when it cannot.
 allow=$(sed -n '/^# fail2ban-allowlist:begin/,/^# fail2ban-allowlist:end/p' "$script")

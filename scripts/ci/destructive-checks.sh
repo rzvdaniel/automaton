@@ -109,9 +109,14 @@ if [[ -n "$my_ip" ]]; then
     ignore_list=$(remote 'fail2ban-client get automaton-scanner ignoreip' 2>/dev/null || true)
     grep -qwF "$my_ip" <<< "$ignore_list" && runner_ignored=yes
 fi
+# The ban target is a container with its own address on its own bridge. A container on Docker's default bridge reaches the
+# server's public name through the bridge gateway (172.18.0.1): Traefik logs that address, but the packets leave the host
+# itself, never cross the FORWARD chain where fail2ban's DOCKER-USER rule sits, so a recorded ban did not block (run
+# 47122888217). From a second bridge the traffic is forwarded like a real client's, with a stable source address.
+remote 'docker network inspect ci-ban-net >/dev/null 2>&1 || docker network create --subnet 172.29.77.0/24 ci-ban-net >/dev/null' >/dev/null 2>&1 || true
 server_client_ip() { # the address Traefik logs for a request made on the server itself: the ban target below
     local probe="ci-ban-probe-$RANDOM-$RANDOM"
-    remote "curl() { docker run --rm curlimages/curl \"\$@\"; }; curl -s -o /dev/null -m 10 'https://api.$DOMAIN/api/$probe'" >/dev/null 2>&1 || true
+    remote "curl() { docker run --rm --network ci-ban-net --ip 172.29.77.10 curlimages/curl \"\$@\"; }; curl -s -o /dev/null -m 10 'https://api.$DOMAIN/api/$probe'" >/dev/null 2>&1 || true
     remote "bash -s" "$probe" <<'REMOTE' 2>/dev/null
 probe="$1"
 log=$(grep -ho '/[^ ]*access.log' /etc/fail2ban/jail.d/automaton.conf | head -n1)
@@ -119,7 +124,7 @@ grep -F "/$probe" "$log" 2>/dev/null | tail -n 1 | grep -o '"ClientHost":"[^"]*'
 REMOTE
 }
 # Probes run from a container: traffic from the host itself never crosses the FORWARD chain, where fail2ban bans (DOCKER-USER).
-server_health() { remote "docker pull -q curlimages/curl >/dev/null 2>&1; curl() { docker run --rm curlimages/curl \"\$@\"; }; curl -s -o /dev/null -m 20 -w '%{http_code}' 'https://api.$DOMAIN/health'" 2>/dev/null || true; }
+server_health() { remote "docker pull -q curlimages/curl >/dev/null 2>&1; curl() { docker run --rm --network ci-ban-net --ip 172.29.77.10 curlimages/curl \"\$@\"; }; curl -s -o /dev/null -m 20 -w '%{http_code}' 'https://api.$DOMAIN/health'" 2>/dev/null || true; }
 jail_bans() { # $1 jail $2 ip
     remote "fail2ban-client status $1" 2>/dev/null | grep -E 'Banned IP list:' | grep -qwF "$2"
 }
@@ -144,7 +149,7 @@ if [[ "$test_ip_usable" == yes ]]; then
     banned_ip="$test_ip"
     # Scanner jail: 60 junk-path 404s from the server (the jail needs 30 in 60 seconds).
     remote "bash -s" "$DOMAIN" <<'REMOTE' >/dev/null 2>&1 || true
-curl() { docker run --rm curlimages/curl "$@"; }
+curl() { docker run --rm --network ci-ban-net --ip 172.29.77.10 curlimages/curl "$@"; }
 for i in $(seq 1 60); do
     curl -s -o /dev/null -m 10 "https://api.$1/.env?ci-scan-proof=$i" || true
 done
@@ -158,7 +163,7 @@ REMOTE
     # Sign-in jail: bad API keys from the server until 429, then more rejected keys (the jail needs 20 failure
     # lines in its window; the 429 lines count too).
     key_429_out=$(remote "bash -s" "$DOMAIN" <<'REMOTE' 2>/dev/null || true
-curl() { docker run --rm curlimages/curl "$@"; }
+curl() { docker run --rm --network ci-ban-net --ip 172.29.77.10 curlimages/curl "$@"; }
 for i in $(seq 1 60); do
     code=$(curl -s -o /dev/null -m 10 -w '%{http_code}' -H 'X-API-Key: ci-bad-key' "https://api.$1/api/home" || true)
     if [ "$code" = 429 ]; then echo yes; break; fi
@@ -167,7 +172,7 @@ REMOTE
 )
     [[ "$key_429_out" == yes ]] && key_429=yes
     remote "bash -s" "$DOMAIN" <<'REMOTE' >/dev/null 2>&1 || true
-curl() { docker run --rm curlimages/curl "$@"; }
+curl() { docker run --rm --network ci-ban-net --ip 172.29.77.10 curlimages/curl "$@"; }
 for i in $(seq 1 25); do
     curl -s -o /dev/null -m 10 -H 'X-API-Key: ci-bad-key' "https://api.$1/api/home" || true
 done
