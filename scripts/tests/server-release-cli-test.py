@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""server-release.yml publishes the CLI binaries in the release itself (#2131)."""
+import pathlib, re, subprocess, sys, tempfile
+
+repo = pathlib.Path(__file__).resolve().parents[2]
+text = (repo / ".github/workflows/server-release.yml").read_text()
+
+
+def job(name):
+    m = re.search(r"^  %s:\n(.*?)(?=^  [a-z][a-z-]*:\n|\Z)" % re.escape(name), text, re.S | re.M)
+    assert m, f"job {name} missing"
+    return m.group(1)
+
+
+def needs(name):
+    m = re.search(r"^    needs: (\[[^\]]*\]|\S+)", job(name), re.M)
+    return set(re.findall(r"[a-z-]+", m.group(1))) if m else set()
+
+
+def fail(msg):
+    print("FAIL:", msg)
+    sys.exit(1)
+
+
+promote = job("promote")
+if re.search(r"^  cli-binaries:", text, re.M):
+    fail("the post-release cli-binaries job must be gone")
+build = job("cli-build")
+for rid in ("linux-x64", "linux-arm64", "osx-arm64", "osx-x64", "win-x64"):
+    if f"rid: {rid}" not in build:
+        fail(f"cli-build must build {rid}")
+if ".sha256" not in build or "--version" not in build:
+    fail("cli-build must smoke test and write checksums")
+if "cli-build" not in needs("promote") or "needs.cli-build.result == 'success'" not in promote:
+    fail("promote must require the CLI build")
+if "cli-build" not in needs("install-check"):
+    fail("install-check must wait for the CLI build")
+create = re.search(r"gh release create[^\n]*", promote).group(0)
+if "cli-dist/*" not in create or "pattern: cli-*" not in promote:
+    fail("gh release create must carry every CLI file (binaries and .sha256)")
+# Every job after promote must not be skipped only because install-check was.
+for name in re.findall(r"^  ([a-z][a-z-]*):\n", text, re.M):
+    if "promote" in needs(name):
+        m = re.search(r"^    if: (.*)$", job(name), re.M)
+        if not m or "always()" not in m.group(1) and "!cancelled()" not in m.group(1):
+            fail(f"{name} runs after promote and needs always() or !cancelled()")
+print("ok")

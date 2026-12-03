@@ -32,5 +32,10 @@ class T(unittest.TestCase):
         self.assertIn("FAILED", out)
         self.assertIn("unavailable", out)
 
+    def test_issue_only_when_needed(self):
+        self.assertFalse(dn.needs_attention("success", "success"))
+        for d, r in (("failure", "success"), ("success", "failure"), ("success", ""), ("skipped", "skipped"), ("cancelled", "success")):
+            self.assertTrue(dn.needs_attention(d, r), (d, r))
+
 if __name__ == "__main__":
     unittest.main()
