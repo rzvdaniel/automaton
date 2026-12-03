@@ -152,25 +152,17 @@ jobs:
           path: ${{ runner.temp }}/openapi.json
           retention-days: 3
           if-no-files-found: ignore
-      - name: Build candidate linux-x64 CLI
-        if: steps.versions.outputs.is_candidate == 'true'
-        env:
-          VERSION: ${{ steps.versions.outputs.version }}
-        run: |
-          set -euo pipefail
-          dotnet publish release-src/src/Automaton.Cli/Automaton.Cli.csproj -c Release -r linux-x64 --self-contained true \
-            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
-            -p:Version="$VERSION" -p:AssemblyVersion=1.0.0.0 -p:FileVersion=1.0.0.0 \
-            -o "$RUNNER_TEMP/cli-publish"
-          install -m 0755 "$RUNNER_TEMP/cli-publish/automaton" "$RUNNER_TEMP/automaton-linux-x64"
-      - uses: actions/upload-artifact@v4
-        if: steps.versions.outputs.is_candidate == 'true'
-        with:
-          name: candidate-cli
-          path: ${{ runner.temp }}/automaton-linux-x64
-          retention-days: 3
-  check:
+  # A branch run (not the default branch, no candidate) builds the CLI from the branch with the same definition the
+  # release uses; a release candidate uses the binaries its release run built, and the nightly installs the published files.
+  branch-cli:
     needs: openapi
+    if: github.event_name == 'workflow_dispatch' && github.ref_name != github.event.repository.default_branch && inputs.candidate_run_id == ''
+    uses: ./.github/workflows/cli-binaries.yml
+    with:
+      version: ${{ needs.openapi.outputs.version }}
+  check:
+    needs: [openapi, branch-cli]
+    if: ${{ !cancelled() && needs.openapi.result == 'success' && (needs.branch-cli.result == 'success' || needs.branch-cli.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 210
     permissions:
@@ -260,15 +252,16 @@ jobs:
           ls -la "$RUNNER_TEMP/candidate-bundle"
           echo "BUNDLE_ARCHIVE=$RUNNER_TEMP/candidate-bundle/automaton-server.tar.gz" >> "$GITHUB_ENV"
           echo "BUNDLE_CHECKSUM=$RUNNER_TEMP/candidate-bundle/automaton-server.tar.gz.sha256" >> "$GITHUB_ENV"
-      - uses: actions/download-artifact@v4
-        if: needs.openapi.outputs.is_candidate == 'true'
-        with:
-          name: candidate-cli
-          path: ${{ runner.temp }}/candidate-cli
-      - name: Configure candidate CLI binary
-        if: needs.openapi.outputs.is_candidate == 'true'
+      - name: Download the CLI binary to install
+        if: needs.openapi.outputs.is_candidate == 'true' || needs.branch-cli.result == 'success'
+        env:
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+          IS_CANDIDATE: ${{ needs.openapi.outputs.is_candidate }}
         run: |
           set -euo pipefail
+          src_run="$RUN_ID"; [[ "$IS_CANDIDATE" == true ]] && src_run="$CANDIDATE_RUN_ID"
+          mkdir -p "$RUNNER_TEMP/candidate-cli"
+          gh run download "$src_run" --repo "$GH_REPO" -n cli-linux-x64 -D "$RUNNER_TEMP/candidate-cli"
           chmod +x "$RUNNER_TEMP/candidate-cli/automaton-linux-x64"
           echo "CLI_BINARY=$RUNNER_TEMP/candidate-cli/automaton-linux-x64" >> "$GITHUB_ENV"
       # One server for the run: upgrade and scan, back up, rebuild, fresh install and scan, restore, delete.
