@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests for the install check's fail2ban handling (#2092): the runner is allowlisted before the scans, the
-# destructive checks prove both web jails ban a different address, and the documented thresholds match jail.conf.in.
+# destructive checks prove both web jails ban the runner while its allowlist entry is lifted, and the documented thresholds match jail.conf.in.
 #   bash scripts/tests/install-check-fail2ban-test.sh
 set -euo pipefail
 

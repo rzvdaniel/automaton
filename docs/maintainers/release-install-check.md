@@ -29,7 +29,7 @@ Every release candidate is installed on a throwaway Hetzner server and checked b
 - #1769: `systemctl restart docker`; the `main` Runner reconnects and `automaton deploy` of the hello app works.
 - #1752: the main disk is filled to about 85% with `fallocate`; the disk warning shows on Studio's Home (up to about 7 minutes), then the file is removed.
 - #1762: a listener on port 5432 makes `host_security.py --json` report that port; without it the finding is gone, SSH passwords are off and key login still works.
-- #1761: the password-reset limit answers 429; junk 404s and bad API keys sent from the server itself answer 429 and then fail2ban bans that server-side address on the app ports (HTTP and HTTPS only, never SSH or the Hetzner API), while the runner stays allowlisted; the address is unbanned at the end. Thresholds and the shared-IP reasoning are in `fail2ban.md`.
+- #1761: the password-reset limit answers 429 and rejected API keys answer 429; then the CI runner's allowlist entry is lifted for this step only, its junk 404s and bad API keys get it banned on the app ports (HTTP and HTTPS only, never SSH or the Hetzner API), and it is unbanned and put back. Thresholds and the shared-IP reasoning are in `fail2ban.md`.
 
 Expect about 8 to 10 minutes extra.
 
