@@ -61,7 +61,7 @@ jobs:
       group: agent-finish-${{ inputs.repo }}-${{ inputs.number }}
       cancel-in-progress: false
     runs-on: [self-hosted, agent]
-    timeout-minutes: 180
+    timeout-minutes: 240
     steps:
       - name: Fix once, review and merge the pull request
         env:
