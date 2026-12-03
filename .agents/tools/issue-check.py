@@ -99,6 +99,11 @@ def banned_tool_use(body):
     return False
 
 
+BRANCH_CHECK = re.compile(r"branch[^.
+]{0,40}(?:install[- ]check|release-install-check)|(?:install[- ]check|release-install-check)[^.
+]{0,40}branch", re.IGNORECASE)
+
+
 def missing(body, labels):
     """Names of required sections that are absent, plus Done when and Before work readiness checks."""
     secs = sections(body)

@@ -47,7 +47,7 @@ Create a to-do item for each step and tick them off.
    agent already claimed. Read its parent and blockers and restate its "Done when".
 2. **Build.** Branch from `main`. For a bug, reproduce it first on the surface where it shows (API, CLI or Studio)
    and commit a failing test before the fix. Add tests for new behaviour, including who gets 200, 403 and 404.
-3. **Show it works.** Run each **Done when** check from the issue on the test server or a branch CI run before asking
+3. **Show it works.** Run each **Done when** check from the issue on the test server or in CI before asking
    for review, and paste one proof line per Done when item under **How verified** in the PR (the merge gate warns when
    a Done when item has no proof line). Run the affected test projects and, for Studio,
    `npx vue-tsc --noEmit -p tsconfig.app.json` in `src/automaton-studio-vue`. `main` is green, so every failure is
@@ -66,7 +66,7 @@ Create a to-do item for each step and tick them off.
      `GuidanceOutput_IsByteForByteTheOutputOfTheDatabaseBackedRuntime` fails after an intended change, copy the new SHA-256
      values from its failure output into the `expected` list in `AiGuidanceSeedExportTests.cs`.
    - Docs (`src/automaton-vue/docs`, `docs/`): `node scripts/check-doc-links.mjs`.
-   - Install check (`scripts/ci/release-install-check.sh`): iterate against the test server with `--only <steps> --target <test server>` (e.g. `scripts/ci/release-install-check.sh --only smoke --target <test server>`, never `restore`) to get feedback in minutes, and finish with one full run on the final commit for the merge gate.
+   - Install check (`scripts/ci/release-install-check.sh`): iterate against the test server with `--only <steps> --target <test server>` (e.g. `scripts/ci/release-install-check.sh --only smoke --target <test server>`, never `restore`) to get feedback in minutes. Do not dispatch a branch run: the release runs the check once for everything merged.
 4. **Docs.** Find every user page the change makes wrong: search `src/automaton-vue/docs` for the feature's words
    (commands, labels, messages). Update them in this PR and name them on the Docs line; "none" only with a real reason.
    An app's own `docs/` (apps repository) are part of that app's change too. There is no separate docs walk before a release.
