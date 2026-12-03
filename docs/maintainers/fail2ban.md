@@ -20,4 +20,4 @@ First ban lasts 1 hour; `bantime.increment` multiplies repeat bans by 4 up to 1 
 
 Add it to `ignoreip =` in the `[DEFAULT]` section of `/etc/fail2ban/jail.local` and run `sudo fail2ban-client reload`: all three jails extend that value, so the reload carries it into them. Check with `fail2ban-client get <jail> ignoreip`; lift a ban early with `fail2ban-client set <jail> unbanip <ip>`.
 
-The full install check allowlists the CI runner on the throwaway server before every scan (`allowlist_runner` in `scripts/ci/release-install-check.sh`, throwaway servers only, never the test server or production), and destructive check #1761 proves both web jails still ban a different address that attacks from the server itself.
+The full install check allowlists the CI runner on the throwaway server before every scan (`allowlist_runner` in `scripts/ci/release-install-check.sh`, throwaway servers only, never the test server or production), and destructive check #1761 lifts that entry for its own step to prove both web jails ban and block the runner.

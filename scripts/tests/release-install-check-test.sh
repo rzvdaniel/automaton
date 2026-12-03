@@ -87,6 +87,7 @@ source <(sed -n '/^# restore-depth:begin/,/^# restore-depth:end/p' "$repo/script
 ( depth_is_full() { false; }; mode=all; ! with_restore ) || { echo 'quick run must skip restore'; exit 1; }
 ( depth_is_full() { true; }; mode=all; with_restore ) || { echo 'full run must restore'; exit 1; }
 ( depth_is_full() { false; }; mode=restore; with_restore ) || { echo 'mode restore must restore'; exit 1; }
+( depth_is_full() { false; }; mode=all; RESTORE_WRONG_KEY=1; with_restore ) || { echo 'a wrong-key run must restore'; exit 1; }
 echo 'release-install-check-test: restore depth ok'
 
 # 5. Step selection (--only / --target).

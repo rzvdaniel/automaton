@@ -80,7 +80,7 @@ DEPTH="${DEPTH:-full}"
 depth_is_full() { [[ "$DEPTH" == full ]]; }
 # restore-depth:begin
 # Backup and restore run in the nightly full check (#2090) and whenever mode restore is asked for.
-with_restore() { [[ "$mode" == restore ]] || depth_is_full; }
+with_restore() { [[ "$mode" == restore || "${RESTORE_WRONG_KEY:-}" == 1 ]] || depth_is_full; }
 # restore-depth:end
 SKIPPED_BY_DEPTH='the ZAP baseline and signed-in API scans, the destructive checks and the backup restore'
 

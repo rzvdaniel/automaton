@@ -37,11 +37,11 @@ target_scan=$(grep -A4 '^            scan)' "$script" | tr '\n' ' ')
 [[ "$target_scan" != *fail2ban* && "$target_scan" != *allowlist_runner* ]] \
     || fail_test 'the --target scan step must never touch fail2ban'
 
-# 4. Destructive check #1761: the runner stays allowlisted while both jails ban the server-side address and unban it.
-for needle in 'runner_ignored' 'automaton-scanner' 'automaton-signin' 'server-side attack traffic'; do
+# 4. Destructive check #1761: both jails ban the runner while its allowlist entry is lifted, and unban it.
+for needle in 'runner_ignored' 'automaton-scanner' 'automaton-signin' 'attack traffic from outside'; do
     grep -qF "$needle" "$destructive" || fail_test "destructive-checks.sh #1761 must mention $needle"
 done
-grep -q 'banned_ip="$test_ip"' "$destructive" || fail_test 'the ban target must be the server-side test address'
+grep -q 'banned_ip="$test_ip"' "$destructive" || fail_test 'the ban target must be the logged test address'
 ! grep -q 'banned_ip="$my_ip"\|banned_ip="$logged_ip"' "$destructive" \
     || fail_test 'the ban target must never be the runner address'
 for needle in 'wait_ban automaton-scanner' 'wait_ban automaton-signin' 'set automaton-scanner unbanip' \

@@ -4,8 +4,8 @@
 #   #1769  Docker restarts: the Runner reconnects and an app deploy works afterwards
 #   #1752  the main disk fills past 80%: Studio's Home shows the disk warning
 #   #1762  the installer's SSH and firewall check sees an extra open port and changes nothing; key login still works
-#   #1761  password-reset limit answers 429; junk 404s and bad API keys sent from the server itself get a fail2ban
-#          ban of that server-side address on the app ports only, then unbanned (the runner is allowlisted, #2092)
+#   #1761  password-reset limit answers 429; junk 404s and bad API keys sent from this runner get a fail2ban
+#          ban on the app ports only, then unbanned (its allowlist entry is lifted for this step only, #2092)
 # Environment: DOMAIN, EMAIL, PASSWORD (never printed), SERVER_IP, SSH_KEY (file), and GITHUB_STEP_SUMMARY (optional).
 # Each check prints PASS or FAIL with its issue and appends the line to the run summary; any FAIL fails the run after
 # every check ran and the server is put back (disk file removed, listener stopped, address unbanned).
@@ -35,6 +35,7 @@ cleanup() {
     remote "rm -f $fill_file; [ -f $listener_pid_file ] && kill \$(cat $listener_pid_file) 2>/dev/null; rm -f $listener_pid_file" >/dev/null 2>&1 || true
     if [[ -n "$banned_ip" ]]; then
         remote "for j in automaton-signin automaton-scanner; do fail2ban-client set \$j unbanip $banned_ip; done" >/dev/null 2>&1 || true
+        remote "for j in automaton-signin automaton-scanner; do fail2ban-client set \$j addignoreip $banned_ip; done" >/dev/null 2>&1 || true
     fi
 }
 trap cleanup EXIT
@@ -91,9 +92,8 @@ else
     result FAIL 1762 "the SSH and firewall check gave unexpected findings (with port: $with_port; without: $without_port)"
 fi
 
-# #1761: the password-reset limit, then proof that both web jails ban an address that is not the runner's.
-# The throwaway server allowlists the runner before the scans (#2092), so the attack traffic comes from the server
-# itself and the ban, the block and the unban are all observed from there. The Docker restart and the full disk above
+# #1761: the password-reset limit, then proof that both web jails ban, block and unban an outside address.
+# The Docker restart and the full disk above
 # leave the jails with no monitored log file (run 46544667970: "No file is currently monitored"), and Docker's restart
 # rebuilds the DOCKER-USER chain; restart fail2ban so it re-reads the log and re-hooks its chain.
 remote 'systemctl restart fail2ban' >/dev/null 2>&1 || true
@@ -109,22 +109,20 @@ if [[ -n "$my_ip" ]]; then
     ignore_list=$(remote 'fail2ban-client get automaton-scanner ignoreip' 2>/dev/null || true)
     grep -qwF "$my_ip" <<< "$ignore_list" && runner_ignored=yes
 fi
-# The ban target is a container with its own address on its own bridge. A container on Docker's default bridge reaches the
-# server's public name through the bridge gateway (172.18.0.1): Traefik logs that address, but the packets leave the host
-# itself, never cross the FORWARD chain where fail2ban's DOCKER-USER rule sits, so a recorded ban did not block (run
-# 47122888217). From a second bridge the traffic is forwarded like a real client's, with a stable source address.
-remote 'docker network inspect ci-ban-net >/dev/null 2>&1 || docker network create --subnet 172.29.77.0/24 ci-ban-net >/dev/null' >/dev/null 2>&1 || true
-server_client_ip() { # the address Traefik logs for a request made on the server itself: the ban target below
+# The ban target is this runner: a real outside client, whose packets cross the FORWARD chain where fail2ban's
+# DOCKER-USER rule sits (a request from the server itself never does, so its ban did not block, run 47122888217).
+# Its exemption is lifted for this step only and put back by cleanup; SSH stays open (the jails ban web ports only).
+runner_client_ip() { # the address Traefik logs for a request from this runner
     local probe="ci-ban-probe-$RANDOM-$RANDOM"
-    remote "curl() { docker run --rm --network ci-ban-net --ip 172.29.77.10 curlimages/curl \"\$@\"; }; curl -s -o /dev/null -m 10 'https://api.$DOMAIN/api/$probe'" >/dev/null 2>&1 || true
+    http "$API/api/$probe" >/dev/null
+    sleep 2
     remote "bash -s" "$probe" <<'REMOTE' 2>/dev/null
 probe="$1"
 log=$(grep -ho '/[^ ]*access.log' /etc/fail2ban/jail.d/automaton.conf | head -n1)
 grep -F "/$probe" "$log" 2>/dev/null | tail -n 1 | grep -o '"ClientHost":"[^"]*' | cut -d'"' -f4
 REMOTE
 }
-# Probes run from a container: traffic from the host itself never crosses the FORWARD chain, where fail2ban bans (DOCKER-USER).
-server_health() { remote "docker pull -q curlimages/curl >/dev/null 2>&1; curl() { docker run --rm --network ci-ban-net --ip 172.29.77.10 curlimages/curl \"\$@\"; }; curl -s -o /dev/null -m 20 -w '%{http_code}' 'https://api.$DOMAIN/health'" 2>/dev/null || true; }
+server_health() { http "$API/health"; }
 jail_bans() { # $1 jail $2 ip
     remote "fail2ban-client status $1" 2>/dev/null | grep -E 'Banned IP list:' | grep -qwF "$2"
 }
@@ -136,47 +134,34 @@ wait_ban() { # $1 jail $2 ip: up to a minute for failures to travel from Traefik
     done
     return 1
 }
-test_ip=$(server_client_ip || true)
+test_ip=$(runner_client_ip || true)
 test_ip_usable=no
-if [[ -n "$test_ip" && "$test_ip" =~ ^[0-9a-fA-F.:]+$ && "$test_ip" != "$my_ip" ]]; then
-    ignore_list=$(remote 'fail2ban-client get automaton-signin ignoreip' 2>/dev/null || true)
-    grep -qwF "$test_ip" <<< "$ignore_list" || test_ip_usable=yes
-fi
+if [[ -n "$test_ip" && "$test_ip" =~ ^[0-9a-fA-F.:]+$ ]]; then test_ip_usable=yes; fi
 scanner_ban=no; scanner_blocked=no; scanner_unbanned=no
 signin_ban=no; signin_blocked=no; signin_unbanned=no
 key_429=no
 if [[ "$test_ip_usable" == yes ]]; then
     banned_ip="$test_ip"
-    # Scanner jail: 60 junk-path 404s from the server (the jail needs 20 in 60 seconds).
-    remote "bash -s" "$DOMAIN" <<'REMOTE' >/dev/null 2>&1 || true
-curl() { docker run --rm --network ci-ban-net --ip 172.29.77.10 curlimages/curl "$@"; }
-for i in $(seq 1 60); do
-    curl -s -o /dev/null -m 10 "https://api.$1/.env?ci-scan-proof=$i" || true
-done
-REMOTE
+    remote "for j in automaton-signin automaton-scanner; do fail2ban-client set \$j delignoreip $test_ip; done" >/dev/null 2>&1 || true
+    # Scanner jail: 60 junk-path 404s (the jail needs 20 in 60 seconds).
+    for i in $(seq 1 60); do http -m 5 "$API/.env?ci-scan-proof=$i" >/dev/null; jail_bans automaton-scanner "$test_ip" && break; done
     if wait_ban automaton-scanner "$test_ip"; then
         scanner_ban=yes
         [[ "$(server_health)" == 000 ]] && scanner_blocked=yes
         remote "fail2ban-client set automaton-scanner unbanip $test_ip" >/dev/null 2>&1 || true
         [[ "$(server_health)" == 200 ]] && scanner_unbanned=yes
     fi
-    # Sign-in jail: bad API keys from the server until 429, then more rejected keys (the jail needs 10 failure
-    # lines in its window; the 429 lines count too).
-    key_429_out=$(remote "bash -s" "$DOMAIN" <<'REMOTE' 2>/dev/null || true
-curl() { docker run --rm --network ci-ban-net --ip 172.29.77.10 curlimages/curl "$@"; }
-for i in $(seq 1 60); do
-    code=$(curl -s -o /dev/null -m 10 -w '%{http_code}' -H 'X-API-Key: ci-bad-key' "https://api.$1/api/home" || true)
-    if [ "$code" = 429 ]; then echo yes; break; fi
-done
-REMOTE
-)
-    [[ "$key_429_out" == yes ]] && key_429=yes
-    remote "bash -s" "$DOMAIN" <<'REMOTE' >/dev/null 2>&1 || true
-curl() { docker run --rm --network ci-ban-net --ip 172.29.77.10 curlimages/curl "$@"; }
-for i in $(seq 1 25); do
-    curl -s -o /dev/null -m 10 -H 'X-API-Key: ci-bad-key' "https://api.$1/api/home" || true
-done
-REMOTE
+    # Sign-in jail: bad API keys until 429, then more rejected keys (the jail needs 10 failure lines in its window;
+    # the 429 lines count too, so it may ban before the loops end).
+    for _ in $(seq 1 60); do
+        code=$(http -m 5 -H 'X-API-Key: ci-bad-key' "$API/api/home")
+        [[ "$code" == 429 ]] && { key_429=yes; break; }
+        [[ "$code" == 000 ]] && break
+    done
+    for _ in $(seq 1 25); do
+        jail_bans automaton-signin "$test_ip" && break
+        http -m 5 -H 'X-API-Key: ci-bad-key' "$API/api/home" >/dev/null
+    done
     if wait_ban automaton-signin "$test_ip"; then
         signin_ban=yes
         [[ "$(server_health)" == 000 ]] && signin_blocked=yes
@@ -187,7 +172,7 @@ fi
 if [[ "$reset_429" == yes && "$runner_ignored" == yes && "$test_ip_usable" == yes && "$key_429" == yes \
     && "$scanner_ban" == yes && "$scanner_blocked" == yes && "$scanner_unbanned" == yes \
     && "$signin_ban" == yes && "$signin_blocked" == yes && "$signin_unbanned" == yes ]]; then
-    result PASS 1761 "the password-reset limit answered 429, the runner stayed allowlisted, and both jails banned server-side attack traffic ($test_ip) on the app ports and unbanned it"
+    result PASS 1761 "the password-reset limit answered 429, the runner stayed allowlisted, and both jails banned attack traffic from outside ($test_ip) on the app ports and unbanned it"
 else
     result FAIL 1761 "rate limit, allowlist or ban proof missing (reset 429: $reset_429, runner allowlisted: $runner_ignored, ban target: ${test_ip:-none} usable: $test_ip_usable, API key 429: $key_429, scanner banned: $scanner_ban blocked: $scanner_blocked unbanned: $scanner_unbanned, signin banned: $signin_ban blocked: $signin_blocked unbanned: $signin_unbanned)"
     # Help the next run: are the jails up, did they see failures, did Traefik log the failure header?
