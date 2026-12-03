@@ -28,9 +28,9 @@ Nothing else is re-checked. A merged PR without a proof line for a **Done when**
 merge gate should have refused it), checked in full here.
 
 **Result:** one comment on the release summary issue: pass, or the findings. Pass means verification is done; the release may go to
-production (owner says "deploy") once the install check has passed too. A spot-check that fails gets `verification-failed` on its issue and a fix-forward
-issue in Ready for agents; it blocks the release only when it would harm production (data loss, security, users
-locked out, a broken upgrade). Anything else ships and is fixed in the next release.
+production (owner says "deploy") once the install check has passed too. A spot-check that fails gets `verification-failed` on its issue; reopen the issue or file a fix-forward
+issue in Ready for agents, and add `prod-harm` only when it would harm production (data loss, security, users
+locked out, a broken upgrade). Only `prod-harm` blocks the deploy. Anything else ships and is fixed in the next release.
 An install-check failure the previous release also had is not a regression: it does not block the deploy and becomes an issue.
 
 Risky changes (Runner, migrations, install or update scripts) get a release of their own, so a failure points at one change.
@@ -51,7 +51,7 @@ the command Studio shows under **Runners → Upgrade runner**.
 ## Automatic start
 
 The `Verify release` workflow (`.github/workflows/verify-release.yml`) starts right after a release upgrades the test
-server (Agent Keeper starts it for missed or manual upgrades), ensures the pinned `"Release X.Y.Z"` issue exists, runs the release check (`.agents/jobs/verify-release.md`) once per new version, and posts one summary comment (`verified`, `verified-env-gap`, `verified-partial`, `failed`, `not spot-checked`, `ready to deploy: yes/no`) derived from the release's commits/PRs via `.agents/tools/release-summary.py`. After a failed run delete the state file
+server (Agent Keeper starts it for missed or manual upgrades), ensures the pinned `"Release X.Y.Z"` issue exists, runs the release check (`.agents/jobs/verify-release.md`) once per new version, and posts one summary comment (`verified`, `verified-env-gap`, `verified-partial`, `failed`, `prod-harm`, `not spot-checked`, `ready to deploy: yes/no`) derived from the release's commits/PRs via `.agents/tools/release-summary.py`. After a failed run delete the state file
 (`~/.local/state/automaton/verified-version`) and run `gh workflow run verify-release.yml`.
 
 ## Test accounts
@@ -185,7 +185,9 @@ Once that site answers (`curl -s -o /dev/null -w '%{http_code}' https://runner-0
 - Spot-checked issues get `verified`, `verified-env-gap` (only items the test server cannot show; never website pages once the test server serves them, see Website pages; the proof names
   what is missing) or `verification-failed`. Other issues get no label: their PR proof is the verification.
 - `verification-failed`: comment the findings and move the card to `Ready for agents`
-  (`bash .agents/tools/agent-board.sh move <owner/repo> <number> "Ready for agents"`).
+  (`bash .agents/tools/agent-board.sh move <owner/repo> <number> "Ready for agents"`). Add `prod-harm`
+  only when the failure would harm production (data loss, security, users locked out, a broken upgrade);
+  other failures reopen the issue or get a fix-forward issue without `prod-harm` and do not block the deploy.
 - **Closing:** issues close at merge (`Closes #N`). A `verification-failed` spot-check reopens its issue and moves it to
   `Ready for agents`. The release summary issue lists what each deploy shipped.
 
