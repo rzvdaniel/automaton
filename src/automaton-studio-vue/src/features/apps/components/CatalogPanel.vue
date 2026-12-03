@@ -231,25 +231,27 @@ async function installFromUrl() {
           @open="details = app"
         >
           <template #meta>
-            <span v-if="updateOf(app)" class="catalog-update" data-testid="catalog-update">
-              <span class="catalog-update__pill">{{ isRetryOnly(updateOf(app)!) ? 'Last deploy failed' : 'Update available' }}</span>
-              <template v-if="updateOf(app)!.deployFailed"> {{ shortReason(updateOf(app)!.deployError) }}</template>
+            <span v-if="updateOf(app)?.deployFailed" class="catalog-update" data-testid="catalog-update">
+              <span class="catalog-update__pill">Last deploy failed</span>
+              {{ shortReason(updateOf(app)!.deployError) }}
             </span>
-            <PublisherBadge v-if="app.publisher" :publisher="app.publisher" />
+            <span v-if="app.publisher || app.category" class="catalog-byline">
+              <PublisherBadge v-if="app.publisher" :publisher="app.publisher" />
+              <span v-if="app.category" class="catalog-category">
+                <template v-if="app.publisher">· </template>{{ app.category }}<template v-if="app.customSource"> · {{ app.sourceName }}</template>
+              </span>
+            </span>
             <span v-if="access(app)" class="catalog-access">{{ access(app) }}</span>
-          </template>
-          <template #tag>
-            <span class="catalog-category">{{ app.category }}<template v-if="app.customSource"> · {{ app.sourceName }}</template></span>
           </template>
           <template #action>
             <span v-if="app.installedAppId" class="catalog-opened">
-              <a :href="getStudioApplicationUrl(app.installedAppId)" target="_blank" rel="noopener" class="p-button p-component p-button-sm catalog-open" :aria-label="`Open ${catalogName(app.name)}`">Open <i class="pi pi-external-link" aria-hidden="true" /></a>
-              <Button v-if="updateOf(app)" :label="updateLabel(updateOf(app)!)" icon="pi pi-download" size="small" class="btn-small catalog-update-button" :loading="updating.has(app.installedAppId)" :aria-label="`${updateLabel(updateOf(app)!)} ${catalogName(app.name)}`" @click="runUpdate(app)" />
-              <RouterLink :to="{ name: 'app-editor', params: { id: app.installedAppId } }" class="catalog-installed" :aria-label="`Manage ${catalogName(app.name)}`">Manage</RouterLink>
+              <Button v-if="updateOf(app)" :label="updateLabel(updateOf(app)!)" icon="pi pi-download" size="small" class="catalog-update-button" :loading="updating.has(app.installedAppId)" :aria-label="`${updateLabel(updateOf(app)!)} ${catalogName(app.name)}`" @click="runUpdate(app)" />
+              <a :href="getStudioApplicationUrl(app.installedAppId)" target="_blank" rel="noopener" class="p-button p-component p-button-outlined p-button-sm catalog-open" :aria-label="`Open ${catalogName(app.name)}`">Open <i class="pi pi-external-link" aria-hidden="true" /></a>
+              <RouterLink :to="{ name: 'app-editor', params: { id: app.installedAppId } }" class="p-button p-button-text p-button-secondary p-button-icon-only catalog-installed" :aria-label="`Manage ${catalogName(app.name)}`" title="Manage app"><i class="pi pi-cog" aria-hidden="true" /></RouterLink>
             </span>
             <span v-else-if="app.requiresNewerServer" class="catalog-access">Needs Automaton Server {{ app.minServerVersion }} or newer</span>
             <span v-else-if="app.requiresNewerRunner" class="catalog-access">Needs a newer Runner <RouterLink :to="{ name: 'server' }" class="catalog-installed" :aria-label="`Upgrade Runner for ${catalogName(app.name)}`">Upgrade Runner</RouterLink></span>
-            <RouterLink v-else :to="installTo(app)" class="p-button p-component p-button-outlined p-button-sm catalog-install" :aria-label="`Install ${catalogName(app.name)}`">Install</RouterLink>
+            <RouterLink v-else :to="installTo(app)" class="p-button p-component p-button-sm catalog-install" :aria-label="`Install ${catalogName(app.name)}`">Install</RouterLink>
           </template>
         </AppRow>
       </div>
@@ -322,19 +324,23 @@ async function installFromUrl() {
 .apps-empty__line { margin: 0 0 8px; color: var(--ink-soft); }
 .catalog-note { margin: 0; color: var(--ink-soft); }
 .catalog-foot { display: flex; align-items: center; gap: 12px; }
-.catalog-category { flex: none; color: var(--ink-soft); font-size: 12.5px; }
+.catalog-byline { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.catalog-category { flex: none; color: var(--ink-soft); font-size: 12px; }
 .catalog-access { color: var(--ink-soft); font-size: 12px; opacity: 0.85; }
-.catalog-opened { display: inline-flex; align-items: center; gap: 12px; }
+.catalog-opened { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .catalog-update { display: block; margin-top: 2px; color: var(--ink-soft); font-size: 12px; overflow-wrap: anywhere; }
 .catalog-update__pill { padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--signal) 18%, transparent); color: var(--signal-ink); font-family: var(--mono); }
-.catalog-opened { flex-wrap: wrap; justify-content: flex-end; }
+.catalog-update-button.p-button { min-height: 36px; background: var(--signal); border: 1px solid var(--signal); color: var(--paper); border-radius: 999px; font-weight: 600; font-size: 13px; }
+.catalog-update-button.p-button:hover { background: var(--signal-ink); border-color: var(--signal-ink); color: var(--paper); }
 .catalog-installed { flex: none; color: var(--ink-soft); font-family: var(--mono); font-size: 12px; text-decoration: none; }
-.catalog-installed:hover { color: var(--ink); text-decoration: underline; }
-.catalog-install.p-button { flex: none; min-height: 36px; background: transparent; border: 1px solid var(--line); color: var(--ink); border-radius: 999px; font-weight: 600; font-size: 13px; text-decoration: none; }
-.catalog-install.p-button:hover { border-color: var(--signal); background: transparent; color: var(--ink); }
+.catalog-installed:hover { color: var(--ink); }
+.catalog-install.p-button { flex: none; min-height: 36px; background: var(--ink); border: 1px solid var(--ink); color: var(--paper); border-radius: 999px; font-weight: 600; font-size: 13px; text-decoration: none; }
+.catalog-install.p-button:hover { background: var(--ink); border-color: var(--signal); color: var(--paper); }
 .catalog-button { text-decoration: none; }
-.catalog-open.p-button, .catalog-details__open.p-button { background: var(--ink); border-color: var(--ink); color: var(--paper); border-radius: 999px; font-weight: 600; text-decoration: none; gap: 6px; }
-.catalog-open.p-button:hover, .catalog-details__open.p-button:hover { background: var(--ink); border-color: var(--signal); color: var(--paper); }
+.catalog-open.p-button { min-height: 36px; background: transparent; border: 1px solid var(--line); color: var(--ink); border-radius: 999px; font-weight: 600; font-size: 13px; text-decoration: none; gap: 6px; }
+.catalog-open.p-button:hover { border-color: var(--signal); background: transparent; color: var(--ink); }
+.catalog-details__open.p-button { background: var(--ink); border-color: var(--ink); color: var(--paper); border-radius: 999px; font-weight: 600; text-decoration: none; gap: 6px; }
+.catalog-details__open.p-button:hover { background: var(--ink); border-color: var(--signal); color: var(--paper); }
 .catalog-details__install.p-button { background: var(--ink); border-color: var(--ink); color: var(--paper); border-radius: 999px; font-weight: 600; }
 .catalog-details__install.p-button:hover { background: var(--ink); border-color: var(--signal); color: var(--paper); }
 .catalog-details { display: flex; flex-direction: column; gap: 12px; }

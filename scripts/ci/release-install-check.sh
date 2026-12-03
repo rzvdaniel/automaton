@@ -1076,7 +1076,6 @@ REMOTE
         [[ -n "$tls_args" ]] || point_dns
         wait_ssh
         install_from_bundle
-        install_cli_binary
     else
         make_user_data "$tag" "$domain" "$work/user-data-b"
         hcloud server rebuild "$server_id" --image ubuntu-24.04 --user-data-from-file "$work/user-data-b" >/dev/null \
@@ -1085,6 +1084,7 @@ REMOTE
         [[ -n "$tls_args" ]] || point_dns
         wait_ssh
     fi
+    install_cli_binary
     wait_healthy
     step 'Wait for first-boot install to finish'
     wait_install_lock

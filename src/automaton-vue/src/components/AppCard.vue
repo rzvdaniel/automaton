@@ -36,18 +36,15 @@ const cover = computed(() => coverTone(props.category))
     <div v-else class="app-card-cover bare" :style="{ background: cover }" aria-hidden="true" />
     <div v-if="kind === 'catalog'" class="app-card-body">
       <div class="app-card-top">
-        <img v-if="iconUrl" :src="iconUrl" alt="" class="app-card-icon" loading="lazy" />
-        <div v-else class="app-card-icon mark" aria-hidden="true">{{ mark }}</div>
-        <span class="app-card-pill">{{ category.toLowerCase() }}</span>
+        <div class="app-card-title">
+          <img v-if="iconUrl" :src="iconUrl" alt="" class="app-card-icon" loading="lazy" />
+          <div v-else class="app-card-icon mark" aria-hidden="true">{{ mark }}</div>
+          <h3 class="app-card-name">{{ name }}</h3>
+        </div>
+        <span class="app-card-pill">{{ category }}</span>
       </div>
-      <div class="app-card-main">
-        <h3 class="app-card-name">{{ name }}</h3>
-        <span class="app-card-by">by {{ author }}</span>
-        <p class="app-card-summary">{{ summary }}</p>
-      </div>
-      <div class="app-card-foot">
-        <span class="app-card-licence">{{ licence || 'Licence not stated' }}</span>
-      </div>
+      <p class="app-card-summary">{{ summary }}</p>
+      <span class="app-card-by">by {{ author }}<template v-if="licence"> · {{ licence }}</template></span>
     </div>
     <div v-else class="app-card-live-body">
       <div class="app-card-live-row">
@@ -65,7 +62,7 @@ const cover = computed(() => coverTone(props.category))
   display: flex;
   flex-direction: column;
   border: 1px solid var(--line);
-  border-radius: 20px;
+  border-radius: 16px;
   background: var(--card, var(--paper));
   overflow: hidden;
   color: var(--ink);
@@ -77,36 +74,36 @@ const cover = computed(() => coverTone(props.category))
 .app-card-cover {
   display: block;
   width: 100%;
-  aspect-ratio: 16 / 9;
-  object-fit: cover;
-  background: var(--line);
-}
-.is-live .app-card-cover {
-  aspect-ratio: auto;
   height: 164px;
+  object-fit: cover;
+  object-position: top;
+  background: var(--line);
 }
 .app-card-body {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 0 22px 22px;
+  gap: 8px;
+  padding: 16px 18px 18px;
   flex: 1;
 }
 .app-card-top {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-top: -32px;
+  gap: 10px;
+}
+.app-card-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
 }
 .app-card-icon {
-  width: 72px;
-  height: 72px;
+  width: 28px;
+  height: 28px;
   flex: none;
-  border-radius: 18px;
+  border-radius: 7px;
   object-fit: cover;
-  border: 4px solid var(--card, var(--paper));
-  box-shadow: 0 4px 14px rgba(23, 24, 28, 0.12);
 }
 .app-card-icon.mark {
   background: var(--brand-wash);
@@ -114,47 +111,38 @@ const cover = computed(() => coverTone(props.category))
   display: flex;
   align-items: center;
   justify-content: center;
-  font: 500 20px var(--mono);
+  font: 600 12px var(--mono);
 }
 .app-card-pill {
-  font: 400 12px var(--mono);
-  padding: 3px 10px;
+  flex: none;
+  font: 400 11.5px var(--mono);
+  padding: 2px 9px;
   border-radius: 999px;
   border: 1px solid var(--line);
   color: var(--soft);
   background: var(--card, var(--paper));
   white-space: nowrap;
 }
-.app-card-main {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  flex: 1;
-}
 .app-card-name {
   margin: 0;
-  font: 700 21px var(--display);
-}
-.app-card-by {
-  font-size: 14px;
-  color: var(--soft);
+  font: 700 18px var(--display);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .app-card-summary {
-  margin: 6px 0 0;
-  font-size: 15.5px;
-  line-height: 1.5;
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.48;
   color: var(--soft);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  flex: 1;
 }
-.app-card-foot {
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
-}
-.app-card-licence {
-  font: 400 12px var(--mono);
+.app-card-by {
+  font-size: 13px;
   color: var(--soft);
 }
 .is-live {
