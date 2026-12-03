@@ -24,7 +24,8 @@ gate_out() {
   python3 "$tools/merge-gate.py" "$1" --repo "$repo" 2>&1
 }
 # non_review_rows: FAIL rows other than review and security (a traceback has no FAIL rows)
-non_review_rows() { grep '^FAIL ' <<<"$1" | grep -v -E '^FAIL +(review|security):' || true; }
+# A hold row is not fixable by code (#2118): it starts no fix round and keeps the PR unmerged with its reason.
+non_review_rows() { grep '^FAIL ' <<<"$1" | grep -v -E '^FAIL +(review|security|hold):' || true; }
 # One pipeline for every tool (#2116): check, one fix round, review, merge, or Inbox with the reason.
 for pr in $(prs_json open); do
   out=$(gate_out "$pr") && { python3 "$tools/merge-gate.py" "$pr" --repo "$repo" --merge >/dev/null 2>&1 || true; continue; }
