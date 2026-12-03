@@ -9,6 +9,7 @@ namespace Automaton.Runner.Console.Services;
 /// </summary>
 public sealed class HostHealthCollector(AppDiskMeasurer appDisk)
 {
+    private readonly CrashLoopReader crashLoops = new();
     private const string DockerSocket = "/var/run/docker.sock";
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(60);
 
@@ -37,7 +38,8 @@ public sealed class HostHealthCollector(AppDiskMeasurer appDisk)
             cpus, cpuPercent, load?.Load1, load?.Load5, load?.Load15, memory?.Total, memory?.Available,
             disk?.Total, disk?.Available, docker?.Images, docker?.Containers, docker?.Volumes, docker?.BuildCache,
             files.Pending, files.Security, files.RebootRequired, files.RebootSince,
-            typeof(HostHealthCollector).Assembly.GetName().Version?.ToString(), dockerApps?.UnusedImages, apps, fail2Ban, disks, hostSecurity);
+            typeof(HostHealthCollector).Assembly.GetName().Version?.ToString(), dockerApps?.UnusedImages, apps, fail2Ban, disks, hostSecurity,
+            await crashLoops.ReadAsync(token));
     }
 
     private async Task<(
@@ -167,6 +169,12 @@ public sealed class HostHealthCollector(AppDiskMeasurer appDisk)
         if (string.IsNullOrWhiteSpace(image)) return (null, null);
         var result = await RunAsync("docker", HostCleanupService.HostCommand(image, "sh", "-c", UpdateCountScript), token);
         return result?.ExitCode == 0 ? HostHealthParsers.ParseUpdateCounts(result.Output) : (null, null);
+    }
+
+    internal static async Task<string?> DockerGetAsync(string path, CancellationToken token)
+    {
+        var result = await RunAsync("curl", ["--silent", "--fail", "--max-time", "10", "--unix-socket", DockerSocket, "-g", "http://localhost" + path], token);
+        return result?.ExitCode == 0 ? result.Output : null;
     }
 
     internal sealed record CommandResult(int ExitCode, string Output);

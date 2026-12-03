@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using Automaton.Core.Models;
 using Automaton.Runner.Console.Services;
+using Automaton.Runner.Console.Models;
 using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
 
@@ -720,6 +721,19 @@ public sealed class RunnerRuntimeContainerManagerTests
         await manager.ProbeRestartingAsync(CancellationToken.None);
         Assert.That(IsFailed(registry, appId, targetId), Is.True);
         await manager.StopAsync(CancellationToken.None);
+    }
+
+    [Test]
+    public async Task ProbeQueuesNoOperationOnABrokeredRunner()
+    {
+        var calls = 0;
+        var brokered = new BrokeredApplicationContainerRuntime(
+            (_, _) => { calls++; return Task.FromResult(new HostContainerExecutionResponse()); },
+            () => Task.FromResult<RunnerInstallationProfile?>(null));
+        var manager = new RunnerRuntimeContainerManager(new RunnerWorkspaceService(), new RunnerRuntimeRegistry(), brokered,
+            NullLogger<RunnerRuntimeContainerManager>.Instance) { ProbeInterval = TimeSpan.Zero };
+        await manager.ProbeRestartingAsync(CancellationToken.None);
+        Assert.That(calls, Is.Zero);
     }
 
     [Test]

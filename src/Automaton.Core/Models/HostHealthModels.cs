@@ -30,7 +30,11 @@ public sealed record MachineHostHealth(
     IReadOnlyList<AppDiskUsage>? AppDisk = null,
     Fail2BanStatus? Fail2Ban = null,
     IReadOnlyList<HostDisk>? Disks = null,
-    HostSecurityStatus? HostSecurity = null);
+    HostSecurityStatus? HostSecurity = null,
+    IReadOnlyList<CrashLoopingApp>? CrashLooping = null);
+
+/// <summary>An app container Docker keeps restarting (restarting now, or its restart count went up since the last report).</summary>
+public sealed record CrashLoopingApp(Guid AppId, Guid DeploymentTargetId);
 
 /// <summary>
 /// One disk of the host: the main disk (mounted at <c>/</c>) and, when Docker keeps its data on another disk, that disk

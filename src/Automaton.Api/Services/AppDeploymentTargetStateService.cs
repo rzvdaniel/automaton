@@ -22,9 +22,14 @@ public sealed class AppDeploymentTargetStateService(ApplicationDbContext dataCon
         var targets = await dataContext.AppDeploymentTargets
             .Where(target => byTarget.Keys.Contains(target.Id) && target.ExecutionRunnerId == runnerId)
             .ToListAsync(cancellationToken);
+        // The host health report owns "crash-looping": a Runner's own state report must not recover a target it lists.
+        var crashLooping = reports.Any(item => !item.Failed)
+            ? await Automaton.Api.ServerHealth.HostHealthReportService.CrashLoopingTargetsAsync(dataContext, cancellationToken)
+            : [];
         foreach (var target in targets)
         {
             var report = byTarget[target.Id];
+            if (!report.Failed && crashLooping.Contains(target.Id)) continue;
             if (report.AppId != target.WebAppId) continue;
             if (report.Failed && target.Status == DeploymentTargetStatus.Running)
             {
