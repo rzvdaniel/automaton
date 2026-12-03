@@ -7,8 +7,6 @@
 #   release-install-check.sh all              the three in one run on ONE server: upgrade $PREVIOUS to $VERSION and scan, back up,
 #                                             rebuild (hcloud server rebuild), fresh install and scan, destructive checks (destructive-checks.sh,
 #                                             #1817), restore, check, delete
-#   release-install-check.sh upgradepath      the upgrade half of "all" on its own server (the release workflow runs it beside freshpath, #2125)
-#   release-install-check.sh freshpath        the rest of "all" on its own server: install, back up, rebuild, fresh install checks, restore
 #   release-install-check.sh fullscan        install $VERSION, run the checks, then the weekly signed-in full ZAP scan (release-full-scan.sh,
 #                                             active scan: junk data, so only here on a throwaway server); needs API_SPEC
 #   release-install-check.sh sweep            delete leftover automaton-ci servers, SSH keys and DNS records older than $MAX_AGE_MINUTES (default 240); fails if any
@@ -80,7 +78,11 @@ TARGET_DOMAIN=''
 # DEPTH=quick (#2090) skips the ZAP scans and the destructive checks (the nightly run covers them); full (default) runs everything.
 DEPTH="${DEPTH:-full}"
 depth_is_full() { [[ "$DEPTH" == full ]]; }
-SKIPPED_BY_DEPTH='the ZAP baseline and signed-in API scans and the destructive checks'
+# restore-depth:begin
+# Backup and restore run in the nightly full check (#2090) and whenever mode restore is asked for.
+with_restore() { [[ "$mode" == restore ]] || depth_is_full; }
+# restore-depth:end
+SKIPPED_BY_DEPTH='the ZAP baseline and signed-in API scans, the destructive checks and the backup restore'
 
 normalize_target() {
     local t="${1,,}"
@@ -375,7 +377,7 @@ if [[ -n "$TARGET_DOMAIN" ]]; then
     exit 0
 fi
 
-[[ "$mode" == fresh || "$mode" == upgrade || "$mode" == restore || "$mode" == all || "$mode" == fullscan || "$mode" == upgradepath || "$mode" == freshpath ]] || fail "Unknown mode $mode"
+[[ "$mode" == fresh || "$mode" == upgrade || "$mode" == restore || "$mode" == all || "$mode" == fullscan ]] || fail "Unknown mode $mode"
 
 work=$(mktemp -d); server_id=''; ssh_key_id=''; ip=''; zone_id=''; extra_domains=(); zap_pull_pid=''
 ssh_opts=(-i "$work/key" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=10)
@@ -404,7 +406,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-first="$VERSION"; [[ "$mode" == upgrade || "$mode" == all || "$mode" == upgradepath ]] && first="${PREVIOUS:?PREVIOUS is required for upgrade}"
+first="$VERSION"; [[ "$mode" == upgrade || "$mode" == all ]] && first="${PREVIOUS:?PREVIOUS is required for upgrade}"
 for v in "$first" "$VERSION"; do [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][a-zA-Z0-9.-]+)?$ ]] || fail "Bad version $v"; done
 tag="server-v$first"
 
@@ -415,7 +417,7 @@ if [[ -n "${BUNDLE_ARCHIVE:-}" ]]; then
     use_bundle=true
 fi
 first_from_bundle=false
-if $use_bundle && [[ "$mode" != upgrade && "$mode" != all && "$mode" != upgradepath ]]; then
+if $use_bundle && [[ "$mode" != upgrade && "$mode" != all ]]; then
     first_from_bundle=true
 fi
 
@@ -426,8 +428,7 @@ if $first_from_bundle; then
 else
     first_installer=$(curl -fsSL "https://github.com/rzvdaniel/automaton/releases/download/$tag/install-automaton.sh" || true)
 fi
-# upgradepath runs beside freshpath (#2125) and the shared certificate covers one fixed name only, so it asks Let's Encrypt on its own sub-domain.
-if [[ "$mode" != upgradepath && -n "${CI_TLS_CERT:-}" && -n "${CI_TLS_KEY:-}" && "$first_installer" == *--cert-file* ]]; then
+if [[ -n "${CI_TLS_CERT:-}" && -n "${CI_TLS_KEY:-}" && "$first_installer" == *--cert-file* ]]; then
     # The runs are one at a time (workflow concurrency group), so the fixed names never collide.
     domain="ci.$zone_name"
     tls_args='--tls-mode custom --cert-file /root/ci-cert.pem --key-file /root/ci-key.pem'
@@ -968,7 +969,7 @@ REMOTE
     summary "- schedule ran: passed"
 }
 
-if [[ "$mode" == upgrade || "$mode" == all || "$mode" == upgradepath ]]; then
+if [[ "$mode" == upgrade || "$mode" == all ]]; then
     step "Write app data marker before upgrade"
     upgrade_app_id=$(remote 'export PATH="$HOME/.local/bin:$PATH"; automaton apps --json' | jq -r '[.apps[] | select((.name // .Name) | startswith("CI Hello"))][0] | (.id // .Id) // empty')
     [[ -n "$upgrade_app_id" ]] || fail 'Upgrade data check: the CI Hello app is not on the first install'
@@ -1042,14 +1043,9 @@ REMOTE
     remote 'rm -rf /root/hello'
     checks "after the upgrade to $VERSION" upgrade
 fi
-if [[ "$mode" == upgradepath ]]; then
-    scan "upgrade"
-    summary "- upgradepath: passed"
-    echo "All checks passed ($mode)"
-    exit 0
-fi
-if [[ "$mode" == restore || "$mode" == all || "$mode" == freshpath ]]; then
+if [[ "$mode" == restore || "$mode" == all ]]; then
     [[ "$mode" == all ]] && scan "upgrade"
+    if with_restore; then
     step 'Create an app marker and a backup on the first install'
     app_id=$(remote 'export PATH="$HOME/.local/bin:$PATH"; automaton apps --json' | jq -r '[.apps[] | select((.name // .Name) | startswith("CI Hello"))][0] | (.id // .Id) // empty')
     [[ -n "$app_id" ]] || fail 'Restore check: the CI Hello app is not on the first install'
@@ -1069,6 +1065,7 @@ REMOTE
     [[ -s "$work/backup-key" ]] || fail 'Restore check: the backup key is empty'
     scp "${ssh_opts[@]}" "root@$ip:$archive_path" "$work/backup.tar.age" >/dev/null
     old_password="$password"
+    fi
 
     step "Rebuild the same server (fresh install of $VERSION)"
     tag="server-v$VERSION"
@@ -1096,7 +1093,7 @@ REMOTE
     wait_healthy
     step 'Wait for first-boot install to finish'
     wait_install_lock
-    if [[ "$mode" == all || "$mode" == freshpath ]]; then
+    if [[ "$mode" == all ]]; then
         password=''
         checks "fresh install of $VERSION" fresh
         scan "fresh install" api
@@ -1107,6 +1104,11 @@ REMOTE
         DOMAIN="$domain" EMAIL="$email" PASSWORD="$password" SERVER_IP="$ip" SSH_KEY="$work/key" \
             bash "$(dirname "${BASH_SOURCE[0]}")/destructive-checks.sh" || fail 'A destructive check failed (see the lines above)'
         fi
+    fi
+
+    if ! with_restore; then
+        echo "All checks passed ($mode)"
+        exit 0
     fi
 
     step 'Restore the backup with the key'
