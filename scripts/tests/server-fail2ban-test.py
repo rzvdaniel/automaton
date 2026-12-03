@@ -56,6 +56,25 @@ class FilterTests(unittest.TestCase):
 
 
 class InstallScriptTests(unittest.TestCase):
+    def test_web_jail_thresholds_leave_headroom_for_shared_addresses(self):
+        text = (SOURCE / 'jail.conf.in').read_text()
+
+        def section(name):
+            lines, inside = [], False
+            for line in text.splitlines():
+                if line.startswith('['):
+                    inside = line == f'[{name}]'
+                elif inside:
+                    lines.append(line)
+            return '\n'.join(lines)
+
+        for name, retry, find, ban in (('automaton-scanner', '30', '60', '1h'),
+                                       ('automaton-signin', '20', '600', '1h')):
+            part = section(name)
+            self.assertIn(f'maxretry = {retry}', part, name)
+            self.assertIn(f'findtime = {find}', part, name)
+            self.assertIn(f'bantime = {ban}', part, name)
+
     def test_writes_jails_and_logrotate_and_keeps_owner_ignoreip(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)

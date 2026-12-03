@@ -551,6 +551,61 @@ wait_healthy() { # until the API answers; stops at once when the install gave up
 }
 # healthy-wait:end
 
+# fail2ban-allowlist:begin
+allowlist_runner() { # $1 LABEL: this runner's address never trips the throwaway server's fail2ban (#2092)
+    step "Allowlist this runner in fail2ban ($1)"
+    local probe="ci-runner-probe-$run_id"
+    # A 404 only this runner requests (under /api/ so no jail counts it): the access log then names the exact
+    # address the jails would ban, which can differ from the address SSH sees.
+    curl -s -o /dev/null -m 20 "https://api.$domain/api/$probe" >/dev/null 2>&1 || true
+    remote "bash -s" "$probe" <<'REMOTE' || fail "$1: could not allowlist this runner in fail2ban (see the lines above)"
+set -euo pipefail
+probe="$1"
+ssh_ip="${SSH_CONNECTION%% *}"
+log=$(grep -ho '/[^ ]*access.log' /etc/fail2ban/jail.d/automaton.conf 2>/dev/null | head -n1 || true)
+[ -n "$log" ] || { echo 'no Traefik access log in /etc/fail2ban/jail.d/automaton.conf (are the Automaton jails installed?)' >&2; exit 1; }
+logged_ip=$(grep -F "/$probe" "$log" 2>/dev/null | tail -n 1 | grep -o '"ClientHost":"[^"]*' | cut -d'"' -f4 || true)
+ips=$(python3 -c '
+import ipaddress, sys
+seen = []
+for tok in sys.argv[1:]:
+    try: ip = str(ipaddress.ip_address(tok))
+    except ValueError: continue
+    if ip not in seen: seen.append(ip)
+print(" ".join(seen))' "$ssh_ip" "$logged_ip")
+[ -n "$ips" ] || { echo 'no runner address found (SSH and the access log gave nothing)' >&2; exit 1; }
+python3 - "$ips" <<'PY'
+import configparser, sys
+path = '/etc/fail2ban/jail.local'
+cfg = configparser.ConfigParser(allow_no_value=True, interpolation=None)
+cfg.optionxform = str
+cfg.read(path)
+have = cfg['DEFAULT'].get('ignoreip', '').split()
+for ip in sys.argv[1].split():
+    if ip not in have:
+        have.append(ip)
+cfg['DEFAULT']['ignoreip'] = ' '.join(have)
+with open(path, 'w') as f:
+    cfg.write(f)
+PY
+fail2ban-client reload >/dev/null
+# Both web jails extend the [DEFAULT] ignoreip, so the reload carries the runner into them; prove it.
+for jail in automaton-scanner automaton-signin; do
+    listed=$(fail2ban-client get "$jail" ignoreip 2>/dev/null || true)
+    for ip in $ips; do
+        grep -qwF "$ip" <<< "$listed" || { echo "jail $jail does not list $ip in ignoreip" >&2; exit 1; }
+    done
+done
+echo "runner allowlisted in fail2ban: $ips"
+REMOTE
+    # A scan that started before the allowlist landed may already have banned us; lifting it is a no-op otherwise.
+    for jail in automaton-scanner automaton-signin; do
+        remote "fail2ban-client set $jail unbanip --all" >/dev/null 2>&1 || true
+    done
+    summary "- $1: this runner is in fail2ban ignoreip on the throwaway server"
+}
+# fail2ban-allowlist:end
+
 wait_ssh() {
     local n
     for n in $(seq 1 60); do remote true 2>/dev/null && return 0; sleep 5; done
@@ -715,6 +770,7 @@ fi
 scan() { # scan LABEL [api]: "api" adds the signed-in scan of the whole API (fresh installs only)
     step_selected scan || return 0
     depth_is_full || return 0
+    allowlist_runner "$1"
     step "External scan ($1)"
     if [[ -n "$zap_pull_pid" ]]; then
         wait "$zap_pull_pid" 2>/dev/null || true
@@ -1101,6 +1157,7 @@ REMOTE
         check_email_delivery
         check_schedule_and_secret
         if depth_is_full; then
+        allowlist_runner destructive   # the scans may be skipped (--only), the ban check needs the runner exempt
         step 'Destructive checks (Docker restart, full disk, SSH and firewall, ban)'
         DOMAIN="$domain" EMAIL="$email" PASSWORD="$password" SERVER_IP="$ip" SSH_KEY="$work/key" \
             bash "$(dirname "${BASH_SOURCE[0]}")/destructive-checks.sh" || fail 'A destructive check failed (see the lines above)'
@@ -1150,6 +1207,7 @@ fi
 if [[ "$mode" == fullscan ]]; then
     step 'Signed-in full scan'
     [[ -n "${API_SPEC:-}" ]] || fail 'fullscan needs API_SPEC (the release openapi.json)'
+    allowlist_runner fullscan
     remote "export PATH=\"\$HOME/.local/bin:\$PATH\"; rm -f /root/ci-scan-key; automaton keys create --name ci-full-scan-$run_id --email '$email' --out /root/ci-scan-key < /root/ci-password >/dev/null" \
         || fail 'Full scan: could not create the CLI key'
     remote 'cat /root/ci-scan-key' > "$work/scan-key" || fail 'Full scan: could not read the CLI key'
