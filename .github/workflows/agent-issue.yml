@@ -12,13 +12,13 @@ on:
         required: true
       # Set by Agent Keeper's AGENT_POOL; empty agent_* fall back to repo variables AGENT_CLI and AGENT_MODEL, empty review_* to the implementation tool and model.
       agent_cli:
-        description: 'Implementation tool: claude, agy or muse (empty: repo variable AGENT_CLI)'
+        description: 'Implementation tool: claude or agy (empty: repo variable AGENT_CLI)'
         required: false
       agent_model:
         description: 'Implementation model (empty: repo variable AGENT_MODEL)'
         required: false
       review_cli:
-        description: 'Review tool: claude, agy or muse (empty: the implementation tool)'
+        description: 'Review tool: claude or agy (empty: the implementation tool)'
         required: false
       review_model:
         description: 'Review model (empty: the implementation model)'
@@ -44,10 +44,10 @@ jobs:
           ISSUE_URL: ${{ format('https://github.com/{0}/issues/{1}', inputs.repo, inputs.number) }}
           AGENT_REPO: ${{ inputs.repo || github.repository }}
           AGENT_TASK_TIMEOUT: 90m
-          # Repo variables (#1864): AGENT_CLI claude|agy|muse, AGENT_MODEL; with agy or muse, a failed run or one without a PR reruns on claude.
+          # Repo variables (#1864): AGENT_CLI claude|agy, AGENT_MODEL; with agy, a failed run or one without a PR reruns on claude.
           AGENT_CLI: ${{ inputs.agent_cli || vars.AGENT_CLI }}
           AGENT_MODEL: ${{ inputs.agent_model || vars.AGENT_MODEL }}
-          # Retry after a failed agy or muse run: AGENT_FALLBACK_CLI claude|agy|muse, AGENT_FALLBACK_MODEL (agy: claude-sonnet-5-5-low).
+          # Retry after a failed agy run: AGENT_FALLBACK_CLI claude|agy, AGENT_FALLBACK_MODEL (agy: claude-sonnet-5-5-low).
           AGENT_FALLBACK_CLI: ${{ vars.AGENT_FALLBACK_CLI }}
           AGENT_FALLBACK_MODEL: ${{ vars.AGENT_FALLBACK_MODEL }}
           AGENT_RECORD: '1'
@@ -61,15 +61,17 @@ jobs:
       group: agent-finish-${{ inputs.repo }}-${{ inputs.number }}
       cancel-in-progress: false
     runs-on: [self-hosted, agent]
-    timeout-minutes: 90
+    timeout-minutes: 180
     steps:
-      - name: Review and merge the pull request
+      - name: Fix once, review and merge the pull request
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           AGENT_REPO: ${{ inputs.repo }}
           NUMBER: ${{ inputs.number }}
           STEP: review
           AGENT_TASK_TIMEOUT: 60m
+          AGENT_CLI: ${{ inputs.agent_cli || vars.AGENT_CLI }}
+          AGENT_MODEL: ${{ inputs.agent_model || vars.AGENT_MODEL }}
           AGENT_REVIEW_CLI: ${{ inputs.review_cli || inputs.agent_cli || vars.AGENT_CLI }}
           AGENT_REVIEW_MODEL: ${{ inputs.review_model || inputs.agent_model || vars.AGENT_MODEL }}
           AGENT_FALLBACK_CLI: ${{ vars.AGENT_FALLBACK_CLI }}
