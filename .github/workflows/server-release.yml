@@ -527,6 +527,8 @@ jobs:
   # Each one is built on its own platform and must answer --help and --version before it is uploaded.
   cli-binaries:
     needs: promote
+    # Not the implicit success(): a skipped install-check (quick release) upstream of promote would skip this job too (#2092).
+    if: ${{ !cancelled() && needs.promote.result == 'success' }}
     timeout-minutes: 30
     runs-on: ${{ matrix.os }}
     permissions:
@@ -602,7 +604,7 @@ jobs:
   # calling it, so publishing runs as nuget.yml and matches the NuGet trusted publishing policy.
   cli:
     needs: promote
-    if: inputs.cli != 'never' && github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() && needs.promote.result == 'success' && inputs.cli != 'never' && github.ref == 'refs/heads/main' }}
     timeout-minutes: 30
     runs-on: ubuntu-24.04
     permissions:
