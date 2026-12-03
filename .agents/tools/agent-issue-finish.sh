@@ -23,7 +23,8 @@ run_job() {
 # review_piece <job.md> <main|security> <pr>: one fresh reviewer for the commit the PR has now, one retry on a malformed result.
 review_piece() {
   local head result attempt rc model="${AGENT_REVIEW_MODEL:-}" cli="${AGENT_REVIEW_CLI:-claude}" fallback="${AGENT_FALLBACK_MODEL:-}"
-  [ "${AGENT_FALLBACK_CLI:-claude}" != claude ] || fallback=${AGENT_REVIEW_MODEL:-opus}  # a review that falls back to claude stays on opus
+  # A review that falls back to claude needs a claude model: the named review model only when it is one for claude, else opus.
+  if [ "${AGENT_FALLBACK_CLI:-claude}" = claude ]; then fallback=opus; [ "$cli" != claude ] || fallback=${AGENT_REVIEW_MODEL:-opus}; fi
   [ -n "$model" ] || [ "$cli" != claude ] || model=opus
   head=$(gh pr view "$3" -R "$repo" --json headRefOid -q .headRefOid 2>/dev/null) || head=
   [ -n "$head" ] || return 0
@@ -58,6 +59,8 @@ for pr in $(prs_json open); do
   fi
   # Only review and/or security fail: one fresh run per missing piece, the same for every tool.
   for piece in review security; do
+    # The main review can raise the tier, so the security row is read again after it.
+    [ "$piece" = review ] || out=$(python3 "$tools/merge-gate.py" "$pr" --repo "$repo" 2>&1) || true
     grep -q -E "^FAIL +$piece:" <<<"$out" || continue
     job=review-main.md; [ "$piece" = security ] && job=review-security.md
     kind=main; [ "$piece" = security ] && kind=security

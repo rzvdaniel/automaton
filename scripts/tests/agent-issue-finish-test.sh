@@ -47,6 +47,10 @@ if pr == "13":  # CI stays red whatever the fix round does
     print("FAIL  ci: not green: unit-tests\nMERGE GATE: FAIL"); sys.exit(1)
 if pr == "21" and not has("fixed21"):  # red CI until the fix round ran, then only the reviews are missing
     print("FAIL  ci: not green: unit-tests\nFAIL  review: none\nMERGE GATE: FAIL"); sys.exit(1)
+if pr == "44" and not has("rsec44"):  # the security row appears only once the main review raised the tier
+    print("FAIL  security: none" if has("rmain44") else "FAIL  review: none"); sys.exit(1)
+if pr == "44" and "--merge" in sys.argv:
+    open(d + "/merged", "a").write(pr + "\n"); sys.exit(0)
 if pr in ("21", "23", "41", "42", "43") and not (has(f"rmain{pr}") and has(f"rsec{pr}")):
     print("PASS  ci: green\nFAIL  review: none\nFAIL  security: none\nMERGE GATE: FAIL"); sys.exit(1)
 sys.exit(0 if pr in ("21", "23") or pr in os.environ.get("GATE_OK", "").split() else 1)
@@ -120,8 +124,12 @@ grep -q '^42$' "$t/merged" || fail "3e: not merged"
 run FAKE_OPEN=43 FAKE_MERGED= FAKE_CLOSED=
 [ "$(grep -c 'review-main.md' "$t/started")" = 1 ] || fail "3e: a posting failure reran the review: $(cat "$t/started")"
 # A review that falls back to claude stays on opus, whatever the implementation fallback model is.
-run FAKE_OPEN=23 FAKE_MERGED=23 FAKE_CLOSED= AGENT_REVIEW_CLI=agy AGENT_FALLBACK_MODEL=sonnet
+run FAKE_OPEN=23 FAKE_MERGED=23 FAKE_CLOSED= AGENT_REVIEW_CLI=agy AGENT_REVIEW_MODEL=gemini-4-hydrogen-high AGENT_FALLBACK_MODEL=sonnet
 grep -q '^review-main.md opus$' "$t/fallbacks" || fail "3e: review fallback model: $(cat "$t/fallbacks")"
+# A main review that raises the tier starts the security review in the same run.
+run FAKE_OPEN=44 FAKE_MERGED=44 FAKE_CLOSED=
+[ "$(cat "$t/started")" = "$(printf 'review-main.md claude opus 44\nreview-security.md claude opus 44')" ] || fail "3e: raised tier: $(cat "$t/started")"
+grep -q '^44$' "$t/merged" || fail "3e: raised tier not merged"
 # 3f. The review model is the given one, else opus for claude.
 run FAKE_OPEN=23 FAKE_MERGED=23 FAKE_CLOSED= AGENT_REVIEW_MODEL=sonnet
 grep -q 'review-main.md claude sonnet 23' "$t/started" || fail "3f: model: $(cat "$t/started")"
