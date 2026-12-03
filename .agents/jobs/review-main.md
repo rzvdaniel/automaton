@@ -4,7 +4,7 @@ You are the independent main reviewer of pull request PR_URL (for ISSUE_URL). Yo
 
 Follow .agents/skills/pr-review/SKILL.md for the main review (for a medium-tier change it also covers security): read the issue's "Done when", REVIEW.md, the diff against the code around it and the area skills that apply.
 
-Do not post anything on the PR and do not use `gh pr review`: the finish script records your review. When done, write one JSON file to the path in the environment variable REVIEW_RESULT_FILE (`echo "$REVIEW_RESULT_FILE"`), exactly:
+Do not post anything on the PR and do not use `gh pr review`: the finish script records your review. If the environment variable REVIEW_PREVIOUS_FINDINGS names a file, this is a re-review: it holds the result of the earlier round and REVIEW_PREVIOUS_COMMIT is the commit that round saw. Review the changes since that commit (`git diff $REVIEW_PREVIOUS_COMMIT..HEAD`) and check that each earlier Important finding is fixed; report any that is not. When done, write one JSON file to the path in the environment variable REVIEW_RESULT_FILE (`echo "$REVIEW_RESULT_FILE"`), exactly:
 
 ```json
 {"verdict": "approve", "tier": "medium", "findings": [{"severity": "important", "file": "path", "line": 1, "summary": "the failing case"}]}
