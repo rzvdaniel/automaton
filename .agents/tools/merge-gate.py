@@ -2,21 +2,29 @@
 """Check a pull request against the merge gate in .agents/skills/pr-review/SKILL.md.
 
 Usage: python3 .agents/tools/merge-gate.py <pr-number> [--repo owner/name] [--merge] [--skip-ci]
+       python3 .agents/tools/merge-gate.py <pr-number> --record main|security --result <file> --commit <sha> [--repo owner/name]
 
 Prints one line per check and exits 0 when the pull request may be merged, 1 when it may not.
 With --merge it also squash-merges the checked commit, and only when every check passes. Agents merge only
 this way, never with gh pr merge directly.
 With --skip-ci the "ci" row is not evaluated: the CI job running the gate uses it, because the other checks are
 required by branch protection and the gate job would otherwise wait for itself.
+Reviews count only as records (#2119): --record validates a reviewer's result file ({"verdict": "approve"|"changes",
+"tier": "low"|"medium"|"high", "findings": [{"severity": "important"|"nit"|"pre-existing", "file", "line", "summary"}]}) and posts it
+on the PR as rzvdaniel-warden for <sha> (a PR opened outside the agent runs is recorded the same way). Exit 3: the
+result is missing or malformed, nothing is posted. The gate accepts a record only from that login, never from the PR's
+author, and only for the final commit; a new commit invalidates it.
 Requires the gh CLI.
 """
 import fnmatch
 import json
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 
+REVIEWER = "rzvdaniel-warden"  # the only login whose review records count
 ROOT = Path(__file__).resolve().parents[2]
 SECURITY_MARKER = "# --- security pass ---"
 # A change is low risk when every file is documentation for people: Markdown in these places and nothing else.
@@ -96,7 +104,8 @@ def removal(files: list[dict]) -> str:
 
 
 def read_review(review: dict) -> dict:
-    """The verdict, the tier the reviewer chose and whether a security pass is recorded."""
+    """The verdict, tier and security section of a formal GitHub review. Only the release report reads these, for PRs
+    merged before review records (#2119); the gate itself ignores them."""
     body = review.get("body") or ""
     first = next((line.strip().strip("*# ").upper() for line in body.splitlines() if line.strip()), "")
     state = review.get("state", "")
@@ -107,31 +116,96 @@ def read_review(review: dict) -> dict:
     else:
         verdict = "none"
     tier = re.search(r"^\W*Tier\W+(low|medium|high)\b", body, re.I | re.M)
-    return {
-        "verdict": verdict,
-        "tier": tier.group(1).lower() if tier else None,
-        "security": bool(re.search(r"^\W*Security\W*:", body, re.I | re.M)),
-        "commit": (review.get("commit") or {}).get("oid"),
-    }
+    return {"verdict": verdict, "tier": tier.group(1).lower() if tier else None,
+            "security": bool(re.search(r"^\W*Security\W*:", body, re.I | re.M)),
+            "commit": (review.get("commit") or {}).get("oid")}
 
 
-def security_row(tier: str, reviews: list[dict], review: dict | None, head: str) -> tuple[str, str, str]:
-    """A high-tier change needs the Security: section in a review by someone other than the main reviewer."""
-    if tier != "high":
-        ok = review and review["security"] and review["commit"] == head
-        return ("PASS", "security", "security pass recorded") if ok else (
-            "FAIL", "security", "this change needs a 'Security:' section in the review of the final commit")
-    who = lambda item: (item.get("author") or {}).get("login")
-    at_head = [item for item in reviews if read_review(item)["commit"] == head]
-    passes = [item for item in at_head if read_review(item)["security"]]
-    if not passes:
-        return ("FAIL", "security", "a high-tier change needs a separate review with a 'Security:' section on the final commit")
-    # The main review is any other non-blocking review of the final commit; the last-review check covers the verdict.
-    others = [item for item in at_head if read_review(item)["verdict"] != "changes"
-              and any(who(item) != who(sec) for sec in passes)]
-    if not others:
-        return ("FAIL", "security", "the security pass must come from a different reviewer than the main review")
-    return ("PASS", "security", "separate security pass recorded")
+RECORD_HEAD = re.compile(r"\Aautomaton-review: (main|security) ([0-9a-f]{40}) (approve|changes)[ \t]*(?:\n|\Z)")
+SEVERITIES = ("important", "nit", "pre-existing")
+RESULT_VERDICTS = ("approve", "changes")
+
+
+def read_record(comment: dict, author: str) -> dict | None:
+    """A review record: a comment from REVIEWER whose first line is 'automaton-review: <main|security> <sha> <verdict>'.
+    Comments from any other login, and from the PR's author, are not records (#2119)."""
+    login = (comment.get("author") or {}).get("login")
+    body = comment.get("body") or ""
+    found = RECORD_HEAD.match(body)
+    if not found or login != REVIEWER or login == author:
+        return None
+    tier = re.search(r"^\W*Tier\W+(low|medium|high)\b", body, re.I | re.M)
+    return {"kind": found.group(1), "commit": found.group(2), "verdict": found.group(3),
+            "tier": tier.group(1).lower() if tier else None, "at": comment.get("createdAt") or ""}
+
+
+def is_record(comment: dict) -> bool:
+    return bool(RECORD_HEAD.match(comment.get("body") or ""))
+
+
+def parse_result(text: str) -> dict | None:
+    """Validate the fixed result a reviewer writes: {"verdict", "tier", "findings": [{"severity", "file", "line", "summary"}]}.
+    None when it is missing or malformed."""
+    try:
+        data = json.loads(text)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("verdict") not in RESULT_VERDICTS or data.get("tier") not in ("low", "medium", "high"):
+        return None
+    findings = data.get("findings")
+    if not isinstance(findings, list):
+        return None
+    for item in findings:
+        if (not isinstance(item, dict) or item.get("severity") not in SEVERITIES or not isinstance(item.get("file"), str)
+                or not isinstance(item.get("line"), int) or isinstance(item.get("line"), bool)
+                or not isinstance(item.get("summary"), str) or not item["summary"].strip()):
+            return None
+    if data["verdict"] == "approve" and any(item["severity"] == "important" for item in findings):
+        return None
+    if data["verdict"] == "changes" and not any(item["severity"] == "important" for item in findings):
+        return None
+    return data
+
+
+def record_body(kind: str, commit: str, result: dict) -> str:
+    counts = {sev: sum(1 for item in result["findings"] if item["severity"] == sev) for sev in SEVERITIES}
+    lines = [f"automaton-review: {kind} {commit} {result['verdict']}", f"Tier: {result['tier']}",
+             f"Important: {counts['important']}, Nit: {counts['nit']}, Pre-existing: {counts['pre-existing']}", ""]
+    lines += [f"- **{item['severity'].capitalize()}** `{item['file']}:{item['line']}`: {' '.join(item['summary'].split())}"
+              for item in result["findings"]]
+    return "\n".join(lines) + "\n"
+
+
+def review_rows(tier: str, records: list[dict], head: str, needs_security: bool) -> list[tuple[str, str, str]]:
+    """Rows from the records on the final commit. High tier needs both approving; other tiers need the main record,
+    which covers security. The latest record of each kind counts."""
+    latest = {}
+    for item in sorted((r for r in records if r["commit"] == head), key=lambda r: r["at"]):
+        latest[item["kind"]] = item
+    rows = []
+    main, sec = latest.get("main"), latest.get("security")
+    if tier == "low" and not main:
+        rows.append(("PASS", "review", "not required for a low-risk change"))
+    elif not main:
+        rows.append(("FAIL", "review", f"no review/main record by {REVIEWER} on {head[:8]}"))
+    elif main["verdict"] == "changes":
+        rows.append(("FAIL", "review", "the main review asks for changes"))
+    else:
+        rows.append(("PASS", "review", f"reviewed at {head[:8]}"))
+    if needs_security:
+        if tier != "high":
+            ok = main and main["verdict"] == "approve"
+            rows.append(("PASS", "security", "covered by the main review") if ok else
+                        ("FAIL", "security", "this change needs the main review record of the final commit"))
+        elif not sec:
+            rows.append(("FAIL", "security", f"no review/security record by {REVIEWER} on {head[:8]}"))
+        elif sec["verdict"] == "changes":
+            rows.append(("FAIL", "security", "the security review asks for changes"))
+        else:
+            rows.append(("PASS", "security", "separate security review recorded"))
+    elif sec and sec["verdict"] == "changes":
+        rows.append(("FAIL", "security", "the security review asks for changes"))
+    return rows
 
 
 def how_verified(body: str) -> str:
@@ -252,18 +326,16 @@ def check(pr: dict, patterns: list[str], security: list[str] = (), skip_ci: bool
         rows.append(lesson)
     head = pr["headRefOid"]
     paths = pr["paths"]
-    # Only people with write access review; on a public repository anyone can post a review.
-    reviews = sorted((item for item in pr.get("reviews", [])
-                      if item.get("authorAssociation") in TRUSTED and item.get("state") != "DISMISSED"),
-                     key=lambda item: item.get("submittedAt") or "")
-    review = read_review(reviews[-1]) if reviews else None
+    # Reviews are records the finish script posts as REVIEWER; free text and formal reviews do not count (#2119).
+    author = (pr.get("author") or {}).get("login")
+    records = [r for r in (read_record(item, author) for item in pr.get("comments", [])) if r]
 
     # A tier a reviewer raised stays raised: a later, shorter review cannot lower it.
     tier = path_tier(paths, patterns)
     big = removal(pr.get("files", []))
     if big:
         tier = "high"
-    raised = {read_review(item)["tier"] for item in reviews}
+    raised = {item["tier"] for item in records}
     if "high" in raised:
         tier = "high"
     elif "medium" in raised and tier == "low":
@@ -282,21 +354,8 @@ def check(pr: dict, patterns: list[str], security: list[str] = (), skip_ci: bool
     else:
         rows.append(("PASS", "ci", f"{len(checks)} checks green"))
 
-    if tier == "low" and not review:
-        rows.append(("PASS", "review", "not required for a low-risk change"))
-    elif not review:
-        rows.append(("FAIL", "review", "no formal review (gh pr review)"))
-    elif review["commit"] != head:
-        rows.append(("FAIL", "review", f"the last review covers {str(review['commit'])[:8]}, the final commit is {head[:8]}"))
-    elif review["verdict"] == "changes":
-        rows.append(("FAIL", "review", "the last review asks for changes"))
-    else:
-        # Running the gate with --merge is the approval; the review records what was checked.
-        rows.append(("PASS", "review", f"reviewed at {head[:8]}"))
-
     needs_security = tier == "high" or any(matches(path, pattern) for path in paths for pattern in security)
-    if needs_security:
-        rows.append(security_row(tier, reviews, review, head))
+    rows += review_rows(tier, records, head, needs_security)
 
     if big:
         rows.append(("PASS", "removal", big + "; high tier"))
@@ -326,7 +385,7 @@ def check(pr: dict, patterns: list[str], security: list[str] = (), skip_ci: bool
         rows.append(("WARN", "tests", "code changed but no test file is in the diff; the review must say why"))
 
     pushed = max((item.get("committedDate") or "" for item in pr.get("commits", [])), default="")
-    late = [item for item in pr.get("comments", []) if (item.get("createdAt") or "") > pushed]
+    late = [item for item in pr.get("comments", []) if (item.get("createdAt") or "") > pushed and not is_record(item)]
     if late:
         rows.append(("WARN", "comments", f"{len(late)} comment(s) newer than the last commit; read them before merging"))
     return tier, rows
@@ -336,8 +395,41 @@ def gh(*args: str) -> str:
     return subprocess.run(["gh", *args], check=True, capture_output=True, text=True, encoding="utf-8").stdout
 
 
+def record(args: list[str]) -> int:
+    """--record main|security --result <file> --commit <sha> [--repo owner/name] <pr>: validate and post a review record."""
+    def take(flag: str) -> str:
+        at = args.index(flag)
+        value = args[at + 1] if at + 1 < len(args) else ""
+        del args[at:at + 2]
+        return value
+    kind, result_file, commit = take("--record"), take("--result"), take("--commit")
+    repo = ["--repo", take("--repo")] if "--repo" in args else []
+    if kind not in ("main", "security") or not re.fullmatch(r"[0-9a-f]{40}", commit) or len(args) != 1:
+        print(__doc__)
+        return 2
+    try:
+        result = parse_result(Path(result_file).read_text(encoding="utf-8"))
+    except OSError:
+        result = None
+    if not result:
+        print(f"review result {result_file} is missing or malformed; not recorded")
+        return 3
+    author = json.loads(gh("pr", "view", args[0], "--json", "author", *repo))["author"]["login"]
+    if author == REVIEWER:
+        print(f"{REVIEWER} opened this PR; its reviews cannot count")
+        return 2
+    token = subprocess.run(["gh", "auth", "token", "-u", REVIEWER], check=True, capture_output=True, text=True).stdout.strip()
+    env = {**os.environ, "GH_TOKEN": token}
+    subprocess.run(["gh", "pr", "comment", args[0], "--body-file", "-", *repo], input=record_body(kind, commit, result),
+                   text=True, check=True, env=env, stdout=subprocess.DEVNULL)
+    print(f"recorded review/{kind} {result['verdict']} for {commit[:8]}")
+    return 0
+
+
 def main() -> int:
     args = sys.argv[1:]
+    if "--record" in args:
+        return record(args)
     repo = []
     merge = "--merge" in args
     skip_ci = "--skip-ci" in args

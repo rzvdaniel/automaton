@@ -11,14 +11,19 @@ BODY = "Part of #1.\n**How verified:** x\n```\n$ run\nok\n```\n**Risk:** medium\
 GREEN = [{"name": "tests", "conclusion": "SUCCESS"}]
 
 
-def review(body, commit="abc", state="COMMENTED", at="2026-01-01T00:00:00Z", who="main-reviewer"):
-    return {"body": body, "state": state, "commit": {"oid": commit}, "submittedAt": at,
-            "authorAssociation": "OWNER", "author": {"login": who}}
+HEAD = "a" * 40
+OLD = "b" * 40
+WARDEN = "rzvdaniel-warden"
 
 
-def pr(paths, reviews=(), labels=(), body=BODY, checks=GREEN):
-    return {"headRefOid": "abc", "body": body, "paths": list(paths), "reviews": list(reviews),
-            "labels": [{"name": n} for n in labels], "checks": checks, "comments": [], "commits": []}
+def review(kind="main", verdict="approve", commit=HEAD, at="2026-01-01T00:00:00Z", who=WARDEN, tier="medium"):
+    """A review record comment, as the finish script posts it."""
+    return {"body": f"automaton-review: {kind} {commit} {verdict}\nTier: {tier}\n", "createdAt": at, "author": {"login": who}}
+
+
+def pr(paths, reviews=(), labels=(), body=BODY, checks=GREEN, author="rzvdaniel-bot"):
+    return {"headRefOid": HEAD, "body": body, "paths": list(paths), "comments": list(reviews), "author": {"login": author},
+            "labels": [{"name": n} for n in labels], "checks": checks, "commits": []}
 
 
 def failed(result):
@@ -101,58 +106,68 @@ class Gate(unittest.TestCase):
     def test_medium_needs_review_of_final_commit(self):
         code = ["src/Automaton.Api/Program.cs"]
         self.assertEqual(failed(gate.check(pr(code), PATTERNS)), ["review"])
-        self.assertEqual(failed(gate.check(pr(code, [review("APPROVE", commit="old")]), PATTERNS)), ["review"])
-        self.assertEqual(failed(gate.check(pr(code, [review("CHANGES NEEDED\n...")]), PATTERNS)), ["review"])
-        self.assertEqual(failed(gate.check(pr(code, [review("**APPROVE**\n\nTier: medium")]), PATTERNS)), [])
-        self.assertEqual(failed(gate.check(pr(code, [review("Checked the route change; no test, it only loads a script.")]), PATTERNS)), [])
+        self.assertEqual(failed(gate.check(pr(code, [review(commit=OLD)]), PATTERNS)), ["review"])
+        self.assertEqual(failed(gate.check(pr(code, [review(verdict="changes")]), PATTERNS)), ["review"])
+        self.assertEqual(failed(gate.check(pr(code, [review()]), PATTERNS)), [])
 
-    def test_review_from_an_outsider_does_not_count(self):
-        outsider = dict(review("APPROVE\nSecurity: fine", at="2026-01-03T00:00:00Z"), authorAssociation="NONE")
-        self.assertEqual(failed(gate.check(pr(["src/a.cs"], [outsider]), PATTERNS)), ["review"])
-        changes = review("CHANGES NEEDED", at="2026-01-02T00:00:00Z")
-        self.assertEqual(failed(gate.check(pr(["src/a.cs"], [changes, outsider]), PATTERNS)), ["review"])
+    def test_record_from_the_author_is_rejected(self):
+        code = ["src/a.cs"]
+        self.assertEqual(failed(gate.check(pr(code, [review(who="rzvdaniel-bot")]), PATTERNS)), ["review"])
+        self.assertEqual(failed(gate.check(pr(code, [review()], author=WARDEN), PATTERNS)), ["review"])
 
-    def test_latest_review_wins(self):
-        reviews = [review("APPROVE", at="2026-01-01T00:00:00Z"), review("", state="CHANGES_REQUESTED", at="2026-01-02T00:00:00Z")]
+    def test_record_from_another_login_is_rejected(self):
+        code = ["src/a.cs"]
+        self.assertEqual(failed(gate.check(pr(code, [review(who="rzvdaniel")]), PATTERNS)), ["review"])
+        self.assertEqual(failed(gate.check(pr(code, [review(who="stranger")]), PATTERNS)), ["review"])
+
+    def test_free_text_and_formal_reviews_do_not_count(self):
+        code = ["src/Automaton.Identity/a.cs"]
+        text = {"body": "APPROVE\nTier: high\nSecurity: left to the separate pass", "createdAt": "2026-01-01T00:00:00Z", "author": {"login": WARDEN}}
+        formal = {"body": "APPROVE", "state": "APPROVED", "commit": {"oid": HEAD}, "authorAssociation": "OWNER", "author": {"login": WARDEN}}
+        p = pr(code, [text])
+        p["reviews"] = [formal]
+        self.assertEqual(failed(gate.check(p, PATTERNS)), ["review", "security"])
+
+    def test_high_needs_both_records_approving(self):
+        paths = ["src/Automaton.Identity/a.cs"]
+        main, sec = review("main", tier="high"), review("security", tier="high")
+        self.assertEqual(failed(gate.check(pr(paths, [main, sec]), PATTERNS)), [])
+        self.assertEqual(failed(gate.check(pr(paths, [main]), PATTERNS)), ["security"])
+        self.assertEqual(failed(gate.check(pr(paths, [sec]), PATTERNS)), ["review"])
+
+    def test_one_changes_record_fails_whatever_the_other_says(self):
+        paths = ["src/Automaton.Identity/a.cs"]
+        main, sec = review("main"), review("security")
+        self.assertEqual(failed(gate.check(pr(paths, [main, review("security", "changes")]), PATTERNS)), ["security"])
+        self.assertEqual(failed(gate.check(pr(paths, [review("main", "changes"), sec]), PATTERNS)), ["review"])
+        # a medium change: a security record asking for changes still blocks
+        self.assertEqual(failed(gate.check(pr(["src/a.cs"], [main, review("security", "changes")]), PATTERNS)), ["security"])
+
+    def test_record_on_an_older_commit_fails(self):
+        paths = ["src/Automaton.Identity/a.cs"]
+        self.assertEqual(failed(gate.check(pr(paths, [review("main"), review("security", commit=OLD)]), PATTERNS)), ["security"])
+        self.assertEqual(failed(gate.check(pr(paths, [review("main", commit=OLD), review("security", commit=OLD)]), PATTERNS)), ["review", "security"])
+
+    def test_latest_record_of_a_kind_wins(self):
+        reviews = [review(verdict="approve", at="2026-01-01T00:00:00Z"), review(verdict="changes", at="2026-01-02T00:00:00Z")]
         self.assertEqual(failed(gate.check(pr(["src/a.cs"], reviews), PATTERNS)), ["review"])
 
-    def test_a_later_short_review_does_not_lower_the_tier(self):
-        first = review("APPROVE\nTier: high - drops a column\nSecurity: ok", at="2026-01-01T00:00:00Z")
-        later = review("APPROVE\nTier: medium\nNits fixed, no new code", at="2026-01-02T00:00:00Z")
+    def test_a_record_can_raise_the_tier_and_a_later_one_cannot_lower_it(self):
+        first = review(tier="high", at="2026-01-01T00:00:00Z")
+        later = review(tier="medium", at="2026-01-02T00:00:00Z")
         tier, rows = gate.check(pr(["src/a.cs"], [first, later]), PATTERNS)
         self.assertEqual(tier, "high")
         self.assertEqual(failed((tier, rows)), ["security"])
 
-    def test_dismissed_review_does_not_count(self):
-        gone = dict(review("APPROVE"), state="DISMISSED")
-        self.assertEqual(failed(gate.check(pr(["src/a.cs"], [gone]), PATTERNS)), ["review"])
-
-    def test_reviewer_can_raise_the_tier(self):
-        tier, rows = gate.check(pr(["src/a.cs"], [review("APPROVE\nTier: high - drops a column")]), PATTERNS)
-        self.assertEqual(tier, "high")
-        self.assertEqual(failed((tier, rows)), ["security"])
-
-    def test_security_path_needs_security(self):
+    def test_security_path_is_covered_by_the_main_record(self):
         paths = [".github/workflows/tests.yml"]
-        self.assertEqual(failed(gate.check(pr(paths, [review("APPROVE")]), PATTERNS, SECURITY)), ["security"])
-        ok = review("APPROVE\nTier: medium\nSecurity: checked the token permissions")
-        self.assertEqual(gate.check(pr(paths, [ok]), PATTERNS, SECURITY)[0], "medium")
-        self.assertEqual(failed(gate.check(pr(paths, [ok]), PATTERNS, SECURITY)), [])
+        self.assertEqual(failed(gate.check(pr(paths), PATTERNS, SECURITY)), ["review", "security"])
+        self.assertEqual(failed(gate.check(pr(paths, [review()]), PATTERNS, SECURITY)), [])
 
-    def test_high_needs_security_but_no_owner_label(self):
-        paths = ["src/Automaton.Identity/a.cs"]
-        ok = review("APPROVE\nTier: high\n\nSecurity: checked the token permissions")
-        # One reviewer cannot be both the main review and the security pass on a high-tier change.
-        self.assertEqual(failed(gate.check(pr(paths, [ok]), PATTERNS)), ["security"])
-        main = review("APPROVE\nTier: high", at="2026-01-01T00:00:00Z")
-        second = review("APPROVE\nSecurity: checked the token permissions", at="2026-01-02T00:00:00Z", who="security-reviewer")
-        self.assertEqual(failed(gate.check(pr(paths, [main, second]), PATTERNS)), [])
-        same = review("APPROVE\nSecurity: ok", at="2026-01-02T00:00:00Z")
-        self.assertEqual(failed(gate.check(pr(paths, [main, same]), PATTERNS)), ["security"])
-        stale = review("APPROVE\nSecurity: ok", commit="old", at="2026-01-02T00:00:00Z", who="security-reviewer")
-        self.assertIn("security", failed(gate.check(pr(paths, [main, stale]), PATTERNS)))
-        bare = review("APPROVE\nTier: high")
-        self.assertEqual(failed(gate.check(pr(paths, [bare]), PATTERNS)), ["security"])
+    def test_records_are_not_late_comments(self):
+        p = pr(["src/a.cs"], [review()])
+        p["commits"] = [{"committedDate": "2025-01-01T00:00:00Z"}]
+        self.assertNotIn("comments", [name for _, name, _ in gate.check(p, PATTERNS)[1]])
 
     def test_skip_ci_ignores_checks(self):
         self.assertEqual(failed(gate.check(pr(["README.md"], checks=[]), PATTERNS, skip_ci=True)), [])
@@ -303,3 +318,23 @@ class Lesson(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Result(unittest.TestCase):
+    OK = '{"verdict": "changes", "tier": "high", "findings": [{"severity": "important", "file": "a.py", "line": 3, "summary": "bad"}]}'
+
+    def test_valid_result_parses_and_renders_a_record(self):
+        result = gate.parse_result(self.OK)
+        self.assertEqual(result["verdict"], "changes")
+        body = gate.record_body("security", HEAD, result)
+        record = gate.read_record({"body": body, "createdAt": "x", "author": {"login": WARDEN}}, "rzvdaniel-bot")
+        self.assertEqual((record["kind"], record["commit"], record["verdict"], record["tier"]), ("security", HEAD, "changes", "high"))
+
+    def test_malformed_results_are_rejected(self):
+        for bad in ("", "not json", "[]", '{"verdict": "ok", "tier": "low", "findings": []}',
+                    '{"verdict": "approve", "tier": "low"}',
+                    '{"verdict": "approve", "tier": "low", "findings": [{"severity": "important", "file": "a", "line": 1, "summary": "x"}]}',
+                    '{"verdict": "changes", "tier": "low", "findings": []}',
+                    '{"verdict": "approve", "tier": "low", "findings": [{"severity": "nit", "file": "a", "line": "1", "summary": "x"}]}'):
+            self.assertIsNone(gate.parse_result(bad), bad)
+        self.assertIsNotNone(gate.parse_result('{"verdict": "approve", "tier": "low", "findings": []}'))

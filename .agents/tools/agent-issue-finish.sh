@@ -3,7 +3,9 @@
 # review run per missing review / security pass, merge through the gate. Then settle the card: it follows its own PR
 # only. Merged -> Done. Anything else (open, closed unmerged, no PR) -> Inbox with a comment naming the failing gate lines.
 # STEP=review (reviews and merge only), settle (move the card only) or all (default; tests).
-# Env: AGENT_CLI/AGENT_MODEL (fix round), AGENT_REVIEW_CLI/AGENT_REVIEW_MODEL (reviews), AGENT_REPO (owner/repo), NUMBER (issue number), RUN_URL (optional), RESULT (implement job result, optional).
+# Reviews (#2119): the reviewer writes a fixed JSON result to $REVIEW_RESULT_FILE; this script validates and posts it as the record
+# the gate reads (merge-gate.py --record) for the commit it started on; a malformed or missing result is retried once, then counts as not reviewed.
+# Env: AGENT_CLI/AGENT_MODEL (fix round), AGENT_REVIEW_CLI/AGENT_REVIEW_MODEL (reviews; opus for claude when unset), AGENT_REPO (owner/repo), NUMBER (issue number), RUN_URL (optional), RESULT (implement job result, optional).
 set -uo pipefail
 tools=$(cd "$(dirname "$0")" && pwd)
 repo=${AGENT_REPO:?}; number=${NUMBER:?}
@@ -17,6 +19,20 @@ if [ "$step" != settle ]; then
 run_job() {
   PROMPT_FILE=.agents/jobs/$1 AGENT_REPO="$repo" AGENT_CLI="$2" AGENT_MODEL="$3" \
     ISSUE_URL="https://github.com/$repo/issues/$number" PR_URL="https://github.com/$repo/pull/$4" bash "$tools/agent-run.sh" || true
+}
+# review_piece <job.md> <main|security> <pr>: one fresh reviewer for the commit the PR has now, one retry on a malformed result.
+review_piece() {
+  local head result attempt model="${AGENT_REVIEW_MODEL:-}" cli="${AGENT_REVIEW_CLI:-claude}"
+  [ -n "$model" ] || [ "$cli" != claude ] || model=opus
+  head=$(gh pr view "$3" -R "$repo" --json headRefOid -q .headRefOid 2>/dev/null) || head=
+  [ -n "$head" ] || return 0
+  result=$(mktemp)
+  for attempt in 1 2; do
+    : > "$result"
+    REVIEW_RESULT_FILE="$result" run_job "$1" "$cli" "$model" "$3"
+    python3 "$tools/merge-gate.py" "$3" --repo "$repo" --record "$2" --result "$result" --commit "$head" && break
+  done
+  rm -f "$result"
 }
 # gate_out <pr>: the gate output (CI on a new or just-pushed PR is usually still running; the gate fails on an empty or pending list)
 gate_out() {
@@ -42,8 +58,9 @@ for pr in $(prs_json open); do
   for piece in review security; do
     grep -q -E "^FAIL +$piece:" <<<"$out" || continue
     job=review-main.md; [ "$piece" = security ] && job=review-security.md
+    kind=main; [ "$piece" = security ] && kind=security
     echo "agent-issue-finish: PR $pr lacks $piece; starting a reviewer"
-    run_job "$job" "${AGENT_REVIEW_CLI:-claude}" "${AGENT_REVIEW_MODEL:-sonnet}" "$pr"
+    review_piece "$job" "$kind" "$pr"
   done
   out=$(python3 "$tools/merge-gate.py" "$pr" --repo "$repo" --merge 2>&1) || gate_lines+="PR #$pr: $(grep -E '^FAIL ' <<<"$out" | head -10 | tr '\n' ';')"$'\n'
 done
