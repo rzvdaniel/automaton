@@ -89,10 +89,11 @@ jobs:
       - run: bash scripts/tests/backup-key-test.sh
       - run: bash -n scripts/uninstall-automaton.sh
       - run: bash scripts/tests/uninstall-automaton-test.sh
-      - run: bash -n scripts/ci/release-install-check.sh
+      - run: bash -n scripts/ci/release-install-check.sh scripts/ci/destructive-checks.sh
       - run: bash scripts/tests/release-install-check-test.sh
       - run: bash scripts/tests/install-check-skip-guard-test.sh
       - run: bash scripts/tests/install-check-depth-test.sh
+      - run: bash scripts/tests/install-check-fail2ban-test.sh
       - run: bash scripts/tests/pull-and-scan-retry-test.sh
       - run: bash scripts/tests/audit-compare-test.sh
       - run: |
