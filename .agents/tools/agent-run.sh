@@ -38,7 +38,7 @@ fi
 # Two runs can share this folder (#2118): each run records its PID beside its worktree (<name>.pid) before creating it,
 # and removes only worktrees whose run is no longer alive (no pid file, or a dead PID).
 mkdir -p "$work_root"
-wt="$work_root/${GITHUB_RUN_ID:-$$}-${GITHUB_RUN_ATTEMPT:-1}"
+wt="$work_root/${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}-$$"
 echo $$ > "$wt.pid"
 for d in "$work_root"/*/; do
   d=${d%/}
