@@ -101,7 +101,7 @@ describe('ServerView', () => {
     expect(rows[1]!).not.toContain('low')
   })
 
-  it('shows the cleanup only to system administrators', async () => {
+  it('shows the cleanup to administrators, not to members', async () => {
     for (const roles of [['User'], ['Admin']]) {
       const plain = mountView(roles)
       await flushPromises()
@@ -389,14 +389,19 @@ describe('ServerView', () => {
     many.unmount()
   })
 
-  it('shows the Apps tab with a failing badge only to system administrators', async () => {
+  it('shows the Apps tab with a failing badge to administrators, not to members', async () => {
     vi.mocked(adminAppsService.listApps).mockResolvedValue({ items: [], total: 0, waitingForApprovalTotal: 0, failingTotal: 2 })
     const admin = mountView(['Admin', 'SysAdmin'])
     await flushPromises()
     expect(admin.get('[data-testid="apps-failing"]').text()).toBe('2 failing')
     admin.unmount()
 
-    const user = mountView(['Admin'])
+    const administrator = mountView(['Admin'])
+    await flushPromises()
+    expect(administrator.get('[data-testid="apps-failing"]').text()).toBe('2 failing')
+    administrator.unmount()
+
+    const user = mountView(['User'])
     await flushPromises()
     expect(user.find('[data-testid="tab-apps"]').exists()).toBe(false)
     user.unmount()

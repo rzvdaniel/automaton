@@ -65,7 +65,7 @@ public sealed class AppSourceController(
     private async Task<Guid?> FindOwnerAsync(Guid appId, CancellationToken token)
     {
         var userId = users.GetUserId();
-        if (!await authorization.CanUpdateAppAsync(appId, userId, token) && !await authorization.IsAdministratorAsync(userId, token)) return null;
+        if (!await authorization.CanUpdateAppAsync(appId, userId, token) && !await authorization.IsSystemAdministratorAsync(userId, token)) return null;
         if (!await db.WebApps.AnyAsync(app => app.Id == appId && app.DeletionClaimId == null, token)) return null;
         // Same owner the admin file browser reads.
         return await db.WebAppUsers.Where(link => link.WebAppId == appId).OrderBy(link => link.UserId)

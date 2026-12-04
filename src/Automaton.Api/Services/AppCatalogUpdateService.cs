@@ -77,7 +77,7 @@ public sealed class AppCatalogUpdateService(
         if (model.EditedFiles is not { Count: > 0 }) return model;
         // Diffs show the owner's source (it may hold pasted keys): only people who can update the app see them, like the source viewer.
         var userId = userContextService.GetUserId();
-        if (await authorizationService.CanUpdateAppAsync(appId, userId, cancellationToken) || await authorizationService.IsAdministratorAsync(userId, cancellationToken))
+        if (await authorizationService.CanUpdateAppAsync(appId, userId, cancellationToken) || await authorizationService.IsSystemAdministratorAsync(userId, cancellationToken))
             return model;
         return WithoutDiffs(model);
     }

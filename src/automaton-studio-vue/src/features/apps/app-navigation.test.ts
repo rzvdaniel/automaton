@@ -14,11 +14,12 @@ describe('app page navigation', () => {
 
   it('shows each tab only where it applies', () => {
     const labels = (options: Parameters<typeof appTabs>[0]) => appTabs(options).map((tab) => tab.label)
-    expect(labels({ canManage: true, isPublishable: true, hasSecrets: true, hasActions: true, isAdmin: true }))
+    expect(labels({ canManage: true, isPublishable: true, hasSecrets: true, hasActions: true, isAdmin: true, canOpenFiles: true }))
       .toEqual(['Overview', 'Activity', 'Actions', 'Settings', 'Secrets', 'Domain', 'Source', 'Docs', 'Store listing', 'Admin'])
     expect(labels({ canManage: true, isPublishable: true })).toEqual(['Overview', 'Activity', 'Settings', 'Domain', 'Source', 'Docs', 'Store listing'])
     expect(labels({ canManage: true })).toEqual(['Overview', 'Activity', 'Settings', 'Source', 'Docs'])
-    expect(labels({ isAdmin: true })).toEqual(['Overview', 'Activity', 'Source', 'Docs', 'Admin'])
+    expect(labels({ isAdmin: true })).toEqual(['Overview', 'Activity', 'Admin'])
+    expect(labels({ isAdmin: true, canOpenFiles: true })).toEqual(['Overview', 'Activity', 'Source', 'Docs', 'Admin'])
   })
 
   it('badges the Admin tab with the waiting permission requests, only when there are some', () => {

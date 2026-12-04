@@ -21,7 +21,6 @@ public class AdminAppsController : ControllerBase
 
     /// <summary>Every app with its owner; <c>waiting=true</c> keeps apps with permission requests to decide.</summary>
     [HttpGet]
-    [Authorize(Roles = Automaton.Api.Enums.UserRole.SystemAdministrator)]
     public async Task<ActionResult<AdminAppListResponse>> List([FromQuery] string? search, [FromQuery] bool waiting = false,
         [FromQuery] int page = 1, [FromQuery] int pageSize = 25, CancellationToken cancellationToken = default,
         [FromQuery] bool failing = false)
@@ -40,6 +39,7 @@ public class AdminAppsController : ControllerBase
     }
 
     [HttpGet("{appId:guid}/filesystem/root")]
+    [Authorize(Roles = Automaton.Api.Enums.UserRole.SystemAdministrator)]
     public async Task<IActionResult> GetRootFiles(Guid appId, CancellationToken cancellationToken)
     {
         try
@@ -54,6 +54,7 @@ public class AdminAppsController : ControllerBase
     }
 
     [HttpGet("{appId:guid}/filesystem/root/{*path}")]
+    [Authorize(Roles = Automaton.Api.Enums.UserRole.SystemAdministrator)]
     public async Task<IActionResult> ReadRootFile(Guid appId, string path, CancellationToken cancellationToken)
     {
         try
