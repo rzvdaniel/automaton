@@ -1,10 +1,8 @@
 
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
 using System.Text.Json;
 using Automaton.Api.Models;
 using Automaton.Api.Data;
-using Automaton.Api.Config;
 using Automaton.Api.Entities;
 
 namespace Automaton.Api.Services;
@@ -14,57 +12,15 @@ namespace Automaton.Api.Services;
 /// </summary>
 public class SettingsService
 {
-    private const string AppDeployRulesKey = "Apps.DeployRules";
     private const string StoreSettingsKey = "Store.Settings";
-    
+
     private readonly ApplicationDbContext _dbContext;
-    private readonly AppFileRuleBaselineOptions _appFileRuleBaseline;
     private readonly Serilog.ILogger _logger;
 
-    public SettingsService(
-        ApplicationDbContext dbContext,
-        IOptions<AppFileRuleBaselineOptions> appFileRuleBaseline)
+    public SettingsService(ApplicationDbContext dbContext)
     {
         _dbContext = dbContext;
-        _appFileRuleBaseline = appFileRuleBaseline.Value ?? new AppFileRuleBaselineOptions();
         _logger = Serilog.Log.ForContext<SettingsService>();
-    }
-
-    public async Task<AppDeployRulesSettings> GetEffectiveAppDeployRulesAsync()
-    {
-        var persisted = await GetAppDeployRulesAsync();
-
-        return new AppDeployRulesSettings
-        {
-            SourceExclude = MergeRules(
-                _appFileRuleBaseline.SourceExclude,
-                persisted?.SourceExclude),
-            FrontendExclude = MergeRules(
-                _appFileRuleBaseline.FrontendExclude,
-                persisted?.FrontendExclude),
-            BackendExclude = MergeRules(
-                _appFileRuleBaseline.BackendExclude,
-                persisted?.BackendExclude),
-            RemixSourceExclude = MergeRules(
-                _appFileRuleBaseline.RemixSourceExclude,
-                persisted?.RemixSourceExclude),
-            RemixFrontendExclude = MergeRules(
-                _appFileRuleBaseline.RemixFrontendExclude,
-                persisted?.RemixFrontendExclude)
-        };
-    }
-
-    public async Task<AppDeployRulesSettings> GetAppDeployRulesAsync()
-    {
-        return await GetSettingAsync<AppDeployRulesSettings>(AppDeployRulesKey) ?? new AppDeployRulesSettings();
-    }
-
-    public Task SaveAppDeployRulesAsync(AppDeployRulesSettings settings)
-    {
-        return SaveSettingAsync(
-            AppDeployRulesKey,
-            settings,
-            "App deploy exclude defaults for source/frontend/backend packaging.");
     }
 
     public async Task<StoreSettings> GetStoreSettingsAsync()
@@ -136,14 +92,5 @@ public class SettingsService
         }
 
         await _dbContext.SaveChangesAsync();
-    }
-
-    private static List<string> MergeRules(IEnumerable<string> defaults, IEnumerable<string>? overrides)
-    {
-        return defaults
-            .Concat(overrides ?? [])
-            .Where(rule => !string.IsNullOrWhiteSpace(rule))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
     }
 }

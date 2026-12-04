@@ -8,6 +8,7 @@ using Automaton.Api.Enums;
 using Automaton.Api.Models;
 using Automaton.Core.Enums;
 using Automaton.Core.Models;
+using Microsoft.Extensions.FileSystemGlobbing;
 
 namespace Automaton.Api.Services;
 
@@ -280,9 +281,13 @@ public sealed partial class AppCatalogInstallService(
     internal static async Task ExtractAsync(ZipArchive package, GitAppSource source, string directory, CancellationToken cancellationToken)
     {
         var root = Path.GetFullPath(directory);
-        foreach (var (entry, relative) in AppFiles(package, source))
+        var files = AppFiles(package, source).ToList();
+        var notStored = NotStored(files);
+        foreach (var (entry, relative) in files)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (notStored(relative) && relative != ManifestFileName && relative != AutomatonIgnoreFileName)
+                continue;
             var destination = Path.GetFullPath(Path.Combine(root, relative));
             if (!destination.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
                 throw new ArgumentException($"The archive entry '{relative}' is outside the app folder.");
@@ -292,6 +297,45 @@ public sealed partial class AppCatalogInstallService(
             await AppArchiveStorageBounds.CopyExactlyAsync(input, output, entry.Length, AppArchiveStorageBounds.MaximumExpandedBytes, cancellationToken);
         }
     }
+
+    /// <summary>True for archive files left out of the stored source: AGENTS.md, CLAUDE.md and the app's .automatonignore entries; a later "!" line brings a file back.</summary>
+    internal static Func<string, bool> NotStored(IEnumerable<(ZipArchiveEntry Entry, string Path)> files)
+    {
+        var rules = new List<(Matcher Matcher, bool Negation)>();
+        Matcher Of(string pattern)
+        {
+            var matcher = new Matcher(StringComparison.OrdinalIgnoreCase);
+            var line = pattern.StartsWith("./") ? pattern[2..] : pattern.TrimStart('/');
+            var glob = line.EndsWith('/') ? line + "**" : line;
+            matcher.AddInclude(glob);
+            if (!line.Contains('/') || line.TrimEnd('/').IndexOf('/') < 0) matcher.AddInclude("**/" + glob);
+            return matcher;
+        }
+        rules.Add((Of("AGENTS.md"), false));
+        rules.Add((Of("CLAUDE.md"), false));
+        var ignore = files.FirstOrDefault(file => file.Path == AutomatonIgnoreFileName).Entry;
+        if (ignore is not null)
+        {
+            using var reader = new StreamReader(ignore.Open());
+            foreach (var raw in reader.ReadToEnd().Split('\n'))
+            {
+                var line = raw.Trim();
+                if (line.Length == 0 || line[0] == '#') continue;
+                var negation = line[0] == '!';
+                rules.Add((Of(negation ? line[1..].Trim() : line), negation));
+            }
+        }
+        return path =>
+        {
+            var skipped = false;
+            foreach (var (matcher, negation) in rules)
+                if (matcher.Match(path).HasMatches) skipped = !negation;
+            return skipped;
+        };
+    }
+
+    private const string ManifestFileName = "automaton.json";
+    private const string AutomatonIgnoreFileName = ".automatonignore";
 
     private HttpClient Client()
     {

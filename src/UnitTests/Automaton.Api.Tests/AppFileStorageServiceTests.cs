@@ -1,10 +1,7 @@
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Http;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Options;
 using System.Text.Json;
-using Automaton.Api.Data;
 using Automaton.Api.Services;
 using Automaton.Api.Services.Mcp.Apps;
 using Automaton.Api.Config;
@@ -163,6 +160,50 @@ public class AppFileStorageServiceTests
             Assert.That(await service.ReadSourceFileAsync(dstUserId, dstAppId, "backend/credentials.local.json"), Is.Null);
             Assert.That(await service.ReadSourceFileAsync(dstUserId, dstAppId, "backend/.git/config"), Is.Null);
             Assert.That(await service.ReadSourceFileAsync(dstUserId, dstAppId, "README.md"), Is.EqualTo("do not remix root files"));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task CopySourceFilesAsync_LeavesOutBuildFoldersAndInterpreterCaches()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "automaton-app-storage-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+
+        var srcUserId = Guid.NewGuid();
+        var srcAppId = Guid.NewGuid();
+        var dstUserId = Guid.NewGuid();
+        var dstAppId = Guid.NewGuid();
+
+        try
+        {
+            var service = CreateStorageService(root);
+            var sourcePath = service.GetAppSourceDirectoryPath(srcUserId, srcAppId);
+
+            await service.WriteSourceFileAsync(srcUserId, srcAppId, "server.mjs", "console.log('hi')");
+            WriteFile(sourcePath, "node_modules/pkg/index.js", "bundled");
+            WriteFile(sourcePath, ".venv/bin/activate", "venv");
+            WriteFile(sourcePath, "backend/__pycache__/app.pyc", "cached");
+            WriteFile(sourcePath, "backend/venv/pyvenv.cfg", "venv");
+            await service.CopySourceFilesAsync(srcUserId, srcAppId, dstUserId, dstAppId);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(Read(dstUserId, dstAppId, "server.mjs"), Is.EqualTo("console.log('hi')"));
+                Assert.That(Read(dstUserId, dstAppId, "node_modules/pkg/index.js"), Is.Null);
+                Assert.That(Read(dstUserId, dstAppId, ".venv/bin/activate"), Is.Null);
+                Assert.That(Read(dstUserId, dstAppId, "backend/__pycache__/app.pyc"), Is.Null);
+                Assert.That(Read(dstUserId, dstAppId, "backend/venv/pyvenv.cfg"), Is.Null);
+            });
+
+            string? Read(Guid userId, Guid appId, string relativePath)
+            {
+                var filePath = Path.Combine(service.GetAppSourceDirectoryPath(userId, appId), relativePath);
+                return File.Exists(filePath) ? File.ReadAllText(filePath) : null;
+            }
         }
         finally
         {
@@ -409,20 +450,13 @@ public class AppFileStorageServiceTests
 
     internal static AppFileStorageService CreateStorageService(string contentRootPath)
     {
-        var dbOptions = new DbContextOptionsBuilder<ApplicationDbContext>()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
-            .Options;
-        var dbContext = new ApplicationDbContext(dbOptions);
-        var userContext = new UserContextService(new HttpContextAccessor());
-        var settingsService = new SettingsService(
-            dbContext,
-            Options.Create(new AppFileRuleBaselineOptions
-            {
-                RemixSourceExclude = [".git", ".env", ".env.*", "appsettings.*.json", "*.local.*", "secrets.json", "secrets", "secrets/**"],
-                RemixFrontendExclude = []
-            }));
+        var fileRuleBaseline = Options.Create(new AppFileRuleBaselineOptions
+        {
+            RemixSourceExclude = [".git", ".env", ".env.*", "appsettings.*.json", "*.local.*", "secrets.json", "secrets", "secrets/**",
+                "node_modules", "node_modules/**", "venv", ".venv", "__pycache__"]
+        });
 
-        return new AppFileStorageService(new StubWebHostEnvironment(contentRootPath), settingsService);
+        return new AppFileStorageService(new StubWebHostEnvironment(contentRootPath), fileRuleBaseline);
     }
 
     private static void WriteFile(string rootPath, string relativePath, string content)

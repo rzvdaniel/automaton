@@ -1,4 +1,6 @@
+using Automaton.Api.Config;
 using Automaton.Api.Models;
+using Microsoft.Extensions.Options;
 using Serilog;
 using System.IO.Enumeration;
 using System.Text.Json;
@@ -18,7 +20,7 @@ public class AppFileStorageService
     public const int MaximumRetainedVersionSnapshots = 10;
     private readonly Serilog.ILogger logger;
     private readonly string baseStoragePath;
-    private readonly SettingsService settingsService;
+    private readonly AppFileRuleBaselineOptions fileRuleBaseline;
 
     /// <summary>
     /// Whitelist of allowed file extensions for security.
@@ -42,9 +44,9 @@ public class AppFileStorageService
         ".toml", ".yaml", ".yml", ".ini", ".cfg", ".conf", ".sh"
     };
 
-    public AppFileStorageService(IWebHostEnvironment webHostEnvironment, SettingsService settingsService)
+    public AppFileStorageService(IWebHostEnvironment webHostEnvironment, IOptions<AppFileRuleBaselineOptions> fileRuleBaseline)
     {
-        this.settingsService = settingsService;
+        this.fileRuleBaseline = fileRuleBaseline.Value ?? new AppFileRuleBaselineOptions();
         this.logger = Log.ForContext<AppFileStorageService>();
         
         // Store apps in /AppData/apps/{userId}/{appId}/
@@ -426,7 +428,7 @@ public class AppFileStorageService
     /// </summary>
     public async Task CopySourceFilesAsync(Guid srcUserId, Guid srcAppId, Guid dstUserId, Guid dstAppId)
     {
-        var remixSourceExclude = await GetSourceCopyExclusionRulesAsync();
+        var remixSourceExclude = GetSourceCopyExclusionRules();
         AppArchiveStorageBounds.ValidateDirectory(GetSourcePath(srcUserId, srcAppId));
         await CopyAppSubdirectoryFilesAsync(
             GetSourcePath(srcUserId, srcAppId),
@@ -439,8 +441,8 @@ public class AppFileStorageService
             relativePath => MatchesExcludeRule(relativePath, remixSourceExclude));
     }
 
-    public async Task<IReadOnlyList<string>> GetSourceCopyExclusionRulesAsync()
-        => (await settingsService.GetEffectiveAppDeployRulesAsync()).RemixSourceExclude;
+    public IReadOnlyList<string> GetSourceCopyExclusionRules()
+        => fileRuleBaseline.RemixSourceExclude;
 
 
     /// <summary>

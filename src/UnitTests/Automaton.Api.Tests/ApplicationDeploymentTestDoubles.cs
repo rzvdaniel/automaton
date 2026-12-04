@@ -278,8 +278,7 @@ internal static class DeploymentFixtureServiceFactory
     internal static AppFileStorageService CreateStorage(ApplicationDbContext db, TestWebHostEnvironment environment)
     {
         var userContext = new UserContextService(new HttpContextAccessor { HttpContext = new DefaultHttpContext() });
-        var settings = new SettingsService(db, Options.Create(new AppFileRuleBaselineOptions()));
-        return new AppFileStorageService(environment, settings);
+        return new AppFileStorageService(environment, Options.Create(new AppFileRuleBaselineOptions()));
     }
 
     private static PackageTransferGateway CreateTransferGateway(

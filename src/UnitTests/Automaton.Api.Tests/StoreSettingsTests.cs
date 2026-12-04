@@ -1,4 +1,3 @@
-using Automaton.Api.Config;
 using Automaton.Api.Controllers;
 using Automaton.Api.Data;
 using Automaton.Api.Middleware;
@@ -11,7 +10,6 @@ using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
 
 namespace Automaton.Api.Tests;
 
@@ -93,5 +91,5 @@ public sealed class StoreSettingsTests
             .Options);
 
     private static SettingsService CreateService(ApplicationDbContext db)
-        => new(db, Options.Create(new AppFileRuleBaselineOptions()));
+        => new(db);
 }

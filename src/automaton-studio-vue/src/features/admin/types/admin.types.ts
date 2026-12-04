@@ -223,14 +223,6 @@ export interface UpsertAiGuidanceRequest {
   sortOrder: number
 }
 
-export interface AppDeployRulesSettings {
-  sourceExclude: string[]
-  frontendExclude: string[]
-  backendExclude: string[]
-  remixSourceExclude: string[]
-  remixFrontendExclude: string[]
-}
-
 export interface AdminUser {
   id: string
   name: string
