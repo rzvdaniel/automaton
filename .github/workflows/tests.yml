@@ -142,6 +142,7 @@ jobs:
       - run: bash scripts/tests/agent-issue-finish-test.sh
       - run: bash scripts/tests/agent-issue-workflow-test.sh
       - run: bash .agents/tools/test-agent-run.sh
+      - run: bash .agents/tools/test-upgrade-test-server.sh
       - run: python3 .agents/tools/check-action-pins.py
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
