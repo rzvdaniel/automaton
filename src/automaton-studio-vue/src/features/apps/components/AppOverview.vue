@@ -19,7 +19,6 @@ import {
 import AppDiskCard from './AppDiskCard.vue'
 import AppRunsOn from './AppRunsOn.vue'
 import AppApprovalNotice from './AppApprovalNotice.vue'
-import AppSavedVersions from './AppSavedVersions.vue'
 import { noWaits, type ApprovalWaits } from '../utils/approval-waits'
 import { usePublishers } from '../composables/usePublishers'
 import { applyCatalogUpdate, isRetryOnly, shortReason } from '../utils/catalog-update'
@@ -341,8 +340,6 @@ async function runScheduleNow(schedule: ActionSchedule) {
         <Button :label="retryOnly ? 'Retry deploy' : update.edited ? 'Replace and update' : 'Update'" :loading="updateBusy" class="update-btn" data-testid="update-apply" @click="applyUpdateWithSecrets" />
       </div>
     </section>
-
-    <AppSavedVersions :key="`${app.id}-${updateBusy}`" :app-id="app.id" :can-update="canUpdate" @work-started="emit('work-started', $event)" @work-ended="emit('work-ended', $event)" />
 
     <section v-if="app.isPaused" class="strip" aria-label="Paused" data-testid="pause-card">
       <span><strong class="needs">Paused</strong> <span class="hint">· stopped, its schedules are off and its address shows a paused page. Resume it from the ⋯ menu.</span>

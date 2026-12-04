@@ -6,10 +6,12 @@ import SplitterPanel from 'primevue/splitterpanel'
 import { useToast } from 'primevue/usetoast'
 import CodeEditor from './CodeEditor.vue'
 import FileTree from './FileTree.vue'
+import AppSavedVersions from './AppSavedVersions.vue'
 import { appsService } from '../services/apps.service'
 import { getLanguageFromExtension, type FileNode } from '../types/apps.types'
 
-const props = defineProps<{ appId: string; definition?: unknown }>()
+const props = defineProps<{ appId: string; definition?: unknown; canUpdate?: boolean }>()
+const emit = defineEmits<{ 'work-started': [label: string]; 'work-ended': [succeeded: boolean] }>()
 
 const DEFINITION = '\0definition'
 const NO_PREVIEW = 'Binary or large file: no preview.'
@@ -51,7 +53,10 @@ onMounted(async () => {
 
 <template>
   <div class="source" data-testid="source-tab">
-    <p class="hint">Read-only view of what is deployed, including the definition. Change it with your CLI.</p>
+    <div class="top">
+      <p class="hint">Read-only view of what is deployed, including the definition. Change it with your CLI.</p>
+      <AppSavedVersions :app-id="appId" :can-update="canUpdate !== false" @work-started="emit('work-started', $event)" @work-ended="emit('work-ended', $event)" />
+    </div>
     <Select
       class="picker"
       :model-value="active"
@@ -77,10 +82,12 @@ onMounted(async () => {
 
 <style scoped>
 .source { display: flex; flex-direction: column; gap: 12px; }
+.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .hint { margin: 0; color: var(--ink-soft); font-size: 13px; }
 .picker { display: none; width: 100%; }
 .viewer { height: 65vh; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
-.side { display: flex; flex-direction: column; overflow: auto; }
+.side { display: flex; flex-direction: column; overflow: hidden; }
+.side :deep(.file-tree) { flex: 1; min-height: 0; }
 .pinned { padding: 10px 12px; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: inherit; font: inherit; font-size: 13px; font-weight: 600; text-align: left; cursor: pointer; }
 .pinned.on { background: var(--row-line); }
 .code-path { padding: 8px 12px; border-bottom: 1px solid var(--line); font-family: var(--mono); font-size: 13px; }

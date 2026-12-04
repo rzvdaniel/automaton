@@ -6,6 +6,7 @@ vi.mock('primevue/usetoast', () => ({ useToast: () => ({ add: vi.fn() }) }))
 vi.mock('../services/apps.service', () => ({
   appsService: {
     getSourceFileTree: vi.fn().mockResolvedValue([{ name: 'index.html', path: 'index.html', type: 'file' }]),
+    listSavedVersions: vi.fn().mockResolvedValue([{ id: 'v1', versionNumber: 1, summary: 's', createdAt: '2026-11-30T10:00:00Z', restorable: true }]),
     readSourceFile: vi.fn().mockResolvedValue('{"stored": true}'),
   },
 }))
@@ -13,6 +14,7 @@ vi.mock('../services/apps.service', () => ({
 import AppSourceTab from './AppSourceTab.vue'
 
 const stubs = {
+  AppSavedVersions: { template: '<button data-testid="saved-versions-open">Saved versions (1)</button>' },
   Select: true,
   Splitter: { template: '<div><slot /></div>' },
   SplitterPanel: { template: '<div><slot /></div>' },
@@ -28,5 +30,11 @@ describe('AppSourceTab', () => {
     expect(wrapper.get('[data-testid="code"]').text()).toContain('automaton.json|')
     expect(wrapper.get('[data-testid="code"]').text()).toContain('"stored": true')
     expect(wrapper.get('[data-testid="tree"]').text()).toBe('1')
+  })
+
+  it('shows the Saved versions button on the Source tab', async () => {
+    const wrapper = mount(AppSourceTab, { props: { appId: 'a1' }, global: { stubs } })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="saved-versions-open"]').text()).toContain('Saved versions (1)')
   })
 })
