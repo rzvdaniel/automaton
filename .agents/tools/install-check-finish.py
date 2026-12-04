@@ -187,7 +187,7 @@ def finish_install_check(
             )
             return stop_in_inbox(repo, issue_num, pr_num, msg, run_cmd, tools_dir)
         lines = [l.strip() for l in gate_out.splitlines()]
-        failing = [l for l in lines if l.startswith("FAIL ")]
+        failing = [l for l in lines if l.startswith(("FAIL ", "WAIT "))]
         if failing and any(l.startswith("PASS") and "install-check" in l for l in lines) \
                 and not any("install-check" in l for l in failing):
             waiting = "\n".join(failing)
