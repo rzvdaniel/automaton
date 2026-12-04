@@ -16,6 +16,10 @@ vi.mock('../services/adminAppsService', () => ({
     setPermission: vi.fn(),
     getRunnerPermissions: vi.fn().mockResolvedValue([]),
     setRunnerPermission: vi.fn(),
+    getHostExecEnabled: vi.fn().mockResolvedValue(true),
+    setHostExecEnabled: vi.fn().mockResolvedValue(false),
+    getHostExecPermissions: vi.fn().mockResolvedValue([]),
+    setHostExecPermission: vi.fn().mockResolvedValue([]),
     getRootFileTree: vi.fn().mockResolvedValue([]),
     readRootFile: vi.fn(),
     updateModeration: vi.fn(),
@@ -74,5 +78,32 @@ describe('AppAdminTab', () => {
     expect(adminAppsService.getPermissions).not.toHaveBeenCalled()
     expect(wrapper.get('[data-testid="admin-moderation"]').text()).toContain('Ana')
     expect(wrapper.find('[data-testid="pause-app"]').exists()).toBe(false)
+  })
+
+  it('tells the page to reload what is waiting after a machine decision or the host access switch', async () => {
+    const machine = { runnerId: 'r1', name: 'box', approved: false, suspended: false, currentCode: 'abc' }
+    vi.mocked(adminAppsService.getPermissions).mockResolvedValue([
+      { permission: 'runner:host-exec', approved: true, status: 'Approved' },
+      { permission: 'runner:maintain', approved: true, status: 'Approved' },
+    ])
+    vi.mocked(adminAppsService.getHostExecPermissions).mockResolvedValue([machine] as never)
+    vi.mocked(adminAppsService.getRunnerPermissions).mockResolvedValue([{ runnerId: 'r2', name: 'other', approved: false }] as never)
+    vi.mocked(adminAppsService.setHostExecPermission).mockResolvedValue([machine] as never)
+    vi.mocked(adminAppsService.setRunnerPermission).mockResolvedValue([] as never)
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const wrapper = open('SysAdmin')
+    await flushPromises()
+
+    await wrapper.get('[aria-label="Approve host commands on box"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('permissions-changed')).toHaveLength(1)
+
+    await wrapper.get('[aria-label="Approve maintenance on other"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('permissions-changed')).toHaveLength(2)
+
+    await wrapper.findAll('button').find((button) => button.text() === 'Turn off')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('permissions-changed')).toHaveLength(3)
   })
 })
