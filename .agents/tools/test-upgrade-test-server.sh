@@ -28,9 +28,12 @@ cat > "$t/fake-curl" <<'EOF'
 set -euo pipefail
 method="GET"
 url=""
+out=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -X) method="$2"; shift 2 ;;
+    -o) out="$2"; shift 2 ;;
+    -w) shift 2 ;;
     -H|--data-raw) shift 2 ;;
     -*) shift ;;
     *) url="$1"; shift ;;
@@ -45,7 +48,15 @@ case "$method $url" in
     cat "$FAKE_RUNNERS_JSON"
     ;;
   "POST https://api.example.test/api/runners/r-1/upgrade")
-    echo '{"runnerId":"r-1","state":"InProgress","message":"started"}'
+    k=$(cat "$FAKE_POST_COUNT" 2>/dev/null || echo 0)
+    k=$((k + 1))
+    echo "$k" > "$FAKE_POST_COUNT"
+    if [[ "$k" -le "${FAKE_409_COUNT:-0}" ]]; then
+      body='{"message":"Runner is busy"}'; code=409
+    else
+      body='{"runnerId":"r-1","state":"InProgress","message":"started"}'; code=200
+    fi
+    if [[ -n "$out" ]]; then echo "$body" > "$out"; printf '%s' "$code"; else echo "$body"; fi
     ;;
   "GET https://api.example.test/api/runners/r-1/upgrade")
     n=$(cat "$FAKE_POLL_COUNT" 2>/dev/null || echo 0)
@@ -83,6 +94,7 @@ export UPGRADE_RUNNER_TIMEOUT=5
 export FAKE_LOG="$t/log"
 export FAKE_RUNNERS_JSON="$t/runners.json"
 export FAKE_POLL_COUNT="$t/polls"
+export FAKE_POST_COUNT="$t/posts"
 
 # 1. Invalid version fails with exit 2.
 rc=0
@@ -112,5 +124,18 @@ rm -f "$FAKE_POLL_COUNT"
 rc=0
 FAKE_ROLLBACK=1 bash "$d/upgrade-test-server.sh" "0.2.200" >/dev/null 2>&1 || rc=$?
 [[ "$rc" -ne 0 ]] || { echo "FAIL: RolledBack runner should fail"; exit 1; }
+
+# 5. A 409 is retried and the server message is printed; the upgrade then succeeds.
+rm -f "$FAKE_POLL_COUNT" "$FAKE_POST_COUNT"
+out=$(FAKE_409_COUNT=2 bash "$d/upgrade-test-server.sh" "0.2.200" 2>&1) || { echo "FAIL: 409 then accept should succeed"; exit 1; }
+grep -q "Runner is busy" <<< "$out" || { echo "FAIL: 409 message not printed"; exit 1; }
+[[ "$(cat "$FAKE_POST_COUNT")" -eq 3 ]] || { echo "FAIL: expected 3 upgrade requests"; exit 1; }
+
+# 6. A 409 until the timeout fails and prints the message.
+rm -f "$FAKE_POLL_COUNT" "$FAKE_POST_COUNT"
+rc=0
+out=$(FAKE_409_COUNT=1000000 UPGRADE_RUNNER_TIMEOUT=1 UPGRADE_POLL_INTERVAL=0.2 bash "$d/upgrade-test-server.sh" "0.2.200" 2>&1) || rc=$?
+[[ "$rc" -ne 0 ]] || { echo "FAIL: 409 until timeout should fail"; exit 1; }
+grep -q "Timed out.*Runner is busy" <<< "$out" || { echo "FAIL: timeout message missing: $out"; exit 1; }
 
 echo "ok"
