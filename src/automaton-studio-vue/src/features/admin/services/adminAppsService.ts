@@ -16,11 +16,12 @@ export interface AdminAppListItem {
   ownerName: string
   ownerEmail: string
   waitingPermissions: string[]
+  health: string
 }
 
-export interface AdminAppListResponse { items: AdminAppListItem[]; total: number; waitingForApprovalTotal: number }
+export interface AdminAppListResponse { items: AdminAppListItem[]; total: number; waitingForApprovalTotal: number; failingTotal: number }
 
-export interface AdminAppListQuery { search?: string; waiting?: boolean; page?: number; pageSize?: number }
+export interface AdminAppListQuery { search?: string; waiting?: boolean; failing?: boolean; page?: number; pageSize?: number }
 
 class AdminAppsService {
   private encodePath(path: string): string {
@@ -32,6 +33,7 @@ class AdminAppsService {
       params: {
         search: query.search || undefined,
         waiting: query.waiting || undefined,
+        failing: query.failing || undefined,
         page: query.page ?? 1,
         pageSize: query.pageSize ?? 25,
       },

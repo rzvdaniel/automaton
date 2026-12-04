@@ -8,7 +8,6 @@ import AdminLayout from './views/AdminLayout.vue'
 import AdminLogsView from './views/AdminLogsView.vue'
 import AdminUserDetailView from './views/AdminUserDetailView.vue'
 import AdminUserAppsView from './views/AdminUserAppsView.vue'
-import AdminAppsView from './views/AdminAppsView.vue'
 import AdminPermissionRequestsView from './views/AdminPermissionRequestsView.vue'
 import type { RouteRecordRaw } from 'vue-router'
 
@@ -36,7 +35,7 @@ export const adminRoutes: RouteRecordRaw[] = [
       },
       {
         path: '',
-        redirect: '/admin/apps',
+        redirect: { name: 'server', params: { tab: 'apps' } },
       },
       {
         path: 'users',
@@ -72,10 +71,7 @@ export const adminRoutes: RouteRecordRaw[] = [
       {
         path: 'apps',
         name: 'admin-apps',
-        component: AdminAppsView,
-        meta: {
-          title: 'Apps',
-        },
+        redirect: (to) => ({ name: 'server', params: { tab: 'apps' }, query: to.query }),
       },
       {
         path: 'apps/:appId',

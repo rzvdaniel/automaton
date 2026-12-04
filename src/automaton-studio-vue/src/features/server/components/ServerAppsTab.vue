@@ -12,7 +12,7 @@ import IconField from 'primevue/iconfield'
 import ToggleSwitch from 'primevue/toggleswitch'
 import Tag from 'primevue/tag'
 import { useToast } from 'primevue/usetoast'
-import { adminAppsService, type AdminAppListItem } from '../services/adminAppsService'
+import { adminAppsService, type AdminAppListItem } from '@/features/admin/services/adminAppsService'
 
 const route = useRoute()
 const router = useRouter()
@@ -31,6 +31,9 @@ const waitingTotal = ref(0)
 const first = ref(0)
 const search = ref(String(route.query.search || ''))
 const waitingOnly = ref(route.query.waiting === 'true')
+const failingOnly = ref(route.query.failing === 'true')
+const failingTotal = ref(0)
+const emit = defineEmits<{ failing: [count: number] }>()
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 
 async function loadApps() {
@@ -39,12 +42,15 @@ async function loadApps() {
     const result = await adminAppsService.listApps({
       search: search.value.trim(),
       waiting: waitingOnly.value,
+      failing: failingOnly.value,
       page: Math.floor(first.value / pageSize) + 1,
       pageSize,
     })
     apps.value = result.items
     total.value = result.total
     waitingTotal.value = result.waitingForApprovalTotal
+    failingTotal.value = result.failingTotal
+    emit('failing', result.failingTotal)
   } catch {
     toast.add({ severity: 'error', summary: 'Error', detail: 'Failed to load apps', life: 3000 })
   } finally {
@@ -55,7 +61,7 @@ async function loadApps() {
 function reload() {
   first.value = 0
   void router.replace({
-    query: { search: search.value.trim() || undefined, waiting: waitingOnly.value ? 'true' : undefined },
+    query: { search: search.value.trim() || undefined, waiting: waitingOnly.value ? 'true' : undefined, failing: failingOnly.value ? 'true' : undefined },
   })
   void loadApps()
 }
@@ -64,6 +70,8 @@ function onPage(event: DataTablePageEvent) {
   first.value = event.first
   void loadApps()
 }
+
+const healthSeverity = (health: string) => health === 'failing' ? 'danger' : health === 'healthy' ? 'success' : 'secondary'
 
 function openApp(app: AdminAppListItem) {
   void router.push({ name: 'app-editor', params: { id: app.id }, query: { view: 'admin' } })
@@ -90,7 +98,7 @@ watch(search, () => {
   clearTimeout(searchTimer)
   searchTimer = setTimeout(reload, 300)
 })
-watch(waitingOnly, reload)
+watch([waitingOnly, failingOnly], reload)
 // Leaving within the debounce must not rewrite the next page's query.
 onBeforeUnmount(() => clearTimeout(searchTimer))
 
@@ -100,14 +108,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="admin-apps-view">
-    <div class="page-header">
-      <div>
-        <h2 class="page-title">Apps</h2>
-        <p class="page-subtitle">Every app on this server, with its owner. Open an app to inspect it or decide its permission requests.</p>
-      </div>
-    </div>
-
+  <div class="server-apps" data-testid="server-apps">
     <Card>
       <template #content>
         <div class="toolbar">
@@ -119,6 +120,11 @@ onMounted(() => {
             <ToggleSwitch v-model="waitingOnly" input-id="waiting-only" />
             <span>Waiting for approval</span>
             <Tag v-if="waitingTotal > 0" :value="String(waitingTotal)" severity="warn" rounded />
+          </label>
+          <label class="waiting-toggle">
+            <ToggleSwitch v-model="failingOnly" input-id="failing-only" />
+            <span>Failing</span>
+            <Tag v-if="failingTotal > 0" :value="String(failingTotal)" severity="danger" rounded />
           </label>
           <Tag :value="`${total} apps`" severity="secondary" />
         </div>
@@ -162,6 +168,7 @@ onMounted(() => {
           <Column header="Status" style="width: 220px">
             <template #body="{ data }">
               <div class="tags">
+                <Tag :severity="healthSeverity(data.health)" :value="data.health" data-testid="app-health" />
                 <Tag :severity="data.isPublished ? 'success' : 'secondary'" :value="data.isPublished ? 'Published' : 'Draft'" />
                 <Tag v-if="isRestricted(data.accessStatus)" severity="danger" :value="data.accessStatus" />
                 <Tag
@@ -196,25 +203,14 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.admin-apps-view {
+.server-apps {
   display: flex;
   flex-direction: column;
   gap: 1rem;
 }
 
-.page-title {
-  margin: 0;
-  font-size: 1.75rem;
-  font-weight: 700;
-}
-
-.page-subtitle,
 .secondary-text {
   color: var(--p-text-muted-color, var(--p-text-color-secondary));
-}
-
-.page-subtitle {
-  margin: 0.35rem 0 0;
 }
 
 .secondary-text {

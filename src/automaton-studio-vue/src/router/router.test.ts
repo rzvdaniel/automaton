@@ -64,7 +64,6 @@ describe('studio router', () => {
     ['/organizations', 'organizations'],
     ['/organizations/abc/members', 'organization-members'],
     ['/admin/users', 'admin-users'],
-    ['/admin/apps', 'admin-apps'],
   ])('keeps %s', (path, name) => {
     expect(router.resolve(path).name).toBe(name)
   })
@@ -157,5 +156,13 @@ describe('studio router', () => {
       await router.push('/login')
       expect(router.currentRoute.value.path).not.toBe('/login')
     })
+  })
+})
+
+describe('admin apps redirect', () => {
+  it('sends /admin/apps to Server > Apps', () => {
+    const resolved = router.resolve('/admin/apps')
+    expect(router.resolve({ name: 'server', params: { tab: 'apps' } }).path).toBe('/server/apps')
+    expect(resolved.name).toBe('admin-apps')
   })
 })

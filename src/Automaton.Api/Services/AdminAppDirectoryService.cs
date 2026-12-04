@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
 using Automaton.Api.Data;
 using Automaton.Api.Entities;
+using Automaton.Api.Enums;
 using Automaton.Core.Models;
 using Microsoft.EntityFrameworkCore;
 
@@ -16,12 +17,14 @@ public sealed record AdminAppListItem(
     Guid? OwnerUserId,
     string OwnerName,
     string OwnerEmail,
-    IReadOnlyList<string> WaitingPermissions);
+    IReadOnlyList<string> WaitingPermissions,
+    string Health);
 
 public sealed record AdminAppListResponse(
     IReadOnlyList<AdminAppListItem> Items,
     int Total,
-    int WaitingForApprovalTotal);
+    int WaitingForApprovalTotal,
+    int FailingTotal);
 
 /// <summary>
 /// Every app on the server for system administrators, with its owner and any permission requests that
@@ -32,7 +35,7 @@ public sealed class AdminAppDirectoryService(ApplicationDbContext db, AdminAutho
     public const int MaxPageSize = 100;
 
     public async Task<AdminAppListResponse> ListAsync(string? search, bool waitingOnly, int page, int pageSize,
-        CancellationToken token)
+        CancellationToken token, bool failingOnly = false)
     {
         admin.EnsureAdmin();
         page = Math.Max(page, 1);
@@ -45,6 +48,11 @@ public sealed class AdminAppDirectoryService(ApplicationDbContext db, AdminAutho
             var ids = waiting.Keys.ToArray();
             apps = apps.Where(app => ids.Contains(app.Id));
         }
+
+        var failingIds = await db.AppDeploymentTargets.AsNoTracking()
+            .Where(target => target.Status == DeploymentTargetStatus.Failed)
+            .Select(target => target.WebAppId).Distinct().ToListAsync(token);
+        if (failingOnly) apps = apps.Where(app => failingIds.Contains(app.Id));
 
         var total = await apps.CountAsync(token);
         var rows = await apps.OrderByDescending(app => app.Updated)
@@ -59,14 +67,31 @@ public sealed class AdminAppDirectoryService(ApplicationDbContext db, AdminAutho
         var ownerKeys = rows.Where(row => row.OwnerUserId.HasValue).Select(row => row.OwnerUserId!.Value).Distinct().ToArray();
         var owners = await OwnersAsync(ownerKeys, token);
 
+        var rowIds = rows.Select(row => row.Id).ToArray();
+        var statuses = (await db.AppDeploymentTargets.AsNoTracking()
+            .Where(target => rowIds.Contains(target.WebAppId))
+            .Select(target => new { target.WebAppId, target.Status }).ToListAsync(token))
+            .GroupBy(target => target.WebAppId)
+            .ToDictionary(group => group.Key, group => HealthOf(group.Select(target => target.Status)));
+
         var items = rows.Select(row =>
         {
             var owner = row.OwnerUserId is { } ownerId ? owners.GetValueOrDefault(ownerId) : default;
             return new AdminAppListItem(row.Id, row.Name, row.PublicUrl, row.IsPublished, row.AccessStatus, row.Updated,
                 row.OwnerUserId, owner.Name ?? string.Empty, owner.Email ?? string.Empty,
-                waiting.GetValueOrDefault(row.Id) ?? []);
+                waiting.GetValueOrDefault(row.Id) ?? [], statuses.GetValueOrDefault(row.Id, "stopped"));
         }).ToList();
-        return new AdminAppListResponse(items, total, waiting.Count);
+        return new AdminAppListResponse(items, total, waiting.Count, failingIds.Count);
+    }
+
+    private static string HealthOf(IEnumerable<DeploymentTargetStatus> statuses)
+    {
+        var all = statuses.ToList();
+        if (all.Contains(DeploymentTargetStatus.Failed)) return "failing";
+        if (all.Contains(DeploymentTargetStatus.Running)) return "healthy";
+        if (all.Contains(DeploymentTargetStatus.Deploying)) return "deploying";
+        if (all.Contains(DeploymentTargetStatus.RunnerOffline)) return "offline";
+        return "stopped";
     }
 
     private IQueryable<WebApp> Search(string? search)

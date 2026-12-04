@@ -7,6 +7,7 @@ import ConfirmationService from 'primevue/confirmationservice'
 import ToastService from 'primevue/toastservice'
 import ServerView from './ServerView.vue'
 import { runnersService } from '@/features/runners/services/runners.service'
+import { adminAppsService } from '@/features/admin/services/adminAppsService'
 import { serverConsoleService } from '../services/server-console.service'
 import { installService } from '@/features/install/services/install.service'
 import { serverHealthService } from '../services/server-health.service'
@@ -26,6 +27,7 @@ const cleanupBody = (): ServerCleanup => ({
   }],
 })
 
+vi.mock('@/features/admin/services/adminAppsService', () => ({ adminAppsService: { listApps: vi.fn() } }))
 vi.mock('@/features/runners/services/runners.service', () => ({ runnersService: { list: vi.fn() } }))
 vi.mock('@/features/install/services/install.service', () => ({ installService: { getUpdate: vi.fn(), startUpdate: vi.fn() } }))
 vi.mock('../services/server-console.service', () => ({ serverConsoleService: { get: vi.fn(), install: vi.fn() } }))
@@ -57,7 +59,7 @@ const runner = (overrides = {}) => ({
   operatingSystem: 'Ubuntu 24.04', appCount: 3, version: '0.2.6', upgradeAvailable: false, ...overrides,
 })
 
-const mountView = (roles: string[] = ['User'], tab?: 'runners') => {
+const mountView = (roles: string[] = ['User'], tab?: 'runners' | 'apps') => {
   route.params = tab ? { tab } : {}
   const pinia = createPinia()
   setActivePinia(pinia)
@@ -71,6 +73,7 @@ const mountView = (roles: string[] = ['User'], tab?: 'runners') => {
 describe('ServerView', () => {
   beforeEach(() => {
     route.params = {}
+    vi.mocked(adminAppsService.listApps).mockReset().mockResolvedValue({ items: [], total: 0, waitingForApprovalTotal: 0, failingTotal: 0 })
     vi.mocked(runnersService.list).mockReset().mockResolvedValue([runner()] as never)
     vi.mocked(serverConsoleService.install).mockReset().mockResolvedValue({ appId: 'sc1', running: false })
     vi.mocked(serverConsoleService.get).mockReset().mockResolvedValue({ appId: null, running: false })
@@ -384,5 +387,26 @@ describe('ServerView', () => {
     expect(many.get('[data-testid="runners-upgrade-all"]').text()).toBe('Upgrade 2 runners')
     expect(many.findAll('[data-testid="runner-upgrade-button"]')).toHaveLength(2)
     many.unmount()
+  })
+
+  it('shows the Apps tab with a failing badge only to system administrators', async () => {
+    vi.mocked(adminAppsService.listApps).mockResolvedValue({ items: [], total: 0, waitingForApprovalTotal: 0, failingTotal: 2 })
+    const admin = mountView(['Admin', 'SysAdmin'])
+    await flushPromises()
+    expect(admin.get('[data-testid="apps-failing"]').text()).toBe('2 failing')
+    admin.unmount()
+
+    const user = mountView(['Admin'])
+    await flushPromises()
+    expect(user.find('[data-testid="tab-apps"]').exists()).toBe(false)
+    user.unmount()
+  })
+
+  it('shows no badge when no app is failing', async () => {
+    const wrapper = mountView(['SysAdmin'])
+    await flushPromises()
+    expect(wrapper.find('[data-testid="tab-apps"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="apps-failing"]').exists()).toBe(false)
+    wrapper.unmount()
   })
 })

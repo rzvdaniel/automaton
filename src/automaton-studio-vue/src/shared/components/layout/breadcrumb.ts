@@ -33,7 +33,7 @@ export function crumbsForRoute(
     }
     return trail
   }
-  if (ADMIN_PAGES.has(name)) return [{ label: 'Admin', to: '/admin/apps' }, { label: title }]
+  if (ADMIN_PAGES.has(name)) return [{ label: 'Admin', to: '/admin/logs' }, { label: title }]
   if (name === 'admin-user-detail') return [{ label: 'People', to: '/people' }, { label: 'User' }]
   if (name === 'admin-user-apps') {
     return [{ label: 'People', to: '/people' }, { label: 'User', to: `/admin/users/${String(options.params?.userId ?? '')}` }, { label: 'Apps' }]

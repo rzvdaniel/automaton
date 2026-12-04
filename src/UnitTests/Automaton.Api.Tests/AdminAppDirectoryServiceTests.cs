@@ -61,6 +61,31 @@ public sealed class AdminAppDirectoryServiceTests
     }
 
     [Test]
+    public async Task ReportsHealthAndFiltersFailingApps()
+    {
+        var (db, service) = Create(UserRole.SystemAdministrator);
+        var owner = AddUser(db, "Owner", "owner@example.com");
+        var crashing = AddApp(db, owner, "crasher", []);
+        var fine = AddApp(db, owner, "fine", []);
+        var idle = AddApp(db, owner, "idle", []);
+        foreach (var target in db.AppDeploymentTargets.Where(target => target.WebAppId == crashing)) target.Status = DeploymentTargetStatus.Failed;
+        foreach (var target in db.AppDeploymentTargets.Where(target => target.WebAppId == fine)) target.Status = DeploymentTargetStatus.Running;
+        foreach (var target in db.AppDeploymentTargets.Where(target => target.WebAppId == idle)) target.Status = DeploymentTargetStatus.NotDeployed;
+        await db.SaveChangesAsync();
+
+        var all = await service.ListAsync(null, false, 1, 25, CancellationToken.None);
+        var failing = await service.ListAsync(null, false, 1, 25, CancellationToken.None, failingOnly: true);
+        Assert.Multiple(() =>
+        {
+            Assert.That(all.FailingTotal, Is.EqualTo(1));
+            Assert.That(all.Items.Single(app => app.Id == crashing).Health, Is.EqualTo("failing"));
+            Assert.That(all.Items.Single(app => app.Id == fine).Health, Is.EqualTo("healthy"));
+            Assert.That(all.Items.Single(app => app.Id == idle).Health, Is.EqualTo("stopped"));
+            Assert.That(failing.Items.Select(app => app.Id), Is.EqualTo(new[] { crashing }));
+        });
+    }
+
+    [Test]
     public void OnlyAdministratorsCanListApps()
     {
         var (_, service) = Create(role: null);

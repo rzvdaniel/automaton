@@ -44,12 +44,6 @@ const navItems: AdminNavItem[] = [
     routePrefix: '/admin/permission-requests',
   },
   {
-    label: 'Apps',
-    icon: 'pi pi-th-large',
-    to: '/admin/apps',
-    routePrefix: '/admin/apps',
-  },
-  {
     label: 'Audit Events',
     icon: 'pi pi-list',
     to: '/admin/logs',
