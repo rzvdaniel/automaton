@@ -42,6 +42,7 @@ These skills are the repository contract. Other folders under `.agents/skills/` 
 ## Core rules
 
 - Do not edit unrelated code, generated output, runtime state, secrets, `.env` files, local databases, build artifacts, `AgentRuns/`, `runner-data/`, `.local-dev/`, `.local-runtime/` or `.prod-runtime/`.
+- No comments, docstrings or `<summary>` blocks that restate what the code does; name things so the code explains itself. Allowed only for a reason the code cannot show (business rule, security constraint, workaround with its issue link): one line, no history. CI (`.agents/tools/new-comments.py`) fails a PR that adds more than 3 comment lines unless its description has a line `Comments: <why>`.
 - Do not rename public concepts, routes or APIs unless the task requires it.
 - Do not hardcode deployment-specific domains, ports, filesystem roots, limits or infrastructure names.
 - Choose the smallest complete change through existing code paths; no speculative abstractions or future stages (details in the maintainability skill).

@@ -30,6 +30,8 @@ fits the system and breaks anything.
 **Docs line.** Check it against the diff: a user-visible change with "none", or a named page that does not match
 the change, is an Important finding.
 
+**Comments.** A new comment, docstring or `<summary>` that restates the code (see `AGENTS.md`) is a finding to remove; CI also counts added comment lines (`.agents/tools/new-comments.py`).
+
 Pinned action shas (`uses: owner/repo@<sha>`) are checked by CI (`.agents/tools/check-action-pins.py`). When pinning, use the commit: `git ls-remote` shows it on the `^{}` (peeled) line, not the tag object line.
 
 **Security pass.** Looks only for security problems (in Claude Code: `/security-review`). For the high tier it is a
