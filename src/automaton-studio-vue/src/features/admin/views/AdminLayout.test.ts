@@ -23,7 +23,7 @@ async function mountAt(path: string) {
 
 describe('AdminLayout', () => {
   it('shows the Administration menu on admin pages', async () => {
-    expect((await mountAt('/admin/apps')).find('.admin-sidebar').exists()).toBe(true)
+    expect((await mountAt('/admin/logs')).find('.admin-sidebar').exists()).toBe(true)
   })
 
   it('hides it on Backups and user pages, which have their own place in the main menu', async () => {

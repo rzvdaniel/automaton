@@ -160,7 +160,7 @@ describe('AppListView', () => {
     const wrapper = await mountView([], ['SysAdmin'])
     const notice = wrapper.find('[data-testid="waiting-notice"]')
     expect(notice.text()).toContain('2 permission requests are waiting')
-    expect(notice.find('a').attributes('href')).toBe('/admin/apps?waiting=true')
+    expect(notice.find('a').attributes('href')).toBe('/server/apps?waiting=true')
   })
 
   it('shows no notice to a plain user', async () => {

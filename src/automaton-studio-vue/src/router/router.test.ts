@@ -64,7 +64,6 @@ describe('studio router', () => {
     ['/organizations', 'organizations'],
     ['/organizations/abc/members', 'organization-members'],
     ['/admin/users', 'admin-users'],
-    ['/admin/apps', 'admin-apps'],
   ])('keeps %s', (path, name) => {
     expect(router.resolve(path).name).toBe(name)
   })
@@ -157,5 +156,26 @@ describe('studio router', () => {
       await router.push('/login')
       expect(router.currentRoute.value.path).not.toBe('/login')
     })
+  })
+})
+
+describe('admin apps redirect', () => {
+  it('sends /admin/apps to Server > Apps', () => {
+    const resolved = router.resolve('/admin/apps')
+    expect(router.resolve({ name: 'server', params: { tab: 'apps' } }).path).toBe('/server/apps')
+    expect(resolved.name).toBe('admin-apps')
+  })
+})
+
+describe('the Admin menu entry', () => {
+  it.each([['SysAdmin', 'admin-permission-requests'], ['Admin', 'admin-logs']])('opens an Admin page for %s', async (role, name) => {
+    setActivePinia(createPinia())
+    const auth = useAuthStore()
+    auth.accessToken = 'token'
+    auth.user = { id: 'u1', email: 'a@b.c', name: 'A', roles: [role] } as unknown as typeof auth.user
+    auth.isInitialized = true
+    await router.replace('/home')
+    await router.push('/admin')
+    expect(router.currentRoute.value.name).toBe(name)
   })
 })

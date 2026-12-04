@@ -130,7 +130,7 @@ const handleRetry = async () => {
       </header>
 
       <p v-if="waitingRequests > 0" class="apps-waiting" data-testid="waiting-notice">
-        <RouterLink to="/admin/apps?waiting=true">
+        <RouterLink to="/server/apps?waiting=true">
           {{ waitingRequests }} permission {{ waitingRequests === 1 ? 'request is' : 'requests are' }} waiting
         </RouterLink>
       </p>

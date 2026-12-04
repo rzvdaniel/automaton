@@ -23,6 +23,6 @@ describe('crumbsForRoute', () => {
   })
 
   it('links admin pages back to Admin', () => {
-    expect(crumbsForRoute('admin-logs', { meta: 'Audit Events' })).toEqual([{ label: 'Admin', to: '/admin/apps' }, { label: 'Audit Events' }])
+    expect(crumbsForRoute('admin-logs', { meta: 'Audit Events' })).toEqual([{ label: 'Admin', to: '/admin/logs' }, { label: 'Audit Events' }])
   })
 })

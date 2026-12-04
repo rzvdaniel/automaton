@@ -11,6 +11,8 @@ import PageHead from '@/shared/components/PageHead.vue'
 import { useAuthStore } from '@/features/auth/stores/auth.store'
 import ServerHealthCard from '../components/ServerHealthCard.vue'
 import RunnersList from '../components/RunnersList.vue'
+import { adminAppsService } from '@/features/admin/services/adminAppsService'
+import ServerAppsTab from '../components/ServerAppsTab.vue'
 import ServerVersionCard from '../components/ServerVersionCard.vue'
 import { serverHealthService } from '../services/server-health.service'
 import { serverConsoleService } from '../services/server-console.service'
@@ -21,6 +23,8 @@ const refreshMilliseconds = 15000
 
 const route = useRoute()
 const onRunners = computed(() => route.params.tab === 'runners')
+const onApps = computed(() => route.params.tab === 'apps')
+const failingApps = ref(0)
 const authStore = useAuthStore()
 const isSystemAdministrator = computed(() => authStore.user?.roles?.includes('SysAdmin') ?? false)
 const loading = ref(true)
@@ -93,8 +97,17 @@ const unreachable = computed(() => !updating.value && (healthFailed.value || run
 const shownAt = computed(() => valuesFrom.value ? valuesFrom.value.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : null)
 const healthPaused = computed(() => updating.value ? 'updating' as const : healthFailed.value ? 'unreachable' as const : null)
 
+async function loadFailingApps() {
+  if (!isSystemAdministrator.value) return
+  try {
+    failingApps.value = (await adminAppsService.listApps({ failing: true, pageSize: 1 })).failingTotal
+  } catch {
+    failingApps.value = 0
+  }
+}
+
 async function refresh() {
-  await Promise.all([loadRunners(), healthDenied.value ? Promise.resolve() : loadHealth()])
+  await Promise.all([loadRunners(), healthDenied.value ? Promise.resolve() : loadHealth(), loadFailingApps()])
 }
 
 onMounted(async () => {
@@ -107,7 +120,7 @@ onBeforeUnmount(() => clearInterval(timer))
 
 <template>
   <div class="server-view studio-page">
-    <PageHead title="Server" :line="'Automaton version, health and Runners.'" />
+    <PageHead title="Server" :line="'Automaton version, health, Runners and Apps.'" />
 
     <p v-if="unreachable" class="server-notice" data-testid="server-notice">
       The server did not answer<template v-if="shownAt"> &middot; showing {{ shownAt }} values</template>.
@@ -115,13 +128,20 @@ onBeforeUnmount(() => clearInterval(timer))
     </p>
 
     <nav class="server-tabs" aria-label="Server">
-      <RouterLink to="/server" :aria-current="!onRunners ? 'page' : undefined" class="server-tab" data-testid="tab-automaton">Automaton</RouterLink>
+      <RouterLink to="/server" :aria-current="!onRunners && !onApps ? 'page' : undefined" class="server-tab" data-testid="tab-automaton">Automaton</RouterLink>
       <RouterLink to="/server/runners" :aria-current="onRunners ? 'page' : undefined" class="server-tab" data-testid="tab-runners">
         Runners<span v-if="!loading" class="server-tab__count" data-testid="runners-count">{{ visibleRunners.length }}</span>
       </RouterLink>
+      <RouterLink
+        v-if="isSystemAdministrator" to="/server/apps" :aria-current="onApps ? 'page' : undefined" class="server-tab" data-testid="tab-apps"
+      >
+        Apps<span v-if="failingApps > 0" class="server-tab__count server-tab__failing" data-testid="apps-failing">{{ failingApps }} failing</span>
+      </RouterLink>
     </nav>
 
-    <template v-if="!onRunners">
+    <ServerAppsTab v-if="onApps && isSystemAdministrator" @failing="failingApps = $event" />
+
+    <template v-else-if="!onRunners">
     <ServerVersionCard
       v-if="health" :current="health.server.version" :latest="health.server.latestVersion" :update-available="updateAvailable"
       :checked-at="health.generatedAtUtc" @updated="refresh" @updating="onUpdating" @check="refresh"
@@ -162,6 +182,7 @@ onBeforeUnmount(() => clearInterval(timer))
 .server-tabs { display: flex; gap: 4px; margin: 0 0 16px; border-bottom: 1px solid var(--line); }
 a.server-tab { padding: 8px 12px; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--ink-soft); text-decoration: none; font-weight: 500; }
 a.server-tab[aria-current='page'] { color: var(--ink); border-bottom-color: var(--signal); }
+.server-tab__failing { color: var(--p-red-500, #dc2626); font-weight: 600; }
 .server-tab__count { margin-left: 6px; font-size: 12px; color: var(--ink-soft); }
 .server-view { max-width: 1400px; margin: 0 auto; }
 </style>
