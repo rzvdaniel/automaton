@@ -10,6 +10,7 @@ def diff(path, lines):
     return f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -0,0 +1,{len(lines)} @@\n{body}"
 
 
+Q = chr(34) * 3
 FOUR = diff("src/A.cs", ["/// <summary>x</summary>", "// a", "// b", "// c", "var x = 1;"])
 
 
@@ -35,7 +36,7 @@ class Kinds(unittest.TestCase):
         self.assertEqual(nc.count(diff("src/X.g.cs", ["// a"] * 9)), 0)
 
     def test_python_docstring_and_hash(self):
-        d = diff("a.py", ['def f():', '    """one', '    two"""', '    # note', '    return 1'])
+        d = diff("a.py", ['def f():', '    ' + Q + 'one', '    two' + Q, '    # note', '    return 1'])
         self.assertEqual(nc.count(d), 3)
 
     def test_vue_ts_and_other_files(self):
