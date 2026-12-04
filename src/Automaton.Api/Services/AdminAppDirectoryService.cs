@@ -50,7 +50,7 @@ public sealed class AdminAppDirectoryService(ApplicationDbContext db, AdminAutho
         }
 
         var failingIds = await db.AppDeploymentTargets.AsNoTracking()
-            .Where(target => target.Status == DeploymentTargetStatus.Failed)
+            .Where(target => target.Status == DeploymentTargetStatus.Failed && !target.WebApp.IsPaused)
             .Select(target => target.WebAppId).Distinct().ToListAsync(token);
         if (failingOnly) apps = apps.Where(app => failingIds.Contains(app.Id));
 
@@ -59,7 +59,7 @@ public sealed class AdminAppDirectoryService(ApplicationDbContext db, AdminAutho
             .Skip((page - 1) * pageSize).Take(pageSize)
             .Select(app => new
             {
-                app.Id, app.Name, app.PublicUrl, app.IsPublished, app.AccessStatus, app.Updated,
+                app.Id, app.Name, app.PublicUrl, app.IsPublished, app.AccessStatus, app.Updated, app.IsPaused,
                 OwnerUserId = app.WebAppUsers.OrderBy(link => link.UserId).Select(link => (Guid?)link.UserId).FirstOrDefault()
             })
             .ToListAsync(token);
@@ -79,7 +79,7 @@ public sealed class AdminAppDirectoryService(ApplicationDbContext db, AdminAutho
             var owner = row.OwnerUserId is { } ownerId ? owners.GetValueOrDefault(ownerId) : default;
             return new AdminAppListItem(row.Id, row.Name, row.PublicUrl, row.IsPublished, row.AccessStatus, row.Updated,
                 row.OwnerUserId, owner.Name ?? string.Empty, owner.Email ?? string.Empty,
-                waiting.GetValueOrDefault(row.Id) ?? [], statuses.GetValueOrDefault(row.Id, "stopped"));
+                waiting.GetValueOrDefault(row.Id) ?? [], row.IsPaused ? "stopped" : statuses.GetValueOrDefault(row.Id, "stopped"));
         }).ToList();
         return new AdminAppListResponse(items, total, waiting.Count, failingIds.Count);
     }
