@@ -66,6 +66,11 @@ Create a to-do item for each step and tick them off.
      `GuidanceOutput_IsByteForByteTheOutputOfTheDatabaseBackedRuntime` fails after an intended change, copy the new SHA-256
      values from its failure output into the `expected` list in `AiGuidanceSeedExportTests.cs`.
    - Docs (`src/automaton-vue/docs`, `docs/`): `node scripts/check-doc-links.mjs`.
+   - Studio UI proof (#2168): on the test server run `scripts/agent-studio-check.sh [check]` (checks live in
+     `src/automaton-studio-vue/smoke/checks/*.check.ts`). It serves your checkout's Studio on loopback, proxies `/api` to the
+     test server named in `.agents/environment.md`, signs in from `accounts.env` and saves screenshots; attach the command,
+     output and screenshot to the PR. Viewing checks change nothing; saving checks use throwaway `e2e-` apps. A change that
+     also needs new API code cannot be proven this way: say so in the PR instead of "not run".
    - Install check (`scripts/ci/release-install-check.sh`): iterate against the test server with `--only <steps> --target <test server>` (e.g. `scripts/ci/release-install-check.sh --only smoke --target <test server>`, never `restore`) to get feedback in minutes.
 4. **Docs.** Find every user page the change makes wrong: search `src/automaton-vue/docs` for the feature's words
    (commands, labels, messages). Update them in this PR and name them on the Docs line; "none" only with a real reason.
