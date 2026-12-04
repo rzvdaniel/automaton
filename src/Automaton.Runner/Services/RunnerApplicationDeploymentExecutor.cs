@@ -91,8 +91,26 @@ internal sealed class RunnerApplicationDeploymentExecutor(
         attempt.CandidatePromoted = candidate.ArtifactRoot is not null && applyResult.PromotionIrreversible;
         if (applyResult.Warning is not null) attempt.Logs.Add(applyResult.Warning);
         var result = CreateSuccessResult(attempt, request, sourceCount, runtimeCount, actions);
+        PruneActionVersionsQuietly(attempt);
         DeleteSnapshotQuietly(attempt);
         return result;
+    }
+
+    // Old builds are only pruned once the deploy succeeded, so a failed deploy never loses one.
+    private void PruneActionVersionsQuietly(DeploymentAttempt attempt)
+    {
+        try
+        {
+            var actions = workspace.GetAppRuntimeActionsDirectory(attempt.AppId, attempt.TargetId);
+            if (!Directory.Exists(actions)) return;
+            var store = new AppActionVersionStore(workspace);
+            foreach (var action in Directory.GetDirectories(actions))
+                store.PruneVersions(attempt.AppId, attempt.TargetId, Path.GetFileName(action));
+        }
+        catch (Exception exception)
+        {
+            logger.Warning(exception, "Could not prune old Action builds for app {AppId}", attempt.AppId);
+        }
     }
 
     private void DeleteSnapshotQuietly(DeploymentAttempt attempt)

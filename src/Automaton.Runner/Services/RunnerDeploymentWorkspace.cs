@@ -46,7 +46,34 @@ internal sealed class RunnerDeploymentWorkspace(RunnerWorkspaceService workspace
             var name = Path.GetFileName(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
             CopyDirectory(root, Path.Combine(snapshotRoot, name), name == "artifacts" ? IsActionVersionsPath : null);
         }
+        RecordActionVersions(appId, deploymentTargetId, snapshotRoot);
         return snapshotRoot;
+    }
+
+    private static string VersionListPath(string snapshotPath) => Path.Combine(snapshotPath, "action-versions.txt");
+
+    // The saved builds an Action had when the snapshot was taken, so a rollback can undo every change to them.
+    private void RecordActionVersions(Guid appId, Guid deploymentTargetId, string snapshotPath)
+    {
+        var actions = workspace.GetAppRuntimeActionsDirectory(appId, deploymentTargetId);
+        var lines = new List<string>();
+        if (Directory.Exists(actions))
+            foreach (var action in Directory.GetDirectories(actions))
+            {
+                var versions = Path.Combine(action, "versions");
+                if (!Directory.Exists(versions)) continue;
+                lines.AddRange(Directory.GetDirectories(versions)
+                    .Select(version => $"{Path.GetFileName(action)}/{Path.GetFileName(version)}"));
+            }
+        Directory.CreateDirectory(snapshotPath);
+        File.WriteAllLines(VersionListPath(snapshotPath), lines);
+    }
+
+    private static void DropVersionsAddedSinceSnapshot(string versionsRoot, string actionKey, HashSet<string> recorded)
+    {
+        foreach (var version in Directory.GetDirectories(versionsRoot))
+            if (!recorded.Contains($"{actionKey}/{Path.GetFileName(version)}"))
+                Directory.Delete(version, recursive: true);
     }
 
     /// <summary>Removes snapshots left by earlier deploys.</summary>
@@ -92,6 +119,8 @@ internal sealed class RunnerDeploymentWorkspace(RunnerWorkspaceService workspace
     {
         var kept = KeptVersionsRoot(snapshotPath);
         if (!Directory.Exists(kept)) return;
+        var listPath = VersionListPath(snapshotPath);
+        var recorded = File.Exists(listPath) ? File.ReadAllLines(listPath).ToHashSet(StringComparer.Ordinal) : null;
         foreach (var directory in Directory.GetDirectories(kept))
         {
             var action = workspace.GetAppActionRuntimeRoot(appId, deploymentTargetId, Path.GetFileName(directory));
@@ -99,6 +128,7 @@ internal sealed class RunnerDeploymentWorkspace(RunnerWorkspaceService workspace
             var versions = Path.Combine(action, "versions");
             DeleteDirectoryIfExists(versions);
             Directory.Move(directory, versions);
+            if (recorded is not null) DropVersionsAddedSinceSnapshot(versions, Path.GetFileName(directory), recorded);
         }
     }
 

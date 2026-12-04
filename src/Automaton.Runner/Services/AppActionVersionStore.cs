@@ -76,7 +76,8 @@ internal sealed class AppActionVersionStore(RunnerWorkspaceService workspace)
         string stagingDirectory,
         string contentHash,
         CancellationToken cancellationToken,
-        string? pythonRuntime = null)
+        string? pythonRuntime = null,
+        bool prune = true)
     {
         var current = workspace.GetAppActionCurrentDirectory(appId, deploymentTargetId, actionKey);
         await AppActionDeploymentOutputGuard.WriteMetadataAsync(
@@ -95,7 +96,7 @@ internal sealed class AppActionVersionStore(RunnerWorkspaceService workspace)
         }
 
         Directory.Move(stagingDirectory, current);
-        PruneVersions(appId, deploymentTargetId, actionKey);
+        if (prune) PruneVersions(appId, deploymentTargetId, actionKey);
     }
 
     public void PruneVersions(Guid appId, Guid deploymentTargetId, string actionKey)

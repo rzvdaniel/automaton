@@ -126,6 +126,41 @@ public sealed class RunnerDeploymentActionRollbackTests
         }
     }
 
+    [Test]
+    public void RollbackAfterPromotionKeepsExactlyTheTenSavedBuilds()
+    {
+        var previousRoot = Environment.GetEnvironmentVariable("AUTOMATON_WORKSPACE_ROOT");
+        var root = Path.Combine(Path.GetTempPath(), "automaton-action-rollback", Guid.NewGuid().ToString("N"));
+        Environment.SetEnvironmentVariable("AUTOMATON_WORKSPACE_ROOT", root);
+        try
+        {
+            var workspace = new RunnerWorkspaceService();
+            var appId = Guid.NewGuid();
+            var targetId = Guid.NewGuid();
+            var deployment = new RunnerDeploymentWorkspace(workspace);
+            var versionsRoot = workspace.GetAppActionVersionsDirectory(appId, targetId, "first");
+            Write(Path.Combine(workspace.GetAppActionCurrentDirectory(appId, targetId, "first"), "main.py"), "old runtime");
+            Write(Path.Combine(workspace.GetAppSourceRoot(appId, targetId), "a.txt"), "src");
+            for (var i = 0; i < 10; i++) Write(Path.Combine(versionsRoot, $"v{i:00}", "main.py"), "build");
+            var before = Directory.GetDirectories(versionsRoot).Select(Path.GetFileName).Order().ToList();
+
+            var snapshot = deployment.CreateSnapshotIfNeeded(appId, targetId)!;
+            deployment.CleanDeploymentRoots(appId, targetId);
+            // A promotion archives the old current as one more saved build.
+            Write(Path.Combine(versionsRoot, "v99-archived", "main.py"), "archived");
+
+            deployment.RestoreSnapshot(appId, targetId, snapshot);
+            deployment.RestoreActionRoots(appId, targetId, snapshot);
+
+            Assert.That(Directory.GetDirectories(versionsRoot).Select(Path.GetFileName).Order().ToList(), Is.EqualTo(before));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("AUTOMATON_WORKSPACE_ROOT", previousRoot);
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static void Write(string path, string content)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
