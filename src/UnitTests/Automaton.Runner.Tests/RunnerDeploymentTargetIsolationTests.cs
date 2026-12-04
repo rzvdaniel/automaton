@@ -240,6 +240,81 @@ public class RunnerDeploymentTargetIsolationTests
         });
     }
 
+    [Test]
+    public async Task RepeatedDeploysLeaveNoSnapshotAndKeepEarlierActionVersions()
+    {
+        var workspace = new RunnerWorkspaceService();
+        var service = CreateActionDeploymentService(workspace, new StubBackendProcessManager());
+        var store = new AppActionVersionStore(workspace);
+        var appId = Guid.NewGuid();
+        var targetId = Guid.NewGuid();
+        const string key = "dependency-hook";
+
+        for (var i = 0; i < 3; i++)
+        {
+            var result = await service.DeployPackage(RunnerDeploymentFixtureBuildExecutor.Request(
+                appId, targetId, CreatePackage(appId, $"v{i}", includeAction: true)));
+            Assert.That(result.Success, Is.True, result.Message);
+            if (i == 0) SeedActionVersion(workspace, appId, targetId, key, "v1");
+        }
+
+        var snapshots = workspace.GetAppVersionsDirectory(appId, targetId);
+        var listed = store.ListVersions(appId, targetId, key).Versions.Select(v => v.Version).ToList();
+        Assert.Multiple(() =>
+        {
+            Assert.That(!Directory.Exists(snapshots) || Directory.GetDirectories(snapshots).Length == 0, Is.True);
+            Assert.That(listed, Does.Contain("v1"));
+            Assert.That(store.RestoreVersion(appId, targetId, key, "v1").Success, Is.True);
+        });
+    }
+
+    [Test]
+    public async Task FailedDeployRestoresPreviousVersionKeepsActionVersionsAndRemovesSnapshot()
+    {
+        var workspace = new RunnerWorkspaceService();
+        var process = new StubBackendProcessManager();
+        var service = CreateActionDeploymentService(workspace, process);
+        var store = new AppActionVersionStore(workspace);
+        var appId = Guid.NewGuid();
+        var targetId = Guid.NewGuid();
+        const string key = "dependency-hook";
+        var first = await service.DeployPackage(RunnerDeploymentFixtureBuildExecutor.Request(
+            appId, targetId, CreatePackage(appId, "old", includeAction: true)));
+        Assert.That(first.Success, Is.True, first.Message);
+        SeedActionVersion(workspace, appId, targetId, key, "v1");
+
+        process.ApplyFailure = new InvalidOperationException("apply failed");
+        var failed = await service.DeployPackage(RunnerDeploymentFixtureBuildExecutor.Request(
+            appId, targetId, CreatePackage(appId, "new", includeAction: true)));
+
+        var snapshots = workspace.GetAppVersionsDirectory(appId, targetId);
+        Assert.Multiple(() =>
+        {
+            Assert.That(failed.Success, Is.False);
+            Assert.That(File.ReadAllText(Path.Combine(workspace.GetAppRuntimeApplicationDirectory(appId, targetId), "index.html")),
+                Is.EqualTo("old"));
+            Assert.That(Directory.Exists(workspace.GetAppActionCurrentDirectory(appId, targetId, key)), Is.True);
+            Assert.That(store.ListVersions(appId, targetId, key).Versions.Select(v => v.Version), Does.Contain("v1"));
+            Assert.That(!Directory.Exists(snapshots) || Directory.GetDirectories(snapshots).Length == 0, Is.True);
+        });
+    }
+
+    // A bash Action needs no container, so the Machine Management preparer is never called.
+    private static RunnerDeploymentService CreateActionDeploymentService(
+        RunnerWorkspaceService workspace, IAppRuntimeProcessManager process)
+        => new(workspace, process,
+            new AppActionDeploymentService(workspace, machineDependencyPreparer: new MachineActionDependencyPreparer(null!)),
+            new RunnerDeploymentFixtureBuildExecutor());
+
+    private static void SeedActionVersion(RunnerWorkspaceService workspace, Guid appId, Guid targetId, string key, string name)
+    {
+        var path = Path.Combine(workspace.GetAppActionVersionsDirectory(appId, targetId, key), name);
+        Directory.CreateDirectory(path);
+        File.Copy(Path.Combine(workspace.GetAppActionCurrentDirectory(appId, targetId, key), "action.yaml"),
+            Path.Combine(path, "action.yaml"));
+        File.WriteAllText(Path.Combine(path, "main.sh"), "echo old");
+    }
+
     private string CreatePackage(
         Guid appId,
         string frontendContent,
@@ -279,11 +354,11 @@ public class RunnerDeploymentTargetIsolationTests
                 metadata:
                   key: dependency-hook
                 spec:
-                  runtime: python
-                  entrypoint: main.py
+                  runtime: bash
+                  entrypoint: main.sh
                 """);
-            WriteEntry(archive, "source/actions/dependency-hook/main.py", "print('action')");
-            WriteEntry(archive, "source/actions/dependency-hook/requirements.txt", "hook-package==1.0");
+            WriteEntry(archive, "source/actions/dependency-hook/main.sh", "echo action");
+
         }
         return packagePath;
     }
@@ -309,6 +384,7 @@ public class RunnerDeploymentTargetIsolationTests
         public Dictionary<Guid, Guid> CandidateIds { get; } = [];
         public Dictionary<Guid, string> ArtifactRoots { get; } = [];
         public Exception? StopFailure { get; set; }
+        public Exception? ApplyFailure { get; set; }
 
         public Task<RuntimeApplyResult> ApplyAsync(
             Guid appId,
@@ -319,6 +395,7 @@ public class RunnerDeploymentTargetIsolationTests
             Guid? candidateId = null,
             Guid? deploymentAttemptId = null)
         {
+            if (ApplyFailure is not null) throw ApplyFailure;
             StartedTargets.Add(deploymentTargetId);
             AppliedTargets.Add(deploymentTargetId);
             StartedContracts[deploymentTargetId] = contract;

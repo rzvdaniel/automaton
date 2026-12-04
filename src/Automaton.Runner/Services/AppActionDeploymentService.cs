@@ -191,7 +191,7 @@ public sealed class AppActionDeploymentService
 
             AppActionDeploymentOutputGuard.CopyValidatedTree(stagingDirectory, publishingDirectory);
             await versionStore.PublishAsync(appId, deploymentTargetId, action.Key,
-                publishingDirectory, contentHash, cancellationToken, pythonRuntime);
+                publishingDirectory, contentHash, cancellationToken, pythonRuntime, prune: false);
             return new AppActionDeploymentResult
             {
                 ActionKey = action.Key,
