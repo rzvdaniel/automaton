@@ -3,6 +3,8 @@ import os, re, subprocess, sys
 from pathlib import Path
 
 LIMIT = 3
+TRIPLE_D = chr(34) * 3
+TRIPLE_S = chr(39) * 3
 SLASH = {".cs", ".ts", ".tsx", ".js", ".mjs", ".vue"}
 HASH = {".py", ".sh", ".bash"}
 GENERATED = re.compile(r"(^|/)(Migrations|node_modules|dist|bin|obj)/|\.(g|Designer)\.cs$|\.min\.js$|\.d\.ts$")
@@ -20,10 +22,10 @@ def comment_lines(path, added):
         if ext in HASH:
             if s.startswith("#!"):
                 continue
-            if ext == ".py" and s.count('"""') % 2 == 1:
+            if ext == ".py" and s.count(TRIPLE_D) % 2 == 1:
                 in_doc = not in_doc
                 count += 1
-            elif in_doc or s.startswith("#") or (ext == ".py" and s.startswith(('"""', "'''"))):
+            elif in_doc or s.startswith("#") or (ext == ".py" and s.startswith((TRIPLE_D, TRIPLE_S))):
                 count += 1
         elif s.startswith(SLASH_START):
             count += 1
