@@ -16,7 +16,7 @@ echo 999999999 > "$t/work/dead.pid"; sleep 300 & livepid=$!; echo "$livepid" > "
 trap 'kill $livepid 2>/dev/null; rm -rf "$t"' EXIT
 printf '#!/bin/sh\npwd > "%s/cwd"\ngit checkout -q -b job-branch\n' "$t" > "$t/bin/claude"; chmod +x "$t/bin/claude"
 HOME="$t/home" PATH="$t/bin:$PATH" AGENT_WORKDIR="$t/base" AGENT_WORK_ROOT="$t/work" PROMPT_FILE=prompt.md GITHUB_RUN_ID=7 bash "$tools/agent-run.sh"
-[ "$(cat "$t/cwd")" = "$t/work/7-1" ] || { echo "FAIL: ran in $(cat "$t/cwd")"; exit 1; }
+[[ "$(cat "$t/cwd")" == "$t/work/7-1-"* ]] || { echo "FAIL: ran in $(cat "$t/cwd")"; exit 1; }
 [ "$(git -C "$t/base" branch --show-current)" = main ] || { echo "FAIL: shared checkout not on main"; exit 1; }
 [ "$(ls "$t/work" | tr '\n' ' ')" = "live live.pid " ] || { echo "FAIL: expected only the live run left: $(ls "$t/work")"; exit 1; }
 [ "$(git -C "$t/base" worktree list | wc -l)" = 1 ] || { echo "FAIL: worktree registered"; exit 1; }
@@ -33,7 +33,7 @@ cat .claude/agents/automaton-reviewer.md .claude/agents/shared.md .agents/skills
 git status --porcelain > "%s/status"
 ' "$t" "$t" "$t" > "$t/bin/claude"
 HOME="$t/home" PATH="$t/bin:$PATH" AGENT_WORKDIR="$t/base" AGENT_WORK_ROOT="$t/work" PROMPT_FILE=prompt.md AGENT_REPO=o/other GITHUB_RUN_ID=8 bash "$tools/agent-run.sh"
-[ "$(cat "$t/cwd")" = "$t/work/8-1" ] || { echo "FAIL: other repo ran in $(cat "$t/cwd")"; exit 1; }
+[[ "$(cat "$t/cwd")" == "$t/work/8-1-"* ]] || { echo "FAIL: other repo ran in $(cat "$t/cwd")"; exit 1; }
 [ "$(cat "$t/seen" | tr '
 ' ' ')" = "ours theirs skill " ] || { echo "FAIL: agents/skills not copied right: $(cat "$t/seen")"; exit 1; }
 [ ! -s "$t/status" ] || { echo "FAIL: copies show in git status: $(cat "$t/status")"; exit 1; }
@@ -196,4 +196,16 @@ run_br 21 env
 rc=0; run_br 22 env FAKE_PR_HEAD="#98 (branch issue-77-x)" || rc=$?
 [ "$rc" = 1 ] || { echo "FAIL: wrong-branch PR gave exit $rc"; exit 1; }
 grep -q '#98 (branch issue-77-x)' "$t/comments" || { echo "FAIL: comment lacks PR and branch: $(cat "$t/comments" 2>&1)"; exit 1; }
+# two runs of one GitHub run at once (main and security review): each gets its own worktree; each waits for the other to start
+printf '#!/bin/sh
+pwd >> "%s/both"
+i=0; while [ "$(wc -l < "%s/both")" -lt 2 ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
+[ -e .git ]
+' "$t" "$t" > "$t/bin/claude"
+chmod +x "$t/bin/claude"
+run_one() { HOME="$t/home" PATH="$t/bin:$PATH" AGENT_WORKDIR="$t/base" AGENT_WORK_ROOT="$t/work" PROMPT_FILE=review-main.md GITHUB_RUN_ID=30 bash "$tools/agent-run.sh"; }
+run_one & first=$!; run_one & second=$!
+wait "$first" || { echo "FAIL: first concurrent run failed"; exit 1; }
+wait "$second" || { echo "FAIL: second concurrent run failed"; exit 1; }
+[ "$(sort -u "$t/both" | wc -l)" = 2 ] || { echo "FAIL: concurrent runs did not get two worktrees: $(cat "$t/both")"; exit 1; }
 echo "PASS"
