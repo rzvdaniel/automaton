@@ -366,7 +366,13 @@ def check(pr: dict, patterns: list[str], security: list[str] = (), skip_ci: bool
         tier = "medium"
 
     # The gate's own check never counts: it would otherwise wait for itself, or for its own old failures.
-    checks = [item for item in pr.get("checks", []) if item.get("name") != "merge-gate"]
+    newest = {}
+    for item in pr.get("checks", []):
+        key = (item.get("started_at") or "", item.get("id") or 0)
+        name = item.get("name") or item.get("context")
+        if name != "merge-gate" and (name not in newest or key >= newest[name][0]):
+            newest[name] = (key, item)
+    checks = [item for _, item in newest.values()]
     not_green = [item.get("name") or item.get("context") or "?" for item in checks
                  if (item.get("conclusion") or item.get("state") or "PENDING") not in GREEN]
     if skip_ci:
