@@ -48,6 +48,24 @@ class Hold(unittest.TestCase):
         self.assertIn("no reason", gate.hold_reason([]))
 
 
+class RerunChecks(unittest.TestCase):
+    def ci(self, *runs):
+        checks = [{"name": "comment-check", "id": i, "started_at": f"2026-01-01T00:00:0{i}Z", "conclusion": c} for i, c in enumerate(runs)]
+        return failed(gate.check(pr(["README.md"], checks=checks), PATTERNS))
+
+    def test_cancelled_then_passed_is_green(self):
+        self.assertEqual(self.ci("CANCELLED", "SUCCESS"), [])
+
+    def test_passed_then_cancelled_is_not_green(self):
+        self.assertEqual(self.ci("SUCCESS", "CANCELLED"), ["ci"])
+
+    def test_cancelled_then_failed_is_not_green(self):
+        self.assertEqual(self.ci("CANCELLED", "FAILURE"), ["ci"])
+
+    def test_cancelled_alone_is_not_green(self):
+        self.assertEqual(self.ci("CANCELLED"), ["ci"])
+
+
 class Tier(unittest.TestCase):
     def test_patterns_skip_comments(self):
         self.assertEqual(PATTERNS, ["/src/Automaton.Identity/", "/scripts/update-automaton.sh"])
