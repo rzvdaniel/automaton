@@ -1,11 +1,13 @@
 using System.IO.Compression;
 using System.Text.Json;
 using Automaton.Core.Models;
+using Serilog;
 
 namespace Automaton.Runner.Console.Services;
 
 internal sealed class RunnerDeploymentWorkspace(RunnerWorkspaceService workspace)
 {
+    private readonly ILogger logger = Log.ForContext<RunnerDeploymentWorkspace>();
     private const long MaximumExtractedBytes = 250L * 1024 * 1024;
     private const int MaximumArchiveEntries = 20_000;
 
@@ -47,17 +49,18 @@ internal sealed class RunnerDeploymentWorkspace(RunnerWorkspaceService workspace
         return snapshotRoot;
     }
 
-    /// <summary>Removes snapshots left by earlier deploys, except the one in use.</summary>
-    public void DeleteOldSnapshots(Guid appId, Guid deploymentTargetId, string? keep = null)
+    /// <summary>Removes snapshots left by earlier deploys.</summary>
+    public void DeleteOldSnapshots(Guid appId, Guid deploymentTargetId)
     {
         var root = workspace.GetAppVersionsDirectory(appId, deploymentTargetId);
         if (!Directory.Exists(root)) return;
         foreach (var directory in Directory.GetDirectories(root))
         {
-            if (keep is not null && Path.GetFullPath(directory) == Path.GetFullPath(keep)) continue;
             try { Directory.Delete(directory, recursive: true); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                logger.Warning(exception, "Could not delete the old deployment snapshot {Snapshot}", directory);
+            }
         }
     }
 
@@ -110,7 +113,9 @@ internal sealed class RunnerDeploymentWorkspace(RunnerWorkspaceService workspace
     private void DeleteArtifactsKeepingActionVersions(Guid appId, Guid deploymentTargetId)
     {
         var artifacts = workspace.GetAppArtifactsRoot(appId, deploymentTargetId);
-        var holding = Path.Combine(workspace.GetAppVersionsDirectory(appId, deploymentTargetId), "clean-kept");
+        // Outside snapshots/, so the next deploy's snapshot cleanup cannot delete it after a process death.
+        var holding = Path.Combine(workspace.GetAppAutomationRoot(appId, deploymentTargetId), "clean-kept");
+        ReturnActionVersionsCreating(appId, deploymentTargetId, holding); // builds left by a process that died mid-clean
         DeleteDirectoryIfExists(holding);
         KeepActionVersions(appId, deploymentTargetId, holding);
         DeleteDirectoryIfExists(artifacts);
@@ -126,6 +131,7 @@ internal sealed class RunnerDeploymentWorkspace(RunnerWorkspaceService workspace
         {
             var versions = Path.Combine(
                 workspace.GetAppActionRuntimeRoot(appId, deploymentTargetId, Path.GetFileName(directory)), "versions");
+            if (Directory.Exists(versions)) continue;
             Directory.CreateDirectory(Path.GetDirectoryName(versions)!);
             Directory.Move(directory, versions);
         }
