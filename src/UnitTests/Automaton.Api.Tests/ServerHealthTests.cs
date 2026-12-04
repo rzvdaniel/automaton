@@ -456,6 +456,43 @@ public sealed class ServerHealthTests
             new HostHealthReportService(db), new LatestReleaseClient(null!, memory), new CertificateExpiryProbe(memory));
     }
 
+    [Test]
+    public async Task CrashLoopReport_FailsListedAppAndRecoversItOnceUnlisted_WithoutTouchingOtherFailures()
+    {
+        await using var db = CreateDb();
+        var (_, key) = SeedMachineRunner(db);
+        var appId = Guid.NewGuid();
+        var looping = AppDeploymentTarget.CreateLive(appId, Guid.NewGuid());
+        var failedElsewhere = AppDeploymentTarget.CreateLive(appId, Guid.NewGuid());
+        failedElsewhere.IsDefault = false;
+        looping.Status = DeploymentTargetStatus.Running;
+        failedElsewhere.Status = DeploymentTargetStatus.Failed;
+        foreach (var id in new[] { looping.ExecutionRunnerId!.Value, failedElsewhere.ExecutionRunnerId!.Value })
+            db.Runners.Add(new Runner { Id = id, Name = $"r-{id:N}", Purpose = RunnerPurposes.Managed, Status = "online" });
+        db.WebApps.Add(new WebApp
+        {
+            Id = appId, Name = "a", Summary = "", Description = "", Definition = "{}", Created = DateTime.UtcNow, Updated = DateTime.UtcNow,
+            DeploymentTargets = { looping, failedElsewhere }
+        });
+        await db.SaveChangesAsync();
+        var service = new HostHealthReportService(db);
+
+        await service.ReportAsync(key, Sample(DateTime.UtcNow.AddMinutes(-2)) with { CrashLooping = [new(appId, looping.Id)] }, default);
+        Assert.That(looping.Status, Is.EqualTo(DeploymentTargetStatus.Failed));
+
+        // The app Runner's own "recovered" report must not undo what the host report says.
+        await new AppDeploymentTargetStateService(db).ApplyRuntimeReportsAsync(
+            looping.ExecutionRunnerId!.Value, [new(appId, looping.Id, false, null)]);
+        Assert.That(looping.Status, Is.EqualTo(DeploymentTargetStatus.Failed));
+
+        await service.ReportAsync(key, Sample() with { CrashLooping = [] }, default);
+        Assert.Multiple(() =>
+        {
+            Assert.That(looping.Status, Is.EqualTo(DeploymentTargetStatus.Running));
+            Assert.That(failedElsewhere.Status, Is.EqualTo(DeploymentTargetStatus.Failed), "only apps the report listed are recovered");
+        });
+    }
+
     private static (Runner Runner, Guid ApiKeyId) SeedMachineRunner(ApplicationDbContext db)
     {
         var key = Guid.NewGuid();

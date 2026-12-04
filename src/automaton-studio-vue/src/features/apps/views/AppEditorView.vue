@@ -564,7 +564,7 @@ async function handleSharingChanged() {
           :version="app.installedFromCommit?.slice(0, 7)"
         />
         <AppDocsTab v-else-if="shownView === 'docs'" :app-id="app.id" :description="app.description" :version="app.installedFromCommit?.slice(0, 7)" :application="app.application" @navigate="handleNavigation" />
-        <AppSourceTab v-else-if="shownView === 'source'" :app-id="app.id" :definition="app.application" />
+        <AppSourceTab v-else-if="shownView === 'source'" :app-id="app.id" :definition="app.application" :can-update="app.canUpdate !== false" @work-started="workStarted" @work-ended="workEnded" />
         <AppSecrets
           v-else-if="shownView === 'secrets'"
           :app-id="app.id"

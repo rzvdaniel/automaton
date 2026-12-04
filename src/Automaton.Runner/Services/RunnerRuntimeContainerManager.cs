@@ -331,10 +331,13 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
     /// <summary>
     /// A container Docker keeps restarting (a crash loop) is reported failed, and live again once it stays up.
     /// Bounded: at most <see cref="ProbeBatchSize"/> containers every <see cref="ProbeInterval"/>, taken in turn, called
-    /// from the heartbeat. Compose runtimes are not probed.
+    /// from the heartbeat. Compose runtimes are not probed, and neither are brokered runtimes (the host health report covers them).
     /// </summary>
     public async Task ProbeRestartingAsync(CancellationToken cancellationToken)
     {
+        // A brokered Runner would queue every probe as a database operation; the host (Machine Management) Runner reports
+        // crash-looping app containers in its health report instead.
+        if (containers is BrokeredApplicationContainerRuntime) return;
         ActiveContainer[] batch;
         lock (gate)
         {

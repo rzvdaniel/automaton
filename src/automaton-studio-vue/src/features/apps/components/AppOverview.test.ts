@@ -42,6 +42,8 @@ describe('AppOverview layout', () => {
     expect(wrapper.find('[data-testid="addresses"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="permissions-card"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('What it does')
+    expect(wrapper.find('[data-testid="saved-versions"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Saved versions')
     expect(wrapper.find('[data-testid="scheduled-card"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="live-card"]').classes()).toContain('card--wide')
     expect(wrapper.get('[data-testid="live-address"]').text()).toBe('app-9f7bcfc7….apps.runner-01.automaton.monster')

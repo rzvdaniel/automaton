@@ -167,6 +167,81 @@ public sealed class RunnerExecutionOperationTests
         Assert.That((await service.WaitAsync(id, CancellationToken.None)).Outcome, Is.EqualTo("Lost"));
     }
 
+    [Test]
+    public async Task QueueingDeletesOldFinishedOperationsOnceAnHour_AndKeepsRecentUnfinishedAndRunHistory()
+    {
+        await using var db = Db();
+        var runner = Guid.NewGuid();
+        var old = Operation(runner, DateTime.UtcNow.AddHours(-3), DateTime.UtcNow.AddHours(-2));
+        var recent = Operation(runner, DateTime.UtcNow.AddMinutes(-30), DateTime.UtcNow.AddMinutes(-20));
+        var unfinished = Operation(runner, DateTime.UtcNow.AddDays(-5), null);
+        var history = new AppModuleExecution { Id = Guid.NewGuid(), AppId = Guid.NewGuid(), ModuleType = "action", ModuleKey = "k", Status = "Succeeded", CreatedAtUtc = DateTime.UtcNow.AddDays(-2) };
+        db.RunnerExecutionOperations.AddRange(old, recent, unfinished);
+        db.AppModuleExecutions.Add(history);
+        await db.SaveChangesAsync();
+        var service = RunnerExecutionTestServices.Operations(db, new Publisher());
+
+        await service.QueueAsync(runner, Guid.NewGuid(), new(AppActionCommand.Create("read-logs", new { })), CancellationToken.None);
+        var stale = Operation(runner, DateTime.UtcNow.AddHours(-3), DateTime.UtcNow.AddHours(-2));
+        db.RunnerExecutionOperations.Add(stale);
+        await db.SaveChangesAsync();
+        await service.QueueAsync(runner, Guid.NewGuid(), new(AppActionCommand.Create("read-logs", new { })), CancellationToken.None);
+
+        var ids = await db.RunnerExecutionOperations.Select(o => o.Id).ToListAsync();
+        Assert.Multiple(() =>
+        {
+            Assert.That(ids, Does.Not.Contain(old.Id));
+            Assert.That(ids, Does.Contain(recent.Id));
+            Assert.That(ids, Does.Contain(unfinished.Id));
+            Assert.That(ids, Does.Contain(stale.Id), "cleanup runs at most once an hour");
+            Assert.That(db.AppModuleExecutions.Count(), Is.EqualTo(1));
+        });
+    }
+
+    [Test]
+    public async Task FailedCleanupIsLoggedAndDoesNotThrow()
+    {
+        var logger = new ListLogger<RunnerExecutionOperationService>();
+        await new RunnerOperationRetention().CleanupAsync(null!, logger, CancellationToken.None);
+        Assert.That(logger.Lines, Has.Count.EqualTo(1));
+    }
+
+    [Test]
+    public async Task FailedOperationLogsOneLineWithoutRequestOrResultContents()
+    {
+        await using var db = Db(); var runner = Runner(); db.Runners.Add(runner); await db.SaveChangesAsync();
+        var logger = new ListLogger<RunnerExecutionOperationService>();
+        var service = RunnerExecutionTestServices.Operations(db, new Publisher(), logger: logger);
+        var id = await service.QueueAsync(runner.Id, Guid.NewGuid(),
+            new(AppActionCommand.Create("host-exec", new HostExecRequest("echo secret-script", "secret-input", 60))), CancellationToken.None);
+
+        await service.ApplyAsync(runner.ApiKeyId!.Value, id,
+            new() { Outcome = "Failed", Error = "container exited", Output = "secret-output" }, CancellationToken.None);
+
+        Assert.That(logger.Lines, Has.Count.EqualTo(1));
+        var line = logger.Lines.Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(line, Does.Contain("action").And.Contain(runner.Id.ToString()).And.Contain("container exited"));
+            Assert.That(line, Does.Not.Contain("secret"));
+        });
+    }
+
+    private static RunnerExecutionOperation Operation(Guid runner, DateTime created, DateTime? completed) => new()
+    {
+        Id = Guid.NewGuid(), RunnerId = runner, RequestedByUserId = Guid.NewGuid(), ProtectedRequest = "x",
+        CreatedAtUtc = created, CompletedAtUtc = completed
+    };
+
+    private sealed class ListLogger<T> : Microsoft.Extensions.Logging.ILogger<T>
+    {
+        public List<string> Lines { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state,
+            Exception? exception, Func<TState, Exception?, string> formatter) => Lines.Add(formatter(state, exception));
+    }
+
     private static ApplicationDbContext Db() => new(new DbContextOptionsBuilder<ApplicationDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
     private static async Task<string?> ApplyWorkflowResultAsync(ApplicationDbContext db, RunnerExecutionOperationService service, Guid keyId, Guid id)
     {

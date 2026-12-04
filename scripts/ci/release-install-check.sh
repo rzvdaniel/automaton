@@ -78,7 +78,11 @@ TARGET_DOMAIN=''
 # DEPTH=quick (#2090) skips the ZAP scans and the destructive checks (the nightly run covers them); full (default) runs everything.
 DEPTH="${DEPTH:-full}"
 depth_is_full() { [[ "$DEPTH" == full ]]; }
-SKIPPED_BY_DEPTH='the ZAP baseline and signed-in API scans and the destructive checks'
+# restore-depth:begin
+# Backup and restore run in the nightly full check (#2090) and whenever mode restore is asked for.
+with_restore() { [[ "$mode" == restore || "${RESTORE_WRONG_KEY:-}" == 1 ]] || depth_is_full; }
+# restore-depth:end
+SKIPPED_BY_DEPTH='the ZAP baseline and signed-in API scans, the destructive checks and the backup restore'
 
 normalize_target() {
     local t="${1,,}"
@@ -547,6 +551,61 @@ wait_healthy() { # until the API answers; stops at once when the install gave up
 }
 # healthy-wait:end
 
+# fail2ban-allowlist:begin
+allowlist_runner() { # $1 LABEL: this runner's address never trips the throwaway server's fail2ban (#2092)
+    step "Allowlist this runner in fail2ban ($1)"
+    local probe="ci-runner-probe-$run_id"
+    # A 404 only this runner requests (under /api/ so no jail counts it): the access log then names the exact
+    # address the jails would ban, which can differ from the address SSH sees.
+    curl -s -o /dev/null -m 20 "https://api.$domain/api/$probe" >/dev/null 2>&1 || true
+    remote "bash -s" "$probe" <<'REMOTE' || fail "$1: could not allowlist this runner in fail2ban (see the lines above)"
+set -euo pipefail
+probe="$1"
+ssh_ip="${SSH_CONNECTION%% *}"
+log=$(grep -ho '/[^ ]*access.log' /etc/fail2ban/jail.d/automaton.conf 2>/dev/null | head -n1 || true)
+[ -n "$log" ] || { echo 'no Traefik access log in /etc/fail2ban/jail.d/automaton.conf (are the Automaton jails installed?)' >&2; exit 1; }
+logged_ip=$(grep -F "/$probe" "$log" 2>/dev/null | tail -n 1 | grep -o '"ClientHost":"[^"]*' | cut -d'"' -f4 || true)
+ips=$(python3 -c '
+import ipaddress, sys
+seen = []
+for tok in sys.argv[1:]:
+    try: ip = str(ipaddress.ip_address(tok))
+    except ValueError: continue
+    if ip not in seen: seen.append(ip)
+print(" ".join(seen))' "$ssh_ip" "$logged_ip")
+[ -n "$ips" ] || { echo 'no runner address found (SSH and the access log gave nothing)' >&2; exit 1; }
+python3 - "$ips" <<'PY'
+import configparser, sys
+path = '/etc/fail2ban/jail.local'
+cfg = configparser.ConfigParser(allow_no_value=True, interpolation=None)
+cfg.optionxform = str
+cfg.read(path)
+have = cfg['DEFAULT'].get('ignoreip', '').split()
+for ip in sys.argv[1].split():
+    if ip not in have:
+        have.append(ip)
+cfg['DEFAULT']['ignoreip'] = ' '.join(have)
+with open(path, 'w') as f:
+    cfg.write(f)
+PY
+fail2ban-client reload >/dev/null
+# Both web jails extend the [DEFAULT] ignoreip, so the reload carries the runner into them; prove it.
+for jail in automaton-scanner automaton-signin; do
+    listed=$(fail2ban-client get "$jail" ignoreip 2>/dev/null || true)
+    for ip in $ips; do
+        grep -qwF "$ip" <<< "$listed" || { echo "jail $jail does not list $ip in ignoreip" >&2; exit 1; }
+    done
+done
+echo "runner allowlisted in fail2ban: $ips"
+REMOTE
+    # A scan that started before the allowlist landed may already have banned us; lifting it is a no-op otherwise.
+    for jail in automaton-scanner automaton-signin; do
+        remote "fail2ban-client set $jail unbanip --all" >/dev/null 2>&1 || true
+    done
+    summary "- $1: this runner is in fail2ban ignoreip on the throwaway server"
+}
+# fail2ban-allowlist:end
+
 wait_ssh() {
     local n
     for n in $(seq 1 60); do remote true 2>/dev/null && return 0; sleep 5; done
@@ -611,6 +670,14 @@ checks() { # checks LABEL [SMOKE_LABEL]
         summary "- $1: store.$domain answers HTTP $store_code and no store container runs"
     fi
 
+    # The fail2ban web jails read Traefik's access log: the requests above must have reached it (#2138).
+    # Only a candidate run installs the new code; a published release may predate the access log.
+    if $use_bundle; then
+        log_bytes=$(remote 'dir=$(docker inspect -f "{{range .Mounts}}{{if eq .Destination \"/certificates\"}}{{.Source}}{{end}}{{end}}" $(docker ps -q --filter label=com.docker.compose.service=traefik | head -n1)); wc -c < "$dir/logs/access.log"' 2>/dev/null || true)
+        [[ "${log_bytes//[[:space:]]/}" =~ ^[0-9]+$ && "${log_bytes//[[:space:]]/}" -gt 0 ]] || fail "$1: Traefik's access log stays empty after requests, so the web ban jails would never see an attacker"
+        summary "- $1: Traefik's access log has ${log_bytes//[[:space:]]/} bytes after requests"
+    fi
+
     if [[ -z "${password:-}" ]]; then
         step 'Set the administrator password from the one-time link'
         # The installer writes the link after the API turns healthy: wait for it (up to 5 minutes).
@@ -631,13 +698,14 @@ checks() { # checks LABEL [SMOKE_LABEL]
     fi
 
     step 'CLI login, Runner, hello app'
-    local cli_ver="${3:-$VERSION}"
-    # The CLI installer is downloaded only when this server has no CLI yet.
-    remote 'export PATH="$HOME/.local/bin:$PATH"; command -v automaton >/dev/null' 2>/dev/null || report_download install.sh "$cli_ver"
+    # The CLI installer is downloaded only when this server has no CLI yet. It always comes from the release under
+    # check: a base install of the previous release never downloads that older release's CLI, which may have no CLI
+    # files (#2097). Candidate runs already put the candidate CLI on every install with install_cli_binary.
+    remote 'export PATH="$HOME/.local/bin:$PATH"; command -v automaton >/dev/null' 2>/dev/null || report_download install.sh "$VERSION"
     remote "bash -s" <<REMOTE || { on_failure; fail "$1: a CLI check failed (see the lines above)"; }
 set -euo pipefail
 export PATH="\$HOME/.local/bin:\$PATH"
-command -v automaton >/dev/null || curl -fsSL https://github.com/rzvdaniel/automaton/releases/download/server-v$cli_ver/install.sh | AUTOMATON_VERSION=server-v$cli_ver sh
+command -v automaton >/dev/null || curl -fsSL https://github.com/rzvdaniel/automaton/releases/download/server-v$VERSION/install.sh | AUTOMATON_VERSION=server-v$VERSION sh
 automaton login --server https://api.$domain --email '$email' < /root/ci-password >/dev/null
 automaton whoami
 for i in \$(seq 1 60); do automaton runners | grep -qw connected && break; sleep 5; done
@@ -702,14 +770,15 @@ fi
 wait_healthy
 password=''
 if [[ "$mode" == fresh ]]; then
-    checks "fresh install of $first" fresh "$first"
+    checks "fresh install of $first" fresh
 else
-    checks "fresh install of $first" "" "$first"
+    checks "fresh install of $first" ""
 fi
 
 scan() { # scan LABEL [api]: "api" adds the signed-in scan of the whole API (fresh installs only)
     step_selected scan || return 0
     depth_is_full || return 0
+    allowlist_runner "$1"
     step "External scan ($1)"
     if [[ -n "$zap_pull_pid" ]]; then
         wait "$zap_pull_pid" 2>/dev/null || true
@@ -1041,6 +1110,7 @@ REMOTE
 fi
 if [[ "$mode" == restore || "$mode" == all ]]; then
     [[ "$mode" == all ]] && scan "upgrade"
+    if with_restore; then
     step 'Create an app marker and a backup on the first install'
     app_id=$(remote 'export PATH="$HOME/.local/bin:$PATH"; automaton apps --json' | jq -r '[.apps[] | select((.name // .Name) | startswith("CI Hello"))][0] | (.id // .Id) // empty')
     [[ -n "$app_id" ]] || fail 'Restore check: the CI Hello app is not on the first install'
@@ -1060,6 +1130,7 @@ REMOTE
     [[ -s "$work/backup-key" ]] || fail 'Restore check: the backup key is empty'
     scp "${ssh_opts[@]}" "root@$ip:$archive_path" "$work/backup.tar.age" >/dev/null
     old_password="$password"
+    fi
 
     step "Rebuild the same server (fresh install of $VERSION)"
     tag="server-v$VERSION"
@@ -1075,7 +1146,6 @@ REMOTE
         [[ -n "$tls_args" ]] || point_dns
         wait_ssh
         install_from_bundle
-        install_cli_binary
     else
         make_user_data "$tag" "$domain" "$work/user-data-b"
         hcloud server rebuild "$server_id" --image ubuntu-24.04 --user-data-from-file "$work/user-data-b" >/dev/null \
@@ -1084,6 +1154,7 @@ REMOTE
         [[ -n "$tls_args" ]] || point_dns
         wait_ssh
     fi
+    install_cli_binary
     wait_healthy
     step 'Wait for first-boot install to finish'
     wait_install_lock
@@ -1094,10 +1165,16 @@ REMOTE
         check_email_delivery
         check_schedule_and_secret
         if depth_is_full; then
+        allowlist_runner destructive   # the scans may be skipped (--only), the ban check needs the runner exempt
         step 'Destructive checks (Docker restart, full disk, SSH and firewall, ban)'
         DOMAIN="$domain" EMAIL="$email" PASSWORD="$password" SERVER_IP="$ip" SSH_KEY="$work/key" \
             bash "$(dirname "${BASH_SOURCE[0]}")/destructive-checks.sh" || fail 'A destructive check failed (see the lines above)'
         fi
+    fi
+
+    if ! with_restore; then
+        echo "All checks passed ($mode)"
+        exit 0
     fi
 
     step 'Restore the backup with the key'
@@ -1138,6 +1215,7 @@ fi
 if [[ "$mode" == fullscan ]]; then
     step 'Signed-in full scan'
     [[ -n "${API_SPEC:-}" ]] || fail 'fullscan needs API_SPEC (the release openapi.json)'
+    allowlist_runner fullscan
     remote "export PATH=\"\$HOME/.local/bin:\$PATH\"; rm -f /root/ci-scan-key; automaton keys create --name ci-full-scan-$run_id --email '$email' --out /root/ci-scan-key < /root/ci-password >/dev/null" \
         || fail 'Full scan: could not create the CLI key'
     remote 'cat /root/ci-scan-key' > "$work/scan-key" || fail 'Full scan: could not read the CLI key'

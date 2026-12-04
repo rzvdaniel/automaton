@@ -241,6 +241,9 @@ public sealed class AppCatalogUpdateService(
         entity.InstalledFromRepo = target.Repo;
         entity.InstalledFromFolder = target.Folder;
         entity.InstalledFromCommit = target.Commit;
+        var pinned = await catalog.PinnedAsync(target.Repo, target.Folder, cancellationToken);
+        if (pinned?.IconUrl is not null && (string.IsNullOrWhiteSpace(entity.ThumbnailUrl) || catalog.IsCatalogAssetUrl(entity.ThumbnailUrl)))
+            entity.ThumbnailUrl = pinned.IconUrl;
         entity.Updated = DateTime.UtcNow;
         await dbContext.SaveChangesAsync(cancellationToken);
         await auditEventService.WriteAsync(new AuditEventWriteRequest

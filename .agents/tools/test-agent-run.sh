@@ -10,12 +10,15 @@ cd "$t/base"; git checkout -q -b main
 git -c user.name=t -c user.email=t@t commit -q --allow-empty -m one; echo p > prompt.md; git add .
 git -c user.name=t -c user.email=t@t commit -q -m two; git push -q origin main
 git checkout -q -b feature   # a previous job left the checkout on a branch
-mkdir "$t/bin" "$t/work"; mkdir "$t/work/stale"
+mkdir "$t/bin" "$t/work"; mkdir "$t/work/stale" "$t/work/dead" "$t/work/live"
+# #2118: a worktree of a dead run (dead PID) and a stale folder go; one of a live run stays
+echo 999999999 > "$t/work/dead.pid"; sleep 300 & livepid=$!; echo "$livepid" > "$t/work/live.pid"
+trap 'kill $livepid 2>/dev/null; rm -rf "$t"' EXIT
 printf '#!/bin/sh\npwd > "%s/cwd"\ngit checkout -q -b job-branch\n' "$t" > "$t/bin/claude"; chmod +x "$t/bin/claude"
 HOME="$t/home" PATH="$t/bin:$PATH" AGENT_WORKDIR="$t/base" AGENT_WORK_ROOT="$t/work" PROMPT_FILE=prompt.md GITHUB_RUN_ID=7 bash "$tools/agent-run.sh"
-[ "$(cat "$t/cwd")" = "$t/work/7-1" ] || { echo "FAIL: ran in $(cat "$t/cwd")"; exit 1; }
+[[ "$(cat "$t/cwd")" == "$t/work/7-1-"* ]] || { echo "FAIL: ran in $(cat "$t/cwd")"; exit 1; }
 [ "$(git -C "$t/base" branch --show-current)" = main ] || { echo "FAIL: shared checkout not on main"; exit 1; }
-[ -z "$(ls "$t/work")" ] || { echo "FAIL: leftover worktree"; exit 1; }
+[ "$(ls "$t/work" | tr '\n' ' ')" = "live live.pid " ] || { echo "FAIL: expected only the live run left: $(ls "$t/work")"; exit 1; }
 [ "$(git -C "$t/base" worktree list | wc -l)" = 1 ] || { echo "FAIL: worktree registered"; exit 1; }
 # an issue from another repository runs in a worktree of ~/<repo>, with the prompt from the automaton checkout,
 # and gets the Automaton agents and skills it lacks (its own files win, and the copies are never seen by git)
@@ -30,7 +33,7 @@ cat .claude/agents/automaton-reviewer.md .claude/agents/shared.md .agents/skills
 git status --porcelain > "%s/status"
 ' "$t" "$t" "$t" > "$t/bin/claude"
 HOME="$t/home" PATH="$t/bin:$PATH" AGENT_WORKDIR="$t/base" AGENT_WORK_ROOT="$t/work" PROMPT_FILE=prompt.md AGENT_REPO=o/other GITHUB_RUN_ID=8 bash "$tools/agent-run.sh"
-[ "$(cat "$t/cwd")" = "$t/work/8-1" ] || { echo "FAIL: other repo ran in $(cat "$t/cwd")"; exit 1; }
+[[ "$(cat "$t/cwd")" == "$t/work/8-1-"* ]] || { echo "FAIL: other repo ran in $(cat "$t/cwd")"; exit 1; }
 [ "$(cat "$t/seen" | tr '
 ' ' ')" = "ours theirs skill " ] || { echo "FAIL: agents/skills not copied right: $(cat "$t/seen")"; exit 1; }
 [ ! -s "$t/status" ] || { echo "FAIL: copies show in git status: $(cat "$t/status")"; exit 1; }
@@ -158,8 +161,8 @@ HOME="$t/home" PATH="$t/bin:$PATH" AGENT_WORKDIR="$t/base" AGENT_WORK_ROOT="$t/w
   bash "$tools/agent-run.sh" || rc=$?
 [ "$rc" = 124 ] || { echo "FAIL: expected exit 124 on review cap, got $rc"; exit 1; }
 [ ! -f "$t/comments" ] || { echo "FAIL: review run posted raw transcript comment: $(cat "$t/comments")"; exit 1; }
-# #1914: agy gets the skip-reviews note on implement prompts, not on review prompts
-printf '#!/bin/sh\nprintf "%%s" "$2" >> "%s/agy-prompt"\n' "$t" > "$t/bin/agy"
+# #2116: agy gets the prompt as written, the same for implement, fix and review jobs (the prompts say what not to do)
+printf '#!/bin/sh\nprintf "%s" "$2" >> "%s/agy-prompt"\n' '%s' "$t" > "$t/bin/agy"
 chmod +x "$t/bin/agy"
 for pf in prompt.md review-main.md review-security.md; do
   cp "$t/base/prompt.md" "$t/base/$pf" 2>/dev/null || true
@@ -167,44 +170,42 @@ for pf in prompt.md review-main.md review-security.md; do
   HOME="$t/home" PATH="$t/bin:$PATH" AGENT_WORKDIR="$t/base" AGENT_WORK_ROOT="$t/work" PROMPT_FILE="$pf" \
     AGENT_CLI=agy ISSUE_URL=https://github.com/o/automaton/issues/42 GITHUB_RUN_ID=16 bash "$tools/agent-run.sh" || true
   [ -s "$t/agy-prompt" ] || { echo "FAIL: agy got no prompt for $pf"; exit 1; }
-  if [ "$pf" = prompt.md ]; then
-    grep -q "cannot start subagents" "$t/agy-prompt" || { echo "FAIL: implement prompt lost the skip-reviews note"; exit 1; }
-  else
-    ! grep -q "cannot start subagents" "$t/agy-prompt" || { echo "FAIL: $pf got the skip-reviews note"; exit 1; }
-  fi
+  ! grep -q "cannot start subagents" "$t/agy-prompt" || { echo "FAIL: $pf got a skip-reviews note"; exit 1; }
 done
-# muse is treated like agy: its own default model, --reasoning-effort from AGENT_EFFORT, the skip-reviews note on implement prompts
-# only, no Claude token, and a Claude fallback after a failed run
-cat > "$t/bin/muse" <<'M'
-#!/bin/sh
-echo "muse $*" >> "$T/calls"
-printf '%s' "$CLAUDE_CODE_OAUTH_TOKEN" > "$T/muse-token"
-exit "${FAKE_MUSE_RC:-0}"
-M
-printf '#!/bin/sh\necho "gh $*" >> "%s/gh-calls"\ncase "$*" in *"pr list"*) echo "${FAKE_PRS:-1}" ;; esac\n' "$t" > "$t/bin/gh"
-printf '#!/bin/sh\necho "claude $*" >> "%s/calls"\n' "$t" > "$t/bin/claude"
-chmod +x "$t/bin/muse" "$t/bin/gh" "$t/bin/claude"
-run_muse() {
-  rm -f "$t/calls" "$t/muse-token"
-  T="$t" HOME="$t/home" PATH="$t/bin:$PATH" AGENT_WORKDIR="$t/base" AGENT_WORK_ROOT="$t/work" PROMPT_FILE="${PF:-prompt.md}" \
-    AGENT_CLI=muse CLAUDE_CODE_OAUTH_TOKEN=muse-must-not-see-this "$@" GITHUB_RUN_ID=17 bash "$tools/agent-run.sh" || true
-}
-run_muse env AGENT_EFFORT=medium
-grep -q -- "^muse exec --model muse-spark-1.3 --contributor-mode off --approval-mode never --reasoning-effort medium " "$t/calls" || { echo "FAIL: muse call: $(cat "$t/calls")"; exit 1; }
-grep -q "cannot start subagents" "$t/calls" || { echo "FAIL: muse implement prompt lost the skip-reviews note"; exit 1; }
-[ ! -s "$t/muse-token" ] || { echo "FAIL: muse saw the Claude token"; exit 1; }
-run_muse env AGENT_MODEL=muse-wonder-1.0
-grep -q -- "--model muse-wonder-1.0 --contributor-mode off --approval-mode never [^-]" "$t/calls" && ! grep -q -- "--reasoning-effort" "$t/calls" || { echo "FAIL: muse without AGENT_EFFORT: $(cat "$t/calls")"; exit 1; }
-run_muse env AGENT_MODEL=muse-spark-1.3-contributor
-grep -q -- "^muse exec --model muse-spark-1.3 --contributor-mode on --approval-mode never " "$t/calls" || { echo "FAIL: contributor model: $(cat "$t/calls")"; exit 1; }
-PF=review-main.md run_muse env
-! grep -q "cannot start subagents" "$t/calls" || { echo "FAIL: muse review prompt got the skip-reviews note"; exit 1; }
-run_muse env FAKE_MUSE_RC=1
-grep -q '^claude' "$t/calls" || { echo "FAIL: no claude fallback after muse failed: $(cat "$t/calls")"; exit 1; }
-# the adapter's own models and check, with a fake muse and a fake sign-in file
-printf '#!/bin/sh\nprintf "muse-wonder-1.0  Wonder\nmuse-spark-1.3\n"\n' > "$t/bin/muse"
-[ "$(PATH="$t/bin:$PATH" HOME="$t/home" bash "$tools/agents/muse.sh" models | tr '\t\n' ' ')" = "muse-wonder-1.0 muse-wonder-1.0 muse-spark-1.3 muse-spark-1.3 muse-spark-1.3-contributor muse-spark-1.3-contributor muse-spark-1.2-contributor muse-spark-1.2-contributor " ] || { echo "FAIL: muse models"; exit 1; }
-! PATH="$t/bin:$PATH" HOME="$t/home" bash "$tools/agents/muse.sh" check || { echo "FAIL: muse check passed without a sign-in"; exit 1; }
-mkdir -p "$t/home/.config/muse"; echo '{}' > "$t/home/.config/muse/auth.json"
-PATH="$t/bin:$PATH" HOME="$t/home" bash "$tools/agents/muse.sh" check || { echo "FAIL: muse check failed when signed in"; exit 1; }
+# #2116: claude and agy both run, and no Muse adapter or reference is left
+printf '#!/bin/sh\necho "claude-ran" >> "%s/calls2"\n' "$t" > "$t/bin/claude"; chmod +x "$t/bin/claude"
+printf '#!/bin/sh\necho "agy-ran" >> "%s/calls2"\n' "$t" > "$t/bin/agy"
+for c in claude agy; do
+  HOME="$t/home" PATH="$t/bin:$PATH" AGENT_WORKDIR="$t/base" AGENT_WORK_ROOT="$t/work" PROMPT_FILE=prompt.md \
+    AGENT_CLI=$c ISSUE_URL=https://github.com/o/automaton/issues/42 GITHUB_RUN_ID=18 bash "$tools/agent-run.sh" || true
+  grep -q "^$c-ran" "$t/calls2" || { echo "FAIL: $c did not run"; exit 1; }
+done
+[ ! -e "$tools/agents/muse.sh" ] || { echo "FAIL: Muse adapter still exists"; exit 1; }
+! grep -rIli muse "$tools" "$tools/../../.github/workflows" | grep -v test-agent-run.sh || { echo "FAIL: Muse still referenced"; exit 1; }
+# #2159: an implement run starts on agent/<issue>-..., reuses an existing agent/<issue>- branch, and a PR on another branch fails it
+printf '#!/bin/sh\ngit branch --show-current > "%s/br"\n' "$t" > "$t/bin/claude"
+printf '#!/bin/sh\ncase "$1 $2" in "pr list") echo "${FAKE_PR_HEAD:-}";; "issue comment") echo "$*" >> "%s/comments";; esac\n' "$t" > "$t/bin/gh"
+chmod +x "$t/bin/claude" "$t/bin/gh"
+run_br() { rm -f "$t/comments"; HOME="$t/home" PATH="$t/bin:$PATH" AGENT_WORKDIR="$t/base" AGENT_WORK_ROOT="$t/work" PROMPT_FILE=prompt.md ISSUE_URL=https://github.com/o/automaton/issues/77 GITHUB_RUN_ID=$1 "${@:2}" bash "$tools/agent-run.sh"; }
+run_br 20 env   # the real query drops a PR on agent/77-x
+[ "$(cat "$t/br")" = agent/77-work ] || { echo "FAIL: branch $(cat "$t/br")"; exit 1; }
+[ ! -e "$t/comments" ] || { echo "FAIL: good PR commented: $(cat "$t/comments")"; exit 1; }
+git -C "$t/base" push -q origin origin/main:refs/heads/agent/77-mine
+run_br 21 env
+[ "$(cat "$t/br")" = agent/77-mine ] || { echo "FAIL: existing branch not reused: $(cat "$t/br")"; exit 1; }
+rc=0; run_br 22 env FAKE_PR_HEAD="#98 (branch issue-77-x)" || rc=$?
+[ "$rc" = 1 ] || { echo "FAIL: wrong-branch PR gave exit $rc"; exit 1; }
+grep -q '#98 (branch issue-77-x)' "$t/comments" || { echo "FAIL: comment lacks PR and branch: $(cat "$t/comments" 2>&1)"; exit 1; }
+# two runs of one GitHub run at once (main and security review): each gets its own worktree; each waits for the other to start
+printf '#!/bin/sh
+pwd >> "%s/both"
+i=0; while [ "$(wc -l < "%s/both")" -lt 2 ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
+[ -e .git ]
+' "$t" "$t" > "$t/bin/claude"
+chmod +x "$t/bin/claude"
+run_one() { HOME="$t/home" PATH="$t/bin:$PATH" AGENT_WORKDIR="$t/base" AGENT_WORK_ROOT="$t/work" PROMPT_FILE=review-main.md GITHUB_RUN_ID=30 bash "$tools/agent-run.sh"; }
+run_one & first=$!; run_one & second=$!
+wait "$first" || { echo "FAIL: first concurrent run failed"; exit 1; }
+wait "$second" || { echo "FAIL: second concurrent run failed"; exit 1; }
+[ "$(sort -u "$t/both" | wc -l)" = 2 ] || { echo "FAIL: concurrent runs did not get two worktrees: $(cat "$t/both")"; exit 1; }
 echo "PASS"

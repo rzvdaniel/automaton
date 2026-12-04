@@ -119,12 +119,33 @@ if [[ "${#to_upgrade[@]}" -eq 0 ]]; then
   exit 0
 fi
 
+start_body=$(mktemp)
+trap 'rm -f "$start_body"' EXIT
+
 for entry in "${to_upgrade[@]}"; do
   runner_id=${entry%%$'\t'*}
   runner_name=${entry#*$'\t'}
   echo "Starting Runner upgrade for $runner_name ($runner_id)."
-  start_json=$("$curl_bin" -fsS -X POST "$api_url/api/runners/$runner_id/upgrade" \
-    -H "Authorization: Bearer $token")
+  # The Runner may refuse with 409 while it is busy or still reconnecting: retry until the Runner timeout.
+  start_deadline=$((SECONDS + runner_timeout))
+  while true; do
+    start_code=$("$curl_bin" -sS -o "$start_body" -w '%{http_code}' -X POST "$api_url/api/runners/$runner_id/upgrade" \
+      -H "Authorization: Bearer $token")
+    start_json=$(cat "$start_body")
+    [[ "$start_code" =~ ^2[0-9][0-9]$ ]] && break
+    start_message=$(jq -r '.message // .detail // .title // empty' <<< "$start_json" 2>/dev/null || true)
+    start_message=${start_message:-$start_json}
+    if [[ "$start_code" != 409 ]]; then
+      echo "Runner $runner_name upgrade request failed (HTTP $start_code): $start_message" >&2
+      exit 1
+    fi
+    if [[ "$SECONDS" -ge "$start_deadline" ]]; then
+      echo "Timed out waiting for Runner $runner_name to accept the upgrade (HTTP 409): $start_message" >&2
+      exit 1
+    fi
+    echo "Runner $runner_name refused the upgrade (HTTP 409): $start_message; retrying."
+    sleep "$poll_interval"
+  done
   state=$(jq -r '.state // empty' <<< "$start_json")
   if [[ "$state" == "Reconnected" ]]; then
     echo "Runner $runner_name is already on the current image."

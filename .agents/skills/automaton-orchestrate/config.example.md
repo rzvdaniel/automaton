@@ -44,12 +44,12 @@ that should last.
   check, or move its card out of Inbox, without the owner's word (#2016).
 
 ## Accounts
-Who does what, one line each, for example `<test login>` = test issues, `<owner>` = releases and production deploys. Reviews need no
-accounts here: any agent posts with any login it has that differs from the other review's (pr-review).
+Who does what, one line each, for example `<test login>` = test issues, `<owner>` = releases and production deploys. Review records are
+posted by one review login (pr-review).
 
 ## Reviewer accounts
-`merge-gate.py` needs the main review and the security pass from different GitHub logins. Any agent posts with any login
-it has that differs from the other review's (pr-review, Different logins); nothing is fixed here.
+`merge-gate.py` counts only review records posted by `rzvdaniel-warden`, for both the main review and the security pass
+(pr-review, Who records a review). Name here which machine has that login.
 
 ## Local quirks and traps
 Things specific to this project, machine or tooling that cost time (shell wrappers, API limits, setup that must not be

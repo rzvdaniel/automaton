@@ -151,7 +151,26 @@ def docker_published_ports(live):
     return {int(m.group(1)) for m in re.finditer(r':(\d+)->', result.stdout)} if result.returncode == 0 else set()
 
 
-def check(root='/', proc='/proc', live=True, allowed=(), docker_ports=()):
+ACCESS_LOG_BLOCK = '''accessLog:
+  filePath: /certificates/logs/access.log
+  format: json
+  fields:
+    defaultMode: keep
+    headers:
+      defaultMode: drop
+      names:
+        X-Automaton-Auth-Failure: keep'''
+
+
+def web_bans_off(root, traefik_config='/etc/automaton/traefik.yml'):
+    """True when the fail2ban web jails exist but Traefik's config has no accessLog, so the jails read an empty file. Unknown (False) when either file cannot be read."""
+    jails = read(root, '/etc/fail2ban/jail.d/automaton.conf')
+    config = read(root, traefik_config)
+    return bool(jails and 'automaton-scanner' in jails and config
+                and not any('accessLog' in line.split('#')[0] for line in config.splitlines()))
+
+
+def check(root='/', proc='/proc', live=True, allowed=(), docker_ports=(), traefik_config='/etc/automaton/traefik.yml'):
     options, has_config = sshd_options(root)
     keys = [user for user in users_with_keys(root) if user in ('root', os.environ.get('SUDO_USER'))]
     published = docker_published_ports(live) | set(docker_ports)
@@ -175,6 +194,10 @@ def check(root='/', proc='/proc', live=True, allowed=(), docker_ports=()):
         found.append({'id': 'no-firewall', 'title': 'No firewall found on this server',
                       'detail': 'Turn on a host firewall that allows only 22, 80, 443 and 5671 (a cloud provider firewall is not checked).',
                       'fixable': shutil.which('ufw') is not None})
+    if web_bans_off(root, traefik_config):
+        found.append({'id': 'web-bans-off', 'title': 'Web attackers are never banned: Traefik has no access log',
+                      'detail': 'The automaton-scanner and automaton-signin jails read an empty file. Add this block to traefik.yml and restart Traefik:\n' + ACCESS_LOG_BLOCK,
+                      'fixable': False})
     return {'findings': found, 'firewall': provider, 'authorizedKeyUsers': len(keys), 'sshConfigRead': has_config}
 
 

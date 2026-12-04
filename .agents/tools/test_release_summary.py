@@ -128,25 +128,47 @@ class ReleaseSummaryTests(unittest.TestCase):
         self.assertEqual(len(summary2["not_spot_checked"]), 1)
         self.assertEqual(summary2["failed"], [])
 
-    def test_ready_to_deploy_no_when_partial_failed_or_install_check_failed(self):
+    def test_failed_and_partial_are_listed_but_do_not_block(self):
         c = FakeSummaryClient()
         c.issues[1871]["labels"] = [{"name": "verified-partial"}]
         summary = rs.collect_release_status(c, REPO, "rzvdaniel/17", "0.2.200")
-        self.assertFalse(summary["ready"])
-        self.assertIn("1 verified-partial", summary["ready_reason"])
+        self.assertTrue(summary["ready"])
+        self.assertEqual(summary["ready_reason"], "")
+        self.assertEqual(len(summary["verified_partial"]), 1)
 
         c2 = FakeSummaryClient()
         c2.issues[1871]["labels"] = [{"name": "verification-failed"}]
-        summary2 = rs.collect_release_status(c2, REPO, "rzvdaniel/17", "0.2.200")
-        self.assertFalse(summary2["ready"])
+        summary2, _, body2 = rs.publish_summary(c2, REPO, "rzvdaniel/17", "0.2.200")
+        self.assertTrue(summary2["ready"])
         self.assertEqual(len(summary2["failed"]), 1)
         self.assertEqual(summary2["failed"][0]["reason"], "verification-failed")
+        self.assertIn("ready to deploy: yes", body2)
+        self.assertIn("(not verified: #1871)", body2)
+        self.assertIn("[#1871]", body2)
 
-        c3 = FakeSummaryClient()
-        c3.install_runs[0]["conclusion"] = "failure"
-        summary3 = rs.collect_release_status(c3, REPO, "rzvdaniel/17", "0.2.200")
-        self.assertFalse(summary3["ready"])
-        self.assertIn("install check failure", summary3["ready_reason"])
+    def test_prod_harm_blocks_deploy(self):
+        c = FakeSummaryClient()
+        c.issues[1871]["labels"] = [{"name": "verification-failed"}, {"name": "prod-harm"}]
+        summary, _, body = rs.publish_summary(c, REPO, "rzvdaniel/17", "0.2.200")
+        self.assertFalse(summary["ready"])
+        self.assertIn("1 prod-harm", summary["ready_reason"])
+        self.assertEqual(len(summary["prod_harm"]), 1)
+        self.assertEqual(len(summary["failed"]), 1)
+        self.assertIn("ready to deploy: no (1 prod-harm)", body)
+        self.assertIn("### prod-harm (1)", body)
+        self.assertIn("[#1871]", body)
+
+    def test_ready_to_deploy_no_when_verify_run_or_install_check_failed(self):
+        c = FakeSummaryClient()
+        summary = rs.collect_release_status(c, REPO, "rzvdaniel/17", "0.2.200", verify_outcome="failure")
+        self.assertFalse(summary["ready"])
+        self.assertIn("verification run failure", summary["ready_reason"])
+
+        c2 = FakeSummaryClient()
+        c2.install_runs[0]["conclusion"] = "failure"
+        summary2 = rs.collect_release_status(c2, REPO, "rzvdaniel/17", "0.2.200")
+        self.assertFalse(summary2["ready"])
+        self.assertIn("install check failure", summary2["ready_reason"])
 
     def test_updates_existing_summary_comment_instead_of_duplicating(self):
         c = FakeSummaryClient()
@@ -171,7 +193,7 @@ class ReleaseSummaryTests(unittest.TestCase):
         self.assertEqual(c.updated_comments, [])
         self.assertEqual(len(c.posted_comments), 1)
 
-        orig_run_cmd = rs.ar.run_cmd
+        orig_run_cmd = rs.run_cmd
         calls = []
 
         def fake_run_cmd(args):
@@ -188,12 +210,12 @@ class ReleaseSummaryTests(unittest.TestCase):
             return "[]"
 
         try:
-            rs.ar.run_cmd = fake_run_cmd
+            rs.run_cmd = fake_run_cmd
             found = rs.SummaryClient("gh").find_issue_by_title(REPO, "Release 0.2.200")
             self.assertIsNotNone(found)
             self.assertEqual(found["number"], 2002)
         finally:
-            rs.ar.run_cmd = orig_run_cmd
+            rs.run_cmd = orig_run_cmd
 
 
 if __name__ == "__main__":

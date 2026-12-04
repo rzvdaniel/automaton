@@ -56,14 +56,9 @@ class Missing(unittest.TestCase):
         )
         self.assertEqual(ic.missing(good_multi, set()), [])
 
-    def test_ui_issue_needs_design_image_or_link(self):
+    def test_ui_issue_needs_no_design(self):
         for area in ("area:studio", "area:website", "area:apps"):
-            self.assertEqual(ic.missing(FEATURE, {area}), [ic.missing(FEATURE, {area})[0]])
-            self.assertTrue(ic.missing(FEATURE, {area})[0].startswith("Design"))
-            self.assertEqual(ic.missing(FEATURE + "\n**Design**\n![mock](https://x/a.png)\n", {area}), [])
-            self.assertEqual(ic.missing(FEATURE + "\n**Design**\nhttps://claude.ai/design/abc\n", {area}), [])
-            self.assertTrue(ic.missing(FEATURE + "\n**Design**\nlooks nice\n", {area})[0].startswith("Design"))
-        self.assertEqual(ic.missing(FEATURE, {"area:api"}), [])
+            self.assertEqual(ic.missing(FEATURE, {area}), [])
 
     def test_before_work_unticked_flags_and_ticked_clears(self):
         unticked = FEATURE + "\n**Before work**\n- [ ] Set AGENT_GH_TOKEN\n- [x] Create account\n"
@@ -124,10 +119,6 @@ class RuleBreakers(unittest.TestCase):
                      "- updated the user manual on the test server"):
             body = FEATURE.replace("- checked on the test server", item)
             self.assertEqual(ic.missing(body, set()), [], item)
-
-    def test_ui_issue_without_design_mock_is_flagged(self):
-        self.assertTrue(ic.missing(FEATURE, {"area:website"})[0].startswith("Design"))
-        self.assertEqual(ic.missing(FEATURE + "\n**Design**\n![mock](https://x/a.png)\n", {"area:website"}), [])
 
 
 class Run(unittest.TestCase):
@@ -194,10 +185,6 @@ class Run(unittest.TestCase):
         body = FEATURE.replace("- checked on the test server",
                                "- verified in a browser in light and dark mode on the test server")
         self.assertTrue(ic.run(self.event(body), "o/r").startswith("flagged"))
-        self.assertEqual(self.label_posts(), [("POST", "repos/o/r/issues/7/labels", {"labels": ["needs-shape"]})])
-
-    def test_ui_design_missing_adds_needs_shape(self):
-        self.assertTrue(ic.run(self.event(FEATURE, ["area:website"]), "o/r").startswith("flagged"))
         self.assertEqual(self.label_posts(), [("POST", "repos/o/r/issues/7/labels", {"labels": ["needs-shape"]})])
 
     def test_fixed_removes_needs_shape_on_plain_issue(self):

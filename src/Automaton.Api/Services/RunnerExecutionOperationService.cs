@@ -11,8 +11,11 @@ namespace Automaton.Api.Services;
 
 public sealed class RunnerExecutionOperationService(
     ApplicationDbContext db, IEventPublisher events, ITransactionalEventExecutor transactions,
-    IDataProtectionProvider protection, RunnerExecutionIdentityService identity, DeploymentPackageStore artifacts)
+    IDataProtectionProvider protection, RunnerExecutionIdentityService identity, DeploymentPackageStore artifacts,
+    RunnerOperationRetention? retention = null, ILogger<RunnerExecutionOperationService>? logger = null)
 {
+    private readonly RunnerOperationRetention retention = retention ?? new();
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly IDataProtector protector = protection.CreateProtector("RunnerExecutionOperation.v1");
 
@@ -111,6 +114,7 @@ public sealed class RunnerExecutionOperationService(
             Id = operationId ?? Guid.NewGuid(), RunnerId = runnerId, RequestedByUserId = actor,
             ProtectedRequest = protector.Protect(JsonSerializer.Serialize(request, JsonOptions))
         };
+        await retention.CleanupAsync(db, logger, token);
         await transactions.ExecuteAsync(async ct =>
         {
             await db.EnsureRunnerOperationAdmissionAsync(runnerId, ct);
@@ -389,7 +393,23 @@ public sealed class RunnerExecutionOperationService(
                 receipt = new("accepted");
             }
         }, token);
+        if (receipt.Outcome == "accepted" && result.Outcome != "Succeeded") LogFailedOperation(operation, result);
         return receipt;
+    }
+
+    /// <summary>One line: kind, Runner and reason. The request and the result contents are never logged.</summary>
+    private void LogFailedOperation(RunnerExecutionOperation operation, RunnerExecutionResult result)
+    {
+        string kind;
+        try
+        {
+            var request = JsonSerializer.Deserialize<RunnerExecutionRequest>(protector.Unprotect(operation.ProtectedRequest), JsonOptions);
+            kind = request?.HostContainer is not null ? "host-container" : request?.FileTransfer is not null ? "file-transfer" : "action";
+        }
+        catch (Exception error) when (error is System.Security.Cryptography.CryptographicException or JsonException) { kind = "unknown"; }
+        var reason = string.IsNullOrWhiteSpace(result.Error) ? result.Outcome : result.Error.Trim();
+        if (reason.Length > 200) reason = reason[..200];
+        logger?.LogWarning("Runner operation failed: kind {OperationKind}, Runner {RunnerId}, reason {Reason}", kind, operation.RunnerId, reason);
     }
 
     private bool IsHostContainerOperation(RunnerExecutionOperation operation)

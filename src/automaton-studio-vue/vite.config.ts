@@ -23,6 +23,11 @@ export default defineConfig(({ mode }) => {
     },
     server: {
       port: 5173,
+      // Set only by scripts/agent-studio-check.sh: serve this checkout on loopback and forward /api to the test server.
+      ...(process.env.AUTOMATON_STUDIO_PROXY_TARGET ? {
+        host: '127.0.0.1',
+        proxy: { '/api': { target: process.env.AUTOMATON_STUDIO_PROXY_TARGET, changeOrigin: true, secure: true } },
+      } : {}),
     },
     build: {
       outDir: 'dist',

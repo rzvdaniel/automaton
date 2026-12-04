@@ -28,9 +28,9 @@ Nothing else is re-checked. A merged PR without a proof line for a **Done when**
 merge gate should have refused it), checked in full here.
 
 **Result:** one comment on the release summary issue: pass, or the findings. Pass means verification is done; the release may go to
-production (owner says "deploy") once the install check has passed too. A spot-check that fails gets `verification-failed` on its issue and a fix-forward
-issue in Ready for agents; it blocks the release only when it would harm production (data loss, security, users
-locked out, a broken upgrade). Anything else ships and is fixed in the next release.
+production (owner says "deploy") once the install check has passed too. A spot-check that fails gets `verification-failed` on its issue; reopen the issue or file a fix-forward
+issue in Ready for agents, and add `prod-harm` only when it would harm production (data loss, security, users
+locked out, a broken upgrade). Only `prod-harm` blocks the deploy. Anything else ships and is fixed in the next release.
 An install-check failure the previous release also had is not a regression: it does not block the deploy and becomes an issue.
 
 Risky changes (Runner, migrations, install or update scripts) get a release of their own, so a failure points at one change.
@@ -50,10 +50,8 @@ the command Studio shows under **Runners → Upgrade runner**.
 
 ## Automatic start
 
-The `Auto release` workflow (`.github/workflows/auto-release.yml`) runs at 06:00 and 14:00 UTC on runner-01 via `.agents/tools/auto-release.py`: when unreleased merged PRs wait on `main`, `main` is green, the install check on `main` passed, no release/upgrade/Verify run is in progress (including an unverified installed test-server version), and today's `RELEASE_CADENCE` limit (default 2) has room, it dispatches `server-release.yml` with the next patch version.
-
 The `Verify release` workflow (`.github/workflows/verify-release.yml`) starts right after a release upgrades the test
-server (Agent Keeper starts it for missed or manual upgrades), ensures the pinned `"Release X.Y.Z"` issue exists, runs the release check (`.agents/jobs/verify-release.md`) once per new version, and posts one summary comment (`verified`, `verified-env-gap`, `verified-partial`, `failed`, `not spot-checked`, `ready to deploy: yes/no`) derived from the release's commits/PRs via `.agents/tools/release-summary.py`. After a failed run delete the state file
+server (Agent Keeper starts it for missed or manual upgrades), ensures the pinned `"Release X.Y.Z"` issue exists, runs the release check (`.agents/jobs/verify-release.md`) once per new version, and posts one summary comment (`verified`, `verified-env-gap`, `verified-partial`, `failed`, `prod-harm`, `not spot-checked`, `ready to deploy: yes/no`) derived from the release's commits/PRs via `.agents/tools/release-summary.py`. After a failed run delete the state file
 (`~/.local/state/automaton/verified-version`) and run `gh workflow run verify-release.yml`.
 
 ## Test accounts
@@ -110,11 +108,11 @@ Against the test server API, the CLI and Studio, check:
 - the error messages a person will see.
 
 **UI checks run in a real headless browser: `agent-browser`** (Vercel Labs, version 0.41.1 at `/usr/local/bin/agent-browser` on
-runner-01, runs headless as user `agent`, no display). A "Check after release" step about clicks, Ctrl+click, dragging,
+the test server, runs headless as user `agent`, no display). A "Check after release" step about clicks, Ctrl+click, dragging,
 focus or waiting for a session to end is not "verified-partial": run it. See the studio-design skill, "Browser
-automation", for the commands. On runner-01:
+automation", for the commands. On the test server:
 
-- Sign in with `AUTOMATON_TEST_STUDIO_URL=https://studio.runner-01.automaton.monster .agents/tools/studio-login.sh <session> [admin|user]`
+- Sign in with `AUTOMATON_TEST_STUDIO_URL=<Studio URL from accounts.env> .agents/tools/studio-login.sh <session> [admin|user]`
   (reads `accounts.env` literally, never prints it; use `--session <e2e-issue>` so parallel checks do not share a browser).
 - Real pointer input: `mouse move X Y`, `mouse down`, `mouse up` (find a point with `eval` and `document.elementFromPoint`
   so the click lands on the panel, not a button); Ctrl+click is `keydown Control`, the same three mouse steps, `keyup Control`,
@@ -178,16 +176,18 @@ on pull requests that change `src/Automaton.Cli` or `src/automaton-studio-vue` w
 ## Website pages
 
 The release's `upgrade-test-server` job builds the website from the released commit and serves it at
-`https://runner-01.automaton.monster/`. For an issue that changes `src/automaton-vue`, open its pages there (not on
+the test server's website address (`AUTOMATON_WEBSITE_SITE_URL` in the server's `.env`, or `AUTOMATON_TEST_WEBSITE_URL` in `accounts.env`). For an issue that changes `src/automaton-vue`, open its pages there (not on
 `automaton.monster`), compare them with the issue's mock, and attach desktop and phone width screenshots.
-Once that site answers (`curl -s -o /dev/null -w '%{http_code}' https://runner-01.automaton.monster/catalog` is 200), "env gap" is not a valid result for website pages. While it does not answer (the job log shows the skipped website step), report the missing test-server website on #2056 and use `verified-env-gap` naming it.
+Once that site answers (`curl -s -o /dev/null -w '%{http_code}' <website address>/catalog` is 200), "env gap" is not a valid result for website pages. While it does not answer (the job log shows the skipped website step), report the missing test-server website on #2056 and use `verified-env-gap` naming it.
 
 ## Labels and closing
 
 - Spot-checked issues get `verified`, `verified-env-gap` (only items the test server cannot show; never website pages once the test server serves them, see Website pages; the proof names
   what is missing) or `verification-failed`. Other issues get no label: their PR proof is the verification.
 - `verification-failed`: comment the findings and move the card to `Ready for agents`
-  (`bash .agents/tools/agent-board.sh move <owner/repo> <number> "Ready for agents"`).
+  (`bash .agents/tools/agent-board.sh move <owner/repo> <number> "Ready for agents"`). Add `prod-harm`
+  only when the failure would harm production (data loss, security, users locked out, a broken upgrade);
+  other failures reopen the issue or get a fix-forward issue without `prod-harm` and do not block the deploy.
 - **Closing:** issues close at merge (`Closes #N`). A `verification-failed` spot-check reopens its issue and moves it to
   `Ready for agents`. The release summary issue lists what each deploy shipped.
 

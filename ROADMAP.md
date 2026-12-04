@@ -7,6 +7,7 @@ Where Automaton is going, in plain words. Each line links to its GitHub issue. T
 ### Open standards and sign-in
 - Apps sign people in with their Automaton account through OpenID Connect ([#1715](https://github.com/rzvdaniel/automaton/issues/1715))
 - People sign in to Automaton with their company login, two-factor or a passkey ([#1720](https://github.com/rzvdaniel/automaton/issues/1720))
+- Admins can offboard a member in one step — disabling access, revoking sessions and keys, and transferring their apps ([#2103](https://github.com/rzvdaniel/automaton/issues/2103))
 
 ### Catalog and hosting
 - The catalog offers the tools admins expect on a managed server ([#1705](https://github.com/rzvdaniel/automaton/issues/1705))

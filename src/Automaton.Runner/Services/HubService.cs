@@ -85,12 +85,28 @@ public class HubService : IRuntimeTunnelReconnectRequester
         );
     }
 
+    /// <summary>Startup housekeeping must never stop the Runner from connecting.</summary>
+    internal void RemoveExpiredActionArtifacts() =>
+        RunStartupCleanup(() => appActionExecutionService.CleanupExpiredArtifacts(), logger);
+
+    internal static void RunStartupCleanup(Func<int> cleanupExpiredArtifacts, ILogger logger)
+    {
+        try
+        {
+            RunnerTemporaryFileCleanup.RemoveStaleUploadAndResultDirectories();
+            var removed = cleanupExpiredArtifacts();
+            if (removed > 0)
+                logger.Debug("Removed {ArtifactDirectoryCount} expired Action execution artifact directories", removed);
+        }
+        catch (Exception exception)
+        {
+            logger.Warning("Could not clean up expired Action execution artifacts; connecting anyway: {Error}", exception.Message);
+        }
+    }
+
     public async Task<bool> ConnectAsync()
     {
-        RunnerTemporaryFileCleanup.RemoveStaleUploadAndResultDirectories();
-        var removedActionArtifacts = appActionExecutionService.CleanupExpiredArtifacts();
-        if (removedActionArtifacts > 0)
-            logger.Debug("Removed {ArtifactDirectoryCount} expired Action execution artifact directories", removedActionArtifacts);
+        RemoveExpiredActionArtifacts();
         try
         {
             var apiKey = await apiKeyAuthService.GetValidApiKeyAsync();

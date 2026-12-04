@@ -764,6 +764,7 @@ internal static class ApiOperationsRegistration
         services.AddScoped<RunnerExecutionIdentityService>();
         services.AddScoped<RunnerExecutionRevocationService>();
         services.AddScoped<RunnerExecutionOperationService>();
+        services.AddSingleton<RunnerOperationRetention>();
         services.AddScoped<RunnerExecutionArtifactService>();
         services.AddScoped<RunnerFileTransferGateway>();
         services.AddScoped<IRunnerFileTransferGateway>(provider => provider.GetRequiredService<RunnerFileTransferGateway>());
