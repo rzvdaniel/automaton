@@ -91,7 +91,7 @@ review_and_check() {
   local pr=$1 piece started=""
   out=$(gate "$pr") || true
   for piece in review security; do
-    grep -q -E "^FAIL +$piece:" <<<"$out" || continue
+    grep -q -E "^(FAIL|WAIT) +$piece:" <<<"$out" || continue
     start_piece "$pr" "$piece"; started+=" $piece"
   done
   # A running branch check is not waited for: it can take hours.
@@ -99,7 +99,7 @@ review_and_check() {
   else ci_wait "$pr"; wait; fi
   out=$(gate "$pr") || true
   # The main review can raise the tier: a security row that appeared only now starts its review.
-  if [[ " $started " != *" security "* ]] && grep -q -E '^FAIL +security:' <<<"$out"; then
+  if [[ " $started " != *" security "* ]] && grep -q -E '^(FAIL|WAIT) +security:' <<<"$out"; then
     start_piece "$pr" security; wait; out=$(gate "$pr") || true
   fi
 }
@@ -126,11 +126,11 @@ for pr in $(prs_json open); do
     review_and_check "$pr"
     defer "$pr" && continue
     if [ -n "$(non_review_rows "$out")" ]; then
-      gate_lines+="PR #$pr: $(grep -E '^FAIL ' <<<"$out" | head -10 | tr '\n' ';')"$'\n'
+      gate_lines+="PR #$pr: $(grep -E '^(FAIL|WAIT) ' <<<"$out" | head -10 | tr '\n' ';')"$'\n'
       continue
     fi
   fi
-  out=$(python3 "$tools/merge-gate.py" "$pr" --repo "$repo" --merge 2>&1) || gate_lines+="PR #$pr: $(grep -E '^FAIL ' <<<"$out" | head -10 | tr '\n' ';')"$'\n'
+  out=$(python3 "$tools/merge-gate.py" "$pr" --repo "$repo" --merge 2>&1) || gate_lines+="PR #$pr: $(grep -E '^(FAIL|WAIT) ' <<<"$out" | head -10 | tr '\n' ';')"$'\n'
 done
 fi
 [ "$step" = review ] && exit 0
@@ -151,7 +151,7 @@ else
   open=$(prs_json open | head -1)
   if [ -z "$gate_lines" ]; then
     for pr in $(prs_json open); do
-      out=$(python3 "$tools/merge-gate.py" "$pr" --repo "$repo" 2>&1) || gate_lines+="PR #$pr: $(grep -E '^FAIL ' <<<"$out" | head -10 | tr '\n' ';')"$'\n'
+      out=$(python3 "$tools/merge-gate.py" "$pr" --repo "$repo" 2>&1) || gate_lines+="PR #$pr: $(grep -E '^(FAIL|WAIT) ' <<<"$out" | head -10 | tr '\n' ';')"$'\n'
     done
   fi
   if [ -n "$open" ] || [ -n "$gate_lines" ]; then
