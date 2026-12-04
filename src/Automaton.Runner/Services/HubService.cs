@@ -86,12 +86,15 @@ public class HubService : IRuntimeTunnelReconnectRequester
     }
 
     /// <summary>Startup housekeeping must never stop the Runner from connecting.</summary>
-    internal void RemoveExpiredActionArtifacts()
+    internal void RemoveExpiredActionArtifacts() =>
+        RunStartupCleanup(() => appActionExecutionService.CleanupExpiredArtifacts(), logger);
+
+    internal static void RunStartupCleanup(Func<int> cleanupExpiredArtifacts, ILogger logger)
     {
         try
         {
             RunnerTemporaryFileCleanup.RemoveStaleUploadAndResultDirectories();
-            var removed = appActionExecutionService.CleanupExpiredArtifacts();
+            var removed = cleanupExpiredArtifacts();
             if (removed > 0)
                 logger.Debug("Removed {ArtifactDirectoryCount} expired Action execution artifact directories", removed);
         }
