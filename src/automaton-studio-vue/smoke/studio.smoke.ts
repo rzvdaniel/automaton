@@ -163,10 +163,21 @@ test.describe('as the system administrator', () => {
     await page.keyboard.press('Escape')
   })
 
-  test('Admin → Apps lists apps and opens a Permissions tab when one exists', async () => {
+  test('the old Admin → Apps address lists apps and opens one', async () => {
     await openPage(page, '/admin/apps')
-    await expect(page.getByText('Every app on this server')).toBeVisible()
+    const list = page.getByTestId('server-apps')
+    const previous = page.getByText('Every app on this server')
+    await expect(list.or(previous)).toBeVisible()
     await shot(page, 'admin-apps')
+    if (await list.isVisible()) {
+      const open = list.getByRole('button', { name: /^(Open|Review)$/ }).first()
+      if (await open.count()) {
+        await open.click()
+        await expect(page).toHaveURL(/\/apps\/|permission-requests/)
+        await shot(page, 'admin-app')
+      } else skipped('Opening an app: the server has no apps')
+      return
+    }
     const app = page.locator('a[href*="/admin/apps/"]').first()
     if (await app.count()) {
       await app.click()
