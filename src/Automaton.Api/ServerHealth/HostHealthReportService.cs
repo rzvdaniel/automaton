@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Automaton.Api.Data;
+using Automaton.Api.Enums;
 using Automaton.Core.Enums;
 using Automaton.Core.Models;
 using Microsoft.EntityFrameworkCore;
@@ -22,9 +23,44 @@ public sealed class HostHealthReportService(ApplicationDbContext db)
         Validate(report);
         if (runner.MachineHostHealthMeasuredAtUtc >= report.MeasuredAtUtc) return;
 
+        var previous = Parse(runner.MachineHostHealthJson)?.CrashLooping;
         runner.MachineHostHealthJson = JsonSerializer.Serialize(report, Json);
         runner.MachineHostHealthMeasuredAtUtc = report.MeasuredAtUtc;
+        if (report.CrashLooping is not null) await ApplyCrashLoopsAsync(previous, report.CrashLooping, token);
         await db.SaveChangesAsync(token);
+    }
+
+    /// <summary>
+    /// An app the report lists shows as failing (a running target becomes Failed); one the previous report listed and this
+    /// one does not is healthy again. Targets failed for other reasons are not touched.
+    /// </summary>
+    private async Task ApplyCrashLoopsAsync(IReadOnlyList<CrashLoopingApp>? previous, IReadOnlyList<CrashLoopingApp> current, CancellationToken token)
+    {
+        var listed = current.Select(item => item.DeploymentTargetId).ToHashSet();
+        var recovered = (previous ?? []).Select(item => item.DeploymentTargetId).Where(id => !listed.Contains(id)).ToHashSet();
+        var ids = listed.Concat(recovered).Take(400).ToList();
+        if (ids.Count == 0) return;
+        var targets = await db.AppDeploymentTargets.Where(target => ids.Contains(target.Id)).ToListAsync(token);
+        foreach (var target in targets)
+        {
+            var app = current.FirstOrDefault(item => item.DeploymentTargetId == target.Id)?.AppId
+                ?? previous!.First(item => item.DeploymentTargetId == target.Id).AppId;
+            if (app != target.WebAppId) continue;
+            if (listed.Contains(target.Id) && target.Status == DeploymentTargetStatus.Running)
+                (target.Status, target.UpdatedAt) = (DeploymentTargetStatus.Failed, DateTimeOffset.UtcNow);
+            else if (recovered.Contains(target.Id) && target.Status == DeploymentTargetStatus.Failed && target.ActiveDeploymentOperationId is null)
+                (target.Status, target.UpdatedAt) = (DeploymentTargetStatus.Running, DateTimeOffset.UtcNow);
+        }
+    }
+
+    /// <summary>Targets the newest report of a Machine Management Runner lists as crash-looping.</summary>
+    public static async Task<HashSet<Guid>> CrashLoopingTargetsAsync(ApplicationDbContext db, CancellationToken token)
+    {
+        var json = await db.Runners.AsNoTracking()
+            .Where(item => item.ApplicationProfile == RunnerApplicationProfiles.MachineManagement && item.MachineHostHealthJson != null && item.DeletionRequestedAtUtc == null)
+            .OrderByDescending(item => item.MachineHostHealthMeasuredAtUtc)
+            .Select(item => item.MachineHostHealthJson).FirstOrDefaultAsync(token);
+        return (Parse(json)?.CrashLooping ?? []).Select(item => item.DeploymentTargetId).ToHashSet();
     }
 
     /// <summary>The newest report of any Machine Management Runner, or null when none has reported.</summary>
@@ -67,6 +103,8 @@ public sealed class HostHealthReportService(ApplicationDbContext db)
         ValidateApps(report.AppDisk);
         ValidateFail2Ban(report.Fail2Ban);
         ValidateHostSecurity(report.HostSecurity);
+        if (report.CrashLooping is { Count: > 400 } || report.CrashLooping?.Any(item => item is null) == true)
+            throw new ArgumentException("The crash-looping app list is too large.");
         if (report.MemoryAvailableBytes > report.MemoryTotalBytes || report.DiskAvailableBytes > report.DiskTotalBytes)
             throw new ArgumentException("Available space cannot exceed the total.");
         if (Length(report.OsName) > 200 || Length(report.OsVersion) > 100 || Length(report.RunnerVersion) > 80)
