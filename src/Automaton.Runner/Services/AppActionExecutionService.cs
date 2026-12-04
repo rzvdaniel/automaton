@@ -199,18 +199,41 @@ public sealed class AppActionExecutionService
         var now = nowUtc ?? DateTime.UtcNow;
         if (!Directory.Exists(workspace.AppsRoot)) return 0;
         var removed = 0;
-        foreach (var executionsDirectory in Directory.GetDirectories(workspace.AppsRoot, "executions", SearchOption.AllDirectories))
+        foreach (var executionsDirectory in SafeDirectories(workspace.AppsRoot, "executions", SearchOption.AllDirectories))
         {
             var normalized = executionsDirectory.Replace('\\', '/');
             if (!normalized.Contains("/artifacts/current/actions/", StringComparison.OrdinalIgnoreCase)) continue;
-            foreach (var directory in Directory.GetDirectories(executionsDirectory))
+            foreach (var directory in SafeDirectories(executionsDirectory))
             {
-                if (Directory.GetLastWriteTimeUtc(directory) + ArtifactRetention > now) continue;
-                Directory.Delete(directory, recursive: true);
-                removed++;
+                try
+                {
+                    if (Directory.GetLastWriteTimeUtc(directory) + ArtifactRetention > now) continue;
+                    Directory.Delete(directory, recursive: true);
+                    removed++;
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    Serilog.Log.Debug("Skipped Action execution folder {Directory}: {Error}", directory, exception.Message);
+                }
             }
         }
         return removed;
+    }
+
+    /// <summary>Lists directories, treating one that disappears or cannot be read as empty (executions come and go while the Runner starts).</summary>
+    private static string[] SafeDirectories(string path, string pattern = "*", SearchOption option = SearchOption.TopDirectoryOnly)
+    {
+        try
+        {
+            // IgnoreInaccessible skips only the unreadable folder; the rest of the walk still lists.
+            return Directory.GetDirectories(path, pattern, new EnumerationOptions
+            { RecurseSubdirectories = option == SearchOption.AllDirectories, IgnoreInaccessible = true });
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Serilog.Log.Debug("Skipped unreadable folder {Directory}: {Error}", path, exception.Message);
+            return [];
+        }
     }
 
     /// <summary>
@@ -225,8 +248,8 @@ public sealed class AppActionExecutionService
             return true;
 
         var complete = true;
-        foreach (var executionsDirectory in Directory.GetDirectories(workspace.AppsRoot, "executions", SearchOption.AllDirectories))
-        foreach (var executionDirectory in Directory.GetDirectories(executionsDirectory))
+        foreach (var executionsDirectory in SafeDirectories(workspace.AppsRoot, "executions", SearchOption.AllDirectories))
+        foreach (var executionDirectory in SafeDirectories(executionsDirectory))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var statePath = Path.Combine(executionDirectory, ".automaton-execution.json");
