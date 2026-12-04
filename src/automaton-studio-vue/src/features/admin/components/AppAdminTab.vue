@@ -53,6 +53,7 @@ async function toggleHostExec() {
   saving.value = 'host-exec-switch'
   try {
     hostEnabled.value = await adminAppsService.setHostExecEnabled(turningOn)
+    emit('permissions-changed')
     await loadHostExec()
     toast.add({ severity: 'success', summary: turningOn ? 'Host access turned on' : 'Host access turned off; approvals revoked', life: 3000 })
   } catch {
@@ -67,6 +68,7 @@ async function decideHostMachine(machine: HostExecPermission, approved: boolean)
   saving.value = machine.runnerId
   try {
     hostMachines.value = await adminAppsService.setHostExecPermission(props.appId, machine.runnerId, approved)
+    emit('permissions-changed')
     toast.add({ severity: 'success', summary: approved ? 'Machine approved' : 'Machine revoked', life: 2500 })
   } catch (error) {
     const message = (error as { response?: { data?: { message?: string } } }).response?.data?.message
@@ -116,6 +118,7 @@ async function decideMachine(machine: RunnerMaintenancePermission, approved: boo
   saving.value = machine.runnerId
   try {
     machines.value = await adminAppsService.setRunnerPermission(props.appId, machine.runnerId, approved)
+    emit('permissions-changed')
     toast.add({ severity: 'success', summary: approved ? 'Machine approved' : 'Machine revoked', life: 2500 })
   } catch {
     fail('Machine update failed')
