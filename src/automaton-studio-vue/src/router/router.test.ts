@@ -166,3 +166,16 @@ describe('admin apps redirect', () => {
     expect(resolved.name).toBe('admin-apps')
   })
 })
+
+describe('the Admin menu entry', () => {
+  it.each([['SysAdmin', 'admin-permission-requests'], ['Admin', 'admin-logs']])('opens an Admin page for %s', async (role, name) => {
+    setActivePinia(createPinia())
+    const auth = useAuthStore()
+    auth.accessToken = 'token'
+    auth.user = { id: 'u1', email: 'a@b.c', name: 'A', roles: [role] } as unknown as typeof auth.user
+    auth.isInitialized = true
+    await router.replace('/home')
+    await router.push('/admin')
+    expect(router.currentRoute.value.name).toBe(name)
+  })
+})

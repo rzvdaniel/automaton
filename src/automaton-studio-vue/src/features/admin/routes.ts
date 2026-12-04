@@ -4,6 +4,7 @@
  * Uses AdminLayout as a wrapper with sidebar sub-navigation.
  * To add a new admin section, add a child route here and an entry in AdminLayout's navItems.
  */
+import { useAuthStore } from '@/features/auth/stores/auth.store'
 import AdminLayout from './views/AdminLayout.vue'
 import AdminLogsView from './views/AdminLogsView.vue'
 import AdminUserDetailView from './views/AdminUserDetailView.vue'
@@ -35,7 +36,7 @@ export const adminRoutes: RouteRecordRaw[] = [
       },
       {
         path: '',
-        redirect: { name: 'server', params: { tab: 'apps' } },
+        redirect: () => ({ name: useAuthStore().user?.roles?.includes('SysAdmin') ? 'admin-permission-requests' : 'admin-logs' }),
       },
       {
         path: 'users',
