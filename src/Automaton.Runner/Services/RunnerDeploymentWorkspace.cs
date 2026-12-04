@@ -42,9 +42,61 @@ internal sealed class RunnerDeploymentWorkspace(RunnerWorkspaceService workspace
         foreach (var root in roots.Where(Directory.Exists))
         {
             var name = Path.GetFileName(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-            CopyDirectory(root, Path.Combine(snapshotRoot, name));
+            CopyDirectory(root, Path.Combine(snapshotRoot, name), name == "artifacts" ? IsActionVersionsPath : null);
         }
         return snapshotRoot;
+    }
+
+    /// <summary>Removes snapshots left by earlier deploys, except the one in use.</summary>
+    public void DeleteOldSnapshots(Guid appId, Guid deploymentTargetId, string? keep = null)
+    {
+        var root = workspace.GetAppVersionsDirectory(appId, deploymentTargetId);
+        if (!Directory.Exists(root)) return;
+        foreach (var directory in Directory.GetDirectories(root))
+        {
+            if (keep is not null && Path.GetFullPath(directory) == Path.GetFullPath(keep)) continue;
+            try { Directory.Delete(directory, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    // artifacts/current/actions/<key>/versions: earlier Action builds, kept in place, never copied.
+    private static bool IsActionVersionsPath(string relativePath)
+    {
+        var parts = relativePath.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return parts.Length >= 5 && parts[0] == "current" && parts[1] == "actions" && parts[3] == "versions";
+    }
+
+    private static string KeptVersionsRoot(string snapshotPath) => Path.Combine(snapshotPath, "kept-versions");
+
+    private void KeepActionVersions(Guid appId, Guid deploymentTargetId, string snapshotPath)
+    {
+        var actions = workspace.GetAppRuntimeActionsDirectory(appId, deploymentTargetId);
+        if (!Directory.Exists(actions)) return;
+        foreach (var action in Directory.GetDirectories(actions))
+        {
+            var versions = Path.Combine(action, "versions");
+            if (!Directory.Exists(versions)) continue;
+            var target = Path.Combine(KeptVersionsRoot(snapshotPath), Path.GetFileName(action));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            DeleteDirectoryIfExists(target);
+            Directory.Move(versions, target);
+        }
+    }
+
+    private void ReturnActionVersions(Guid appId, Guid deploymentTargetId, string snapshotPath)
+    {
+        var kept = KeptVersionsRoot(snapshotPath);
+        if (!Directory.Exists(kept)) return;
+        foreach (var directory in Directory.GetDirectories(kept))
+        {
+            var action = workspace.GetAppActionRuntimeRoot(appId, deploymentTargetId, Path.GetFileName(directory));
+            if (!Directory.Exists(action)) continue;
+            var versions = Path.Combine(action, "versions");
+            DeleteDirectoryIfExists(versions);
+            Directory.Move(directory, versions);
+        }
     }
 
     public void CleanDeploymentRoots(Guid appId, Guid deploymentTargetId, bool includeRuntime = true)
@@ -59,24 +111,28 @@ internal sealed class RunnerDeploymentWorkspace(RunnerWorkspaceService workspace
         if (!Directory.Exists(snapshotPath))
             throw new DirectoryNotFoundException("The previous App snapshot is unavailable.");
         DeleteDirectoryIfExists(workspace.GetAppSourceRoot(appId, deploymentTargetId));
+        if (restoreRuntime) KeepActionVersions(appId, deploymentTargetId, snapshotPath);
         if (restoreRuntime) DeleteDirectoryIfExists(workspace.GetAppArtifactsRoot(appId, deploymentTargetId));
         var source = Path.Combine(snapshotPath, "source");
         var runtime = Path.Combine(snapshotPath, "artifacts");
         if (Directory.Exists(source)) CopyDirectory(source, workspace.GetAppSourceRoot(appId, deploymentTargetId));
         if (restoreRuntime && Directory.Exists(runtime))
             CopyDirectory(runtime, workspace.GetAppArtifactsRoot(appId, deploymentTargetId));
+        if (restoreRuntime) ReturnActionVersions(appId, deploymentTargetId, snapshotPath);
     }
 
     public void RestoreActionRoots(Guid appId, Guid deploymentTargetId, string? snapshotPath)
     {
         var sourceActions = workspace.GetAppSourceActionsDirectory(appId, deploymentTargetId);
         var runtimeActions = workspace.GetAppRuntimeActionsDirectory(appId, deploymentTargetId);
+        if (snapshotPath is not null) KeepActionVersions(appId, deploymentTargetId, snapshotPath);
         DeleteDirectoryIfExists(sourceActions);
         DeleteDirectoryIfExists(runtimeActions);
         if (snapshotPath is null) return;
 
         CopySnapshotDirectory(Path.Combine(snapshotPath, "source", "actions"), sourceActions);
         CopySnapshotDirectory(Path.Combine(snapshotPath, "artifacts", "current", "actions"), runtimeActions);
+        ReturnActionVersions(appId, deploymentTargetId, snapshotPath);
     }
 
     private static void CopySnapshotDirectory(string source, string destination)
@@ -117,18 +173,21 @@ internal sealed class RunnerDeploymentWorkspace(RunnerWorkspaceService workspace
     public static int CopyTreeIfExists(string sourceRoot, string destinationRoot)
         => Directory.Exists(sourceRoot) ? CopyDirectory(sourceRoot, destinationRoot) : 0;
 
-    public static int CopyDirectory(string sourceRoot, string destinationRoot)
+    public static int CopyDirectory(string sourceRoot, string destinationRoot, Func<string, bool>? skip = null)
     {
         Directory.CreateDirectory(destinationRoot);
         var files = Directory.GetFiles(sourceRoot, "*", SearchOption.AllDirectories);
+        var copied = 0;
         foreach (var sourceFile in files)
         {
             var relativePath = Path.GetRelativePath(sourceRoot, sourceFile);
+            if (skip is not null && skip(relativePath)) continue;
+            copied++;
             var destinationFile = Path.Combine(destinationRoot, relativePath);
             Directory.CreateDirectory(Path.GetDirectoryName(destinationFile)!);
             File.Copy(sourceFile, destinationFile, overwrite: true);
         }
-        return files.Length;
+        return copied;
     }
 
     public static int CopyDirectoryPreservingInternalLinks(

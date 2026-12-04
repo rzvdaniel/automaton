@@ -71,6 +71,7 @@ internal sealed class RunnerApplicationDeploymentExecutor(
         attempt.Logs.AddRange(buildResult.Logs);
         EnsureBuildSucceeded(manifest.Application.Build, buildResult);
         ensureAttemptIsCurrent();
+        deploymentWorkspace.DeleteOldSnapshots(attempt.AppId, attempt.TargetId);
         attempt.SnapshotPath = deploymentWorkspace.CreateSnapshotIfNeeded(attempt.AppId, attempt.TargetId);
         await CleanPreviousDeploymentAsync(attempt, request, manifest.Application);
         attempt.ActionRootsChanged = true;
@@ -89,7 +90,19 @@ internal sealed class RunnerApplicationDeploymentExecutor(
             deploymentAttemptId: request.ExecutionAttemptId);
         attempt.CandidatePromoted = candidate.ArtifactRoot is not null && applyResult.PromotionIrreversible;
         if (applyResult.Warning is not null) attempt.Logs.Add(applyResult.Warning);
-        return CreateSuccessResult(attempt, request, sourceCount, runtimeCount, actions);
+        var result = CreateSuccessResult(attempt, request, sourceCount, runtimeCount, actions);
+        DeleteSnapshotQuietly(attempt);
+        return result;
+    }
+
+    private void DeleteSnapshotQuietly(DeploymentAttempt attempt)
+    {
+        if (attempt.SnapshotPath is not { } path) return;
+        try { RunnerDeploymentWorkspace.DeleteDirectoryIfExists(path); }
+        catch (Exception exception)
+        {
+            logger.Warning(exception, "Could not delete the deployment snapshot for app {AppId}", attempt.AppId);
+        }
     }
 
     private async Task SaveResultWithoutChangingDeploymentOutcomeAsync(
@@ -278,6 +291,7 @@ internal sealed class RunnerApplicationDeploymentExecutor(
 
     private void RestoreAfterFailure(DeploymentAttempt attempt)
     {
+        var restored = true;
         if (attempt.SnapshotPath is { } snapshotPath)
         {
             try
@@ -290,21 +304,26 @@ internal sealed class RunnerApplicationDeploymentExecutor(
             {
                 logger.Error(restoreException, "Failed to restore App snapshot after deployment failure for {AppId}", attempt.AppId);
                 attempt.Logs.Add("Deployment failed and automatic snapshot restoration also failed.");
+                restored = false;
             }
         }
-        if (attempt.ActionRootsChanged) RestoreActionRootsAfterFailure(attempt);
+        if (attempt.ActionRootsChanged && !RestoreActionRootsAfterFailure(attempt)) restored = false;
+        // A failed rollback keeps the copy so it can be recovered by hand.
+        if (restored) DeleteSnapshotQuietly(attempt);
     }
 
-    private void RestoreActionRootsAfterFailure(DeploymentAttempt attempt)
+    private bool RestoreActionRootsAfterFailure(DeploymentAttempt attempt)
     {
         try
         {
             deploymentWorkspace.RestoreActionRoots(attempt.AppId, attempt.TargetId, attempt.SnapshotPath);
+            return true;
         }
         catch (Exception restoreException)
         {
             logger.Error(restoreException, "Failed to restore Action files after deployment failure for app {AppId}", attempt.AppId);
             attempt.Logs.Add("Deployment failed and automatic Action restoration also failed.");
+            return false;
         }
     }
 
