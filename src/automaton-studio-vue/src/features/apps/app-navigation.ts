@@ -34,18 +34,20 @@ export interface AppTabOptions {
   /** Has an address people open (not a tool): Domain and Store listing. */
   isPublishable?: boolean
   isAdmin?: boolean
+  /** System administrators open the files of every app; administrators only moderate. */
+  canOpenFiles?: boolean
   /** Permission requests waiting on this app; badge on the Admin tab. */
   waitingPermissions?: number
 }
 
 /** The tabs of the app page, in order; each shows only when it applies to this app and person. */
-export function appTabs({ hasActions = false, hasSecrets = false, canManage = false, isPublishable = false, isAdmin = false, waitingPermissions = 0 }: AppTabOptions = {}): ReadonlyArray<AppTab> {
+export function appTabs({ hasActions = false, hasSecrets = false, canManage = false, isPublishable = false, isAdmin = false, canOpenFiles = false, waitingPermissions = 0 }: AppTabOptions = {}): ReadonlyArray<AppTab> {
   const keys: AppViewKey[] = ['overview', 'activity']
   if (hasActions) keys.push('actions')
   if (canManage) keys.push('settings')
   if (canManage && hasSecrets) keys.push('secrets')
   if (canManage && isPublishable) keys.push('domain')
-  if (canManage || isAdmin) keys.push('source', 'docs')
+  if (canManage || canOpenFiles) keys.push('source', 'docs')
   if (canManage && isPublishable) keys.push('store')
   if (isAdmin) keys.push('admin')
   return keys.map((key) => key === 'admin' && waitingPermissions > 0 ? { key, label: LABELS[key], badge: waitingPermissions } : { key, label: LABELS[key] })

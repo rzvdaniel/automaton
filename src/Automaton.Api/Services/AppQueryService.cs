@@ -93,8 +93,12 @@ public sealed class AppQueryService(
         var appEntity = WithDetails(authorizationService.GetAccessibleAppsQuery()).SingleOrDefault(x => x.Id == id);
 
         // Administrators open any app on the server (read-only: CanUpdate stays false unless they also own it).
+        var withoutFiles = false;
         if (appEntity == null && authorizationService.IsAdministratorAsync(UserId).Result)
+        {
             appEntity = WithDetails(dataContext.WebApps).SingleOrDefault(x => x.Id == id && x.DeletionClaimId == null);
+            withoutFiles = !authorizationService.IsSystemAdministratorAsync(UserId).Result;
+        }
 
         if (appEntity == null)
         {
@@ -114,6 +118,8 @@ public sealed class AppQueryService(
             fileStorageService.SaveAppAsync(ownerId, id, definition).Wait();
             logger.Debug("Migrated app {AppId} from database to file system", id);
         }
+
+        if (withoutFiles && definition != null) definition.HtmlContent = null;
 
         var app = AppsService.MapToModel(appEntity, definition, ownerId);
         AppsService.ApplyStorageMetadata(app, fileStorageService.GetAppStorageMetadataAsync(ownerId, id).Result);

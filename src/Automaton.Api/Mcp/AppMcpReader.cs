@@ -145,8 +145,8 @@ public sealed class AppMcpReader(
     public async Task<object> DocsAsync(Guid appId, CancellationToken token)
     {
         var userId = users.GetUserId();
-        // Same rule as the source browser: the people who manage the app and administrators.
-        if (!await authorization.CanUpdateAppAsync(appId, userId, token) && !await authorization.IsAdministratorAsync(userId, token))
+        // Same rule as the source browser: the people who manage the app and system administrators.
+        if (!await authorization.CanUpdateAppAsync(appId, userId, token) && !await authorization.IsSystemAdministratorAsync(userId, token))
             throw new KeyNotFoundException(NotFound);
         if (!await db.WebApps.AnyAsync(app => app.Id == appId && app.DeletionClaimId == null, token))
             throw new KeyNotFoundException(NotFound);

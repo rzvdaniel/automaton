@@ -124,6 +124,7 @@ const tabs = computed(() => appTabs({
   canManage: canManage.value,
   isPublishable: kind.value !== 'tool',
   isAdmin: isAdministrator,
+  canOpenFiles: canApprove,
   waitingPermissions: waitingPermissions.value.length,
 }))
 /** The tab shown: a link to a tab this app or person does not have shows Overview. */

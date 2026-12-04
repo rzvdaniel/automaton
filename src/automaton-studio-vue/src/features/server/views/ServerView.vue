@@ -27,6 +27,7 @@ const onApps = computed(() => route.params.tab === 'apps')
 const failingApps = ref(0)
 const authStore = useAuthStore()
 const isSystemAdministrator = computed(() => authStore.user?.roles?.includes('SysAdmin') ?? false)
+const isAdministrator = computed(() => isSystemAdministrator.value || (authStore.user?.roles?.includes('Admin') ?? false))
 const loading = ref(true)
 const runners = ref<Runner[]>([])
 const runnersFailed = ref(false)
@@ -98,7 +99,7 @@ const shownAt = computed(() => valuesFrom.value ? valuesFrom.value.toLocaleTimeS
 const healthPaused = computed(() => updating.value ? 'updating' as const : healthFailed.value ? 'unreachable' as const : null)
 
 async function loadFailingApps() {
-  if (!isSystemAdministrator.value) return
+  if (!isAdministrator.value) return
   try {
     failingApps.value = (await adminAppsService.listApps({ failing: true, pageSize: 1 })).failingTotal
   } catch {
@@ -133,13 +134,13 @@ onBeforeUnmount(() => clearInterval(timer))
         Runners<span v-if="!loading" class="server-tab__count" data-testid="runners-count">{{ visibleRunners.length }}</span>
       </RouterLink>
       <RouterLink
-        v-if="isSystemAdministrator" to="/server/apps" :aria-current="onApps ? 'page' : undefined" class="server-tab" data-testid="tab-apps"
+        v-if="isAdministrator" to="/server/apps" :aria-current="onApps ? 'page' : undefined" class="server-tab" data-testid="tab-apps"
       >
         Apps<span v-if="failingApps > 0" class="server-tab__count server-tab__failing" data-testid="apps-failing">{{ failingApps }} failing</span>
       </RouterLink>
     </nav>
 
-    <ServerAppsTab v-if="onApps && isSystemAdministrator" @failing="failingApps = $event" />
+    <ServerAppsTab v-if="onApps && isAdministrator" @failing="failingApps = $event" />
 
     <template v-else-if="!onRunners">
     <ServerVersionCard
