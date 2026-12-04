@@ -30,7 +30,7 @@ def pr(paths, reviews=(), labels=(), body=BODY, checks=GREEN, author="rzvdaniel-
 
 
 def failed(result):
-    return sorted(name for outcome, name, _ in result[1] if outcome == "FAIL")
+    return sorted(name for outcome, name, _ in result[1] if outcome in ("FAIL", "WAIT"))
 
 
 class Hold(unittest.TestCase):
@@ -100,6 +100,29 @@ class HardToUndo(unittest.TestCase):
     def test_removed_project_is_high(self):
         gone = [file("src/Automaton.Old/Old.csproj", "removed", 20)]
         self.assertEqual(gate.check(dict(pr(["src/Automaton.Old/Old.csproj"]), files=gone), REAL)[0], "high")
+
+
+def outcomes(result):
+    return {name: outcome for outcome, name, _ in result[1] if outcome in ("FAIL", "WAIT")}
+
+
+class Waiting(unittest.TestCase):
+    CODE = ["src/Automaton.Api/Program.cs"]
+
+    def test_only_a_missing_review_is_waiting(self):
+        self.assertEqual(outcomes(gate.check(pr(self.CODE), PATTERNS)), {"review": "WAIT"})
+        self.assertEqual(outcomes(gate.check(pr(self.CODE, [review(commit=OLD)]), PATTERNS)), {"review": "WAIT"})
+
+    def test_missing_security_record_is_waiting(self):
+        self.assertEqual(outcomes(gate.check(pr(["src/Automaton.Identity/a.cs"], [review()]), PATTERNS)), {"security": "WAIT"})
+
+    def test_failing_description_fails_even_while_waiting(self):
+        got = outcomes(gate.check(pr(self.CODE, body="nothing"), PATTERNS))
+        self.assertEqual(got["review"], "WAIT")
+        self.assertEqual(got["description"], "FAIL")
+
+    def test_review_asking_for_changes_fails(self):
+        self.assertEqual(outcomes(gate.check(pr(self.CODE, [review(verdict="changes")]), PATTERNS)), {"review": "FAIL"})
 
 
 class Gate(unittest.TestCase):
