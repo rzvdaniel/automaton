@@ -25,6 +25,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+EXIT_WAITING = 3
 REVIEWER = "rzvdaniel-warden"  # the only login whose review records count
 ROOT = Path(__file__).resolve().parents[2]
 SECURITY_MARKER = "# --- security pass ---"
@@ -199,7 +200,7 @@ def review_rows(tier: str, records: list[dict], head: str, needs_security: bool)
     if tier == "low" and not main:
         rows.append(("PASS", "review", "not required for a low-risk change"))
     elif not main:
-        rows.append(("FAIL", "review", f"no review/main record by {REVIEWER} on {head[:8]}"))
+        rows.append(("WAIT", "review", f"no review/main record by {REVIEWER} on {head[:8]}"))
     elif main["verdict"] == "changes":
         rows.append(("FAIL", "review", "the main review asks for changes"))
     elif main["verdict"] != "approve":
@@ -213,10 +214,12 @@ def review_rows(tier: str, records: list[dict], head: str, needs_security: bool)
         pass
     elif tier != "high":
         ok = main and main["verdict"] == "approve"
-        rows.append(("PASS", "security", "covered by the main review") if ok else
-                    ("FAIL", "security", "this change needs the main review record of the final commit"))
+        if ok:
+            rows.append(("PASS", "security", "covered by the main review"))
+        else:
+            rows.append(("WAIT" if not main else "FAIL", "security", "this change needs the main review record of the final commit"))
     elif not sec:
-        rows.append(("FAIL", "security", f"no review/security record by {REVIEWER} on {head[:8]}"))
+        rows.append(("WAIT", "security", f"no review/security record by {REVIEWER} on {head[:8]}"))
     elif sec["verdict"] != "approve":
         rows.append(("FAIL", "security", "the security approval was dismissed"))
     else:
@@ -332,7 +335,7 @@ def hold_reason(comments: list[dict]) -> str:
 
 
 def check(pr: dict, patterns: list[str], security: list[str] = (), skip_ci: bool = False) -> tuple[str, list[tuple[str, str, str]]]:
-    """Return the tier and (result, name, detail) rows; result is PASS, FAIL or WARN."""
+    """Return the tier and (result, name, detail) rows; result is PASS, FAIL, WAIT (a review record is still missing) or WARN."""
     rows = []
     hold = hold_row(pr)
     if hold:
@@ -539,9 +542,13 @@ def main() -> int:
     for result, name, detail in rows:
         print(f"{result}  {name}: {detail}")
     failed = any(result == "FAIL" for result, _, _ in rows)
-    print(f"MERGE GATE: {'FAIL' if failed else 'PASS'} (tier {tier}, PR {args[0]})")
+    waiting = any(result == "WAIT" for result, _, _ in rows)
+    verdict = "FAIL" if failed else "WAITING FOR REVIEW" if waiting else "PASS"
+    print(f"MERGE GATE: {verdict} (tier {tier}, PR {args[0]})")
     if failed:
         return 1
+    if waiting:
+        return EXIT_WAITING
     if merge:
         # Merge exactly the commit the gate checked, so a push after the check cannot slip in.
         subprocess.run(["gh", "pr", "merge", args[0], "--squash", "--delete-branch",

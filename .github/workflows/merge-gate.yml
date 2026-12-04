@@ -10,6 +10,7 @@ on:
 permissions:
   contents: read
   pull-requests: read
+  actions: write
 
 concurrency:
   group: merge-gate-${{ github.event.pull_request.number }}
@@ -36,4 +37,12 @@ jobs:
             echo "The base branch's merge-gate.py has no --skip-ci yet; nothing to check."
             exit 0
           fi
-          python3 .agents/tools/merge-gate.py "${{ github.event.pull_request.number }}" --repo "${{ github.repository }}" --skip-ci
+          status=0
+          python3 .agents/tools/merge-gate.py "${{ github.event.pull_request.number }}" --repo "${{ github.repository }}" --skip-ci || status=$?
+          # Exit 3: only a review record is missing. Cancelling the run keeps the required check from passing without turning it red.
+          if [ "$status" -eq 3 ]; then
+            echo "Waiting for review."
+            gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}"
+            sleep 60
+          fi
+          exit "$status"

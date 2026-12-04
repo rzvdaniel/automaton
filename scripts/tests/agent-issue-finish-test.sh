@@ -37,8 +37,8 @@ if pr in ("51", "52") and "--record" not in sys.argv:  # red CI and a changes re
         open(d + "/merged", "a").write(pr + "\n"); sys.exit(0)
     if not ok:
         if not has(f"fixed{pr}") or pr == "52": print("FAIL  ci: not green: unit-tests")
-        if not has(f"rmain{pr}"): print("FAIL  review: none")
-        if not has(f"rsec{pr}"): print("FAIL  security: none")
+        if not has(f"rmain{pr}"): print("WAIT  review: none")
+        if not has(f"rsec{pr}"): print("WAIT  security: none")
         print("MERGE GATE: FAIL"); sys.exit(1)
     sys.exit(0)
 if "--record" in sys.argv:  # --record <kind> --result <file> --commit <sha>: PR 41 is always malformed, PR 42 only on the first try, PR 43 cannot be posted
@@ -54,19 +54,19 @@ if "--record" in sys.argv:  # --record <kind> --result <file> --commit <sha>: PR
 if "--merge" in sys.argv and (pr in os.environ.get("GATE_OK", "").split() or (pr in ("21", "23", "41", "42") and has(f"rmain{pr}") and has(f"rsec{pr}"))):
     open(d + "/merged", "a").write(pr + "\n"); sys.exit(0)
 if pr == "12":
-    print("PASS  ci: green\nFAIL  review: none\nFAIL  security: none\nMERGE GATE: FAIL"); sys.exit(1)
+    print("PASS  ci: green\nWAIT  review: none\nWAIT  security: none\nMERGE GATE: FAIL"); sys.exit(1)
 if pr == "31":  # held and missing reviews: no fix round, reviews run, never merged
-    print("PASS  ci: green\nFAIL  hold: on hold: #5: waiting for the owner\nFAIL  review: none\nFAIL  security: none\nMERGE GATE: FAIL"); sys.exit(1)
+    print("PASS  ci: green\nFAIL  hold: on hold: #5: waiting for the owner\nWAIT  review: none\nWAIT  security: none\nMERGE GATE: FAIL"); sys.exit(1)
 if pr == "13":  # CI stays red whatever the fix round does
     print("FAIL  ci: not green: unit-tests\nMERGE GATE: FAIL"); sys.exit(1)
 if pr == "21" and not has("fixed21"):  # red CI until the fix round ran, then only the reviews are missing
-    print("FAIL  ci: not green: unit-tests\nFAIL  review: none\nMERGE GATE: FAIL"); sys.exit(1)
+    print("FAIL  ci: not green: unit-tests\nWAIT  review: none\nMERGE GATE: FAIL"); sys.exit(1)
 if pr == "44" and not has("rsec44"):  # the security row appears only once the main review raised the tier
-    print("FAIL  security: none" if has("rmain44") else "FAIL  review: none"); sys.exit(1)
+    print("WAIT  security: none" if has("rmain44") else "WAIT  review: none"); sys.exit(1)
 if pr == "44" and "--merge" in sys.argv:
     open(d + "/merged", "a").write(pr + "\n"); sys.exit(0)
 if pr in ("21", "23", "41", "42", "43") and not (has(f"rmain{pr}") and has(f"rsec{pr}")):
-    print("PASS  ci: green" + ("" if has(f"rmain{pr}") else "\nFAIL  review: none") + ("" if has(f"rsec{pr}") else "\nFAIL  security: none") + "\nMERGE GATE: FAIL"); sys.exit(1)
+    print("PASS  ci: green" + ("" if has(f"rmain{pr}") else "\nWAIT  review: none") + ("" if has(f"rsec{pr}") else "\nWAIT  security: none") + "\nMERGE GATE: FAIL"); sys.exit(1)
 sys.exit(0 if pr in ("21", "23") or pr in os.environ.get("GATE_OK", "").split() else 1)
 PY
 cat > "$t/tools/agent-run.sh" <<'SH'
@@ -111,7 +111,7 @@ grep -q 'FAIL  ci: not green: unit-tests' "$t/comments" || fail "2: comment lack
 run FAKE_OPEN=12 FAKE_MERGED= FAKE_CLOSED=
 [ "$(sort "$t/started")" = "$(printf 'review-main.md claude opus 12\nreview-security.md claude opus 12')" ] || fail "3: reviewers: $(sort "$t/started")"
 grep -q '^move o/r 5 Inbox' "$t/board" || fail "3: card not Inbox"
-grep -q 'FAIL  review: none' "$t/comments" || fail "3: comment lacks review line"
+grep -q 'WAIT  review: none' "$t/comments" || fail "3: comment lacks review line"
 
 # 3a. A failing non-review row starts one fix run, then the reviews once the rows pass; the PR merges.
 run FAKE_OPEN=21 FAKE_MERGED=21 FAKE_CLOSED= AGENT_CLI=agy AGENT_MODEL=m1 AGENT_REVIEW_CLI=claude AGENT_REVIEW_MODEL=m2
