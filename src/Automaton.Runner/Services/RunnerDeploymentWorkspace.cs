@@ -102,8 +102,33 @@ internal sealed class RunnerDeploymentWorkspace(RunnerWorkspaceService workspace
     public void CleanDeploymentRoots(Guid appId, Guid deploymentTargetId, bool includeRuntime = true)
     {
         DeleteDirectoryIfExists(workspace.GetAppSourceRoot(appId, deploymentTargetId));
-        if (includeRuntime) DeleteDirectoryIfExists(workspace.GetAppArtifactsRoot(appId, deploymentTargetId));
+        if (includeRuntime) DeleteArtifactsKeepingActionVersions(appId, deploymentTargetId);
         DeleteDirectoryIfExists(workspace.GetAppCacheRoot(appId, deploymentTargetId));
+    }
+
+    // Earlier Action builds must survive a clean deploy that later fails, so they are set aside and put back.
+    private void DeleteArtifactsKeepingActionVersions(Guid appId, Guid deploymentTargetId)
+    {
+        var artifacts = workspace.GetAppArtifactsRoot(appId, deploymentTargetId);
+        var holding = Path.Combine(workspace.GetAppVersionsDirectory(appId, deploymentTargetId), "clean-kept");
+        DeleteDirectoryIfExists(holding);
+        KeepActionVersions(appId, deploymentTargetId, holding);
+        DeleteDirectoryIfExists(artifacts);
+        ReturnActionVersionsCreating(appId, deploymentTargetId, holding);
+        DeleteDirectoryIfExists(holding);
+    }
+
+    private void ReturnActionVersionsCreating(Guid appId, Guid deploymentTargetId, string holding)
+    {
+        var kept = KeptVersionsRoot(holding);
+        if (!Directory.Exists(kept)) return;
+        foreach (var directory in Directory.GetDirectories(kept))
+        {
+            var versions = Path.Combine(
+                workspace.GetAppActionRuntimeRoot(appId, deploymentTargetId, Path.GetFileName(directory)), "versions");
+            Directory.CreateDirectory(Path.GetDirectoryName(versions)!);
+            Directory.Move(directory, versions);
+        }
     }
 
     public void RestoreSnapshot(Guid appId, Guid deploymentTargetId, string snapshotPath, bool restoreRuntime = true)

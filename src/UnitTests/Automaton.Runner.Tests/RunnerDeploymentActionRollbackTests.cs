@@ -87,6 +87,45 @@ public sealed class RunnerDeploymentActionRollbackTests
         }
     }
 
+    [Test]
+    public void CleanDeployKeepsActionVersionsAndOldSnapshotsAreRemoved()
+    {
+        var previousRoot = Environment.GetEnvironmentVariable("AUTOMATON_WORKSPACE_ROOT");
+        var root = Path.Combine(Path.GetTempPath(), "automaton-action-rollback", Guid.NewGuid().ToString("N"));
+        Environment.SetEnvironmentVariable("AUTOMATON_WORKSPACE_ROOT", root);
+        try
+        {
+            var workspace = new RunnerWorkspaceService();
+            var appId = Guid.NewGuid();
+            var targetId = Guid.NewGuid();
+            var deployment = new RunnerDeploymentWorkspace(workspace);
+            var version = Path.Combine(workspace.GetAppActionRuntimeRoot(appId, targetId, "first"), "versions", "v1", "main.py");
+            Write(Path.Combine(workspace.GetAppActionCurrentDirectory(appId, targetId, "first"), "main.py"), "old runtime");
+            Write(version, "old version");
+            Write(Path.Combine(workspace.GetAppSourceRoot(appId, targetId), "a.txt"), "src");
+
+            var snapshot = deployment.CreateSnapshotIfNeeded(appId, targetId)!;
+            deployment.CleanDeploymentRoots(appId, targetId);
+            Assert.That(File.ReadAllText(version), Is.EqualTo("old version"));
+            Assert.That(File.Exists(Path.Combine(workspace.GetAppActionCurrentDirectory(appId, targetId, "first"), "main.py")), Is.False);
+
+            deployment.RestoreSnapshot(appId, targetId, snapshot);
+            deployment.RestoreActionRoots(appId, targetId, snapshot);
+            Assert.That(File.ReadAllText(version), Is.EqualTo("old version"));
+            Assert.That(File.ReadAllText(Path.Combine(workspace.GetAppActionCurrentDirectory(appId, targetId, "first"), "main.py")),
+                Is.EqualTo("old runtime"));
+
+            deployment.DeleteOldSnapshots(appId, targetId);
+            Assert.That(Directory.Exists(snapshot), Is.False);
+            Assert.That(File.ReadAllText(version), Is.EqualTo("old version"));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("AUTOMATON_WORKSPACE_ROOT", previousRoot);
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static void Write(string path, string content)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
