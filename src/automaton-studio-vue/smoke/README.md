@@ -21,7 +21,7 @@ npm run smoke
 ```
 
 - `AUTOMATON_TEST_STUDIO_URL` is the server's real Studio domain (on the test server
-  `https://studio.runner-01.automaton.monster`), not the hand-added `studio.test` alias, which does not get the
+  the server's Studio address from `accounts.env`), not the hand-added `studio.test` alias, which does not get the
   routes added by updates.
 - Credentials come from `~/.config/automaton-test/accounts.env` (`AUTOMATON_TEST_ACCOUNTS` overrides the path);
   they are never printed.
@@ -30,3 +30,7 @@ npm run smoke
 - Run one browser at a time; the test server has little memory.
 - A failed sign-in leaves a screenshot that can show the test account's email address; do not attach that one to a PR.
 - Branches that need data the server lacks (an app, a project) are reported as `skipped` annotations, not passed.
+
+## Branch checks
+
+`scripts/agent-studio-check.sh [check]` runs a `smoke/checks/*.check.ts` file against this checkout's Studio on loopback, with `/api` proxied to the test server's API from `accounts.env` (any other API host is refused). Screenshots land in `smoke-results/`.

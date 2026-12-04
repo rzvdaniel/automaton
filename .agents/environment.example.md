@@ -15,6 +15,14 @@ that the end-to-end check runs after release on a maintainer's test server.
 - Mail catcher (Mailpit) container and how to reach its API, if any.
 - Browser: `agent-browser` (install once for the agent user, e.g. `npm i -g agent-browser && agent-browser install`; headless, no display needed). Sign-in helper: `.agents/tools/studio-login.sh`.
 
+### Setting up a new test server
+- [ ] `accounts.env` (mode 600) with `AUTOMATON_TEST_STUDIO_URL`, `AUTOMATON_TEST_API_URL`, optional `AUTOMATON_TEST_WEBSITE_URL`, and the admin and test-user accounts.
+- [ ] The CLI profile for the agent user, signed in against this server.
+- [ ] Headless browser for the agent user (`agent-browser install`; Chromium under `~/.agent-browser/browsers`).
+- [ ] `sudo` rules for the agent user (update script, website deploy); nothing broader.
+- [ ] The agent runner and Agent Keeper, started as the agent user.
+- [ ] Try `scripts/agent-studio-check.sh` once.
+
 ## Production
 - Who may change it, and what is pre-approved (for example releases and updates of verified work).
 - SSH alias and API, Studio, store and website addresses.
