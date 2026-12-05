@@ -80,7 +80,7 @@ esac
 echo "start $(basename "$PROMPT_FILE")" >> "$FAKE_DIR/events"
 case "$PROMPT_FILE" in *review-*) sleep 1 ;; esac
 case "$n$PROMPT_FILE" in
-  51*review-main.md) if [ -e "$FAKE_DIR/fixed51" ]; then echo "prev=${REVIEW_PREVIOUS_FINDINGS:+$(cat "$REVIEW_PREVIOUS_FINDINGS")} commit=$REVIEW_PREVIOUS_COMMIT" > "$FAKE_DIR/prev51"
+  51*review-main.md) if [ -e "$FAKE_DIR/fixed51" ]; then echo "prev=${REVIEW_PREVIOUS_FINDINGS:+$(cat "$REVIEW_PREVIOUS_FINDINGS")} commit=$REVIEW_PREVIOUS_COMMIT head=$REVIEW_COMMIT" > "$FAKE_DIR/prev51"
       else echo '{"verdict":"changes","tier":"medium","findings":[{"severity":"important","file":"a.cs","line":7,"summary":"breaks on null"}]}' > "$REVIEW_RESULT_FILE"; fi ;;
   52*review-main.md) echo '{"verdict":"changes","tier":"medium","findings":[{"severity":"important","file":"a.cs","line":7,"summary":"breaks on null"}]}' > "$REVIEW_RESULT_FILE" ;;
 esac
@@ -168,6 +168,7 @@ run FAKE_OPEN=51 FAKE_MERGED=51 FAKE_CLOSED=
 [ "$(grep -c '^fix-pr.md' "$t/started")" = 1 ] || fail "3h: fix runs: $(sort "$t/started")"
 grep -q 'unit-tests' "$t/fixfile51" && grep -q 'a.cs:7 breaks on null' "$t/fixfile51" || fail "3h: fix run lacks rows or findings: $(cat "$t/fixfile51")"
 grep -q 'a.cs' "$t/prev51" && grep -q 'commit=aaaaaaaa' "$t/prev51" || fail "3h: re-review input: $(cat "$t/prev51")"
+grep -Eq 'head=[0-9a-f]{8,}' "$t/prev51" || fail "3h: re-review lacks the commit under review: $(cat "$t/prev51")"
 grep -q '^51$' "$t/merged" || fail "3h: not merged"
 # 3i. A second failure after the one fix round: no second fix run, card to Inbox.
 run FAKE_OPEN=52 FAKE_MERGED= FAKE_CLOSED=
