@@ -16,6 +16,8 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Automaton.Api.Controllers;
 
+public sealed record InstallAppRestoreBody(string? Backup);
+
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public class InstallController(InstallService installService, IConfiguration configuration,
     IWebHostEnvironment environment, ApplicationDbContext db, SmtpSettingsService smtpSettings,
@@ -115,6 +117,37 @@ public class InstallController(InstallService installService, IConfiguration con
                                     where role.Name == UserRole.SystemAdministrator
                                     select membership.UserId).Take(2).ToListAsync(token);
         return administrators.Count == 1 && administrators[0] == userId;
+    }
+
+    [HttpPost("backups/apps/{appId:guid}/restore")]
+    [Authorize(Policy = "DeveloperApiAccess", Roles = UserRole.SystemAdministrator)]
+    public async Task<IActionResult> RestoreApp(Guid appId, [FromBody] InstallAppRestoreBody body, CancellationToken token)
+    {
+        _ = Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId);
+        var app = appId.ToString();
+        var status = await InstallationBackups.ReadAsync(configuration, token);
+        if (body.Backup is null || !InstallationBackups.HasAppData(status, body.Backup, app))
+            return BadRequest(new { message = "Choose a backup that is still on the server and holds this app's data." });
+        if (InstallationBackups.IsRestoreRunning(configuration["Installation:BackupRequestsDirectory"] ?? InstallationBackups.DefaultRequestsDirectory, status.AppRestore))
+            return Conflict(new { message = "A restore is already running." });
+
+        await auditEventService.WriteAsync(new AuditEventWriteRequest
+        {
+            EventType = AuditEventTypes.ServerBackupRequested,
+            Action = AuditActions.Requested,
+            EntityType = AuditEntityTypes.ServerInstallation,
+            ActorUserId = userId == Guid.Empty ? null : userId,
+            Message = "Restoring one app's data from a backup was requested in Studio",
+            Metadata = new { AppId = appId, body.Backup },
+            FailOnError = true
+        }, token);
+
+        return await InstallationBackups.RequestAppRestoreAsync(configuration, body.Backup, app, token) switch
+        {
+            InstallationBackupRequestResult.Accepted => Accepted(new { requested = true }),
+            InstallationBackupRequestResult.InProgress => Conflict(new { message = "A restore is already running." }),
+            _ => StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "This server cannot restore an app from Studio yet. An administrator can enable it with backup.sh --install-timer on the server." })
+        };
     }
 
     [HttpPost("backups")]

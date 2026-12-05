@@ -153,6 +153,50 @@ public sealed class BackupRunTests
     }
 
     [Test]
+    public async Task StudioRestoreApp_RefusesUnknownBackupsAndApps_AuditsFirst_AndDropsOneRequest()
+    {
+        var admin = Guid.NewGuid();
+        var appId = Guid.NewGuid();
+        using var directory = new TempDirectory();
+        using var status = new TempDirectory();
+        File.WriteAllText(Path.Combine(status.Path, "backup.json"),
+            $"{{\"backups\":[{{\"name\":\"automaton-20261201T030000Z\",\"apps\":[{{\"id\":\"{appId}\",\"kind\":\"web\",\"sizeBytes\":10}}]}},{{\"name\":\"automaton-20261202T030000Z\"}}]}}");
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Installation:BackupRequestsDirectory"] = directory.Path, ["Installation:StatusDirectory"] = status.Path
+        }).Build();
+        var audit = new Audit();
+
+        async Task<int> Post(Guid app, string? backup)
+        {
+            var http = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, admin.ToString())], "test")) };
+            var controller = new InstallController(null!, configuration, new InstallationTestFixture.SetupEnvironment(), null!, null!, audit)
+            { ControllerContext = new ControllerContext { HttpContext = http } };
+            return (await controller.RestoreApp(app, new InstallAppRestoreBody(backup), default) as IStatusCodeActionResult)?.StatusCode ?? 0;
+        }
+
+        Assert.That(await Post(appId, "automaton-20260101T030000Z"), Is.EqualTo(400));
+        Assert.That(await Post(Guid.NewGuid(), "automaton-20261201T030000Z"), Is.EqualTo(400));
+        Assert.That(await Post(appId, "automaton-20261202T030000Z"), Is.EqualTo(400));
+        Assert.That(await Post(appId, null), Is.EqualTo(400));
+        Assert.That(audit.Events, Is.Empty);
+
+        Assert.That(await Post(appId, "automaton-20261201T030000Z"), Is.EqualTo(202));
+        Assert.That(File.ReadAllText(Path.Combine(directory.Path, "restore-app.json")), Is.EqualTo($"{{\"backup\":\"automaton-20261201T030000Z\",\"app\":\"{appId}\"}}"));
+        Assert.That(audit.Events.Single().ActorUserId, Is.EqualTo(admin));
+        Assert.That(await Post(appId, "automaton-20261201T030000Z"), Is.EqualTo(409));
+    }
+
+    [Test]
+    public void StudioRestoreApp_IsOnlyForSystemAdministrators()
+    {
+        var authorize = typeof(InstallController).GetMethod(nameof(InstallController.RestoreApp))!
+            .GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), true)
+            .Cast<Microsoft.AspNetCore.Authorization.AuthorizeAttribute>().Single();
+        Assert.That(authorize.Roles, Is.EqualTo(UserRole.SystemAdministrator));
+    }
+
+    [Test]
     public void BackupsRestore_IsASupportedPermission_WithItsOwnAppOnlyPolicy()
     {
         Assert.That(Automaton.Core.Models.ApplicationContractValidator.SupportedPermissions, Does.Contain("backups:restore"));

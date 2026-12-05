@@ -79,6 +79,23 @@ export interface InstallationBackup {
   restoreCommand: string
   archiveSizeBytes: number | null
   archiveSha256: string | null
+  apps?: InstallationBackupApp[]
+  warnings?: string[]
+}
+
+export interface InstallationBackupApp {
+  id: string
+  kind: string
+  sizeBytes: number
+}
+
+export interface AppRestoreStatus {
+  state: string
+  backup: string | null
+  app: string | null
+  startedAt: string | null
+  finishedAt: string | null
+  error: string | null
 }
 
 export interface InstallationUpdateRun {
@@ -121,6 +138,7 @@ export interface InstallationBackupStatus {
   /** The command that deletes the private key from the server; set with backupKeyCommand. */
   backupKeyRemoveCommand?: string | null
   backups: InstallationBackup[]
+  appRestore?: AppRestoreStatus | null
   warnings?: string[]
   /** When the host timer next starts a backup, if the host reports it. */
   nextRunAt?: string | null

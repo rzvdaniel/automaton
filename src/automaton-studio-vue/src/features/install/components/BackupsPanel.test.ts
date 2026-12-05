@@ -18,7 +18,7 @@ const catalog = (apps: unknown[] = []) => vi.mocked(appsService.getCatalog).mock
 describe('BackupsPanel', () => {
   beforeEach(() => { vi.mocked(installService.getBackups).mockReset(); vi.mocked(appsService.getCatalog).mockReset(); catalog() })
 
-  it('shows the last, next and offsite tiles and links each app to its restore view', async () => {
+  it('shows the last, next and offsite tiles and points to the Backups tab of an app for restoring one app', async () => {
     vi.mocked(appsService.getApps).mockResolvedValueOnce([
       { id: 'a1', name: 'Nightly copy to S3' }, { id: 'a2', name: 'Notes' },
     ] as never)
@@ -34,10 +34,8 @@ describe('BackupsPanel', () => {
     expect(wrapper.get('[data-test=tile-next]').text()).toContain('every night')
     expect(wrapper.get('[data-test=tile-offsite]').text()).toContain('Nightly copy to S3')
     await wrapper.get('[data-test=tab-history]').trigger('click')
-    expect(wrapper.get('[data-test=app-restore]').html()).not.toContain('/apps/a2')
-    await wrapper.get('[data-test=app-search]').setValue('not')
-    expect(wrapper.get('[data-test=app-restore]').html()).toContain('/apps/a2')
-    expect(wrapper.get('[data-test=app-restore]').html()).toContain('settings')
+    expect(wrapper.get('[data-test=app-restore]').text()).toBe('To restore one app, open it and go to Backups.')
+    expect(wrapper.find('[data-test=app-search]').exists()).toBe(false)
   })
 
   it('offers the catalog when the Offsite Backup app is not installed', async () => {
