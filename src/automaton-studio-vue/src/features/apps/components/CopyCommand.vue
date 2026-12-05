@@ -10,8 +10,26 @@ let resetTimer: ReturnType<typeof setTimeout> | undefined
 
 const label = () => (copyState.value === 'copied' ? 'Copied' : copyState.value === 'failed' ? 'Copy failed' : 'Click to copy')
 
+const dragThreshold = 4
+let pressStart: { x: number; y: number } | undefined
+let dragged = false
+
+function onPointerDown(event: PointerEvent) {
+  pressStart = { x: event.clientX, y: event.clientY }
+  dragged = false
+}
+
+function onPointerMove(event: PointerEvent) {
+  if (!pressStart) return
+  if (Math.hypot(event.clientX - pressStart.x, event.clientY - pressStart.y) > dragThreshold) dragged = true
+}
+
 async function copyCommand() {
-  if (window.getSelection()?.toString()) return
+  pressStart = undefined
+  if (dragged) {
+    dragged = false
+    return
+  }
   if (resetTimer) clearTimeout(resetTimer)
 
   try {
@@ -33,7 +51,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <button class="copy-command__button" type="button" :data-state="copyState" @click="copyCommand">
+  <button class="copy-command__button" type="button" :data-state="copyState" @pointerdown="onPointerDown" @pointermove="onPointerMove" @click="copyCommand">
     <span class="copy-command__label">
       <i :class="copyState === 'copied' ? 'pi pi-check' : copyState === 'failed' ? 'pi pi-exclamation-circle' : 'pi pi-copy'" aria-hidden="true"></i>
       <span role="status" aria-live="polite">{{ label() }}</span>
