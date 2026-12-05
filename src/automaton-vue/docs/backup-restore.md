@@ -99,6 +99,16 @@ Users, projects, Runners and secrets come back, and new deployments work. Runner
 
 A new install shows the private key after the first system administrator signs in (**Save your backup key**), whether the password was set on the setup page or through a password link, and deletes the server's copy when you confirm. Only that signed-in person can read it; API keys are refused. If you skipped that step, or on an older install, the key is still in `/etc/automaton/secrets/backup-key` and the Backups page warns about it with the commands to read and remove it. Once you have saved it (`sudo cat /etc/automaton/secrets/backup-key` into your password manager) and checked that you can read it back, remove both copies: `sudo shred -u /etc/automaton/secrets/backup-key` and `sudo rm -f /var/lib/automaton/backup/key-handover/backup-key` (the command on the Backups page removes both). If you remove only the first, the next backup run deletes the other. Updates and nightly backups keep working: they only need `/etc/automaton/backup-recipient`, never create a new key while it exists, and keep encrypting to the same recipient. Do not delete the recipient file.
 
+## Warnings about what a backup might miss
+
+Each backup also checks for lost coverage and writes warnings (a `warnings` list in the backup status file `backup.json` in the server's status folder, for the newest backup and for each one). A warning never fails the backup. It names the app when:
+
+- an app container has files in a writable volume or folder that is not an app data folder or Compose volume the backup covers, or in its own container layer (temporary files are ignored);
+- an app that was in the previous backup is missing, or its data shrank by more than half;
+- the database dump shrank by more than half.
+
+Backing up those places is not done; move the data into the app's data folder. Runners on other machines are not checked.
+
 ## Alerts when something is missing
 
 The installer also sets up `automaton-watchdog.timer`, which runs on the machine itself (outside the containers) every 5 minutes, so it still works when Automaton is down. It alerts when:

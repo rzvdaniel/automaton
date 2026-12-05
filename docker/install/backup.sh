@@ -146,7 +146,11 @@ if os.path.isdir(root):
                     entry['sizeBytes'] += os.path.getsize(os.path.join(path, 'app-data', fields[4]))
         except OSError:
             pass
-        backups.append({'name': name, 'createdAt': created.isoformat().replace('+00:00', 'Z'), 'sizeBytes': size, 'apps': sorted(apps.values(), key=lambda a: a['id']),
+        try:
+            warnings = [line.strip() for line in open(os.path.join(path, 'warnings.txt')) if line.strip()]
+        except OSError:
+            warnings = []
+        backups.append({'name': name, 'warnings': warnings, 'createdAt': created.isoformat().replace('+00:00', 'Z'), 'sizeBytes': size, 'apps': sorted(apps.values(), key=lambda a: a['id']),
                         'archiveSizeBytes': archive_size, 'archiveSha256': archive_hash, 'archiveMtimeNs': archive_mtime_ns})
 now = datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
 status = {
@@ -160,6 +164,7 @@ status = {
     'backupRecipient': open(recipient_file).read().strip() if os.path.isfile(recipient_file) else None,
     'backupKeyCommand': 'sudo cat ' + shlex.quote(identity_file) if os.path.isfile(identity_file) else None,
     'backupKeyRemoveCommand': 'sudo rm -f ' + shlex.quote(identity_file) + ' ' + shlex.quote(os.path.join(handover_dir, 'backup-key')) if os.path.isfile(identity_file) else None,
+    'warnings': backups[0]['warnings'] if backups else [],
     'backups': backups,
 }
 fd, temporary = tempfile.mkstemp(dir=os.path.dirname(target))
@@ -381,6 +386,63 @@ backup_app_data() {
 }
 # app-data:end
 
+# warnings:begin
+# backup_warnings <backup directory> <helper image> <server compose project> <previous backup directory or empty>
+# Writes warnings.txt (one line per warning). A warning never fails the backup.
+backup_warnings() {
+    local working="$1" helper="$2" server_project="$3" previous="$4" out="$1/warnings.txt"
+    : > "$out"
+    local manifest="$working/app-data/manifest.tsv" container app project label type name source dest mount_source
+    local mount_points covered=" $(cut -f3 "$manifest" | sort -u | tr '\n' ' ')"
+    while IFS=$'\t' read -r container app project; do
+        [[ -n "$container" && "$project" != "$server_project" ]] || continue
+        label=${app:-$project}
+        mount_points=$(docker inspect --format '{{range .Mounts}}{{.Destination}}{{"\n"}}{{end}}' "$container" 2>/dev/null)
+        while IFS=$'\t' read -r type name source dest; do
+            [[ "$dest" =~ ^/(tmp|var/tmp|run|var/run|proc|sys|dev)(/|$) ]] && continue
+            [[ "$type" == volume || "$type" == bind ]] || continue
+            [[ "$type" == volume && "$covered" == *" $name "* ]] && continue
+            mount_source=$source
+            [[ "$type" == volume ]] && mount_source=$name
+            if [[ -n $(docker run --rm --user 0:0 --entrypoint sh -v "$mount_source:/v:ro" "$helper" -c 'find /v -type f 2>/dev/null | head -n1' < /dev/null 2>/dev/null) ]]; then
+                echo "App $label keeps files in $dest, which the backup does not cover." >> "$out"
+            fi
+        done < <(docker inspect --format '{{range .Mounts}}{{if .RW}}{{.Type}}{{"\t"}}{{.Name}}{{"\t"}}{{.Source}}{{"\t"}}{{.Destination}}{{"\n"}}{{end}}{{end}}' "$container" 2>/dev/null)
+        if docker diff "$container" 2>/dev/null | awk -v mounts="$mount_points" 'BEGIN { split(mounts, m, "\n") } $1 == "A" || $1 == "C" { for (i in m) if (m[i] != "" && ($2 == m[i] || index($2, m[i] "/") == 1)) next; if ($2 !~ /^\/(tmp|var\/tmp|run|var\/run|proc|sys|dev|etc)(\/|$)/ && $2 !~ /^\/(var)?$/) found = 1 } END { exit !found }'; then
+            echo "App $label keeps files in its container layer, which the backup does not cover." >> "$out"
+        fi
+    done < <(docker ps --format '{{.ID}}\t{{.Label "com.automaton.app-id"}}\t{{.Label "com.docker.compose.project"}}' | awk -F'\t' '$2 != "" || $3 != ""')
+    if [[ -n "$previous" ]]; then
+        python3 - "$previous" "$working" >> "$out" <<'PY' || true
+import os, sys
+def sizes(path):
+    apps = {}
+    try:
+        for line in open(os.path.join(path, 'app-data', 'manifest.tsv')):
+            f = line.rstrip('\n').split('\t')
+            if len(f) == 5:
+                apps[f[1]] = apps.get(f[1], 0) + os.path.getsize(os.path.join(path, 'app-data', f[4]))
+    except OSError:
+        pass
+    return apps
+old, new = sizes(sys.argv[1]), sizes(sys.argv[2])
+for app in sorted(old):
+    if app not in new:
+        print(f'App {app} was in the previous backup and is missing from this one.')
+    elif old[app] > 0 and new[app] * 2 < old[app]:
+        print(f'The data of app {app} shrank by more than half since the previous backup.')
+try:
+    before, after = os.path.getsize(os.path.join(sys.argv[1], 'database.dump')), os.path.getsize(os.path.join(sys.argv[2], 'database.dump'))
+    if after * 2 < before:
+        print('The database dump shrank by more than half since the previous backup.')
+except OSError:
+    pass
+PY
+    fi
+    return 0
+}
+# warnings:end
+
 stopped_or_running_worker() {
     # A Worker hidden by a compose profile is unknown to compose, but its container still holds the keys.
     docker ps -aq --filter "label=com.docker.compose.project=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$1")" --filter label=com.docker.compose.service=worker | head -n1
@@ -407,6 +469,9 @@ take_backup() {
     server_project=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$api")
     helper=$(docker inspect --format '{{.Config.Image}}' "$api")
     backup_app_data "$working" "$helper" "$server_project"
+    local previous
+    previous=$(list_backups | head -n1)
+    backup_warnings "$working" "$helper" "$server_project" "${previous:+$backup_root/$previous}"
     cp "$install_dir/version" "$working/version" 2>/dev/null || true
     (cd "$working" && sha256sum database.dump api-keys.tar.gz worker-keys.tar.gz $(find app-data -type f | sort) > SHA256SUMS && sha256sum -c --quiet SHA256SUMS)
     mv -- "$working" "$backup_root/$name"
