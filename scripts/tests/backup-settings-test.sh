@@ -9,6 +9,7 @@ trap 'rm -rf -- "$work"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 min_keep=3
+max_safety_backups=3
 source <(sed -n '/^# settings:begin/,/^# settings:end/p' "$repo/docker/install/backup.sh")
 file=$work/backup-settings
 
@@ -36,9 +37,17 @@ name_pattern='^automaton-[0-9]{8}T[0-9]{6}Z$'
 for day in 01 02 03 04 05 06; do mkdir "$backup_root/automaton-202611${day}T030000Z"; : > "$backup_root/automaton-202611${day}T030000Z.tar.age"; done
 list_backups() { find "$backup_root" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -r; }
 save_settings "$file" 4 03:00; keep=''; load_settings "$file"
-eval "$(sed -n '/Rotate only backups this script created/,/^    done/p' "$repo/docker/install/backup.sh" | sed 's/^    //')"
+eval "$(sed -n '/Rotate only backups this script created/,/^    done$/p' "$repo/docker/install/backup.sh" | sed 's/^    //')"
 [[ $(list_backups | wc -l) == 4 ]] || fail "expected 4 backups kept, found $(list_backups | wc -l)"
 [[ $(list_backups | head -1) == automaton-20261106T030000Z && ! -e $backup_root/automaton-20261101T030000Z.tar.age ]] || fail 'the oldest backups were not the ones removed'
+
+# Safety backups do not push out nightly ones and only the newest 3 stay.
+for day in 07 08 09 10 11; do mkdir "$backup_root/automaton-202611${day}T030000Z"; touch "$backup_root/automaton-202611${day}T030000Z/safety"; done
+mkdir "$backup_root/automaton-20261112T030000Z"
+eval "$(sed -n '/Rotate only backups this script created/,/^    done$/p' "$repo/docker/install/backup.sh" | sed 's/^    //')"
+[[ $(find "$backup_root" -name safety | wc -l) == 3 ]] || fail 'expected 3 safety backups kept'
+[[ $(find "$backup_root" -mindepth 1 -maxdepth 1 -type d | wc -l) == 7 ]] || fail 'the 4 saved nightly backups must all remain'
+[[ -f $backup_root/automaton-20261111T030000Z/safety && ! -e $backup_root/automaton-20261107T030000Z ]] || fail 'the oldest safety backups were not the ones removed'
 
 grep -q 'OnCalendar=\*-\*-\* \$nightly_time:00' "$repo/docker/install/backup.sh" || fail 'the timer does not use the saved time'
 ! grep -q -- '--keep \$keep' "$repo/docker/install/backup.sh" || fail 'the service unit must not pin the number of backups'
