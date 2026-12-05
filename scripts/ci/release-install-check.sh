@@ -1162,16 +1162,31 @@ if [[ "$mode" == restore || "$mode" == all ]]; then
     step 'Create an app marker and a backup on the first install'
     app_id=$(remote 'export PATH="$HOME/.local/bin:$PATH"; automaton apps --json' | jq -r '[.apps[] | select((.name // .Name) | startswith("CI Hello"))][0] | (.id // .Id) // empty')
     [[ -n "$app_id" ]] || fail 'Restore check: the CI Hello app is not on the first install'
+    compare_tool="$(dirname "${BASH_SOURCE[0]}")/restore-compare.sh"
+    action_id=$(cat /proc/sys/kernel/random/uuid)
     remote "bash -s" <<REMOTE || { on_failure; fail 'Restore check: the first install could not write the app marker or take a backup'; }
 set -euo pipefail
 helper=\$(docker inspect --format '{{.Config.Image}}' \$(docker ps -aq --filter label=com.docker.compose.service=api | head -1))
 volume=\$(docker volume ls -q --filter label=automaton.resource=machine-workspace-volume | head -1)
 test -n "\$volume"
-docker run --rm --user 0:0 --entrypoint sh -v "\$volume:/v" "\$helper" -c 'mkdir -p /v/workspace/data/$app_id && echo restore-marker-$run_id > /v/workspace/data/$app_id/ci-marker'
+docker run --rm --user 0:0 --entrypoint sh -v "\$volume:/v" "\$helper" -c 'mkdir -p /v/workspace/data/$app_id /v/workspace/data/$action_id/actions/tick && echo restore-marker-$run_id > /v/workspace/data/$app_id/ci-marker && echo action-state-$run_id > /v/workspace/data/$action_id/actions/tick/state'
+docker volume create --label com.docker.compose.project=ci-compose-$run_id --label com.docker.compose.volume=data ci-compose-${run_id}_data >/dev/null
+docker run --rm --user 0:0 --entrypoint sh -v "ci-compose-${run_id}_data:/v" "\$helper" -c 'echo compose-state-$run_id > /v/state'
 bash /opt/automaton-server/backup.sh
 ls -1t /opt/automaton-server/backups/nightly/*.tar.age | head -1 > /root/ci-archive
 test -s /root/ci-archive
 REMOTE
+    # What the backup holds, per app id and table (no contents), measured on the first install before it is rebuilt.
+    scp "${ssh_opts[@]}" "$compare_tool" "root@$ip:/root/restore-compare.sh" >/dev/null
+    remote "bash -s" > "$work/expected" <<'REMOTE' || fail 'Restore check: could not read what the backup holds'
+set -euo pipefail
+dir=$(ls -1dt /opt/automaton-server/backups/nightly/automaton-*/ | head -1)
+bash /root/restore-compare.sh app-expected "$dir"
+docker compose --project-directory /opt/automaton-server --env-file /opt/automaton-server/release.env --env-file /opt/automaton-server/.env -f /opt/automaton-server/compose.yaml exec -T postgres pg_restore --data-only -f - < "$dir/database.dump" | bash /root/restore-compare.sh tables-expected
+REMOTE
+    remote 'cat /opt/automaton-server/backups/nightly/automaton-*/app-data/manifest.tsv' > "$work/manifest.tsv" || fail 'Restore check: could not read the backup manifest'
+    for kind in web compose; do grep -q "^$kind	" "$work/manifest.tsv" || fail "Restore check: the backup has no $kind app data"; done
+    [[ $(grep -c '^app' "$work/expected") -ge 3 ]] || fail 'Restore check: the backup must hold a web app, an Action and a Compose app'
     archive_path=$(remote 'cat /root/ci-archive')
     # The backup key never goes into the log: a file in the private work directory, then a root-only file on the rebuilt server.
     # A candidate install handed the key over in setup (already in $work); an older release still keeps it on the server.
@@ -1259,7 +1274,13 @@ test -n "\$volume"
 helper=\$(docker inspect --format '{{.Config.Image}}' \$(docker ps -aq --filter label=com.docker.compose.service=api | head -1))
 docker run --rm --entrypoint cat -v "\$volume:/v:ro" "\$helper" /v/workspace/data/$app_id/ci-marker | grep -q restore-marker-$run_id
 REMOTE
-    summary "- restore: passed (user, app and app data came back after the rebuild)"
+    scp "${ssh_opts[@]}" "$compare_tool" "$work/manifest.tsv" "root@$ip:/root/" >/dev/null
+    remote 'bash /root/restore-compare.sh app-actual /root/manifest.tsv' > "$work/actual" || fail 'Restore compare: could not measure the restored app data'
+    remote 'docker compose --project-directory /opt/automaton-server --env-file /opt/automaton-server/release.env --env-file /opt/automaton-server/.env -f /opt/automaton-server/compose.yaml exec -T postgres psql -U automaton -d automaton -At -f -' \
+        < <(bash "$compare_tool" counts-sql) | bash "$compare_tool" tables-actual >> "$work/actual" || fail 'Restore compare: could not count the restored rows'
+    compared=$(bash "$compare_tool" compare "$work/expected" "$work/actual") || { echo "$compared"; fail 'Restore compare: the restored server does not match the backup (see the lines above)'; }
+    echo "$compared"
+    summary "- restore: passed (user, web app, Action and Compose app data came back after the rebuild; $compared)"
     echo "All checks passed ($mode)"
     exit 0
 fi
