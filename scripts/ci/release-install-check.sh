@@ -683,7 +683,7 @@ checks() { # checks LABEL [SMOKE_LABEL]
     handover_step=false
     if [[ -z "${password:-}" ]]; then
         first_setup=true
-        $use_bundle && handover_step=true
+        $first_from_bundle && handover_step=true
         step 'Set the administrator password from the one-time link'
         # The installer writes the link after the API turns healthy: wait for it (up to 5 minutes).
         link=''
