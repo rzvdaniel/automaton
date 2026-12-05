@@ -61,7 +61,7 @@ remove_confirmed_key
 # Removed by hand before confirming (#2208): neither the shown command nor removing only the original leaves a copy.
 source <(sed -n '/^write_status() {/,/^PY$/p' "$repo/docker/install/backup.sh"; echo '}')
 printf '#!/usr/bin/env bash\n' > "$work/bin/systemctl"; chmod +x "$work/bin/systemctl"
-backup_root=$work/backups keep=7 nightly_time=03:00
+backup_root=$work/backups keep=7 configured_keep=7 nightly_time=03:00
 for how in shown-command original-only; do
     config_dir=$work/$how; mkdir -p "$config_dir"
     recipient_file=$config_dir/backup-recipient identity_file=$config_dir/secrets/backup-key
