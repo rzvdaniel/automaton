@@ -650,6 +650,15 @@ restore_failure_message() { # classify restore.sh failure from its log so the me
     fi
 }
 # restore-wait:end
+# safety-backup:begin
+listed_safety_backups() { # listed_safety_backups INSTALL_DIR: the names backup.sh --list shows that carry the safety marker
+    local names name
+    names=$(bash "$1/backup.sh" --install-dir "$1" --list) || return 1
+    for name in $names; do
+        if [[ -f "$1/backups/nightly/$name/safety" ]]; then echo "$name"; fi
+    done
+}
+# safety-backup:end
 
 checks() { # checks LABEL [SMOKE_LABEL]
     step "Checks ($1)"
@@ -1258,6 +1267,9 @@ REMOTE
     wait_healthy
 
     step 'Checks on the restored server'
+    safety_backups=$(remote "$(declare -f listed_safety_backups); listed_safety_backups /opt/automaton-server") || fail 'Restored server: could not list the backups'
+    [[ -n "$safety_backups" ]] || fail 'Restored server: backup.sh --list shows no safety backup (with its safety marker) after the restore'
+    summary "- restore: safety backup listed with its marker ($(echo $safety_backups))"
     code() { curl -s -o /dev/null -w '%{http_code}' "$1" || true; }
     [[ "$(code "https://studio.$domain/")" == 200 ]] || fail 'Restored server: Studio is not 200'
     remote 'export PATH="$HOME/.local/bin:$PATH"; command -v automaton >/dev/null' 2>/dev/null || report_download install.sh "$VERSION"

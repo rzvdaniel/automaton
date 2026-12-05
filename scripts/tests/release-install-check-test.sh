@@ -82,6 +82,18 @@ msg=$(restore_failure_message "$work/other.log")
 
 echo 'release-install-check-test: restore-wait ok'
 
+# After a restore the check wants a listed backup that carries the safety marker.
+source <(sed -n '/^# safety-backup:begin/,/^# safety-backup:end/p' "$repo/scripts/ci/release-install-check.sh")
+server="$work/server"
+mkdir -p "$server/backups/nightly/automaton-20261201T030000Z" "$server/backups/nightly/automaton-20261202T030000Z"
+echo 'echo automaton-20261202T030000Z; echo automaton-20261201T030000Z' > "$server/backup.sh"
+[[ -z "$(listed_safety_backups "$server")" ]] || { echo 'a backup without the marker must not count'; exit 1; }
+touch "$server/backups/nightly/automaton-20261201T030000Z/safety"
+[[ "$(listed_safety_backups "$server")" == automaton-20261201T030000Z ]] || { echo 'the marked backup must be reported'; exit 1; }
+echo 'exit 1' > "$server/backup.sh"
+if listed_safety_backups "$server"; then echo 'a failing --list must fail the check'; exit 1; fi
+echo 'release-install-check-test: safety backup ok'
+
 # Restore runs at full depth and in mode restore, not in a quick release check.
 source <(sed -n '/^# restore-depth:begin/,/^# restore-depth:end/p' "$repo/scripts/ci/release-install-check.sh")
 ( depth_is_full() { false; }; mode=all; ! with_restore ) || { echo 'quick run must skip restore'; exit 1; }
