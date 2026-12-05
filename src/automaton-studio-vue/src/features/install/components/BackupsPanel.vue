@@ -14,7 +14,6 @@ const loading = ref(true)
 const loadError = ref<string | null>(null)
 const tab = ref<'overview' | 'history'>('overview')
 const openBackup = ref<string | null>(null)
-const appQuery = ref('')
 const apps = ref<AppListItem[]>([])
 const appsLoaded = ref(false)
 
@@ -49,11 +48,6 @@ async function loadApps() {
 
 const dateFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
 const formatDate = (iso: string | number) => dateFormat.format(new Date(iso)).replace(' at ', ', ')
-
-const matchingApps = computed(() => {
-  const query = appQuery.value.trim().toLowerCase()
-  return query ? apps.value.filter((app) => app.name.toLowerCase().includes(query)).slice(0, 8) : []
-})
 
 const overdue = computed(() => !!status.value?.available && !status.value.lastError && stale.value)
 const failed = computed(() => !!status.value?.lastError)
@@ -215,19 +209,7 @@ function formatSize(bytes: number) {
         </template>
 
         <template v-else>
-          <section class="studio-card" data-test="app-restore">
-            <h2 class="studio-section m-0">Restore one app</h2>
-            <label class="flex flex-column gap-2 studio-muted">
-              Find the app, then use Settings, Danger zone
-              <input v-model="appQuery" class="app-search" type="search" placeholder="Search apps" autocomplete="off" data-test="app-search">
-            </label>
-            <div v-if="matchingApps.length" class="flex flex-wrap gap-2">
-              <RouterLink v-for="app in matchingApps" :key="app.id" :to="{ path: `/apps/${app.id}`, query: { view: 'settings' } }" class="p-button btn-small">
-                {{ app.name }}
-              </RouterLink>
-            </div>
-            <span v-else-if="appQuery.trim()" class="studio-muted">No app matches.</span>
-          </section>
+          <p class="studio-muted m-0" data-test="app-restore">To restore one app, open it and go to Backups.</p>
 
           <div v-if="status.available" class="studio-card" data-test="backup-list">
             <p v-if="!status.backups.length" class="studio-muted m-0">No backups yet.</p>
@@ -272,7 +254,6 @@ function formatSize(bytes: number) {
 .key-card { border-color: var(--signal); }
 .key-card__title { margin: 0; font-size: 1.1rem; }
 .key-public { overflow-wrap: anywhere; }
-.app-search { min-height: 44px; max-width: 360px; width: 100%; box-sizing: border-box; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: var(--ink); font: inherit; }
 .backup-item { border-bottom: 1px solid var(--line); }
 .backup-item:last-child { border-bottom: 0; }
 .backup-head { width: 100%; min-height: 52px; display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; background: none; border: 0; padding: 0; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }

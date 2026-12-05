@@ -20,6 +20,7 @@ import PinToHomeButton from '@/features/home/components/PinToHomeButton.vue'
 import { useHomeStore } from '@/features/home/stores/home.store'
 import AppOverview from '../components/AppOverview.vue'
 import AppSettingsPage from '../components/AppSettingsPage.vue'
+import AppBackupsTab from '../components/AppBackupsTab.vue'
 import ShareDialog from '../components/ShareDialog.vue'
 import {
   appTabs,
@@ -124,6 +125,7 @@ const tabs = computed(() => appTabs({
   canManage: canManage.value,
   isPublishable: kind.value !== 'tool',
   isAdmin: isAdministrator,
+  canRestore: canApprove,
   canOpenFiles: canApprove,
   waitingPermissions: waitingPermissions.value.length,
 }))
@@ -587,6 +589,7 @@ async function handleSharingChanged() {
           @changed="handleSharingChanged"
           @share="showShareDialog = true"
         />
+        <AppBackupsTab v-else-if="shownView === 'backups'" :app-id="app.id" :app-name="app.name" />
         <AppSettingsPage v-else-if="shownView === 'settings'" :app="app" />
         <AppAdminTab
           v-else-if="shownView === 'admin'"

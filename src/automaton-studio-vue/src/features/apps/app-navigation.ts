@@ -1,6 +1,6 @@
 import type { LocationQuery, LocationQueryRaw } from 'vue-router'
 
-export const APP_VIEW_KEYS = ['overview', 'activity', 'actions', 'docs', 'source', 'secrets', 'domain', 'store', 'settings', 'admin'] as const
+export const APP_VIEW_KEYS = ['overview', 'activity', 'actions', 'docs', 'source', 'secrets', 'domain', 'store', 'backups', 'settings', 'admin'] as const
 
 export type AppViewKey = (typeof APP_VIEW_KEYS)[number]
 
@@ -22,6 +22,7 @@ const LABELS: Record<AppViewKey, string> = {
   secrets: 'Secrets',
   domain: 'Domain',
   store: 'Store listing',
+  backups: 'Backups',
   settings: 'Settings',
   admin: 'Admin',
 }
@@ -34,6 +35,8 @@ export interface AppTabOptions {
   /** Has an address people open (not a tool): Domain and Store listing. */
   isPublishable?: boolean
   isAdmin?: boolean
+  /** System administrators see and restore the backups that hold this app's data. */
+  canRestore?: boolean
   /** System administrators open the files of every app; administrators only moderate. */
   canOpenFiles?: boolean
   /** Permission requests waiting on this app; badge on the Admin tab. */
@@ -41,9 +44,10 @@ export interface AppTabOptions {
 }
 
 /** The tabs of the app page, in order; each shows only when it applies to this app and person. */
-export function appTabs({ hasActions = false, hasSecrets = false, canManage = false, isPublishable = false, isAdmin = false, canOpenFiles = false, waitingPermissions = 0 }: AppTabOptions = {}): ReadonlyArray<AppTab> {
+export function appTabs({ hasActions = false, hasSecrets = false, canManage = false, isPublishable = false, isAdmin = false, canRestore = false, canOpenFiles = false, waitingPermissions = 0 }: AppTabOptions = {}): ReadonlyArray<AppTab> {
   const keys: AppViewKey[] = ['overview', 'activity']
   if (hasActions) keys.push('actions')
+  if (canRestore) keys.push('backups')
   if (canManage) keys.push('settings')
   if (canManage && hasSecrets) keys.push('secrets')
   if (canManage && isPublishable) keys.push('domain')

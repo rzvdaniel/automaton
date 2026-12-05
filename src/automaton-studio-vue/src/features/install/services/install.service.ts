@@ -37,6 +37,11 @@ class InstallService {
     return data
   }
 
+  /** Restores one app's data from a backup still on the server (system administrators). */
+  async restoreApp(appId: string, backup: string): Promise<void> {
+    await apiClient.post(`/api/install/backups/apps/${appId}/restore`, { backup })
+  }
+
   async getUpdate(): Promise<InstallationUpdateStatus> {
     const { data } = await apiClient.get<InstallationUpdateStatus>('/api/install/update')
     return data
