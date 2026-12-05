@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import Button from 'primevue/button'
 import Message from 'primevue/message'
+import CopyCommand from '@/features/apps/components/CopyCommand.vue'
 import { RouterLink } from 'vue-router'
 import { installService } from '../services/install.service'
 import { appsService } from '@/features/apps/services/apps.service'
@@ -11,7 +12,9 @@ import type { InstallationBackupStatus } from '../types/install.types'
 const status = ref<InstallationBackupStatus | null>(null)
 const loading = ref(true)
 const loadError = ref<string | null>(null)
-const copied = ref<string | null>(null)
+const tab = ref<'overview' | 'history'>('overview')
+const openBackup = ref<string | null>(null)
+const appQuery = ref('')
 const apps = ref<AppListItem[]>([])
 const appsLoaded = ref(false)
 
@@ -44,6 +47,19 @@ async function loadApps() {
   }
 }
 
+const dateFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
+const formatDate = (iso: string | number) => dateFormat.format(new Date(iso)).replace(' at ', ', ')
+
+const matchingApps = computed(() => {
+  const query = appQuery.value.trim().toLowerCase()
+  return query ? apps.value.filter((app) => app.name.toLowerCase().includes(query)).slice(0, 8) : []
+})
+
+const overdue = computed(() => !!status.value?.available && !status.value.lastError && stale.value)
+const failed = computed(() => !!status.value?.lastError)
+const backupNowOrange = computed(() => failed.value || overdue.value)
+const keyOnServer = computed(() => !!status.value?.backupRecipient && !!status.value.backupKeyCommand)
+
 function ago(iso: string | null) {
   if (!iso) return 'Never'
   const hours = Math.floor((Date.now() - new Date(iso).getTime()) / 3600_000)
@@ -54,10 +70,10 @@ function ago(iso: string | null) {
 // The host reports when its timer fires next; older servers do not, so the next run is estimated from the last one.
 const nextBackup = computed(() => {
   const reported = status.value?.nextRunAt
-  if (reported) return { at: new Date(reported).toLocaleString(), estimated: false }
+  if (reported) return { at: formatDate(reported), estimated: false }
   const last = status.value?.lastAttemptAt ?? status.value?.lastSuccessAt
   const next = last ? new Date(last).getTime() + 24 * 3600_000 : 0
-  return next > Date.now() ? { at: new Date(next).toLocaleString(), estimated: true } : null
+  return next > Date.now() ? { at: formatDate(next), estimated: true } : null
 })
 
 async function backUpNow() {
@@ -97,149 +113,172 @@ function formatSize(bytes: number) {
   if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`
   return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`
 }
-
-async function copy(command: string) {
-  try {
-    await navigator.clipboard.writeText(command)
-    copied.value = command
-  } catch {
-    loadError.value = 'Select the command and copy it manually.'
-  }
-}
 </script>
 
 <template>
   <div class="flex flex-column gap-3 studio-page">
     <Message v-if="loadError" severity="error" :closable="false">{{ loadError }}</Message>
     <template v-else-if="!loading && status">
-      <Message v-if="!status.available" severity="warn" :closable="false">
-        Nightly backups are not set up on this server yet. Update the server to turn them on
-        (<code>sudo bash /opt/automaton-server/update.sh</code>).
-      </Message>
-      <Message v-else-if="status.lastError" severity="error" :closable="false">{{ status.lastError }}</Message>
-      <Message v-else-if="stale" severity="warn" :closable="false">
-        The last successful backup is older than {{ staleHours }} hours. Check the server's automaton-backup timer.
-      </Message>
-
-      <Message v-if="status.hint" severity="warn" :closable="false">{{ status.hint }}</Message>
-
-      <div class="grid">
-        <div class="col-12 md:col-4">
-          <div class="studio-card h-full" data-test="tile-last">
-            <div class="studio-muted">Last backup</div>
-            <div class="text-xl font-bold mt-1">{{ ago(status.lastSuccessAt) }}</div>
-            <div class="studio-muted mt-1">
-              {{ status.lastSuccessAt ? new Date(status.lastSuccessAt).toLocaleString() : 'No backup yet' }}
-            </div>
-          </div>
-        </div>
-        <div class="col-12 md:col-4">
-          <div class="studio-card h-full" data-test="tile-next">
-            <div class="studio-muted">Next backup</div>
-            <div class="text-xl font-bold mt-1">{{ status.available ? (nextBackup && !nextBackup.estimated ? nextBackup.at : 'Tonight') : 'Not scheduled' }}</div>
-            <div class="studio-muted mt-1">
-              <template v-if="status.available && nextBackup?.estimated">About {{ nextBackup.at }}, then every night</template>
-              <template v-else-if="status.available && nextBackup">Then every night</template>
-              <template v-else-if="status.available">Every night</template>
-              <template v-else>Nightly backups are off</template>
-            </div>
-          </div>
-        </div>
-        <div class="col-12 md:col-4">
-          <div class="studio-card h-full" data-test="tile-offsite">
-            <div class="studio-muted">Offsite copy</div>
-            <template v-if="offsiteApp">
-              <div class="text-xl font-bold mt-1">{{ offsiteApp.name }}</div>
-              <RouterLink :to="`/apps/${offsiteApp.id}`" class="text-sm">Open the app to see its runs</RouterLink>
-            </template>
-            <template v-else-if="appsLoaded">
-              <div class="text-xl font-bold mt-1">Not set up</div>
-              <RouterLink to="/apps/catalog" class="text-sm">Install the Offsite Backup app from the Catalog</RouterLink>
-            </template>
-            <div v-else class="studio-muted mt-1">Checking...</div>
-          </div>
-        </div>
+      <div class="tabs" role="tablist" aria-label="Backups sections">
+        <button
+          id="backups-tab-overview" type="button" role="tab" class="tab" :class="{ on: tab === 'overview' }"
+          :aria-selected="tab === 'overview'" aria-controls="backups-panel" data-test="tab-overview" @click="tab = 'overview'"
+        >Overview</button>
+        <button
+          id="backups-tab-history" type="button" role="tab" class="tab" :class="{ on: tab === 'history' }"
+          :aria-selected="tab === 'history'" aria-controls="backups-panel" data-test="tab-history" @click="tab = 'history'"
+        >History ({{ status.backups.length }})</button>
       </div>
 
-      <template v-if="status.available">
-        <div class="flex align-items-center gap-2 flex-wrap">
-          <Button
-            v-if="status.triggerAvailable" label="Back up now" class="btn-main"
-            :loading="requesting" :disabled="requesting || (status.requestPending && !status.hint)" data-test="back-up-now" @click="backUpNow"
-          />
-          <span v-if="requesting || (status.requestPending && !status.hint)" class="text-color-secondary" data-test="backup-requested">
-            Backup requested. It starts within moments.
-          </span>
-          <template v-if="!status.triggerAvailable">
-            <strong>Back up now</strong>
-            <span class="text-color-secondary">Run on the server:</span>
-            <code class="text-sm">{{ status.backupNowCommand }}</code>
-            <Button
-              :icon="copied === status.backupNowCommand ? 'pi pi-check' : 'pi pi-copy'"
-              text rounded size="small" aria-label="Copy backup command" @click="copy(status.backupNowCommand)"
-            />
-          </template>
-        </div>
-
-        <div>
-          <h2 class="studio-section">History <span class="studio-section__count">{{ status.backups.length }}</span></h2>
-          <div class="studio-card">
-            <p v-if="!status.backups.length" class="studio-muted m-0">No backups yet.</p>
-            <div v-for="data in status.backups" :key="data.name" class="studio-row backup-row">
-              <span class="studio-row__text">
-                <span class="studio-row__name">{{ new Date(data.createdAt).toLocaleString() }}</span>
-                <span class="studio-row__line">{{ formatSize(data.sizeBytes) }}<template v-if="data.archiveSizeBytes !== null"> · encrypted copy {{ formatSize(data.archiveSizeBytes) }}</template></span>
-              </span>
-              <span class="studio-pill" :class="data.archiveSizeBytes !== null ? 'studio-pill--ok' : 'studio-pill--off'">{{ data.archiveSizeBytes !== null ? 'Encrypted' : 'No archive' }}</span>
-              <details class="backup-restore">
-                <summary class="p-button btn-small">Restore the whole server</summary>
-                <div class="flex align-items-center gap-2 mt-2">
-                  <code class="text-sm">{{ data.restoreCommand }}</code>
-                  <Button
-                    :icon="copied === data.restoreCommand ? 'pi pi-check' : 'pi pi-copy'"
-                    text rounded size="small" aria-label="Copy restore command" @click="copy(data.restoreCommand)"
-                  />
-                </div>
-              </details>
-            </div>
-          </div>
-          <Message severity="warn" :closable="false">
-            Restoring replaces the whole database and its keys; everything written after the backup is lost.
+      <div id="backups-panel" role="tabpanel" class="flex flex-column gap-3" :aria-labelledby="`backups-tab-${tab}`">
+        <template v-if="tab === 'overview'">
+          <Message v-if="!status.available" severity="warn" :closable="false">
+            Nightly backups are not set up on this server yet. Update the server to turn them on
+            (<code>sudo bash /opt/automaton-server/update.sh</code>).
           </Message>
-        </div>
-      </template>
+          <Message v-else-if="status.lastError" severity="error" :closable="false" data-test="problem-failed">{{ status.lastError }}</Message>
+          <Message v-else-if="stale" severity="warn" :closable="false" data-test="problem-overdue">
+            The last successful backup is older than {{ staleHours }} hours. Check the server's automaton-backup timer.
+          </Message>
+          <Message v-if="status.hint" severity="warn" :closable="false">{{ status.hint }}</Message>
+          <Message v-if="appsLoaded && !offsiteApp" severity="warn" :closable="false" data-test="problem-offsite">
+            No off-site copy is set up. These backups live on this server: copy them, the private key and /etc/automaton to separate storage, and turn on your host's snapshots.
+          </Message>
+          <Message v-for="warning in status.warnings ?? []" :key="warning" severity="warn" :closable="false" data-test="problem-warning">{{ warning }}</Message>
 
-      <div v-if="apps.length" data-test="app-restore">
-        <h2 class="studio-section">Restore one app</h2>
-        <p class="studio-muted mt-0">Open an app, then Settings, then Danger zone.</p>
-        <div class="flex flex-wrap gap-2">
-          <RouterLink v-for="app in apps" :key="app.id" :to="{ path: `/apps/${app.id}`, query: { view: 'settings' } }" class="p-button btn-small">
-            {{ app.name }}
-          </RouterLink>
-        </div>
+          <div class="grid">
+            <div class="col-12 md:col-4">
+              <div class="studio-card h-full" data-test="tile-last">
+                <div class="studio-muted">Last backup</div>
+                <div class="text-xl font-bold">{{ ago(status.lastSuccessAt) }}</div>
+                <div class="studio-muted">{{ status.lastSuccessAt ? formatDate(status.lastSuccessAt) : 'No backup yet' }}</div>
+                <template v-if="status.available">
+                  <Button
+                    v-if="status.triggerAvailable" label="Back up now" class="btn-main align-self-start"
+                    :class="{ 'btn-alert': backupNowOrange }"
+                    :loading="requesting" :disabled="requesting || (status.requestPending && !status.hint)" data-test="back-up-now" @click="backUpNow"
+                  />
+                  <span v-if="requesting || (status.requestPending && !status.hint)" class="studio-muted" data-test="backup-requested">
+                    Backup requested. It starts within moments.
+                  </span>
+                  <template v-if="!status.triggerAvailable">
+                    <span class="studio-muted">Back up now, run on the server:</span>
+                    <CopyCommand :command="status.backupNowCommand" />
+                  </template>
+                </template>
+              </div>
+            </div>
+            <div class="col-12 md:col-4">
+              <div class="studio-card h-full" data-test="tile-next">
+                <div class="studio-muted">Next backup</div>
+                <div class="text-xl font-bold">{{ status.available ? (nextBackup && !nextBackup.estimated ? nextBackup.at : 'Tonight') : 'Not scheduled' }}</div>
+                <div class="studio-muted">
+                  <template v-if="status.available && nextBackup?.estimated">About {{ nextBackup.at }}, then every night</template>
+                  <template v-else-if="status.available && nextBackup">Then every night</template>
+                  <template v-else-if="status.available">Every night</template>
+                  <template v-else>Nightly backups are off</template>
+                </div>
+              </div>
+            </div>
+            <div class="col-12 md:col-4">
+              <div class="studio-card h-full" data-test="tile-offsite">
+                <div class="studio-muted">Off-site copy</div>
+                <template v-if="offsiteApp">
+                  <div class="text-xl font-bold">{{ offsiteApp.name }}</div>
+                  <RouterLink :to="`/apps/${offsiteApp.id}`" class="text-sm">Open the app to see its runs</RouterLink>
+                </template>
+                <template v-else-if="appsLoaded">
+                  <div class="text-xl font-bold">Not set up</div>
+                  <RouterLink to="/apps/catalog" class="text-sm">Install the Offsite Backup app from the Catalog</RouterLink>
+                </template>
+                <div v-else class="studio-muted">Checking...</div>
+              </div>
+            </div>
+          </div>
+
+          <section v-if="keyOnServer" class="studio-card key-card" data-test="backup-key-on-server">
+            <h2 class="key-card__title">Your backup key is still on this server</h2>
+            <span>Anyone who breaks in could open your backups. Save the key in a password manager, then remove it. This page updates at the next backup.</span>
+            <span class="studio-muted">1. Read it, and save it or compare it with your saved copy</span>
+            <CopyCommand :command="status.backupKeyCommand!" data-test="backup-key-read-command" />
+            <template v-if="status.backupKeyRemoveCommand">
+              <span class="studio-muted">2. Remove it, only after your copy matches. Without a copy, your backups cannot be opened.</span>
+              <CopyCommand :command="status.backupKeyRemoveCommand" data-test="backup-key-remove-command" />
+            </template>
+            <span class="studio-muted">Public key, to check which private key you need</span>
+            <CopyCommand :command="status.backupRecipient!" />
+          </section>
+          <section v-else-if="status.backupRecipient" class="studio-card" data-test="backup-key-off-server">
+            <span>The key is kept off this server</span>
+            <code class="key-public">{{ status.backupRecipient }}</code>
+          </section>
+        </template>
+
+        <template v-else>
+          <section class="studio-card" data-test="app-restore">
+            <h2 class="studio-section m-0">Restore one app</h2>
+            <label class="flex flex-column gap-2 studio-muted">
+              Find the app, then use Settings, Danger zone
+              <input v-model="appQuery" class="app-search" type="search" placeholder="Search apps" autocomplete="off" data-test="app-search">
+            </label>
+            <div v-if="matchingApps.length" class="flex flex-wrap gap-2">
+              <RouterLink v-for="app in matchingApps" :key="app.id" :to="{ path: `/apps/${app.id}`, query: { view: 'settings' } }" class="p-button btn-small">
+                {{ app.name }}
+              </RouterLink>
+            </div>
+            <span v-else-if="appQuery.trim()" class="studio-muted">No app matches.</span>
+          </section>
+
+          <div v-if="status.available" class="studio-card" data-test="backup-list">
+            <p v-if="!status.backups.length" class="studio-muted m-0">No backups yet.</p>
+            <div v-for="data in status.backups" :key="data.name" class="backup-item">
+              <button
+                type="button" class="backup-head" :aria-expanded="openBackup === data.name" data-test="backup-row"
+                @click="openBackup = openBackup === data.name ? null : data.name"
+              >
+                <b class="backup-when">{{ formatDate(data.createdAt) }}</b>
+                <span class="studio-muted">{{ formatSize(data.sizeBytes) }}</span>
+                <span v-if="data.archiveSizeBytes === null" class="studio-pill studio-pill--off">No archive</span>
+                <span class="studio-muted backup-hint">{{ openBackup === data.name ? 'Close' : 'Restore…' }}</span>
+              </button>
+              <div v-if="openBackup === data.name" class="flex flex-column gap-2 pb-3" data-test="restore-detail">
+                <div class="restore-warning">Restoring the whole server replaces the database and keys. Everything written after this backup is lost.</div>
+                <CopyCommand :command="data.restoreCommand" />
+              </div>
+            </div>
+          </div>
+          <Message v-else severity="warn" :closable="false">Nightly backups are not set up on this server yet.</Message>
+        </template>
       </div>
-
-      <Message v-if="status.backupRecipient && status.backupKeyCommand" severity="warn" :closable="false" data-test="backup-key-on-server">
-        The private backup key is still on this server, so anyone who breaks in could decrypt the backups. Save it in a password manager, then remove it from the server.
-        <div class="mt-2">Read it: <code data-test="backup-key-read-command">{{ status.backupKeyCommand }}</code></div>
-        <div v-if="status.backupKeyRemoveCommand" class="mt-2">Remove it: <code data-test="backup-key-remove-command">{{ status.backupKeyRemoveCommand }}</code></div>
-        <div class="mt-2"><code>{{ status.backupRecipient }}</code></div>
-      </Message>
-      <Message v-else-if="status.backupRecipient" severity="info" :closable="false" data-test="backup-key-off-server">
-        Backups are encrypted with the public key below. The private key is kept off this server (in your password manager); restoring needs it.
-        <div class="mt-2"><code>{{ status.backupRecipient }}</code></div>
-      </Message>
-      <Message severity="info" :closable="false">
-        These backups live on this server. Copy them, the private key and /etc/automaton to separate storage, and turn on your host's snapshots.
-      </Message>
     </template>
   </div>
 </template>
 
 <style scoped>
-.backup-restore summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; padding: 4px 14px; }
-.backup-restore summary::-webkit-details-marker { display: none; }
-.backup-restore[open] { flex-basis: 100%; }
-.backup-row { flex-wrap: wrap; }
-.backup-row .studio-row__text { flex: 1 1 10rem; }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); overflow-x: auto; }
+.tab {
+  flex: none;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--ink-soft);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tab.on { border-bottom-color: var(--signal); color: var(--ink); font-weight: 600; }
+.key-card { border-color: var(--signal); }
+.key-card__title { margin: 0; font-size: 1.1rem; }
+.key-public { overflow-wrap: anywhere; }
+.app-search { min-height: 44px; max-width: 360px; width: 100%; box-sizing: border-box; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: var(--ink); font: inherit; }
+.backup-item { border-bottom: 1px solid var(--line); }
+.backup-item:last-child { border-bottom: 0; }
+.backup-head { width: 100%; min-height: 52px; display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; background: none; border: 0; padding: 0; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
+.backup-when { min-width: 11rem; }
+.backup-hint { margin-left: auto; }
+.restore-warning { color: var(--signal-ink); }
+.btn-alert { background: var(--signal); border-color: var(--signal); color: var(--on-signal); }
+.btn-alert:hover { background: var(--signal); }
 </style>

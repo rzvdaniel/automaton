@@ -33,6 +33,9 @@ describe('BackupsPanel', () => {
     expect(wrapper.get('[data-test=tile-last]').text()).toContain('Less than an hour ago')
     expect(wrapper.get('[data-test=tile-next]').text()).toContain('every night')
     expect(wrapper.get('[data-test=tile-offsite]').text()).toContain('Nightly copy to S3')
+    await wrapper.get('[data-test=tab-history]').trigger('click')
+    expect(wrapper.get('[data-test=app-restore]').html()).not.toContain('/apps/a2')
+    await wrapper.get('[data-test=app-search]').setValue('not')
     expect(wrapper.get('[data-test=app-restore]').html()).toContain('/apps/a2')
     expect(wrapper.get('[data-test=app-restore]').html()).toContain('settings')
   })
@@ -47,7 +50,7 @@ describe('BackupsPanel', () => {
     await flushPromises()
 
     expect(wrapper.get('[data-test=tile-offsite]').text()).toContain('Not set up')
-    expect(wrapper.find('[data-test=app-restore]').exists()).toBe(false)
+    expect(wrapper.get('[data-test=problem-offsite]').text()).toContain('No off-site copy')
   })
 
   it('lists backups with the command to restore each one on the server', async () => {
@@ -75,8 +78,17 @@ describe('BackupsPanel', () => {
     const wrapper = mountPanel()
     await flushPromises()
 
+    expect(wrapper.text()).toContain('History (1)')
+    expect(wrapper.text()).not.toContain('restore.sh')
+    await wrapper.get('[data-test=tab-history]').trigger('click')
+    expect(wrapper.text()).toContain('1 Nov 2026')
+    expect(wrapper.text()).not.toContain('Encrypted')
+    expect(wrapper.find('[data-test=restore-detail]').exists()).toBe(false)
+    await wrapper.get('[data-test=backup-row]').trigger('click')
+    expect(wrapper.get('[data-test=restore-detail]').text()).toContain('replaces the database and keys')
     expect(wrapper.text()).toContain('sudo bash /opt/automaton-server/restore.sh automaton-20261101T031000Z')
     expect(wrapper.text()).toContain('2.0 MB')
+    await wrapper.get('[data-test=tab-overview]').trigger('click')
     expect(wrapper.text()).toContain('sudo bash /opt/automaton-server/backup.sh')
     expect(wrapper.text()).toContain('age1recipient')
     expect(wrapper.text()).toContain('sudo cat /etc/automaton/secrets/backup-key')
@@ -95,7 +107,8 @@ describe('BackupsPanel', () => {
     const wrapper = mountPanel()
     await flushPromises()
 
-    expect(wrapper.find('[data-test="backup-key-off-server"]').text()).toContain('kept off this server')
+    expect(wrapper.find('[data-test="backup-key-off-server"]').text()).toContain('The key is kept off this server')
+    expect(wrapper.find('[data-test="backup-key-off-server"]').text()).toContain('age1recipient')
     expect(wrapper.find('[data-test="backup-key-on-server"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('sudo cat')
   })
@@ -140,7 +153,7 @@ describe('BackupsPanel', () => {
     const wrapper = mountPanel()
     await flushPromises()
 
-    expect(wrapper.get('[data-test=tile-next]').text()).toContain(new Date('2099-01-02T03:25:00Z').toLocaleString())
+    expect(wrapper.get('[data-test=tile-next]').text()).toContain('2 Jan 2099')
     expect(wrapper.get('[data-test=tile-next]').text()).not.toContain('About')
     await wrapper.get('[data-test=back-up-now]').trigger('click')
     await vi.advanceTimersByTimeAsync(5000)
@@ -163,5 +176,32 @@ describe('BackupsPanel', () => {
 
     expect(wrapper.find('[data-test=back-up-now]').exists()).toBe(false)
     expect(wrapper.text()).toContain('sudo bash backup.sh')
+  })
+
+  it('flags a backup with no archive and shows backup warnings first', async () => {
+    vi.mocked(appsService.getApps).mockResolvedValueOnce([])
+    vi.mocked(installService.getBackups).mockResolvedValueOnce({
+      available: true, lastAttemptAt: null, lastSuccessAt: new Date().toISOString(), lastError: null, keep: 7, directory: null,
+      backupNowCommand: 'x', backupRecipient: null, backupKeyCommand: null, warnings: ['App data may be missing'],
+      backups: [{ name: 'b', createdAt: '2026-11-01T03:10:00Z', sizeBytes: 1024, restoreCommand: 'r', archiveSizeBytes: null, archiveSha256: null }],
+    })
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    expect(wrapper.get('[data-test=problem-warning]').text()).toContain('App data may be missing')
+    await wrapper.get('[data-test=tab-history]').trigger('click')
+    expect(wrapper.get('[data-test=backup-list]').text()).toContain('No archive')
+  })
+
+  it('shows the key card with copy boxes for each command', async () => {
+    vi.mocked(appsService.getApps).mockResolvedValueOnce([])
+    vi.mocked(installService.getBackups).mockResolvedValueOnce({
+      available: true, lastAttemptAt: null, lastSuccessAt: new Date().toISOString(), lastError: null, keep: 7, directory: null,
+      backupNowCommand: 'x', backupRecipient: 'age1abc', backupKeyCommand: 'sudo cat k', backupKeyRemoveCommand: 'sudo rm k', backups: [],
+    })
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    expect(wrapper.get('[data-test=backup-key-on-server]').findAll('button.copy-command__button')).toHaveLength(3)
   })
 })

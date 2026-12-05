@@ -173,7 +173,7 @@ onMounted(() => {
       </div>
       <div v-else-if="isNotDeployed" class="runtime-state__source-guidance">
         <p>Edit and deploy from your local project with Automaton CLI.</p>
-        <CopyCommand command="automaton deploy" button-label="Copy automaton deploy" />
+        <CopyCommand command="automaton deploy" />
       </div>
       <div class="runtime-state__actions">
         <button class="runtime-action" type="button" @click="router.push(`/apps/${appId}`)">Back to Studio</button>

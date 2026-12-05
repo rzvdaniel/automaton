@@ -53,13 +53,13 @@ The state of the machine your apps run on.
 
 ## Backups
 
-![The Backups page shows the last, next and offsite backup](./studio/backups.png)
+![The Backups page shows the last, next and off-site backup](./studio/backups.png)
 
 Nightly copies of the database and the keys that decrypt it. Administrators only.
 
-- **See** when the last backup ran, when the next one will, and whether a copy leaves the server.
+- **See** on the **Overview** tab when the last backup ran, when the next one will, whether a copy leaves the server, and anything that needs your action (a failed or overdue backup, the backup key still on the server). Click a command to copy it.
 - **Back up now** before a risky change.
-- **Restore the whole server** from a listed backup. Studio gives you the command to run on the server; see [Back up and restore](./backup-restore).
+- **Restore the whole server** from the **History** tab: open a backup to see the command to run on the server; see [Back up and restore](./backup-restore).
 
 ## Also in the menu
 

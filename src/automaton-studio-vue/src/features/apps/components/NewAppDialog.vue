@@ -23,7 +23,7 @@ function openCatalog() {
     <section class="path">
       <h3>Ask your AI</h3>
       <p>Paste this into your AI agent. It builds and deploys the app with the CLI.</p>
-      <CopyCommand class="box" :command="prompt" button-label="Copy prompt" />
+      <CopyCommand class="box" :command="prompt" />
       <p class="small">
         First time? Install and approve the CLI, then the agent can work:
       </p>
