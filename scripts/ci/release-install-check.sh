@@ -1185,6 +1185,8 @@ REMOTE
     else
         remote 'install -m 0600 /dev/stdin /root/backup-key' < "$work/backup-key"
     fi
+    remote 'cd /opt/automaton-server && docker compose stop worker && docker compose stop api' >/dev/null \
+        || fail 'Restore: could not stop the Worker and the API before restoring'
     if ! remote "bash /opt/automaton-server/restore.sh --archive /root/backup.tar.age --key /root/backup-key --confirm $domain" > "$work/restore.log" 2>&1; then
         echo '--- restore output (it holds no secrets)'; tail -n 25 "$work/restore.log" | grep -viE 'token|secret|password|AGE-SECRET' || true
         fail "$(restore_failure_message "$work/restore.log")"
