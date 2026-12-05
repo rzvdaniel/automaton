@@ -189,4 +189,125 @@ describe('InstallAppView', () => {
     expect(adminAppsService.setPermission).toHaveBeenCalledWith('new-2', 'backups:read', true)
     routeState.route = { params: { sourceAppId: 'src-1' }, query: {} }
   })
+
+  it('never autofills the filter box and clears it when the tab changes', async () => {
+    vi.mocked(appsService.getInstallSource).mockResolvedValue({
+      id: 'src-1', name: 'Ghost',
+      application: {
+        settings: [{ name: 'GHOST_URL', required: true }, { name: 'SMTP_HOST' }],
+        secrets: [{ name: 'SMTP_PASSWORD' }],
+      },
+    })
+    const wrapper = mount(InstallAppView, { global: { plugins: [PrimeVue], stubs: { RouterLink: true } } })
+    await flushPromises()
+
+    const filter = wrapper.get('[data-testid="install-filter"]')
+    expect(filter.attributes('type')).toBe('search')
+    expect(filter.attributes('autocomplete')).toBe('off')
+    expect(filter.attributes('name')).toBe('install-app-filter')
+
+    await filter.setValue('ghost')
+    expect((wrapper.get('[data-testid="install-filter"]').element as HTMLInputElement).value).toBe('ghost')
+    await wrapper.findAll('[role="tab"]')[1]!.trigger('click')
+    expect((wrapper.get('[data-testid="install-filter"]').element as HTMLInputElement).value).toBe('')
+    expect(wrapper.find('#secrets-SMTP_PASSWORD').exists()).toBe(true)
+  })
+
+  it('says what the filter hid and brings every row back when it is cleared', async () => {
+    vi.mocked(appsService.getInstallSource).mockResolvedValue({
+      id: 'src-1', name: 'Ghost',
+      application: {
+        settings: [{ name: 'GHOST_URL', required: true }, { name: 'SMTP_HOST' }],
+      },
+    })
+    const wrapper = mount(InstallAppView, { global: { plugins: [PrimeVue], stubs: { RouterLink: true } } })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('Nothing matches.')
+
+    await wrapper.get('[data-testid="install-filter"]').setValue('zzz')
+    expect(wrapper.get('[data-testid="install-empty"]').text()).toContain("No settings match 'zzz'")
+    expect(wrapper.get('[data-testid="clear-filter"]').text()).toBe('Clear filter')
+    expect(wrapper.find('#settings-GHOST_URL').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="clear-filter"]').trigger('click')
+    expect(wrapper.find('#settings-GHOST_URL').exists()).toBe(true)
+    expect(wrapper.find('#settings-SMTP_HOST').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="install-empty"]').exists()).toBe(false)
+  })
+
+  it('shows permissions and schedules in an Access tab, and no Access tab when there are none', async () => {
+    vi.mocked(appsService.getInstallSource).mockResolvedValue({
+      id: 'src-1', name: 'Release Keeper',
+      application: {
+        settings: [{ name: 'GHOST_URL' }],
+        secrets: [{ name: 'SMTP_PASSWORD', optional: true }],
+        permissions: ['notify:email'],
+        schedules: [
+          { name: 'Morning', action: 'send', cron: '0 9 * * *' },
+          { name: 'Evening', action: 'send', intervalSeconds: 3600 },
+        ],
+      },
+    })
+    const wrapper = mount(InstallAppView, { global: { plugins: [PrimeVue], stubs: { RouterLink: true } } })
+    await flushPromises()
+
+    const tabs = wrapper.findAll('[role="tab"]')
+    expect(tabs).toHaveLength(3)
+    expect(tabs[2]!.text()).toContain('Access')
+    expect(tabs[2]!.text()).toContain('3')
+    expect(wrapper.find('#approve-permissions').exists()).toBe(false)
+
+    await tabs[2]!.trigger('click')
+    expect(wrapper.text()).toContain('notify:email')
+    expect(wrapper.text()).toContain('Morning')
+    expect(wrapper.text()).toContain('Evening')
+    expect(wrapper.find('#approve-permissions').exists()).toBe(true)
+    expect(wrapper.find('#settings-GHOST_URL').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="install-filter"]').exists()).toBe(false)
+
+    await wrapper.get('#approve-permissions').setValue(false)
+    expect(wrapper.get('[data-testid="install-status"]').text()).toContain('Permissions need approval: notify:email')
+
+    vi.mocked(appsService.getInstallSource).mockResolvedValue({
+      id: 'src-1', name: 'Plain',
+      application: { settings: [{ name: 'GHOST_URL' }], secrets: [{ name: 'SMTP_PASSWORD', optional: true }] },
+    })
+    const plain = mount(InstallAppView, { global: { plugins: [PrimeVue], stubs: { RouterLink: true } } })
+    await flushPromises()
+    expect(plain.findAll('[role="tab"]')).toHaveLength(2)
+    expect(plain.text()).not.toContain('Access')
+  })
+
+  it('links the docs at the pinned commit for a catalog app and the repository when there is no README', async () => {
+    const commit = 'b'.repeat(40)
+    routeState.route = { params: {}, query: { repo: 'o/apps', folder: 'm/backup', commit } }
+    vi.mocked(appsService.getGitInstallSource).mockResolvedValue({
+      id: '', name: 'Backup', readme: '# Backup\n\nDoes a job.',
+      git: { repo: 'o/apps', folder: 'm/backup', commit }, application: {},
+    })
+    const wrapper = mount(InstallAppView, { global: { plugins: [PrimeVue], stubs: { RouterLink: true } } })
+    await flushPromises()
+
+    const readmeUrl = `https://github.com/o/apps/blob/${commit}/m/backup/docs/README.md`
+    expect(wrapper.get('[data-testid="install-docs-header"]').attributes('href')).toBe(readmeUrl)
+    expect(wrapper.get('[data-testid="install-docs-about"]').attributes('href')).toBe(readmeUrl)
+    expect(wrapper.get('[data-testid="install-docs-about"]').text()).toBe('README on GitHub ↗')
+    expect(wrapper.get('[data-testid="install-docs-header"]').attributes('target')).toBe('_blank')
+
+    vi.mocked(appsService.getGitInstallSource).mockResolvedValue({
+      id: '', name: 'Backup', git: { repo: 'o/apps', folder: 'm/backup', commit }, application: {},
+    })
+    const folder = mount(InstallAppView, { global: { plugins: [PrimeVue], stubs: { RouterLink: true } } })
+    await flushPromises()
+    const folderUrl = `https://github.com/o/apps/tree/${commit}/m/backup`
+    expect(folder.get('[data-testid="install-docs-header"]').attributes('href')).toBe(folderUrl)
+    expect(folder.get('[data-testid="install-docs-about"]').attributes('href')).toBe(folderUrl)
+    routeState.route = { params: { sourceAppId: 'src-1' }, query: {} }
+
+    vi.mocked(appsService.getInstallSource).mockResolvedValue({ id: 'src-1', name: 'Plain', application: {} })
+    const plain = mount(InstallAppView, { global: { plugins: [PrimeVue], stubs: { RouterLink: true } } })
+    await flushPromises()
+    expect(plain.find('[data-testid="install-docs-header"]').exists()).toBe(false)
+    expect(plain.find('[data-testid="install-docs-about"]').exists()).toBe(false)
+  })
 })
