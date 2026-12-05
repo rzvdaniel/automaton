@@ -679,8 +679,11 @@ checks() { # checks LABEL [SMOKE_LABEL]
     fi
 
     first_setup=false
+    # Only the release under check is known to hand the key over through setup; the previous release keeps secrets/backup-key.
+    handover_step=false
     if [[ -z "${password:-}" ]]; then
         first_setup=true
+        $use_bundle && handover_step=true
         step 'Set the administrator password from the one-time link'
         # The installer writes the link after the API turns healthy: wait for it (up to 5 minutes).
         link=''
@@ -699,7 +702,7 @@ checks() { # checks LABEL [SMOKE_LABEL]
         printf '%s' "$password" | remote 'install -m 0600 /dev/stdin /root/ci-password'
     fi
 
-    if $first_setup; then
+    if $handover_step; then
         step 'Save the backup key in setup, then the server keeps no private key'
         # The installer and the service logs must not contain the key (#2194); it comes only through the signed-in setup step.
         token=$(jq -n --arg e "$email" --arg p "$password" '{email:$e,password:$p}' |
@@ -1157,6 +1160,8 @@ test -s /root/ci-archive
 REMOTE
     archive_path=$(remote 'cat /root/ci-archive')
     # The backup key never goes into the log: a file in the private work directory, then a root-only file on the rebuilt server.
+    # A candidate install handed the key over in setup (already in $work); an older release still keeps it on the server.
+    [[ -s "$work/backup-key" ]] || remote 'cat /etc/automaton/secrets/backup-key' > "$work/backup-key" || fail 'Restore check: the first install has no backup key to restore with'
     [[ -s "$work/backup-key" ]] || fail 'Restore check: the backup key is empty'
     scp "${ssh_opts[@]}" "root@$ip:$archive_path" "$work/backup.tar.age" >/dev/null
     old_password="$password"
