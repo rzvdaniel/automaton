@@ -58,4 +58,25 @@ remove_confirmed_key
 touch "$key_handover_dir/confirmed"
 remove_confirmed_key
 [[ -z $(grep -rl AGE-SECRET-KEY "$config_dir" "$key_handover_dir" 2>/dev/null || true) ]] || fail 'a private key stayed on disk after confirmation'
+# Removed by hand before confirming (#2208): neither the shown command nor removing only the original leaves a copy.
+source <(sed -n '/^write_status() {/,/^PY$/p' "$repo/docker/install/backup.sh"; echo '}')
+printf '#!/usr/bin/env bash\n' > "$work/bin/systemctl"; chmod +x "$work/bin/systemctl"
+backup_root=$work/backups keep=7 nightly_time=03:00
+for how in shown-command original-only; do
+    config_dir=$work/$how; mkdir -p "$config_dir"
+    recipient_file=$config_dir/backup-recipient identity_file=$config_dir/secrets/backup-key
+    status_dir=$config_dir/status key_handover_dir=$config_dir/handover
+    initialize_backup_key > /dev/null 2>&1 || fail "$how: key generation failed"
+    write_status true ''
+    [[ -s $key_handover_dir/backup-key ]] || fail "$how: no handover copy before removal"
+    if [[ $how == shown-command ]]; then
+        command=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["backupKeyRemoveCommand"])' "$status_dir/backup.json")
+        [[ $command == 'sudo '* ]] || fail "unexpected remove command: $command"
+        eval "${command#sudo }"
+    else
+        rm "$identity_file"
+        write_status true ''
+    fi
+    [[ ! -e $identity_file && ! -e $key_handover_dir/backup-key ]] || fail "$how: a private key copy stayed on disk"
+done
 echo 'backup-key-test: ok'

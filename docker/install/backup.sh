@@ -101,10 +101,10 @@ write_status() {
     if [[ -n "$next_raw" && "$next_raw" != n/a ]]; then
         next_run=$(date -u -d "$next_raw" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || true)
     fi
-    python3 - "$backup_root" "$status_dir/backup.json" "$ok" "$error" "$keep" "$recipient_file" "$next_run" "$nightly_time" <<'PY'
+    python3 - "$backup_root" "$status_dir/backup.json" "$ok" "$error" "$keep" "$recipient_file" "$next_run" "$nightly_time" "$key_handover_dir" <<'PY'
 import json, os, shlex, sys, tempfile
 from datetime import datetime, timezone
-root, target, ok, error, keep, recipient_file, next_run, nightly_time = sys.argv[1:]
+root, target, ok, error, keep, recipient_file, next_run, nightly_time, handover_dir = sys.argv[1:]
 identity_file = os.path.join(os.path.dirname(recipient_file), 'secrets', 'backup-key')
 previous = {}
 try:
@@ -159,7 +159,7 @@ status = {
     'directory': root,
     'backupRecipient': open(recipient_file).read().strip() if os.path.isfile(recipient_file) else None,
     'backupKeyCommand': 'sudo cat ' + shlex.quote(identity_file) if os.path.isfile(identity_file) else None,
-    'backupKeyRemoveCommand': 'sudo rm ' + shlex.quote(identity_file) if os.path.isfile(identity_file) else None,
+    'backupKeyRemoveCommand': 'sudo rm -f ' + shlex.quote(identity_file) + ' ' + shlex.quote(os.path.join(handover_dir, 'backup-key')) if os.path.isfile(identity_file) else None,
     'backups': backups,
 }
 fd, temporary = tempfile.mkstemp(dir=os.path.dirname(target))
@@ -298,6 +298,8 @@ offer_key_to_setup() {
 }
 
 remove_confirmed_key() {
+    # An original removed by hand must not leave the setup copy behind (#2208).
+    [[ -e "$identity_file" ]] || rm -f -- "$key_handover_dir/backup-key" "$key_handover_dir/confirmed"
     [[ -f "$key_handover_dir/confirmed" ]] || return 0
     rm -f -- "$identity_file" "$key_handover_dir/backup-key" "$key_handover_dir/confirmed"
 }
