@@ -58,6 +58,14 @@ public sealed class BackupKeyHandoverTests
             return controller;
         }
 
+        async Task<bool> Pending(Guid? user)
+        {
+            var result = (OkObjectResult)await As(user).GetBackupKeyPending(default);
+            return (bool)result.Value!.GetType().GetProperty("Pending")!.GetValue(result.Value)!;
+        }
+
+        Assert.That(await Pending(first), Is.True);
+        Assert.That(await Pending(other), Is.False, "anyone else is told no, not refused");
         Assert.That(await As(first).GetBackupKey(default), Is.InstanceOf<OkObjectResult>());
         Assert.That(await As(other).GetBackupKey(default), Is.InstanceOf<NotFoundResult>(), "a user who is not the system administrator");
         Assert.That(await As(null).GetBackupKey(default), Is.InstanceOf<NotFoundResult>(), "no signed-in user");
@@ -72,6 +80,7 @@ public sealed class BackupKeyHandoverTests
         db.UserRoles.Remove(db.UserRoles.Single(r => r.UserId == other));
         await db.SaveChangesAsync();
         Assert.That(await As(first).GetBackupKey(default), Is.InstanceOf<NotFoundResult>(), "after confirmation");
+        Assert.That(await Pending(first), Is.False, "nothing left to save");
     }
 
     [TestCase(nameof(InstallController.GetBackupKey))]

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import Card from 'primevue/card'
 import Button from 'primevue/button'
 import Checkbox from 'primevue/checkbox'
@@ -8,6 +8,8 @@ import Message from 'primevue/message'
 import { installService } from '../services/install.service'
 
 const router = useRouter()
+const route = useRoute()
+const leave = () => router.replace(typeof route.query.next === 'string' ? route.query.next : '/')
 const loading = ref(true)
 const key = ref('')
 const saved = ref(false)
@@ -17,7 +19,7 @@ const error = ref('')
 onMounted(async () => {
   try {
     const value = await installService.getBackupKey()
-    if (!value) { await router.replace('/'); return }
+    if (!value) { await leave(); return }
     key.value = value
   } catch { error.value = 'Studio could not load the backup key. Continue; the Backups page keeps warning until you save it.' }
   finally { loading.value = false }
@@ -33,7 +35,8 @@ function download() {
   link.href = url
   link.download = 'automaton-backup-key.txt'
   link.click()
-  URL.revokeObjectURL(url)
+  // Revoking at once cancels the download in some browsers.
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 async function proceed() {
@@ -42,7 +45,7 @@ async function proceed() {
   try {
     await installService.confirmBackupKey()
     key.value = ''
-    await router.replace('/')
+    await leave()
   } catch { error.value = 'The server could not delete its copy. Try again.' }
   finally { saving.value = false }
 }
@@ -71,7 +74,7 @@ async function proceed() {
           </label>
           <Button label="Continue" :disabled="!saved || saving" :loading="saving" data-test="continue" @click="proceed" />
         </div>
-        <Button v-else-if="error" label="Continue" @click="router.replace('/')" />
+        <Button v-else-if="error" label="Continue" @click="leave" />
       </template>
     </Card>
   </div>

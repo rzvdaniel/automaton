@@ -13,6 +13,7 @@ const words: Record<string, { wants: string; allows: string }> = {
   'server:restart': { wants: 'restart the server', allows: 'Lets the app restart this server, now or at a time you choose. Apps stop for a moment and come back by themselves.' },
   'server:update-os': { wants: 'install OS updates', allows: 'Lets the app install this server\'s operating system updates (security only, or all). It never reboots the server; restarting needs its own approval.' },
   'backups:run': { wants: 'start backups', allows: 'Lets the app start a backup of this server.' },
+  'backups:restore': { wants: 'restore one app from a backup', allows: 'Lets the app replace the data of one app on this server with its data from a backup, when a system administrator asks it to. A safety backup is taken first. It cannot restore the database or the whole server.' },
   'server:read': { wants: 'read server status', allows: 'Lets the app read this server\'s health and settings status.' },
   'security:read': { wants: 'read fail2ban bans and host security findings', allows: 'Lets the app see which addresses fail2ban banned on this server and whether SSH allows passwords, extra ports are open or no firewall is found. It cannot change any of it.' },
   'security:manage': { wants: 'unban and allowlist addresses', allows: 'Lets the app lift a fail2ban ban or allowlist an address on this server when a system administrator asks it to. It gets no firewall or shell access.' },

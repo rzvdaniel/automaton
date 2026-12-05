@@ -58,7 +58,7 @@ review_piece() {
   result=$(mktemp)
   for attempt in 1 2; do
     : > "$result"
-    REVIEW_RESULT_FILE="$result" REVIEW_PREVIOUS_FINDINGS="$prev" REVIEW_PREVIOUS_COMMIT="$prevcommit" AGENT_FALLBACK_MODEL="$fallback" run_job "$1" "$cli" "$model" "$3"
+    REVIEW_RESULT_FILE="$result" REVIEW_PREVIOUS_FINDINGS="$prev" REVIEW_PREVIOUS_COMMIT="$prevcommit" REVIEW_COMMIT="$head" AGENT_FALLBACK_MODEL="$fallback" run_job "$1" "$cli" "$model" "$3"
     rc=0; python3 "$tools/merge-gate.py" "$3" --repo "$repo" --record "$2" --result "$result" --commit "$head" || rc=$?
     [ "$rc" = 3 ] || break  # only a missing or malformed result is worth another review
   done
@@ -151,11 +151,16 @@ else
   open=$(prs_json open | head -1)
   if [ -z "$gate_lines" ]; then
     for pr in $(prs_json open); do
-      out=$(python3 "$tools/merge-gate.py" "$pr" --repo "$repo" 2>&1) || gate_lines+="PR #$pr: $(grep -E '^(FAIL|WAIT) ' <<<"$out" | head -10 | tr '\n' ';')"$'\n'
+      if out=$(python3 "$tools/merge-gate.py" "$pr" --repo "$repo" 2>&1); then
+        # Still open although the gate passes: the merge itself failed.
+        conflict=""
+        [ "$(gh pr view "$pr" -R "$repo" --json mergeable -q .mergeable 2>/dev/null)" != CONFLICTING ] || conflict=": it has conflicts with main"
+        gate_lines+="PR #$pr passes the gate but was not merged$conflict."$'\n'
+      else gate_lines+="PR #$pr: $(grep -E '^(FAIL|WAIT) ' <<<"$out" | head -10 | tr '\n' ';')"$'\n'; fi
     done
   fi
   if [ -n "$open" ] || [ -n "$gate_lines" ]; then
-    why="the merge gate still fails:"$'\n'"${gate_lines:-no gate output}"
+    why=$'\n'"${gate_lines:-no gate output}"
   elif [ -n "$(prs_json closed | head -1)" ]; then
     why="its pull request was closed without merging."
   else

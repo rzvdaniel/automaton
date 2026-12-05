@@ -168,8 +168,7 @@ function hasError(field: keyof ResetPasswordFormErrors): boolean {
 
 // Navigate to login
 function goToLogin() {
-  // The first administrator's backup key (set up through a password link) is shown after sign-in; everyone else lands on Home.
-  router.push({ path: '/login', query: { redirect: '/install/backup-key' } })
+  router.push('/login')
 }
 
 // Clear error when input changes

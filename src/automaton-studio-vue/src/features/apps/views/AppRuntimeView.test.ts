@@ -59,6 +59,14 @@ describe('AppRuntimeView runtime bootstrap', () => {
     expect(iframe.attributes('src')).not.toContain('/api/apps/app-id/launch-runtime')
   })
 
+  it('lets the app frame write to the clipboard but not read it', async () => {
+    const wrapper = await mountView(true)
+    const allow = wrapper.get('iframe').attributes('allow') ?? ''
+
+    expect(allow).toContain('clipboard-write')
+    expect(allow).not.toContain('clipboard-read')
+  })
+
   it('renews the app session while the app stays open, and stops after unmount', async () => {
     vi.useFakeTimers()
     try {

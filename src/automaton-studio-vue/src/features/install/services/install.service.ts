@@ -46,6 +46,16 @@ class InstallService {
     await apiClient.post('/api/install/update', { version })
   }
 
+  /** Whether this sign-in still has a backup key to save; any failure counts as no, so nobody sees an error about it. */
+  async isBackupKeyPending(): Promise<boolean> {
+    try {
+      const { data } = await apiClient.get<{ pending: boolean }>('/api/install/backup-key/pending')
+      return data.pending === true
+    } catch {
+      return false
+    }
+  }
+
   /** The private backup key during first setup; null once it was confirmed or when there is none to show. */
   async getBackupKey(): Promise<string | null> {
     try {

@@ -5,7 +5,7 @@ import BackupKeyView from './BackupKeyView.vue'
 import { installService } from '../services/install.service'
 
 const replace = vi.fn()
-vi.mock('vue-router', () => ({ useRouter: () => ({ replace }) }))
+vi.mock('vue-router', () => ({ useRouter: () => ({ replace }), useRoute: () => ({ query: {} }) }))
 vi.mock('../services/install.service', () => ({
   installService: { getBackupKey: vi.fn(), confirmBackupKey: vi.fn() },
 }))

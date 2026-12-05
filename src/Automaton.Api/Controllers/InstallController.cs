@@ -76,9 +76,20 @@ public class InstallController(InstallService installService, IConfiguration con
     public async Task<IActionResult> GetBackups(CancellationToken token)
         => Ok(await InstallationBackups.ReadAsync(configuration, token));
 
+    /// <summary>Asked by Studio after every sign-in; anyone else gets a plain "no", never an error.</summary>
+    [HttpGet("backup-key/pending")]
+    [Authorize]
+    public async Task<IActionResult> GetBackupKeyPending(CancellationToken token)
+        => Ok(new
+        {
+            Pending = Automaton.Api.Authentication.InteractiveSessionPolicy.IsAllowed(User)
+                && await IsFirstSystemAdministratorAsync(token)
+                && await BackupKeyHandover.ReadAsync(configuration, token) is not null
+        });
+
     /// <summary>The private backup key, once, to the only system administrator (the first one) while setup has not confirmed it was saved.</summary>
     [HttpGet("backup-key")]
-    [Authorize(Policy = "DeveloperApiAccess", Roles = UserRole.SystemAdministrator)]
+    [Authorize(Policy = Automaton.Api.Authentication.InteractiveSessionPolicy.Name, Roles = UserRole.SystemAdministrator)]
     public async Task<IActionResult> GetBackupKey(CancellationToken token)
     {
         if (!await IsFirstSystemAdministratorAsync(token)) return NotFound();
@@ -87,7 +98,7 @@ public class InstallController(InstallService installService, IConfiguration con
     }
 
     [HttpPost("backup-key/confirm")]
-    [Authorize(Policy = "DeveloperApiAccess", Roles = UserRole.SystemAdministrator)]
+    [Authorize(Policy = Automaton.Api.Authentication.InteractiveSessionPolicy.Name, Roles = UserRole.SystemAdministrator)]
     public async Task<IActionResult> ConfirmBackupKey(CancellationToken token)
     {
         if (!await IsFirstSystemAdministratorAsync(token) || !BackupKeyHandover.Confirm(configuration)) return NotFound();
