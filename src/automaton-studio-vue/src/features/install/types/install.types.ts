@@ -121,6 +121,7 @@ export interface InstallationBackupStatus {
   /** The command that deletes the private key from the server; set with backupKeyCommand. */
   backupKeyRemoveCommand?: string | null
   backups: InstallationBackup[]
+  warnings?: string[]
   /** When the host timer next starts a backup, if the host reports it. */
   nextRunAt?: string | null
   /** The host can start a backup requested from Studio. */
