@@ -58,7 +58,7 @@ review_piece() {
   result=$(mktemp)
   for attempt in 1 2; do
     : > "$result"
-    REVIEW_RESULT_FILE="$result" REVIEW_PREVIOUS_FINDINGS="$prev" REVIEW_PREVIOUS_COMMIT="$prevcommit" AGENT_FALLBACK_MODEL="$fallback" run_job "$1" "$cli" "$model" "$3"
+    REVIEW_RESULT_FILE="$result" REVIEW_PREVIOUS_FINDINGS="$prev" REVIEW_PREVIOUS_COMMIT="$prevcommit" REVIEW_COMMIT="$head" AGENT_FALLBACK_MODEL="$fallback" run_job "$1" "$cli" "$model" "$3"
     rc=0; python3 "$tools/merge-gate.py" "$3" --repo "$repo" --record "$2" --result "$result" --commit "$head" || rc=$?
     [ "$rc" = 3 ] || break  # only a missing or malformed result is worth another review
   done
