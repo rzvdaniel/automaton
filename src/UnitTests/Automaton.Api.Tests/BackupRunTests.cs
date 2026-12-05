@@ -65,6 +65,46 @@ public sealed class BackupRunTests
     }
 
     [Test]
+    public async Task Settings_AreForSystemAdministratorsOnly_AndRefuseTooFewBackupsOrBadTimes()
+    {
+        var appId = Guid.NewGuid();
+        var admin = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var tokens = new ViewerTokenService(DataProtectionProvider.Create("backup" + Guid.NewGuid().ToString("N")));
+        var db = AppAuthorizationTestData.CreateDbContext();
+        var roleId = Guid.NewGuid();
+        db.Roles.Add(new ApplicationRole { Id = roleId, Name = UserRole.SystemAdministrator, NormalizedName = UserRole.SystemAdministrator.ToUpperInvariant() });
+        db.UserRoles.Add(new ApplicationUserRole { UserId = admin, RoleId = roleId });
+        await db.SaveChangesAsync();
+        var authorization = new ResourceAuthorizationService(db, new UserContextService(new HttpContextAccessor()));
+        using var directory = new TempDirectory();
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Installation:BackupRequestsDirectory"] = directory.Path }).Build();
+        var audit = new Audit();
+
+        async Task<int> Put(string? token, int keep, string? time)
+        {
+            var http = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("app_id", appId.ToString())], "AppPermission")) };
+            if (token is not null) http.Request.Headers[ViewerHeaders.Token] = token;
+            var controller = new BackupSettingsController(configuration, tokens, authorization, audit) { ControllerContext = new ControllerContext { HttpContext = http } };
+            return (await controller.Set(new BackupSettingsBody(keep, time), default) as IStatusCodeActionResult)?.StatusCode ?? 0;
+        }
+
+        Assert.That(await Put(null, 14, "01:00"), Is.EqualTo(403));
+        Assert.That(await Put(tokens.Create(appId, other), 14, "01:00"), Is.EqualTo(403));
+        Assert.That(await Put(tokens.Create(Guid.NewGuid(), admin), 14, "01:00"), Is.EqualTo(403));
+        var adminToken = tokens.Create(appId, admin);
+        foreach (var (keep, time) in new[] { (2, "01:00"), (0, "01:00"), (-5, "01:00"), (1000, "01:00"), (7, "24:00"), (7, "1:00"), (7, "03:00:00"), (7, "abc"), (7, null) })
+            Assert.That(await Put(adminToken, keep, time), Is.EqualTo(400), $"{keep} {time}");
+        Assert.That(audit.Events, Is.Empty);
+        Assert.That(Directory.GetFiles(directory.Path), Is.Empty);
+
+        Assert.That(await Put(adminToken, 14, "01:00"), Is.EqualTo(202));
+        Assert.That(File.ReadAllText(Path.Combine(directory.Path, "settings.json")), Is.EqualTo("{\"keep\":14,\"time\":\"01:00\"}"));
+        Assert.That(audit.Events.Single().ActorUserId, Is.EqualTo(admin));
+        Assert.That(await Put(adminToken, 14, "01:00"), Is.EqualTo(409));
+    }
+
+    [Test]
     public void BackupsRun_IsASupportedPermission_AndHasItsOwnAppOnlyPolicy()
     {
         Assert.That(Automaton.Core.Models.ApplicationContractValidator.SupportedPermissions, Does.Contain("backups:run"));

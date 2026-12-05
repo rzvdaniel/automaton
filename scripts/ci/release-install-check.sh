@@ -1048,6 +1048,9 @@ test -n "\$volume"
 docker run --rm --user 0:0 --entrypoint sh -v "\$volume:/v" "\$helper" -c 'mkdir -p /v/workspace/data/$upgrade_app_id && echo upgrade-marker-$run_id > /v/workspace/data/$upgrade_app_id/ci-upgrade-marker'
 REMOTE
 
+    step 'Save backup settings before the upgrade'
+    remote "printf 'keep=14\\ntime=01:00\\n' > /etc/automaton/backup-settings" || fail 'Backup settings check: could not save the settings'
+
     step "Upgrade $first to $VERSION"
     if $use_bundle; then
         scp "${ssh_opts[@]}" "$BUNDLE_ARCHIVE" "root@$ip:/root/automaton-server.tar.gz" >/dev/null
@@ -1067,6 +1070,17 @@ automaton server update --version $VERSION --wait --timeout 1800
 REMOTE
     fi
     wait_healthy
+
+    step 'Verify backup settings survived the upgrade'
+    remote "bash -s" <<'REMOTE' || { on_failure; fail 'Backup settings check: the upgrade reset the number of backups or the nightly time'; }
+set -euo pipefail
+grep -qx 'keep=14' /etc/automaton/backup-settings
+grep -qx 'time=01:00' /etc/automaton/backup-settings
+grep -q 'OnCalendar=\*-\*-\* 01:00:00' /etc/systemd/system/automaton-backup.timer
+! grep -q -- '--keep' /etc/systemd/system/automaton-backup.service
+systemctl is-enabled --quiet automaton-backup-settings.path
+REMOTE
+    summary "- backup settings survive upgrade: passed"
 
     step "Verify app data survived upgrade"
     if [[ "${UPGRADE_REMOVE_MARKER:-}" == 1 ]]; then
