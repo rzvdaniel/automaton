@@ -160,6 +160,19 @@ until remote 'flock -n /run/lock/automaton-install.lock true' 2>/dev/null; do
 done
 ok "fresh install of $version is healthy"
 
+# A password the drill knows, set on the fresh install's administrator before the restore; its hash is put on one restored
+# account afterwards, so the sign-in check proves the restored account row and the server's hash verification work.
+psql_remote() { remote "$dc exec -T postgres psql -U automaton -d automaton -At"; }
+link=$(remote "sed -n 's#^\(https://[^ ]*\)\$#\1#p' /root/automaton-admin-link.txt 2>/dev/null | head -1" || true)
+code_param=$(python3 -I -c 'import sys,urllib.parse as u; print(u.parse_qs(u.urlparse(sys.argv[1]).query).get("code",[""])[0])' "$link")
+[[ -n "$code_param" ]] || fail 'The fresh install wrote no administrator password link'
+drill_password="Aa1!$(openssl rand -base64 24 | tr -d '\n=')"
+status=$(jq -n --arg e "$email" --arg p "$drill_password" --arg c "$code_param" '{email:$e,password:$p,code:$c}' |
+    curl -s -o /dev/null -w '%{http_code}' -X POST "https://api.$domain/api/Account/ResetUserPassword" -H 'Content-Type: application/json' --data-binary @-)
+[[ "$status" == 204 || "$status" == 200 ]] || fail "Setting the drill administrator password returned HTTP $status"
+drill_hash=$(psql_remote <<< "select \"PasswordHash\" from \"AspNetUsers\" where \"NormalizedEmail\" = upper('$email');" | tr -d '[:space:]')
+[[ "$drill_hash" =~ ^[A-Za-z0-9+/=]{20,}$ ]] || fail 'Could not read the drill administrator password hash'
+
 scp "${ssh_opts[@]}" "$work/backup.tar.age" "root@$ip:/root/backup.tar.age" >/dev/null
 remote 'install -m 0600 /dev/stdin /root/backup-key' < "$work/backup-key"
 # What the archive holds, to compare with the restored server (names and counts only, no contents).
@@ -202,3 +215,17 @@ if compared=$(bash "$compare_tool" compare "$work/expected" "$work/actual"); the
 keys=$(remote "$dc exec -T postgres psql -U automaton -d automaton -Atc 'select count(*) from \"ApiKeys\"'" 2>/dev/null | tr -d '[:space:]')
 [[ "$keys" =~ ^[0-9]+$ && "$keys" -gt 0 ]] || fail 'The restored database has no API keys'
 ok "restored database holds $keys API keys"
+
+# The restored server must be usable: sign in as a restored account, and enroll a Runner on it.
+usable_tool="$(dirname "${BASH_SOURCE[0]}")/restore-usable.sh"
+scp "${ssh_opts[@]}" "$usable_tool" "root@$ip:/root/" >/dev/null
+restored_email=$(psql_remote <<< 'select u."Email" from "AspNetUsers" u order by exists(select 1 from "AspNetUserRoles" r where r."UserId" = u."Id") desc, u."Email" limit 1;' | tr -d '[:space:]')
+[[ "$restored_email" =~ ^[^@\'\"]+@[^@\'\"]+$ ]] || fail 'The restored database has no usable user account'
+psql_remote <<< "update \"AspNetUsers\" set \"PasswordHash\" = '$drill_hash', \"LockoutEnd\" = null, \"AccessFailedCount\" = 0, \"TwoFactorEnabled\" = false where \"Email\" = '$restored_email';" >/dev/null || fail 'Could not prepare the restored account for the sign-in check'
+printf '%s' "$drill_password" | remote 'install -m 0600 /dev/stdin /root/drill-password'
+remote "export PATH=\"\$HOME/.local/bin:\$PATH\"; command -v automaton >/dev/null || curl -fsSL https://github.com/rzvdaniel/automaton/releases/download/$tag/install.sh | AUTOMATON_VERSION=$tag sh" >/dev/null 2>&1 || fail 'Could not install the CLI on the restored server'
+remote "bash /root/restore-usable.sh sign-in https://api.$domain '$restored_email' /root/drill-password" || fail 'Restored server: sign-in with a restored account failed'
+remote 'rm -f /root/drill-password'
+ok 'signed in with an account from the restored database (its password hash replaced by a known one)'
+remote 'bash /root/restore-usable.sh runner drill-restored' || fail 'Restored server: a Runner did not connect'
+ok 'a Runner enrolled on the restored server and connected'
