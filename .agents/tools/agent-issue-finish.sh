@@ -151,11 +151,16 @@ else
   open=$(prs_json open | head -1)
   if [ -z "$gate_lines" ]; then
     for pr in $(prs_json open); do
-      out=$(python3 "$tools/merge-gate.py" "$pr" --repo "$repo" 2>&1) || gate_lines+="PR #$pr: $(grep -E '^(FAIL|WAIT) ' <<<"$out" | head -10 | tr '\n' ';')"$'\n'
+      if out=$(python3 "$tools/merge-gate.py" "$pr" --repo "$repo" 2>&1); then
+        # Still open although the gate passes: the merge itself failed.
+        conflict=""
+        [ "$(gh pr view "$pr" -R "$repo" --json mergeable -q .mergeable 2>/dev/null)" != CONFLICTING ] || conflict=": it has conflicts with main"
+        gate_lines+="PR #$pr passes the gate but was not merged$conflict."$'\n'
+      else gate_lines+="PR #$pr: $(grep -E '^(FAIL|WAIT) ' <<<"$out" | head -10 | tr '\n' ';')"$'\n'; fi
     done
   fi
   if [ -n "$open" ] || [ -n "$gate_lines" ]; then
-    why="the merge gate still fails:"$'\n'"${gate_lines:-no gate output}"
+    why=$'\n'"${gate_lines:-no gate output}"
   elif [ -n "$(prs_json closed | head -1)" ]; then
     why="its pull request was closed without merging."
   else
