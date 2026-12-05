@@ -197,6 +197,7 @@ onMounted(() => {
         :key="applicationUrl"
         :src="applicationUrl"
         class="runtime-iframe"
+        allow="clipboard-write"
         sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-downloads"
         title="Running Application"
       />
