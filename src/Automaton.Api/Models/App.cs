@@ -34,6 +34,7 @@ public class AppModel
     public Guid? ExecutionRunnerId { get; set; }
     /// <summary>Whether the current user can update (deploy) the app; set when a single app is read.</summary>
     public bool CanUpdate { get; set; }
+    public bool CanOpen { get; set; } = true;
 
     // Project context
     public AccessScope Scope { get; set; }

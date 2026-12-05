@@ -49,7 +49,7 @@ The state of the machine your apps run on.
 - **Check the version** and read the release notes. **Check now** looks for a newer one; to upgrade, see [Update the server](./install#update-the-server-and-runners).
 - **Read health:** memory, disk and the nightly cleanup.
 - **See Runners** on the second tab, the machines that run apps. To add one, see [Add a Runner](./install).
-- **Inspect every app** on the third tab, **Apps** (administrators): each app's owner and health, search, a **Waiting for approval** filter and a **Failing** filter. The tab shows a badge such as `2 failing` while any app is failing. Administrators can open an app's **Admin** tab to see its health and to unpublish or hide it; only system administrators open another person's app files (**Source**, **Docs**) or approve permissions.
+- **Inspect every app** on the third tab, **Apps** (administrators): each app's owner and health, search, a **Waiting for approval** filter and a **Failing** filter. The tab shows a badge such as `2 failing` while any app is failing. Administrators can open an app's **Admin** tab to see its health and to unpublish or hide it; only system administrators run another person's private app (**Open app**), open their files (**Source**, **Docs**) or approve permissions.
 
 ## Backups
 
