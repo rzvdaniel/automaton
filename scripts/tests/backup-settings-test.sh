@@ -19,7 +19,7 @@ save_settings "$file" 14 01:00
 keep='' ; load_settings "$file"
 [[ $keep == 14 && $nightly_time == 01:00 ]] || fail "saved values lost, got $keep $nightly_time"
 keep=5 ; load_settings "$file"
-[[ $keep == 5 ]] || fail '--keep must win over the saved number'
+[[ $keep == 5 && $configured_keep == 14 ]] || fail '--keep must win for pruning but the status must show the saved number'
 
 printf 'keep=2\ntime=25:99\n' > "$file"
 keep='' ; load_settings "$file"
