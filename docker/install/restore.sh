@@ -217,7 +217,7 @@ existing=$("${compose[@]}" config --services)
 services=()
 for service in "${applications[@]}"; do grep -Fxq "$service" <<<"$existing" && services+=("$service"); done
 api=$("${compose[@]}" ps -aq api)
-worker=$("${compose[@]}" ps -aq worker)
+worker=$(docker ps -aq --filter "label=com.docker.compose.project=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$api")" --filter label=com.docker.compose.service=worker | head -n1)
 echo "Stopping ${services[*]}..."
 "${compose[@]}" stop "${services[@]}"
 

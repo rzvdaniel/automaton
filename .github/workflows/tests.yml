@@ -88,6 +88,7 @@ jobs:
       - run: bash -n docker/install/backup.sh docker/install/restore.sh
       - run: bash scripts/tests/backup-app-data-test.sh
       - run: bash scripts/tests/backup-key-test.sh
+      - run: bash scripts/tests/backup-stopped-services-test.sh
       - run: bash scripts/tests/backup-settings-test.sh
       - run: bash -n scripts/uninstall-automaton.sh
       - run: bash scripts/tests/uninstall-automaton-test.sh
