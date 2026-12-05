@@ -255,6 +255,7 @@ def collect_release_status(
     version: str,
     verify_outcome: str = "success",
     run_url: str = "",
+    limit_resets: str = "",
 ) -> dict:
     """Gather verification outcomes for all issues shipped in this release (from commits/PRs since the previous tag)."""
     clean, tag = normalize_version(version)
@@ -328,7 +329,9 @@ def collect_release_status(
 
     install_check = inspect_install_check(client, repo, tag_sha)
     blockers: list[str] = []
-    if verify_outcome and verify_outcome != "success":
+    if limit_resets:
+        blockers.append(f"verification waiting for the usage limit, resets {limit_resets}")
+    elif verify_outcome and verify_outcome != "success":
         blockers.append(f"verification run {verify_outcome}")
     if prod_harm:
         blockers.append(f"{len(prod_harm)} prod-harm")
@@ -465,10 +468,11 @@ def publish_summary(
     version: str,
     verify_outcome: str = "success",
     run_url: str = "",
+    limit_resets: str = "",
     dry_run: bool = False,
 ) -> tuple[dict, dict, str]:
     """Compute summary, ensure pinned 'Release X.Y.Z' issue, and post/update its one summary comment."""
-    summary = collect_release_status(client, repo, board, version, verify_outcome=verify_outcome, run_url=run_url)
+    summary = collect_release_status(client, repo, board, version, verify_outcome=verify_outcome, run_url=run_url, limit_resets=limit_resets)
     comment_body = render_summary_comment(summary, repo)
     issue = ensure_pinned_release_issue(client, repo, summary["version"], dry_run=dry_run)
     if not dry_run:
@@ -497,6 +501,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--board", default="rzvdaniel/17")
     ap.add_argument("--verify-outcome", default="success")
     ap.add_argument("--run-url", default="")
+    ap.add_argument("--limit-resets", default="", help="UTC time the Claude usage limit resets, while the verification waits for it")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--ensure-issue", action="store_true", help="Create/pin the Release X.Y.Z issue without posting a summary comment")
     ap.add_argument("--summary-file", default=os.environ.get("GITHUB_STEP_SUMMARY", ""))
@@ -515,6 +520,7 @@ def main(argv: list[str] | None = None) -> int:
         version=args.version,
         verify_outcome=args.verify_outcome,
         run_url=args.run_url,
+        limit_resets=args.limit_resets,
         dry_run=args.dry_run,
     )
     header = f"Summary issue: {issue.get('url') or issue.get('title')}\n\n"
