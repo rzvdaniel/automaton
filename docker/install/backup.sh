@@ -7,11 +7,12 @@
 #   backup.sh --install-timer  install and start the nightly systemd timer, and the unit that starts a backup
 #                              requested from Studio or the CLI (automaton-backup-request.path)
 #   backup.sh --list           list backups
+#   backup.sh --apply-settings apply a requested change of the number of backups kept and the nightly time
 set -euo pipefail
 umask 077
 
 install_dir=/opt/automaton-server
-keep=7
+keep=''
 mode=backup
 while (($#)); do
     case "$1" in
@@ -19,11 +20,12 @@ while (($#)); do
         --keep) keep="${2:?Missing number of backups to keep}"; shift 2 ;;
         --install-timer) mode=timer; shift ;;
         --list) mode=list; shift ;;
-        --help) sed -n '2,10p' "$0"; exit 0 ;;
+        --apply-settings) mode=settings; shift ;;
+        --help) sed -n '2,11p' "$0"; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 2 ;;
     esac
 done
-[[ "$keep" =~ ^[1-9][0-9]*$ ]] || { echo '--keep must be a positive number.' >&2; exit 2; }
+[[ -z "$keep" || "$keep" =~ ^[1-9][0-9]*$ ]] || { echo '--keep must be a positive number.' >&2; exit 2; }
 [[ $EUID -eq 0 ]] || { echo 'Run as root (sudo).' >&2; exit 1; }
 [[ -f "$install_dir/release.env" && -f "$install_dir/.env" ]] || { echo "No Automaton installation found in $install_dir." >&2; exit 1; }
 
@@ -40,7 +42,39 @@ recipient_file="$config_dir/backup-recipient"
 identity_file="$config_dir/secrets/backup-key"
 status_dir="$config_dir/status"
 request_dir=${AUTOMATON_BACKUP_REQUEST_DIR:-/var/lib/automaton/backup/requests}
+settings_file="$config_dir/backup-settings"
+settings_request="$request_dir/settings.json"
 name_pattern='^automaton-[0-9]{8}T[0-9]{6}Z$'
+
+# settings:begin
+# The number of backups kept and the nightly time (UTC) live in one file that updates never rewrite.
+default_keep=7
+default_time=03:00
+min_keep=3
+valid_time() { [[ "$1" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]]; }
+valid_keep() { [[ "$1" =~ ^[0-9]{1,3}$ ]] && ((10#$1 >= min_keep)); }
+# load_settings <settings file>: sets keep (unless --keep was given) and nightly_time; a bad value falls back to the default.
+load_settings() {
+    local file="$1" saved_keep='' saved_time=''
+    if [[ -f "$file" && ! -L "$file" ]]; then
+        saved_keep=$(sed -n 's/^keep=//p' "$file" | head -1)
+        saved_time=$(sed -n 's/^time=//p' "$file" | head -1)
+    fi
+    valid_keep "$saved_keep" || saved_keep=$default_keep
+    valid_time "$saved_time" || saved_time=$default_time
+    keep=${keep:-$((10#$saved_keep))}
+    nightly_time=$saved_time
+}
+save_settings() {
+    local file="$1" temporary
+    temporary=$(mktemp "$file.XXXXXX")
+    printf 'keep=%s\ntime=%s\n' "$2" "$3" > "$temporary"
+    chmod 0644 "$temporary"
+    mv -- "$temporary" "$file"
+}
+# settings:end
+
+load_settings "$settings_file"
 
 compose=(docker compose --project-directory "$install_dir" --env-file "$install_dir/release.env" --env-file "$install_dir/.env" -f "$install_dir/compose.yaml")
 if [[ -f "$install_dir/compose.override.yaml" ]]; then
@@ -65,10 +99,10 @@ write_status() {
     if [[ -n "$next_raw" && "$next_raw" != n/a ]]; then
         next_run=$(date -u -d "$next_raw" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || true)
     fi
-    python3 - "$backup_root" "$status_dir/backup.json" "$ok" "$error" "$keep" "$recipient_file" "$next_run" <<'PY'
+    python3 - "$backup_root" "$status_dir/backup.json" "$ok" "$error" "$keep" "$recipient_file" "$next_run" "$nightly_time" <<'PY'
 import json, os, shlex, sys, tempfile
 from datetime import datetime, timezone
-root, target, ok, error, keep, recipient_file, next_run = sys.argv[1:]
+root, target, ok, error, keep, recipient_file, next_run, nightly_time = sys.argv[1:]
 identity_file = os.path.join(os.path.dirname(recipient_file), 'secrets', 'backup-key')
 previous = {}
 try:
@@ -105,11 +139,12 @@ if os.path.isdir(root):
                         'archiveSizeBytes': archive_size, 'archiveSha256': archive_hash, 'archiveMtimeNs': archive_mtime_ns})
 now = datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
 status = {
-    'lastAttemptAt': now,
+    'lastAttemptAt': previous.get('lastAttemptAt') if ok == 'settings' else now,
     'lastSuccessAt': now if ok == 'true' else previous.get('lastSuccessAt'),
-    'lastError': None if ok == 'true' else error,
+    'lastError': previous.get('lastError') if ok == 'settings' else (None if ok == 'true' else error),
     'nextRunAt': next_run or None,
     'keep': int(keep),
+    'nightlyTime': nightly_time,
     'directory': root,
     'backupRecipient': open(recipient_file).read().strip() if os.path.isfile(recipient_file) else None,
     'backupKeyCommand': 'sudo cat ' + shlex.quote(identity_file) if os.path.isfile(identity_file) else None,
@@ -123,6 +158,22 @@ os.replace(temporary, target)
 PY
 }
 
+# The API only drops settings.json; this root unit validates it again before anything is saved.
+apply_settings() {
+    local request values new_keep new_time
+    request=$(cat -- "$settings_request" 2>/dev/null) || true
+    rm -f -- "$settings_request"
+    values=$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d["keep"], d["time"])' "$request" 2>/dev/null) \
+        || { echo 'Ignored an unreadable backup settings request.' >&2; return 1; }
+    read -r new_keep new_time <<< "$values"
+    valid_keep "$new_keep" && valid_time "$new_time" || { echo 'Ignored an invalid backup settings request.' >&2; return 1; }
+    save_settings "$settings_file" "$((10#$new_keep))" "$new_time"
+    keep=$((10#$new_keep))
+    nightly_time=$new_time
+    install_timer
+    write_status settings '' || true
+}
+
 install_timer() {
     cat > /etc/systemd/system/automaton-backup.service <<UNIT
 [Unit]
@@ -132,14 +183,14 @@ Requires=docker.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/env bash $install_dir/backup.sh --install-dir $install_dir --keep $keep
+ExecStart=/usr/bin/env bash $install_dir/backup.sh --install-dir $install_dir
 UNIT
-    cat > /etc/systemd/system/automaton-backup.timer <<'UNIT'
+    cat > /etc/systemd/system/automaton-backup.timer <<UNIT
 [Unit]
 Description=Run the Automaton backup nightly
 
 [Timer]
-OnCalendar=*-*-* 03:00:00
+OnCalendar=*-*-* $nightly_time:00
 RandomizedDelaySec=1h
 Persistent=true
 
@@ -173,11 +224,34 @@ TriggerLimitIntervalSec=0
 [Install]
 WantedBy=multi-user.target
 UNIT
+    cat > /etc/systemd/system/automaton-backup-settings.service <<UNIT
+[Unit]
+Description=Apply backup settings requested from an app
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env bash $install_dir/backup.sh --install-dir $install_dir --apply-settings
+UNIT
+    cat > /etc/systemd/system/automaton-backup-settings.path <<UNIT
+[Unit]
+Description=Watch for Automaton backup settings requests
+
+[Path]
+PathExists=$settings_request
+Unit=automaton-backup-settings.service
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=multi-user.target
+UNIT
     chmod 0644 /etc/systemd/system/automaton-backup.service /etc/systemd/system/automaton-backup.timer \
-        /etc/systemd/system/automaton-backup-request.service /etc/systemd/system/automaton-backup-request.path
+        /etc/systemd/system/automaton-backup-request.service /etc/systemd/system/automaton-backup-request.path \
+        /etc/systemd/system/automaton-backup-settings.service /etc/systemd/system/automaton-backup-settings.path
     systemctl daemon-reload
-    systemctl enable --now automaton-backup.timer automaton-backup-request.path >/dev/null
-    echo "Nightly backups enabled (automaton-backup.timer); keeping the newest $keep in $backup_root."
+    systemctl enable automaton-backup.timer automaton-backup-request.path automaton-backup-settings.path >/dev/null
+    systemctl restart automaton-backup.timer
+    systemctl start automaton-backup-request.path automaton-backup-settings.path
+    echo "Nightly backups enabled (automaton-backup.timer) at $nightly_time UTC; keeping the newest $keep in $backup_root."
 }
 
 # Only the public key (backup-recipient) needs to live on the server. The installer shows a new private key once and
@@ -312,6 +386,7 @@ take_backup() {
 
 case "$mode" in
     timer) install_timer ;;
+    settings) apply_settings ;;
     list) list_backups ;;
     backup)
         exec 9>"${AUTOMATON_BACKUP_LOCK_FILE:-/run/lock/automaton-backup.lock}"

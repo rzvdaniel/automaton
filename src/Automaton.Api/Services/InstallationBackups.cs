@@ -20,9 +20,12 @@ public sealed record InstallationBackupStatus(
     DateTimeOffset? NextRunAt = null,
     bool TriggerAvailable = false,
     bool RequestPending = false,
-    string? Hint = null);
+    string? Hint = null,
+    string? NightlyTime = null);
 
 public enum InstallationBackupRequestResult { Accepted, InProgress, TriggerMissing, TriggerBlocked }
+
+public readonly record struct BackupSettingsRequest(int Keep, string Time);
 
 /// <summary>
 /// Reads the backup status that the host's backup.sh writes into the read-only installation status mount.
@@ -84,6 +87,39 @@ public static partial class InstallationBackups
         }
     }
 
+    public const int MinimumKeep = 3;
+    public const int MaximumKeep = 365;
+
+    public static bool IsValidSettings(int keep, string? time)
+        => keep is >= MinimumKeep and <= MaximumKeep && time is not null && TimePattern().IsMatch(time);
+
+    /// <summary>Drops settings.json for the root unit automaton-backup-settings.path, which validates it again and applies it.</summary>
+    public static async Task<InstallationBackupRequestResult> RequestSettingsAsync(
+        IConfiguration configuration, BackupSettingsRequest settings, CancellationToken token)
+    {
+        var requests = RequestsDirectory(configuration);
+        if (!Directory.Exists(requests)) return InstallationBackupRequestResult.TriggerMissing;
+        var target = Path.Combine(requests, "settings.json");
+        if (Directory.Exists(target)) return InstallationBackupRequestResult.TriggerBlocked;
+        if (File.Exists(target)) return InstallationBackupRequestResult.InProgress;
+        var temporary = Path.Combine(requests, $".settings-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            await File.WriteAllTextAsync(temporary, JsonSerializer.Serialize(new { keep = settings.Keep, time = settings.Time }), token);
+            File.Move(temporary, target);
+            return InstallationBackupRequestResult.Accepted;
+        }
+        catch (IOException) when (File.Exists(target)) { return InstallationBackupRequestResult.InProgress; }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return InstallationBackupRequestResult.TriggerBlocked;
+        }
+        finally
+        {
+            try { File.Delete(temporary); } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
     private static string RequestsDirectory(IConfiguration configuration)
         => configuration["Installation:BackupRequestsDirectory"] ?? DefaultRequestsDirectory;
 
@@ -103,7 +139,7 @@ public static partial class InstallationBackups
                 .Select(backup => new InstallationBackup(backup.Name!, backup.CreatedAt, backup.SizeBytes,
                     $"sudo bash {InstallDirectory}/restore.sh {backup.Name}", backup.ArchiveSizeBytes, backup.ArchiveSha256))
                 .ToList();
-            return new(true, file.LastAttemptAt, file.LastSuccessAt, file.LastError, file.Keep, file.Directory, backupNow, file.BackupRecipient, file.BackupKeyCommand, backups, file.NextRunAt);
+            return new(true, file.LastAttemptAt, file.LastSuccessAt, file.LastError, file.Keep, file.Directory, backupNow, file.BackupRecipient, file.BackupKeyCommand, backups, file.NextRunAt, NightlyTime: file.NightlyTime);
         }
         catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
         {
@@ -135,6 +171,9 @@ public static partial class InstallationBackups
 
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
+    [GeneratedRegex(@"^([01][0-9]|2[0-3]):[0-5][0-9]$")]
+    private static partial Regex TimePattern();
+
     [GeneratedRegex(@"^automaton-[0-9]{8}T[0-9]{6}Z$")]
     private static partial Regex NamePattern();
 
@@ -144,6 +183,7 @@ public static partial class InstallationBackups
         public DateTimeOffset? LastSuccessAt { get; init; }
         public DateTimeOffset? NextRunAt { get; init; }
         public string? LastError { get; init; }
+        public string? NightlyTime { get; init; }
         public int Keep { get; init; }
         public string? Directory { get; init; }
         public string? BackupRecipient { get; init; }
