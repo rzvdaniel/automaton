@@ -135,7 +135,16 @@ if os.path.isdir(root):
                     for block in iter(lambda: source.read(1024 * 1024), b''):
                         digest.update(block)
                 archive_hash = digest.hexdigest()
-        backups.append({'name': name, 'createdAt': created.isoformat().replace('+00:00', 'Z'), 'sizeBytes': size,
+        apps = {}
+        try:
+            for line in open(os.path.join(path, 'app-data', 'manifest.tsv')):
+                fields = line.rstrip('\n').split('\t')
+                if len(fields) == 5:
+                    entry = apps.setdefault(fields[1], {'id': fields[1], 'kind': fields[0], 'sizeBytes': 0})
+                    entry['sizeBytes'] += os.path.getsize(os.path.join(path, 'app-data', fields[4]))
+        except OSError:
+            pass
+        backups.append({'name': name, 'createdAt': created.isoformat().replace('+00:00', 'Z'), 'sizeBytes': size, 'apps': sorted(apps.values(), key=lambda a: a['id']),
                         'archiveSizeBytes': archive_size, 'archiveSha256': archive_hash, 'archiveMtimeNs': archive_mtime_ns})
 now = datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
 status = {
@@ -244,13 +253,36 @@ TriggerLimitIntervalSec=0
 [Install]
 WantedBy=multi-user.target
 UNIT
-    chmod 0644 /etc/systemd/system/automaton-backup.service /etc/systemd/system/automaton-backup.timer \
+    cat > /etc/systemd/system/automaton-backup-restore.service <<UNIT
+[Unit]
+Description=Restore one app from a backup requested from an app
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env bash $install_dir/restore.sh --install-dir $install_dir --apply-app-request
+UNIT
+    cat > /etc/systemd/system/automaton-backup-restore.path <<UNIT
+[Unit]
+Description=Watch for Automaton app restore requests
+
+[Path]
+PathExists=$request_dir/restore-app.json
+Unit=automaton-backup-restore.service
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    chmod 0644 /etc/systemd/system/automaton-backup-restore.service /etc/systemd/system/automaton-backup-restore.path \
+        /etc/systemd/system/automaton-backup.service /etc/systemd/system/automaton-backup.timer \
         /etc/systemd/system/automaton-backup-request.service /etc/systemd/system/automaton-backup-request.path \
         /etc/systemd/system/automaton-backup-settings.service /etc/systemd/system/automaton-backup-settings.path
     systemctl daemon-reload
-    systemctl enable automaton-backup.timer automaton-backup-request.path automaton-backup-settings.path >/dev/null
+    systemctl enable automaton-backup.timer automaton-backup-request.path automaton-backup-settings.path automaton-backup-restore.path >/dev/null
     systemctl restart automaton-backup.timer
-    systemctl start automaton-backup-request.path automaton-backup-settings.path
+    systemctl start automaton-backup-request.path automaton-backup-settings.path automaton-backup-restore.path
     echo "Nightly backups enabled (automaton-backup.timer) at $nightly_time UTC; keeping the newest $keep in $backup_root."
 }
 
