@@ -70,7 +70,7 @@ public class ResourceAuthorizationService
         => await CanAccessAppAsync(appId, userId, cancellationToken) ||
            await CanExecuteAssignedOrganizationAppAsync(appId, userId, cancellationToken) ||
            await IsSharedWithAsync(appId, userId, cancellationToken) ||
-           await IsAdministratorAsync(userId, cancellationToken);
+           await IsSystemAdministratorAsync(userId, cancellationToken);
 
     /// <summary>True when the owner shared the app with this person, with a team they belong to, or with everyone on the server.</summary>
     public async Task<bool> IsSharedWithAsync(Guid appId, Guid userId, CancellationToken cancellationToken = default)

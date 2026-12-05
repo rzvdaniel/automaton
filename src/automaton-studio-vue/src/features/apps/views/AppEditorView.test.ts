@@ -118,6 +118,17 @@ describe('AppEditorView header', () => {
   })
 })
 
+describe('AppEditorView Open app for an administrator (#2186)', () => {
+  it('offers no Open app on another person\'s private app', async () => {
+    const original = await appsService.get('app-1')
+    vi.mocked(appsService.get).mockResolvedValueOnce({ ...original, canOpen: false })
+    setActivePinia(createPinia())
+    const wrapper = mount(AppEditorView, { global: { plugins: [PrimeVue, ToastService, ConfirmationService], stubs: { RouterLink: true } } })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="open-app"]').exists()).toBe(false)
+  })
+})
+
 describe('AppEditorView pill during an update or deploy (#1929)', () => {
   const mountView = async () => {
     setActivePinia(createPinia())

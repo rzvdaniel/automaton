@@ -67,6 +67,7 @@ export interface App {
   updated: string // ISO date string
   executionRunnerId?: string
   canUpdate?: boolean // set on a single-app read
+  canOpen?: boolean // false when the person may not run the app (an administrator on another person's private app)
   // Project context
   scope: AccessScope
   projectId?: string

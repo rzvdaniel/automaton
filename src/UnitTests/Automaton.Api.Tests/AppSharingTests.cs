@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Automaton.Api.Data;
 using Automaton.Api.Entities;
+using Automaton.Api.Enums;
 using Automaton.Api.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
@@ -45,6 +46,20 @@ public sealed class AppSharingTests
         db.Users.Add(user);
         db.SaveChanges();
         return user;
+    }
+
+    [TestCase(UserRole.Administrator, false)]
+    [TestCase(UserRole.SystemAdministrator, true)]
+    public async Task OnlyASystemAdministratorOpensAnotherPersonsPrivateApp(string roleName, bool expected)
+    {
+        await using var db = CreateDb();
+        var viewer = AddUser(db, "viewer@example.test");
+        var role = new ApplicationRole { Id = Guid.NewGuid(), Name = roleName };
+        db.Roles.Add(role);
+        db.UserRoles.Add(new ApplicationUserRole { UserId = viewer.Id, RoleId = role.Id });
+        await db.SaveChangesAsync();
+
+        Assert.That(await CanOpenAsync(db, viewer.Id), Is.EqualTo(expected));
     }
 
     [Test]
