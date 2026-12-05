@@ -43,7 +43,7 @@ jobs:
         env:
           ISSUE_URL: ${{ needs.check.outputs.version }}
         run: |
-          # Record the attempt first: a failed run must not restart every poll. To retry, run `verify-trigger.sh reset` on the runner; the next poll starts it again.
+          # Record the attempt first: a failed run must not restart every poll. A usage limit is the exception: agent-run.sh forgets the version then and the first poll after the reset retries. Otherwise run `verify-trigger.sh reset` on the runner to retry.
           # Several triggered runs can pass the check together; only the one that records the version goes on (exit 3).
           rc=0; bash "$HOME/automaton/.agents/tools/verify-trigger.sh" done "$ISSUE_URL" || rc=$?
           if [[ $rc -eq 3 ]]; then echo "claimed=false" >> "$GITHUB_OUTPUT"; exit 0; fi
@@ -79,7 +79,10 @@ jobs:
           VERSION: ${{ needs.check.outputs.version }}
           VERIFY_OUTCOME: ${{ steps.agent.outcome }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: python3 .agents/tools/release-summary.py --version "$VERSION" --verify-outcome "$VERIFY_OUTCOME" --run-url "$RUN_URL"
+        run: |
+          until=$(bash "$HOME/automaton/.agents/tools/verify-trigger.sh" waiting)
+          resets=${until:+$(date -u -d "@$until" '+%H:%M UTC')}
+          python3 .agents/tools/release-summary.py --version "$VERSION" --verify-outcome "$VERIFY_OUTCOME" --run-url "$RUN_URL" ${resets:+--limit-resets "$resets"}
       - name: Fail job if verification agent failed
         if: steps.claim.outputs.claimed == 'true' && steps.agent.outcome != 'success'
         run: exit 1

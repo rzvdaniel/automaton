@@ -208,4 +208,16 @@ run_one & first=$!; run_one & second=$!
 wait "$first" || { echo "FAIL: first concurrent run failed"; exit 1; }
 wait "$second" || { echo "FAIL: second concurrent run failed"; exit 1; }
 [ "$(sort -u "$t/both" | wc -l)" = 2 ] || { echo "FAIL: concurrent runs did not get two worktrees: $(cat "$t/both")"; exit 1; }
+# #2149: a verify run that stops on the usage limit forgets the verified version; another failure keeps it
+printf '#!/bin/sh\necho "You have hit your 5-hour limit · resets 6:50pm (UTC)"\nexit 1\n' > "$t/bin/claude"
+echo p > "$t/base/verify-release.md"
+vt() { VERIFY_STATE_FILE="$t/vstate/v" bash "$tools/verify-trigger.sh" "$@"; }
+vrun() { HOME="$t/home" PATH="$t/bin:$PATH" AGENT_WORKDIR="$t/base" AGENT_WORK_ROOT="$t/work" PROMPT_FILE=verify-release.md GITHUB_RUN_ID=40 VERIFY_STATE_FILE="$t/vstate/v" bash "$tools/agent-run.sh" >/dev/null 2>&1; }
+vt done server-v1.0.0
+vrun || true
+[ ! -e "$t/vstate/v" ] && [ -n "$(vt waiting)" ] || { echo "FAIL: usage limit did not release the version"; exit 1; }
+vt reset; vt done server-v1.0.0
+printf '#!/bin/sh\necho "boom"\nexit 1\n' > "$t/bin/claude"
+vrun || true
+[ "$(cat "$t/vstate/v")" = server-v1.0.0 ] || { echo "FAIL: a non-limit failure released the version"; exit 1; }
 echo "PASS"

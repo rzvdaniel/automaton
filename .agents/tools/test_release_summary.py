@@ -170,6 +170,14 @@ class ReleaseSummaryTests(unittest.TestCase):
         self.assertFalse(summary2["ready"])
         self.assertIn("install check failure", summary2["ready_reason"])
 
+    def test_waiting_for_usage_limit_shows_reset_time_and_is_not_ready(self):
+        c = FakeSummaryClient()
+        summary = rs.collect_release_status(c, REPO, "rzvdaniel/17", "0.2.200", verify_outcome="failure", limit_resets="18:50 UTC")
+        body = rs.render_summary_comment(summary, REPO)
+        self.assertFalse(summary["ready"])
+        self.assertIn("ready to deploy: no (verification waiting for the usage limit, resets 18:50 UTC)", body)
+        self.assertNotIn("ready to deploy: yes", body)
+
     def test_updates_existing_summary_comment_instead_of_duplicating(self):
         c = FakeSummaryClient()
         c.existing_release_issue = {"number": 1901, "title": "Release 0.2.200", "state": "OPEN", "url": f"https://github.com/{REPO}/issues/1901"}
