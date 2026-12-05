@@ -65,6 +65,102 @@ public sealed class BackupRunTests
     }
 
     [Test]
+    public async Task Settings_AreForSystemAdministratorsOnly_AndRefuseTooFewBackupsOrBadTimes()
+    {
+        var appId = Guid.NewGuid();
+        var admin = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var tokens = new ViewerTokenService(DataProtectionProvider.Create("backup" + Guid.NewGuid().ToString("N")));
+        var db = AppAuthorizationTestData.CreateDbContext();
+        var roleId = Guid.NewGuid();
+        db.Roles.Add(new ApplicationRole { Id = roleId, Name = UserRole.SystemAdministrator, NormalizedName = UserRole.SystemAdministrator.ToUpperInvariant() });
+        db.UserRoles.Add(new ApplicationUserRole { UserId = admin, RoleId = roleId });
+        await db.SaveChangesAsync();
+        var authorization = new ResourceAuthorizationService(db, new UserContextService(new HttpContextAccessor()));
+        using var directory = new TempDirectory();
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Installation:BackupRequestsDirectory"] = directory.Path }).Build();
+        var audit = new Audit();
+
+        async Task<int> Put(string? token, int keep, string? time)
+        {
+            var http = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("app_id", appId.ToString())], "AppPermission")) };
+            if (token is not null) http.Request.Headers[ViewerHeaders.Token] = token;
+            var controller = new BackupSettingsController(configuration, tokens, authorization, audit) { ControllerContext = new ControllerContext { HttpContext = http } };
+            return (await controller.Set(new BackupSettingsBody(keep, time), default) as IStatusCodeActionResult)?.StatusCode ?? 0;
+        }
+
+        Assert.That(await Put(null, 14, "01:00"), Is.EqualTo(403));
+        Assert.That(await Put(tokens.Create(appId, other), 14, "01:00"), Is.EqualTo(403));
+        Assert.That(await Put(tokens.Create(Guid.NewGuid(), admin), 14, "01:00"), Is.EqualTo(403));
+        var adminToken = tokens.Create(appId, admin);
+        foreach (var (keep, time) in new[] { (2, "01:00"), (0, "01:00"), (-5, "01:00"), (1000, "01:00"), (7, "24:00"), (7, "1:00"), (7, "03:00:00"), (7, "abc"), (7, null) })
+            Assert.That(await Put(adminToken, keep, time), Is.EqualTo(400), $"{keep} {time}");
+        Assert.That(audit.Events, Is.Empty);
+        Assert.That(Directory.GetFiles(directory.Path), Is.Empty);
+
+        Assert.That(await Put(adminToken, 14, "01:00"), Is.EqualTo(202));
+        Assert.That(File.ReadAllText(Path.Combine(directory.Path, "settings.json")), Is.EqualTo("{\"keep\":14,\"time\":\"01:00\"}"));
+        Assert.That(audit.Events.Single().ActorUserId, Is.EqualTo(admin));
+        Assert.That(await Put(adminToken, 14, "01:00"), Is.EqualTo(409));
+    }
+
+    [Test]
+    public async Task RestoreApp_IsForSystemAdministratorsOnly_AndRefusesUnknownBackupsAndApps()
+    {
+        var appId = Guid.NewGuid();
+        var admin = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var tokens = new ViewerTokenService(DataProtectionProvider.Create("backup" + Guid.NewGuid().ToString("N")));
+        var db = AppAuthorizationTestData.CreateDbContext();
+        var roleId = Guid.NewGuid();
+        db.Roles.Add(new ApplicationRole { Id = roleId, Name = UserRole.SystemAdministrator, NormalizedName = UserRole.SystemAdministrator.ToUpperInvariant() });
+        db.UserRoles.Add(new ApplicationUserRole { UserId = admin, RoleId = roleId });
+        await db.SaveChangesAsync();
+        var authorization = new ResourceAuthorizationService(db, new UserContextService(new HttpContextAccessor()));
+        using var directory = new TempDirectory();
+        using var status = new TempDirectory();
+        File.WriteAllText(Path.Combine(status.Path, "backup.json"),
+            "{\"backups\":[{\"name\":\"automaton-20261201T030000Z\",\"apps\":[{\"id\":\"quick-poll\",\"kind\":\"compose\",\"sizeBytes\":10}]},{\"name\":\"automaton-20261202T030000Z\"}]}");
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Installation:BackupRequestsDirectory"] = directory.Path, ["Installation:StatusDirectory"] = status.Path
+        }).Build();
+        var audit = new Audit();
+
+        async Task<int> Post(string? token, string? backup, string? app)
+        {
+            var http = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("app_id", appId.ToString())], "AppPermission")) };
+            if (token is not null) http.Request.Headers[ViewerHeaders.Token] = token;
+            var controller = new BackupAppRestoreController(configuration, tokens, authorization, audit) { ControllerContext = new ControllerContext { HttpContext = http } };
+            return (await controller.Restore(new BackupAppRestoreBody(backup, app), default) as IStatusCodeActionResult)?.StatusCode ?? 0;
+        }
+
+        const string backupName = "automaton-20261201T030000Z";
+        Assert.That(await Post(null, backupName, "quick-poll"), Is.EqualTo(403));
+        Assert.That(await Post(tokens.Create(appId, other), backupName, "quick-poll"), Is.EqualTo(403));
+        Assert.That(await Post(tokens.Create(Guid.NewGuid(), admin), backupName, "quick-poll"), Is.EqualTo(403));
+        var adminToken = tokens.Create(appId, admin);
+        foreach (var (backup, app) in new (string?, string?)[] { ("automaton-20260101T030000Z", "quick-poll"), (backupName, "other-app"), ("automaton-20261202T030000Z", "quick-poll"),
+            ("../etc", "quick-poll"), (backupName, "../quick-poll"), (null, "quick-poll"), (backupName, null) })
+            Assert.That(await Post(adminToken, backup, app), Is.EqualTo(400), $"{backup} {app}");
+        Assert.That(audit.Events, Is.Empty);
+        Assert.That(Directory.GetFiles(directory.Path), Is.Empty);
+
+        Assert.That(await Post(adminToken, backupName, "quick-poll"), Is.EqualTo(202));
+        Assert.That(File.ReadAllText(Path.Combine(directory.Path, "restore-app.json")), Is.EqualTo("{\"backup\":\"automaton-20261201T030000Z\",\"app\":\"quick-poll\"}"));
+        Assert.That(audit.Events.Single().ActorUserId, Is.EqualTo(admin));
+        Assert.That(await Post(adminToken, backupName, "quick-poll"), Is.EqualTo(409));
+    }
+
+    [Test]
+    public void BackupsRestore_IsASupportedPermission_WithItsOwnAppOnlyPolicy()
+    {
+        Assert.That(Automaton.Core.Models.ApplicationContractValidator.SupportedPermissions, Does.Contain("backups:restore"));
+        Assert.That(typeof(BackupAppRestoreController).GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), true)
+            .Cast<Microsoft.AspNetCore.Authorization.AuthorizeAttribute>().Single().Policy, Is.EqualTo("AppPermission:backups:restore"));
+    }
+
+    [Test]
     public void BackupsRun_IsASupportedPermission_AndHasItsOwnAppOnlyPolicy()
     {
         Assert.That(Automaton.Core.Models.ApplicationContractValidator.SupportedPermissions, Does.Contain("backups:run"));

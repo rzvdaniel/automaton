@@ -10,6 +10,7 @@ public sealed class AppPermissionAuthenticationOptions : AuthenticationSchemeOpt
     public const string Scheme = "AppPermission";
     public const string BackupsReadPolicy = "AppPermission:backups:read";
     public const string BackupsRunPolicy = "AppPermission:backups:run";
+    public const string BackupsRestorePolicy = "AppPermission:backups:restore";
     public const string ServerRestartPolicy = "AppPermission:server:restart";
     public const string ServerUpdateOsPolicy = "AppPermission:server:update-os";
     public const string ServerReadPolicy = "AppPermission:server:read";

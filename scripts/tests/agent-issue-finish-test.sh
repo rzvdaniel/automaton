@@ -20,7 +20,8 @@ case "$1 $2" in
     esac ;;
   "run list") if [ -n "${FAKE_CHECK_AFTER_FIX:-}" ] && ls "$FAKE_DIR"/fixed* >/dev/null 2>&1; then echo "$FAKE_CHECK_AFTER_FIX"; else echo "${FAKE_CHECK:-none}"; fi ;;
   "pr comment") echo "$*" >> "$FAKE_DIR/prcomments" ;;
-  "pr view") case "$*" in *comments*) cat "$FAKE_DIR/prcomments" 2>/dev/null; exit 0 ;; esac
+  "pr view") case "$*" in *mergeable*) echo "${FAKE_MERGEABLE:-MERGEABLE}"; exit 0 ;; esac
+    case "$*" in *comments*) cat "$FAKE_DIR/prcomments" 2>/dev/null; exit 0 ;; esac
     if [ -e "$FAKE_DIR/fixed51" ]; then echo bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb; else echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; fi ;;
   "issue comment") echo "$*" >> "$FAKE_DIR/comments" ;;
 esac
@@ -31,6 +32,8 @@ cat > "$t/tools/merge-gate.py" <<'PY'
 import os, sys
 pr = sys.argv[1]; d = os.environ["FAKE_DIR"]
 has = lambda n: os.path.exists(f"{d}/{n}")
+if "--merge" in sys.argv and os.environ.get("FAKE_MERGE_FAIL"):
+    sys.exit(1)
 if pr in ("51", "52") and "--record" not in sys.argv:  # red CI and a changes review until the fix round; 52 stays red
     ok = has(f"fixed{pr}") and pr == "51" and has("rmain51") and has("rsec51")
     if "--merge" in sys.argv and ok:
@@ -80,7 +83,7 @@ esac
 echo "start $(basename "$PROMPT_FILE")" >> "$FAKE_DIR/events"
 case "$PROMPT_FILE" in *review-*) sleep 1 ;; esac
 case "$n$PROMPT_FILE" in
-  51*review-main.md) if [ -e "$FAKE_DIR/fixed51" ]; then echo "prev=${REVIEW_PREVIOUS_FINDINGS:+$(cat "$REVIEW_PREVIOUS_FINDINGS")} commit=$REVIEW_PREVIOUS_COMMIT" > "$FAKE_DIR/prev51"
+  51*review-main.md) if [ -e "$FAKE_DIR/fixed51" ]; then echo "prev=${REVIEW_PREVIOUS_FINDINGS:+$(cat "$REVIEW_PREVIOUS_FINDINGS")} commit=$REVIEW_PREVIOUS_COMMIT head=$REVIEW_COMMIT" > "$FAKE_DIR/prev51"
       else echo '{"verdict":"changes","tier":"medium","findings":[{"severity":"important","file":"a.cs","line":7,"summary":"breaks on null"}]}' > "$REVIEW_RESULT_FILE"; fi ;;
   52*review-main.md) echo '{"verdict":"changes","tier":"medium","findings":[{"severity":"important","file":"a.cs","line":7,"summary":"breaks on null"}]}' > "$REVIEW_RESULT_FILE" ;;
 esac
@@ -168,6 +171,7 @@ run FAKE_OPEN=51 FAKE_MERGED=51 FAKE_CLOSED=
 [ "$(grep -c '^fix-pr.md' "$t/started")" = 1 ] || fail "3h: fix runs: $(sort "$t/started")"
 grep -q 'unit-tests' "$t/fixfile51" && grep -q 'a.cs:7 breaks on null' "$t/fixfile51" || fail "3h: fix run lacks rows or findings: $(cat "$t/fixfile51")"
 grep -q 'a.cs' "$t/prev51" && grep -q 'commit=aaaaaaaa' "$t/prev51" || fail "3h: re-review input: $(cat "$t/prev51")"
+grep -Eq 'head=[0-9a-f]{8,}' "$t/prev51" || fail "3h: re-review lacks the commit under review: $(cat "$t/prev51")"
 grep -q '^51$' "$t/merged" || fail "3h: not merged"
 # 3i. A second failure after the one fix round: no second fix run, card to Inbox.
 run FAKE_OPEN=52 FAKE_MERGED= FAKE_CLOSED=
@@ -197,6 +201,11 @@ echo '<!-- automaton-deferred aaaa run=77 -->' > "$t/prcomments"; rm -f "$t/boar
 env PATH="$t/bin:$PATH" FAKE_DIR="$t" AGENT_BOARD_TOOL="$t/tools/board.sh" AGENT_REPO=o/r NUMBER=5 GITHUB_RUN_ID=77 STEP=settle \
   FAKE_OPEN=12 FAKE_MERGED= FAKE_CLOSED= bash "$t/tools/agent-issue-finish.sh" >/dev/null
 [ ! -f "$t/comments" ] && ! grep -q '^move' "$t/board" || fail "5b: settle moved a deferred card"
+# 6. A passing PR whose merge fails (#2198): the comment says so, and names a conflict.
+run FAKE_OPEN=11 GATE_OK=11 FAKE_MERGED= FAKE_CLOSED= FAKE_MERGE_FAIL=1 FAKE_MERGEABLE=CONFLICTING
+grep -q 'PR #11 passes the gate but was not merged: it has conflicts with main' "$t/comments" || fail "6: conflict reason: $(cat "$t/comments")"
+run FAKE_OPEN=11 GATE_OK=11 FAKE_MERGED= FAKE_CLOSED= FAKE_MERGE_FAIL=1
+grep -q 'PR #11 passes the gate but was not merged\.' "$t/comments" || fail "6: reason: $(cat "$t/comments")"
 # 5c. A failed branch check: no fix round, Inbox.
 run FAKE_OPEN=13 FAKE_MERGED= FAKE_CLOSED= FAKE_CHECK=failed
 ! grep -q fix-pr "$t/started" 2>/dev/null || fail "5c: fix round after a failed check"

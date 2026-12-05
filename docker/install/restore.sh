@@ -3,6 +3,7 @@
 #
 #   restore.sh automaton-YYYYMMDDTHHMMSSZ
 #   restore.sh automaton-YYYYMMDDTHHMMSSZ --app <app id or Compose project>
+#   restore.sh --apply-app-request   restore the one app requested from an app (automaton-backup-restore.path)
 #
 # Replaces the whole database, the API/Worker Data Protection keys and the app data with the backup.
 # Everything written after that backup is lost. A safety backup of the current state is
@@ -17,23 +18,60 @@ archive=''
 key=''
 confirm=''
 app=''
+from_request=''
 while (($#)); do
     case "$1" in
         --install-dir) install_dir="${2:?Missing installation directory}"; shift 2 ;;
         --confirm) confirm="${2:?Missing domain}"; shift 2 ;;
         --archive) archive="${2:?Missing archive file}"; shift 2 ;;
         --app) app="${2:?Missing app id or Compose project}"; shift 2 ;;
+        --apply-app-request) from_request=1; shift ;;
         --key) key="${2:?Missing age identity file}"; shift 2 ;;
-        --help) sed -n '2,10p' "$0"; exit 0 ;;
+        --help) sed -n '2,11p' "$0"; exit 0 ;;
         -*) echo "Unknown option: $1" >&2; exit 2 ;;
         *) name="$1"; shift ;;
     esac
 done
 [[ $EUID -eq 0 ]] || { echo 'Run as root (sudo).' >&2; exit 1; }
+# The request is consumed before the lock so a busy lock cannot leave it to be retried forever.
 # Held for the whole restore so the watchdog does not start the stopped containers on a half-restored database.
+request=''
+if [[ -n "$from_request" ]]; then
+    request_file="${AUTOMATON_BACKUP_REQUEST_DIR:-/var/lib/automaton/backup/requests}/restore-app.json"
+    request=$(cat -- "$request_file" 2>/dev/null) || true
+    rm -f -- "$request_file"
+fi
 exec 8>"${AUTOMATON_LOCK_FILE:-/run/lock/automaton-install.lock}"
 flock -n 8 || { echo 'Another installation, update or restore is running.' >&2; exit 1; }
-[[ -z "$archive" || -z "$name" ]] || { echo 'Choose either a backup name or --archive, not both.' >&2; exit 2; }
+status_file=''
+if [[ -n "$from_request" ]]; then
+    config_dir=$(grep -m1 '^CONFIG_DIR=' "$install_dir/.env" | cut -d= -f2-)
+    status_file="${config_dir:-/etc/automaton}/status/restore-app.json"
+    # The API only drops this file after checking the viewer; it is checked again here because this unit runs as root.
+    values=$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d["backup"], d["app"])' "$request" 2>/dev/null) || values=''
+    read -r name app <<< "$values"
+    [[ "$name" =~ ^automaton-[0-9]{8}T[0-9]{6}Z$ && "$app" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || { echo 'Ignored an invalid app restore request.' >&2; exit 1; }
+    write_restore_status() {
+        python3 - "$status_file" "$1" "$name" "$app" "$2" "$started" <<'PY'
+import json, os, sys, tempfile
+from datetime import datetime, timezone
+target, state, backup, app, error, started = sys.argv[1:]
+now = datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
+status = {'state': state, 'backup': backup, 'app': app, 'startedAt': started,
+          'finishedAt': None if state == 'running' else now, 'error': error or None}
+os.makedirs(os.path.dirname(target), mode=0o755, exist_ok=True)
+fd, temporary = tempfile.mkstemp(dir=os.path.dirname(target))
+with os.fdopen(fd, 'w') as stream:
+    json.dump(status, stream)
+os.chmod(temporary, 0o644)
+os.replace(temporary, target)
+PY
+    }
+    started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    write_restore_status running ''
+    trap 'code=$?; if ((code == 0)); then write_restore_status done ""; else write_restore_status failed "The restore failed. On the server run: sudo journalctl -u automaton-backup-restore.service"; fi' EXIT
+fi
+[[ -z "$archive" || -z "$name" || -n "$from_request" ]] || { echo 'Choose either a backup name or --archive, not both.' >&2; exit 2; }
 backup_root="$install_dir/backups/nightly"
 install -d -m 0700 "$install_dir/backups"
 if [[ -n "$archive" || -n "$key" ]]; then
@@ -154,6 +192,7 @@ fi
 if [[ "$backup_version" != "$current_version" ]]; then
     echo "Warning: the backup was taken on $backup_version. The API applies newer database migrations on start; restoring onto an older server version is not supported." >&2
 fi
+[[ -z "$from_request" ]] || confirm=$domain
 if [[ -z "$confirm" ]]; then
     [[ -t 0 ]] || { echo "Confirm non-interactively with --confirm $domain" >&2; exit 2; }
     read -r -p "Type the server domain ($domain) to continue: " confirm
