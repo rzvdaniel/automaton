@@ -204,7 +204,7 @@ if [[ -n "$app" ]]; then
         || { echo "This backup has no data for $app. Nothing was changed." >&2; exit 1; }
 fi
 echo 'Taking a safety backup of the current state...'
-bash "$install_dir/backup.sh" --install-dir "$install_dir" --keep 1000
+bash "$install_dir/backup.sh" --install-dir "$install_dir" --safety
 
 if [[ -n "$app" ]]; then
     restore_app_data "$app" "$(docker inspect --format '{{.Config.Image}}' "$("${compose[@]}" ps -aq api)")" "$backup"

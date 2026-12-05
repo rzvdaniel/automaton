@@ -13,11 +13,13 @@ umask 077
 
 install_dir=/opt/automaton-server
 keep=''
+safety=''
 mode=backup
 while (($#)); do
     case "$1" in
         --install-dir) install_dir="${2:?Missing installation directory}"; shift 2 ;;
         --keep) keep="${2:?Missing number of backups to keep}"; shift 2 ;;
+        --safety) safety=1; shift ;;
         --install-timer) mode=timer; shift ;;
         --list) mode=list; shift ;;
         --apply-settings) mode=settings; shift ;;
@@ -52,6 +54,7 @@ name_pattern='^automaton-[0-9]{8}T[0-9]{6}Z$'
 default_keep=7
 default_time=03:00
 min_keep=3
+max_safety_backups=3
 valid_time() { [[ "$1" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]]; }
 valid_keep() { [[ "$1" =~ ^[0-9]{1,3}$ ]] && ((10#$1 >= min_keep)); }
 # load_settings <settings file>: sets configured_keep (the saved number, shown in the status), keep (unless --keep was given) and nightly_time; a bad value falls back to the default.
@@ -485,6 +488,7 @@ take_backup() {
     previous=$(list_backups | head -n1)
     backup_warnings "$working" "$helper" "$server_project" "${previous:+$backup_root/$previous}"
     cp "$install_dir/version" "$working/version" 2>/dev/null || true
+    [[ -z "$safety" ]] || : > "$working/safety"
     (cd "$working" && sha256sum database.dump api-keys.tar.gz worker-keys.tar.gz $(find app-data -type f | sort) > SHA256SUMS && sha256sum -c --quiet SHA256SUMS)
     mv -- "$working" "$backup_root/$name"
     if [[ -n "$age_image" ]]; then
@@ -501,8 +505,10 @@ take_backup() {
         echo 'Warning: the release has no pinned age image; this backup is not encrypted.' >&2
     fi
     echo "Backup saved: $backup_root/$name ($(du -sh "$backup_root/$name" | cut -f1))"
-    # Rotate only backups this script created.
-    list_backups | tail -n +"$((keep + 1))" | while read -r old; do
+    # Rotate only backups this script created; safety backups (taken before a restore) never count toward the number kept.
+    list_backups | while read -r old; do
+        [[ -f "$backup_root/$old/safety" ]] && echo "safety $old" || echo "nightly $old"
+    done | awk -v keep="$keep" -v max_safety="$max_safety_backups" '{ n[$1]++; limit = ($1 == "safety") ? max_safety : keep; if (n[$1] > limit) print $2 }' | while read -r old; do
         [[ "$old" =~ $name_pattern ]] && rm -rf -- "${backup_root:?}/$old" "${backup_root:?}/$old.tar.age" && echo "Removed old backup: $old"
     done
 }
