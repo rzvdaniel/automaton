@@ -6,10 +6,11 @@
 #   app-actual <manifest> [volume root]   the same, measured in the restored volumes (docker, or <root>/<volume> in tests)
 #   tables-expected                       rows per table, from `pg_restore --data-only -f -` text on stdin
 #   tables-actual                         rows per table, from lines "table<TAB>rows" on stdin (the caller counts them)
-#   counts-sql                            the query that prints "table<TAB>rows" for every public table (run it in psql -At)
+#   counts-sql                            the query that prints "table<TAB>rows" for every non-system table (run it in psql -At)
 #   compare <expected> <actual>           prints what matched; names every app or table that lost data and exits 1
 # Apps must match exactly. A table fails only when it has fewer rows than the dump: the API writes rows (sessions, audit)
 # once it is back up, so more rows are reported as grown, not lost.
+# Hangfire and CAP rows also expire by themselves, so those tables (except hangfire.schema) only have to exist.
 set -euo pipefail
 
 measure() { # tar listing on stdin -> "files bytes"
@@ -58,11 +59,11 @@ case "${1:-}" in
         awk -F'\t' '{ printf "table\t%s\t%d\t-\n", $1, $2 }' | sort
         ;;
     counts-sql)
-        printf '%s\n' "select schemaname || '.' || tablename || E'\\t' || (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', schemaname, tablename), false, true, '')))[1]::text from pg_tables where schemaname = 'public' order by 1"
+        printf '%s\n' "select schemaname || '.' || tablename || E'\\t' || (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', schemaname, tablename), false, true, '')))[1]::text from pg_tables where schemaname <> 'information_schema' and schemaname !~ '^pg_' order by 1"
         ;;
     compare)
         expected=${2:?expected}; actual=${3:?actual}
-        apps=0; tables=0; grown=0; bad=()
+        apps=0; tables=0; grown=0; expiring=0; bad=()
         while IFS=$'\t' read -r kind name count bytes; do
             [[ -n "$kind" ]] || continue
             got=$(awk -F'\t' -v k="$kind" -v n="$name" '$1 == k && $2 == n { print $3 "\t" $4 }' "$actual")
@@ -75,13 +76,14 @@ case "${1:-}" in
             else
                 tables=$((tables + 1))
                 if [[ -z "$got" ]]; then bad+=("table $name: not found in the restore")
+                elif [[ "$name" != hangfire.schema && ( "$name" == hangfire.* || "$name" == cap_*.* ) ]]; then expiring=$((expiring + 1))
                 elif (( ${got%%$'\t'*} < count )); then bad+=("table $name: the dump has $count rows, the restore has ${got%%$'\t'*}")
                 elif (( ${got%%$'\t'*} > count )); then grown=$((grown + 1))
                 fi
             fi
         done < "$expected"
         if ((${#bad[@]})); then printf 'Restore does not match the backup:\n'; printf '  %s\n' "${bad[@]}"; exit 1; fi
-        printf 'compared %d apps and %d tables; every app matched and no table lost rows (%d grew after the restore)\n' "$apps" "$tables" "$grown"
+        printf 'compared %d apps and %d tables; every app matched and no table lost rows (%d grew after the restore; %d job and message tables expire rows, so only their presence was checked)\n' "$apps" "$tables" "$grown" "$expiring"
         ;;
     *) echo 'Usage: restore-compare.sh app-expected|app-actual|tables-expected|tables-actual|compare ...' >&2; exit 2 ;;
 esac
