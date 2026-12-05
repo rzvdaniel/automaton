@@ -115,17 +115,21 @@ public class InternalRuntimeControllerTests
     }
 
     [Test]
-    public async Task AuthorizeRuntimeRequest_SignedInUserWithoutAccess_Gets403_AndAdministratorGetsThrough()
+    public async Task AuthorizeRuntimeRequest_SignedInUserWithoutAccess_Gets403_AdministratorToo_AndSystemAdministratorGetsThrough()
     {
         var appId = Guid.NewGuid();
         var owner = Guid.NewGuid();
         var stranger = Guid.NewGuid();
         var admin = Guid.NewGuid();
+        var systemAdmin = Guid.NewGuid();
         await using var dbContext = CreateDbContext();
         await SeedRestrictedAppAsync(dbContext, appId, owner);
         var roleId = Guid.NewGuid();
+        var systemRoleId = Guid.NewGuid();
         dbContext.Roles.Add(new ApplicationRole { Id = roleId, Name = UserRole.Administrator, NormalizedName = UserRole.Administrator.ToUpperInvariant() });
+        dbContext.Roles.Add(new ApplicationRole { Id = systemRoleId, Name = UserRole.SystemAdministrator, NormalizedName = UserRole.SystemAdministrator.ToUpperInvariant() });
         dbContext.UserRoles.Add(new ApplicationUserRole { UserId = admin, RoleId = roleId });
+        dbContext.UserRoles.Add(new ApplicationUserRole { UserId = systemAdmin, RoleId = systemRoleId });
         await dbContext.SaveChangesAsync();
 
         async Task<IActionResult> AuthorizeAs(Guid userId)
@@ -139,7 +143,8 @@ public class InternalRuntimeControllerTests
         }
 
         Assert.That(await AuthorizeAs(stranger), Is.InstanceOf<StatusCodeResult>().With.Property("StatusCode").EqualTo(403));
-        Assert.That(await AuthorizeAs(admin), Is.InstanceOf<NoContentResult>());
+        Assert.That(await AuthorizeAs(admin), Is.InstanceOf<StatusCodeResult>().With.Property("StatusCode").EqualTo(403));
+        Assert.That(await AuthorizeAs(systemAdmin), Is.InstanceOf<NoContentResult>());
         Assert.That(await AuthorizeAs(owner), Is.InstanceOf<NoContentResult>());
     }
 
