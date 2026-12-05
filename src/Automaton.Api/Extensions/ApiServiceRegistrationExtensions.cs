@@ -263,6 +263,12 @@ internal static class ApiAuthorizationRegistration
                 .RequireAssertion(context => context.User.FindFirst("api_key_scope")?.Value
                     is null or nameof(Automaton.Core.Enums.ApiKeyScope.Developer)));
 
+            // The private backup key (#2194): a person's own sign-in only, never an API key or an app's runtime token.
+            options.AddPolicy(InteractiveSessionPolicy.Name, policy => policy
+                .AddAuthenticationSchemes(JwtBearerDefaults.AuthenticationScheme, "Identity.Application")
+                .RequireAuthenticatedUser()
+                .RequireAssertion(context => InteractiveSessionPolicy.IsAllowed(context.User)));
+
             // The admin-scoped CLI key: a system administrator's login, or a PermissionsAdmin key of one. A key of any
             // other scope carries the admin role too, so the scope is checked here.
             options.AddPolicy(PermissionsAdminKey.PolicyName, policy => policy

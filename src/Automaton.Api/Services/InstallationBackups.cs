@@ -25,6 +25,7 @@ public sealed record InstallationBackupStatus(
     bool TriggerAvailable = false,
     bool RequestPending = false,
     string? Hint = null,
+    string? BackupKeyRemoveCommand = null,
     string? NightlyTime = null,
     AppRestoreStatus? AppRestore = null);
 
@@ -199,7 +200,7 @@ public static partial class InstallationBackups
                     (backup.Apps ?? []).Where(app => app.Id is not null && AppIdPattern().IsMatch(app.Id))
                         .Select(app => new InstallationBackupApp(app.Id!, app.Kind ?? "web", app.SizeBytes)).ToList()))
                 .ToList();
-            return new(true, file.LastAttemptAt, file.LastSuccessAt, file.LastError, file.Keep, file.Directory, backupNow, file.BackupRecipient, file.BackupKeyCommand, backups, file.NextRunAt, NightlyTime: file.NightlyTime);
+            return new(true, file.LastAttemptAt, file.LastSuccessAt, file.LastError, file.Keep, file.Directory, backupNow, file.BackupRecipient, file.BackupKeyCommand, backups, file.NextRunAt, NightlyTime: file.NightlyTime, BackupKeyRemoveCommand: file.BackupKeyRemoveCommand);
         }
         catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
         {
@@ -251,6 +252,7 @@ public static partial class InstallationBackups
         public string? Directory { get; init; }
         public string? BackupRecipient { get; init; }
         public string? BackupKeyCommand { get; init; }
+        public string? BackupKeyRemoveCommand { get; init; }
         public List<StatusBackup>? Backups { get; init; }
     }
 

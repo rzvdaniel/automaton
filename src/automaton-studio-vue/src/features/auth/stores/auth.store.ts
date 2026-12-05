@@ -15,6 +15,7 @@ export const useAuthStore = defineStore('auth', () => {
   const isLoading = ref(false)
   const error = ref<string | null>(null)
   const isInitialized = ref(false)
+  const justSignedIn = ref(false)
 
   // Computed
   const isAuthenticated = computed(() => !!accessToken.value && !!user.value)
@@ -32,6 +33,7 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       const token = await authService.login(request)
       accessToken.value = token.accessToken
+      justSignedIn.value = true
 
       // Fetch user profile after login
       await fetchUserProfile()
@@ -66,6 +68,7 @@ export const useAuthStore = defineStore('auth', () => {
   async function completeExternalLogin(token: { accessToken: string }): Promise<void> {
     accessToken.value = token.accessToken
     error.value = null
+    justSignedIn.value = true
 
     await fetchUserProfile()
 
@@ -125,6 +128,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function logout(): Promise<void> {
     await authService.logout()
+    justSignedIn.value = false
     user.value = null
     accessToken.value = null
     error.value = null
@@ -179,6 +183,7 @@ export const useAuthStore = defineStore('auth', () => {
     isLoading,
     error,
     isInitialized,
+    justSignedIn,
     // Computed
     isAuthenticated,
     userName,

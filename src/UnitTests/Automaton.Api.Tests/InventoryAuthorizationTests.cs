@@ -89,6 +89,28 @@ public sealed class InventoryAuthorizationTests
         }
     }
 
+    [TestCase("GET", "/api/install/backup-key")]
+    [TestCase("POST", "/api/install/backup-key/confirm")]
+    public async Task TheBackupKeyRefusesApiKeysOfEveryScopeButNotASignIn(string method, string path)
+    {
+        await using var host = BuildHost();
+        await host.StartAsync();
+        using var client = host.GetTestClient();
+        async Task<HttpStatusCode> Send(string header, string value)
+        {
+            using var request = new HttpRequestMessage(new HttpMethod(method), path);
+            request.Headers.Add(header, value);
+            request.Headers.Add("X-Test-Role", UserRole.SystemAdministrator);
+            using var response = await client.SendAsync(request);
+            return response.StatusCode;
+        }
+
+        foreach (var scope in Enum.GetNames<Automaton.Core.Enums.ApiKeyScope>())
+            Assert.That(await Send("X-Test-Scope", scope), Is.AnyOf(HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden), scope);
+        Assert.That(await Send("X-Test-SignIn", "session"), Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(await Send("X-Test-SignIn", "app-runtime"), Is.EqualTo(HttpStatusCode.Forbidden));
+    }
+
     private static WebApplication BuildHost()
     {
         var builder = WebApplication.CreateBuilder();
@@ -123,6 +145,15 @@ public sealed class InventoryAuthorizationTests
         protected override Task<AuthenticateResult> HandleAuthenticateAsync()
         {
             var scope = Request.Headers["X-Test-Scope"].ToString();
+            var signIn = Request.Headers["X-Test-SignIn"].ToString();
+            if (Scheme.Name == JwtBearerDefaults.AuthenticationScheme && signIn != "")
+            {
+                Claim[] session = [new(ClaimTypes.Role, Request.Headers["X-Test-Role"].ToString())];
+                if (signIn == "app-runtime")
+                    session = [.. session, new(Automaton.Api.Services.PrivateAppAuthConstants.ScopeClaim, "true")];
+                return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(
+                    new ClaimsPrincipal(new ClaimsIdentity(session, Scheme.Name)), Scheme.Name)));
+            }
             if (Scheme.Name != ApiKeyAuthenticationSchemeOptions.DefaultScheme || scope is "" or "AppPermission")
                 return Task.FromResult(AuthenticateResult.NoResult());
 

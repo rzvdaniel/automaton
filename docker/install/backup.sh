@@ -42,6 +42,7 @@ recipient_file="$config_dir/backup-recipient"
 identity_file="$config_dir/secrets/backup-key"
 status_dir="$config_dir/status"
 request_dir=${AUTOMATON_BACKUP_REQUEST_DIR:-/var/lib/automaton/backup/requests}
+key_handover_dir=${AUTOMATON_BACKUP_KEY_HANDOVER_DIR:-/var/lib/automaton/backup/key-handover}
 settings_file="$config_dir/backup-settings"
 settings_request="$request_dir/settings.json"
 name_pattern='^automaton-[0-9]{8}T[0-9]{6}Z$'
@@ -89,6 +90,7 @@ list_backups() {
 
 # Studio reads this file (public metadata only: names, times, sizes, last error).
 write_status() {
+    remove_confirmed_key
     local ok="$1" error="$2"
     install -d -m 0755 "$status_dir"
     # When the timer fires next (empty if it is not installed); systemd prints it in the server's time zone.
@@ -157,6 +159,7 @@ status = {
     'directory': root,
     'backupRecipient': open(recipient_file).read().strip() if os.path.isfile(recipient_file) else None,
     'backupKeyCommand': 'sudo cat ' + shlex.quote(identity_file) if os.path.isfile(identity_file) else None,
+    'backupKeyRemoveCommand': 'sudo rm ' + shlex.quote(identity_file) if os.path.isfile(identity_file) else None,
     'backups': backups,
 }
 fd, temporary = tempfile.mkstemp(dir=os.path.dirname(target))
@@ -208,7 +211,7 @@ WantedBy=timers.target
 UNIT
     # The API container never gets root: it only drops request.json here, and this path unit starts the same service.
     install -d -m 0755 "$(dirname "$request_dir")"
-    install -d -m 0700 "$request_dir"
+    install -d -m 0700 "$request_dir" "$key_handover_dir"
     cat > /etc/systemd/system/automaton-backup-request.service <<UNIT
 [Unit]
 Description=Start an Automaton backup requested from Studio or the CLI
@@ -286,8 +289,19 @@ UNIT
     echo "Nightly backups enabled (automaton-backup.timer) at $nightly_time UTC; keeping the newest $keep in $backup_root."
 }
 
-# Only the public key (backup-recipient) needs to live on the server. The installer shows a new private key once and
-# removes it (AUTOMATON_SHOW_BACKUP_KEY=1); unattended runs keep it 0600 and Studio warns until it is removed; restoring needs it from the administrator's password manager (restore.sh --key <file>).
+# Only the public key (backup-recipient) needs to live on the server. A new private key stays in the root-only secrets/backup-key
+# and is never printed: setup shows it once to the first administrator through a copy in the handover folder, and
+# confirming that step deletes both; restoring needs it from the administrator's password manager (restore.sh --key <file>).
+offer_key_to_setup() {
+    install -d -m 0700 "$key_handover_dir"
+    install -m 0600 "$identity_file" "$key_handover_dir/backup-key"
+}
+
+remove_confirmed_key() {
+    [[ -f "$key_handover_dir/confirmed" ]] || return 0
+    rm -f -- "$identity_file" "$key_handover_dir/backup-key" "$key_handover_dir/confirmed"
+}
+
 initialize_backup_key() {
     if [[ -s "$recipient_file" && ! -L "$recipient_file" ]]; then
         return 0
@@ -303,18 +317,10 @@ initialize_backup_key() {
         generated=$(docker run --rm -v "$config_dir/secrets:/keys" "$age_image" age-keygen -o /keys/.backup-key.partial 2>&1 >/dev/null)
         recipient=$(sed -n 's/^Public key: //p' <<< "$generated")
         [[ "$recipient" =~ ^age1[0-9a-z]+$ ]] || { rm -f -- "$temporary_identity"; echo 'Could not initialize the encrypted backup key.' >&2; return 1; }
-        if [[ "${AUTOMATON_SHOW_BACKUP_KEY:-}" == 1 ]]; then
-            # Only the installer asks for this, with its output on the administrator's screen: a nightly, Studio or update
-            # run would write the key to a journal or a log. Show it first so a failed print leaves nothing half done.
-            echo 'SAVE THIS BACKUP KEY NOW in your password manager. It is shown only once and is not kept on this server;'
-            echo 'without it the encrypted backups cannot be restored:'
-            grep -v '^#' "$temporary_identity" || { rm -f -- "$temporary_identity"; return 1; }
-            rm -f -- "$temporary_identity"
-        else
-            chmod 0600 "$temporary_identity"
-            mv -- "$temporary_identity" "$identity_file"
-            echo 'The backup key is kept in secrets/backup-key. Save it in a password manager and remove it from the server (see the backup docs).' >&2
-        fi
+        chmod 0600 "$temporary_identity"
+        mv -- "$temporary_identity" "$identity_file"
+        offer_key_to_setup
+        echo 'The backup key is kept in the root-only file secrets/backup-key until the first administrator saves it in Studio.' >&2
         printf '%s\n' "$recipient" > "$recipient_file"
         chmod 0644 "$recipient_file"
         return 0

@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from '@/features/auth/stores/auth.store'
+import { installService } from '@/features/install/services/install.service'
 
 // Import feature routes
 import { authRoutes } from '@/features/auth/routes'
@@ -96,6 +97,17 @@ router.beforeEach(async (to, _from, next) => {
   if (!mustChangePassword && to.name === 'change-password') {
     next({ path: '/' })
     return
+  }
+
+  // The backup key page is only for a pending handover; every sign-in asks once (#2194).
+  const toBackupKey = to.name === 'install-backup-key'
+  if (toBackupKey || (authStore.isAuthenticated && authStore.justSignedIn)) {
+    authStore.justSignedIn = false
+    const pending = await installService.isBackupKeyPending()
+    if (toBackupKey !== pending) {
+      next(pending ? { name: 'install-backup-key', query: { next: to.fullPath } } : { path: '/' })
+      return
+    }
   }
 
   // If user is authenticated and tries to access auth pages (login/register).
