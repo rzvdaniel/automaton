@@ -26,7 +26,7 @@ mkdir "$work/keys"; echo key > "$work/keys/key.xml"; export FAKE_KEYS=$work/keys
 
 source <(sed -n '/^stopped_or_running_worker() {/,/^}/p;/^take_backup() {/,/^}/p' "$repo/docker/install/backup.sh")
 compose=(docker compose); install_dir=$work/install; backup_root=$install_dir/backups/nightly; age_image=
-name_pattern='^automaton-'; keep=7
+name_pattern='^automaton-'; keep=7; safety=''; max_safety_backups=3
 backup_app_data() { mkdir "$1/app-data"; }
 list_backups() { :; }
 mkdir -p "$install_dir"
