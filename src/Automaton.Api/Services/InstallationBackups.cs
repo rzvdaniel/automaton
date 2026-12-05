@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 namespace Automaton.Api.Services;
 
 public sealed record InstallationBackup(string Name, DateTimeOffset CreatedAt, long SizeBytes, string RestoreCommand,
-    long? ArchiveSizeBytes, string? ArchiveSha256, IReadOnlyList<InstallationBackupApp>? Apps = null);
+    long? ArchiveSizeBytes, string? ArchiveSha256, IReadOnlyList<InstallationBackupApp>? Apps = null, IReadOnlyList<string>? Warnings = null);
 
 public sealed record InstallationBackupApp(string Id, string Kind, long SizeBytes);
 
@@ -27,7 +27,10 @@ public sealed record InstallationBackupStatus(
     string? Hint = null,
     string? BackupKeyRemoveCommand = null,
     string? NightlyTime = null,
-    AppRestoreStatus? AppRestore = null);
+    AppRestoreStatus? AppRestore = null)
+{
+    public IReadOnlyList<string> Warnings { get; init; } = [];
+}
 
 public enum InstallationBackupRequestResult { Accepted, InProgress, TriggerMissing, TriggerBlocked }
 
@@ -198,15 +201,19 @@ public static partial class InstallationBackups
                 .Select(backup => new InstallationBackup(backup.Name!, backup.CreatedAt, backup.SizeBytes,
                     $"sudo bash {InstallDirectory}/restore.sh {backup.Name}", backup.ArchiveSizeBytes, backup.ArchiveSha256,
                     (backup.Apps ?? []).Where(app => app.Id is not null && AppIdPattern().IsMatch(app.Id))
-                        .Select(app => new InstallationBackupApp(app.Id!, app.Kind ?? "web", app.SizeBytes)).ToList()))
+                        .Select(app => new InstallationBackupApp(app.Id!, app.Kind ?? "web", app.SizeBytes)).ToList(),
+                    CleanWarnings(backup.Warnings)))
                 .ToList();
-            return new(true, file.LastAttemptAt, file.LastSuccessAt, file.LastError, file.Keep, file.Directory, backupNow, file.BackupRecipient, file.BackupKeyCommand, backups, file.NextRunAt, NightlyTime: file.NightlyTime, BackupKeyRemoveCommand: file.BackupKeyRemoveCommand);
+            return new(true, file.LastAttemptAt, file.LastSuccessAt, file.LastError, file.Keep, file.Directory, backupNow, file.BackupRecipient, file.BackupKeyCommand, backups, file.NextRunAt, NightlyTime: file.NightlyTime, BackupKeyRemoveCommand: file.BackupKeyRemoveCommand) { Warnings = CleanWarnings(file.Warnings) };
         }
         catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
         {
             return new(true, null, null, "The backup status file could not be read.", 0, null, backupNow, null, null, []);
         }
     }
+
+    private static List<string> CleanWarnings(List<string>? warnings)
+        => (warnings ?? []).Where(warning => !string.IsNullOrWhiteSpace(warning)).ToList();
 
     public static string? GetArchivePath(IConfiguration configuration, InstallationBackupStatus status, string name)
     {
@@ -253,6 +260,7 @@ public static partial class InstallationBackups
         public string? BackupRecipient { get; init; }
         public string? BackupKeyCommand { get; init; }
         public string? BackupKeyRemoveCommand { get; init; }
+        public List<string>? Warnings { get; init; }
         public List<StatusBackup>? Backups { get; init; }
     }
 
@@ -263,6 +271,7 @@ public static partial class InstallationBackups
         public long SizeBytes { get; init; }
         public long? ArchiveSizeBytes { get; init; }
         public string? ArchiveSha256 { get; init; }
+        public List<string>? Warnings { get; init; }
         public List<StatusApp>? Apps { get; init; }
     }
 
