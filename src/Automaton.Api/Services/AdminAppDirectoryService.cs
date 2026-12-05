@@ -146,6 +146,7 @@ public sealed class AdminAppDirectoryService(ApplicationDbContext db, AdminAutho
     [
         AppPermissionApproval.BackupsRead,
         AppPermissionApproval.BackupsRun,
+        AppPermissionApproval.BackupsRestore,
         AppPermissionApproval.ServerRestart,
         AppPermissionApproval.ServerUpdateOs,
         AppPermissionApproval.ServerRead,

@@ -678,7 +678,12 @@ checks() { # checks LABEL [SMOKE_LABEL]
         summary "- $1: Traefik's access log has ${log_bytes//[[:space:]]/} bytes after requests"
     fi
 
+    first_setup=false
+    # Only the release under check is known to hand the key over through setup; the previous release keeps secrets/backup-key.
+    handover_step=false
     if [[ -z "${password:-}" ]]; then
+        first_setup=true
+        $first_from_bundle && handover_step=true
         step 'Set the administrator password from the one-time link'
         # The installer writes the link after the API turns healthy: wait for it (up to 5 minutes).
         link=''
@@ -695,6 +700,35 @@ checks() { # checks LABEL [SMOKE_LABEL]
             curl -s -o /dev/null -w '%{http_code}' -X POST "https://api.$domain/api/Account/ResetUserPassword" -H 'Content-Type: application/json' --data-binary @-)
         [[ "$status" == 204 || "$status" == 200 ]] || fail "$1: setting the administrator password returned HTTP $status"
         printf '%s' "$password" | remote 'install -m 0600 /dev/stdin /root/ci-password'
+    fi
+
+    if $handover_step; then
+        step 'Save the backup key in setup, then the server keeps no private key'
+        # The installer and the service logs must not contain the key (#2194); it comes only through the signed-in setup step.
+        token=$(jq -n --arg e "$email" --arg p "$password" '{email:$e,password:$p}' |
+            curl -fsS -X POST "https://api.$domain/api/Account/LoginUser" -H 'Content-Type: application/json' --data-binary @- | jq -r '.accessToken // empty')
+        [[ -n "$token" ]] || fail "$1: signing in as the administrator failed"
+        (umask 077; curl -fsS "https://api.$domain/api/install/backup-key" -H "Authorization: Bearer $token" | jq -r '.key // empty' > "$work/backup-key")
+        [[ -s "$work/backup-key" ]] || fail "$1: setup did not hand over the backup key"
+        grep -q '^AGE-SECRET-KEY-' "$work/backup-key" || fail "$1: the handed-over backup key is not an age key"
+        key_secret=$(cat "$work/backup-key")
+        if remote 'cat /var/log/automaton-install.log; cd /opt/automaton-server && docker compose --env-file release.env logs --no-color 2>&1' 2>/dev/null | grep -qF -- "$key_secret"; then
+            fail "$1: the installer output or the service logs contain the private backup key"
+        fi
+        if $use_bundle; then
+            repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+            (
+                cd "$repo_root/src/automaton-studio-vue"
+                AUTOMATON_TEST_STUDIO_URL="https://studio.$domain" AUTOMATON_TEST_ADMIN_EMAIL="$email" AUTOMATON_TEST_ADMIN_PASSWORD="$password" \
+                AUTOMATON_SMOKE_DIR="${STUDIO_SMOKE_DIR:-$work/studio-smoke}/backup-key" \
+                    npx playwright test --config smoke/branch-check.config.ts backup-key
+            ) || fail "$1: Continue is not disabled until the backup key is confirmed saved"
+        fi
+        [[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "https://api.$domain/api/install/backup-key/confirm" -H "Authorization: Bearer $token")" == 204 ]] || fail "$1: confirming the backup key failed"
+        [[ "$(curl -s -o /dev/null -w '%{http_code}' "https://api.$domain/api/install/backup-key" -H "Authorization: Bearer $token")" == 404 ]] || fail "$1: the backup key can still be read after confirmation"
+        for _ in $(seq 1 24); do remote 'test ! -e /etc/automaton/secrets/backup-key' && break; sleep 5; done
+        remote 'test ! -e /etc/automaton/secrets/backup-key && test -z "$(ls -A /var/lib/automaton/backup/key-handover)"' || fail "$1: a private backup key file is still on the server after confirmation"
+        summary "- $1: setup handed over the backup key once; no private key file remains and the logs hold none"
     fi
 
     step 'CLI login, Runner, hello app'
@@ -1128,19 +1162,35 @@ if [[ "$mode" == restore || "$mode" == all ]]; then
     step 'Create an app marker and a backup on the first install'
     app_id=$(remote 'export PATH="$HOME/.local/bin:$PATH"; automaton apps --json' | jq -r '[.apps[] | select((.name // .Name) | startswith("CI Hello"))][0] | (.id // .Id) // empty')
     [[ -n "$app_id" ]] || fail 'Restore check: the CI Hello app is not on the first install'
+    compare_tool="$(dirname "${BASH_SOURCE[0]}")/restore-compare.sh"
+    action_id=$(cat /proc/sys/kernel/random/uuid)
     remote "bash -s" <<REMOTE || { on_failure; fail 'Restore check: the first install could not write the app marker or take a backup'; }
 set -euo pipefail
 helper=\$(docker inspect --format '{{.Config.Image}}' \$(docker ps -aq --filter label=com.docker.compose.service=api | head -1))
 volume=\$(docker volume ls -q --filter label=automaton.resource=machine-workspace-volume | head -1)
 test -n "\$volume"
-docker run --rm --user 0:0 --entrypoint sh -v "\$volume:/v" "\$helper" -c 'mkdir -p /v/workspace/data/$app_id && echo restore-marker-$run_id > /v/workspace/data/$app_id/ci-marker'
+docker run --rm --user 0:0 --entrypoint sh -v "\$volume:/v" "\$helper" -c 'mkdir -p /v/workspace/data/$app_id /v/workspace/data/$action_id/actions/tick && echo restore-marker-$run_id > /v/workspace/data/$app_id/ci-marker && echo action-state-$run_id > /v/workspace/data/$action_id/actions/tick/state'
+docker volume create --label com.docker.compose.project=ci-compose-$run_id --label com.docker.compose.volume=data ci-compose-${run_id}_data >/dev/null
+docker run --rm --user 0:0 --entrypoint sh -v "ci-compose-${run_id}_data:/v" "\$helper" -c 'echo compose-state-$run_id > /v/state'
 bash /opt/automaton-server/backup.sh
 ls -1t /opt/automaton-server/backups/nightly/*.tar.age | head -1 > /root/ci-archive
 test -s /root/ci-archive
 REMOTE
+    # What the backup holds, per app id and table (no contents), measured on the first install before it is rebuilt.
+    scp "${ssh_opts[@]}" "$compare_tool" "root@$ip:/root/restore-compare.sh" >/dev/null
+    remote "bash -s" > "$work/expected" <<'REMOTE' || fail 'Restore check: could not read what the backup holds'
+set -euo pipefail
+dir=$(ls -1dt /opt/automaton-server/backups/nightly/automaton-*/ | head -1)
+bash /root/restore-compare.sh app-expected "$dir"
+docker compose --project-directory /opt/automaton-server --env-file /opt/automaton-server/release.env --env-file /opt/automaton-server/.env -f /opt/automaton-server/compose.yaml exec -T postgres pg_restore --data-only -f - < "$dir/database.dump" | bash /root/restore-compare.sh tables-expected
+REMOTE
+    remote 'cat /opt/automaton-server/backups/nightly/automaton-*/app-data/manifest.tsv' > "$work/manifest.tsv" || fail 'Restore check: could not read the backup manifest'
+    for kind in web compose; do grep -q "^$kind	" "$work/manifest.tsv" || fail "Restore check: the backup has no $kind app data"; done
+    [[ $(grep -c '^app' "$work/expected") -ge 3 ]] || fail 'Restore check: the backup must hold a web app, an Action and a Compose app'
     archive_path=$(remote 'cat /root/ci-archive')
     # The backup key never goes into the log: a file in the private work directory, then a root-only file on the rebuilt server.
-    remote 'cat /etc/automaton/secrets/backup-key' > "$work/backup-key" || fail 'Restore check: the first install has no backup key to restore with'
+    # A candidate install handed the key over in setup (already in $work); an older release still keeps it on the server.
+    [[ -s "$work/backup-key" ]] || remote 'cat /etc/automaton/secrets/backup-key' > "$work/backup-key" || fail 'Restore check: the first install has no backup key to restore with'
     [[ -s "$work/backup-key" ]] || fail 'Restore check: the backup key is empty'
     scp "${ssh_opts[@]}" "root@$ip:$archive_path" "$work/backup.tar.age" >/dev/null
     old_password="$password"
@@ -1199,6 +1249,8 @@ REMOTE
     else
         remote 'install -m 0600 /dev/stdin /root/backup-key' < "$work/backup-key"
     fi
+    remote 'c="docker compose --project-directory /opt/automaton-server --env-file /opt/automaton-server/release.env --env-file /opt/automaton-server/.env -f /opt/automaton-server/compose.yaml"; $c stop worker && $c stop api' >/dev/null \
+        || fail 'Restore: could not stop the Worker and the API before restoring'
     if ! remote "bash /opt/automaton-server/restore.sh --archive /root/backup.tar.age --key /root/backup-key --confirm $domain" > "$work/restore.log" 2>&1; then
         echo '--- restore output (it holds no secrets)'; tail -n 25 "$work/restore.log" | grep -viE 'token|secret|password|AGE-SECRET' || true
         fail "$(restore_failure_message "$work/restore.log")"
@@ -1222,7 +1274,13 @@ test -n "\$volume"
 helper=\$(docker inspect --format '{{.Config.Image}}' \$(docker ps -aq --filter label=com.docker.compose.service=api | head -1))
 docker run --rm --entrypoint cat -v "\$volume:/v:ro" "\$helper" /v/workspace/data/$app_id/ci-marker | grep -q restore-marker-$run_id
 REMOTE
-    summary "- restore: passed (user, app and app data came back after the rebuild)"
+    scp "${ssh_opts[@]}" "$compare_tool" "$work/manifest.tsv" "root@$ip:/root/" >/dev/null
+    remote 'bash /root/restore-compare.sh app-actual /root/manifest.tsv' > "$work/actual" || fail 'Restore compare: could not measure the restored app data'
+    remote 'docker compose --project-directory /opt/automaton-server --env-file /opt/automaton-server/release.env --env-file /opt/automaton-server/.env -f /opt/automaton-server/compose.yaml exec -T postgres psql -U automaton -d automaton -At -f -' \
+        < <(bash "$compare_tool" counts-sql) | bash "$compare_tool" tables-actual >> "$work/actual" || fail 'Restore compare: could not count the restored rows'
+    compared=$(bash "$compare_tool" compare "$work/expected" "$work/actual") || { echo "$compared"; fail 'Restore compare: the restored server does not match the backup (see the lines above)'; }
+    echo "$compared"
+    summary "- restore: passed (user, web app, Action and Compose app data came back after the rebuild; $compared)"
     echo "All checks passed ($mode)"
     exit 0
 fi

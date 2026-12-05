@@ -133,7 +133,7 @@ An app gets no access to the server by default. To read server health, list back
 "permissions": ["server:read", "notify:email"]
 ```
 
-Deploy, then run `automaton permissions status`. A system administrator approves each request in Studio (the Home page lists them with Approve and Reject; the command prints the link). The app then receives a scoped key as `APP_AUTOMATON_API_KEY` at its next start. Nothing is granted before that, and revoking stops the next call. Permissions the platform knows include `server:read`, `backups:read`, `backups:run`, `server:restart`, `server:update-os`, `server:cleanup`, `security:read`, `security:manage` and `notify:email`; `automaton permissions status` explains each.
+Deploy, then run `automaton permissions status`. A system administrator approves each request in Studio (the Home page lists them with Approve and Reject; the command prints the link). The app then receives a scoped key as `APP_AUTOMATON_API_KEY` at its next start. Nothing is granted before that, and revoking stops the next call. Permissions the platform knows include `server:read`, `backups:read`, `backups:run`, `backups:restore`, `server:restart`, `server:update-os`, `server:cleanup`, `security:read`, `security:manage` and `notify:email`; `automaton permissions status` explains each.
 
 ### Email people from an app
 
@@ -148,7 +148,7 @@ curl -X POST "$AUTOMATON_API_URL/api/notify/email" \
 
 `to` takes `owner`, `administrators`, `project` and addresses an administrator put on the server's allowed list; any other address gets 403. The subject is prefixed with the app name and ends with the server's host, so mail from a test server is never mistaken for production's. An app can send 10 emails an hour (429 beyond that). Answers: 200 `{"sent":n}`, 400 invalid request, 403 not approved or not allowed, 404 no recipient, 409 SMTP not configured. Every send is in Admin → Audit Events.
 
-For actions that need an administrator (`server:cleanup`, `backups:run`, `server:restart`, `server:update-os`, `security:manage`), the app receives `X-Automaton-Viewer-Role` (to hide controls) and a short-lived `X-Automaton-Viewer-Token` on each request, and forwards the token on its calls. The API answers 403 unless the viewer is a system administrator. The proxy removes both headers from client requests, so you can trust them when present.
+For actions that need an administrator (`server:cleanup`, `backups:run`, `backups:restore`, `server:restart`, `server:update-os`, `security:manage`), the app receives `X-Automaton-Viewer-Role` (to hide controls) and a short-lived `X-Automaton-Viewer-Token` on each request, and forwards the token on its calls. The API answers 403 unless the viewer is a system administrator. The proxy removes both headers from client requests, so you can trust them when present.
 
 ## Give the app its own docs
 

@@ -162,8 +162,13 @@ ok "fresh install of $version is healthy"
 
 scp "${ssh_opts[@]}" "$work/backup.tar.age" "root@$ip:/root/backup.tar.age" >/dev/null
 remote 'install -m 0600 /dev/stdin /root/backup-key' < "$work/backup-key"
-# What the archive says it holds, to compare with the restored server (listing only: member names, no data).
-age --decrypt -i "$work/backup-key" "$work/backup.tar.age" 2>/dev/null | tar -xOf - --wildcards '*/app-data/manifest.tsv' > "$work/manifest.tsv" 2>/dev/null || true
+# What the archive holds, to compare with the restored server (names and counts only, no contents).
+compare_tool="$(dirname "${BASH_SOURCE[0]}")/restore-compare.sh"
+mkdir "$work/held"
+age --decrypt -i "$work/backup-key" "$work/backup.tar.age" 2>/dev/null | tar -xf - -C "$work/held" --no-same-owner || fail 'The archive could not be unpacked for the comparison'
+held=$(find "$work/held" -mindepth 1 -maxdepth 1 -type d -name 'automaton-*' | head -1)
+[[ -n "$held" && -f "$held/database.dump" ]] || fail 'The archive has no backup directory with database.dump'
+cp "$held/app-data/manifest.tsv" "$work/manifest.tsv" 2>/dev/null || : > "$work/manifest.tsv"
 # The worker must never start with production's data: a compose override hides it from restore.sh (it only restarts the
 # services compose lists), and the fresh-install worker is stopped before the restore.
 remote "$dc stop worker && printf 'services:\\n  worker:\\n    profiles: [never]\\n' > /opt/automaton-server/compose.override.yaml" >/dev/null 2>&1 || fail 'Could not keep the worker from starting'
@@ -184,23 +189,14 @@ ok 'restore.sh --archive --key --confirm finished with the real archive'
 [[ "$(curl -s -o /dev/null -w '%{http_code}' "https://studio.$domain/" || true)" == 200 ]] || fail 'Restored server: Studio is not 200'
 ok 'Studio answers 200'
 
-# Apps: every app id with data in the archive's manifest has a row in the restored database, and its data is in the volume.
-mapfile -t app_ids < <(awk -F'\t' '$1=="web"{print $2}' "$work/manifest.tsv" | sort -u)
-db_apps=$(remote "$dc exec -T postgres psql -U automaton -d automaton -Atc 'select \"Id\" from \"WebApps\"'" 2>/dev/null || true)
-(( ${#app_ids[@]} > 0 )) || fail 'The archive manifest lists no app data (needs Release A on production, #1834)'
-for id in "${app_ids[@]}"; do
-    grep -qix "$id" <<< "$db_apps" || fail "App $id has data in the archive but is not in the restored app list"
-done
-ok "app list: all ${#app_ids[@]} apps with data in the archive are in the restored database"
-sample=${app_ids[0]}
-remote "bash -s" <<REMOTE || fail "App data of $sample is missing from the restored volume"
-set -euo pipefail
-helper=\$(docker inspect --format '{{.Config.Image}}' \$(docker ps -aq --filter label=com.docker.compose.service=api | head -1))
-volume=\$(docker volume ls -q --filter label=automaton.resource=machine-workspace-volume | head -1)
-test -n "\$volume"
-docker run --rm --entrypoint sh -v "\$volume:/v:ro" "\$helper" -c 'test -n "\$(ls -A /v/workspace/data/$sample 2>/dev/null)"'
-REMOTE
-ok "app data of $sample is present in its volume"
+# Every app's files and every table's rows against what the archive holds (restore-compare.sh).
+bash "$compare_tool" app-expected "$held" > "$work/expected"
+remote "$dc exec -T postgres pg_restore --data-only -f -" < "$held/database.dump" | bash "$compare_tool" tables-expected >> "$work/expected" || fail 'Could not read the table row counts from the dump'
+grep -q '^app' "$work/expected" || fail 'The archive manifest lists no app data (needs Release A on production, #1834)'
+scp "${ssh_opts[@]}" "$compare_tool" "$work/manifest.tsv" "root@$ip:/root/" >/dev/null
+remote 'bash /root/restore-compare.sh app-actual /root/manifest.tsv' > "$work/actual" || fail 'Could not measure the restored app data'
+remote "$dc exec -T postgres psql -U automaton -d automaton -At -f -" < <(bash "$compare_tool" counts-sql) | bash "$compare_tool" tables-actual >> "$work/actual" || fail 'Could not count the restored rows'
+if compared=$(bash "$compare_tool" compare "$work/expected" "$work/actual"); then ok "$compared"; else echo "$compared"; fail 'The restored server does not match the archive (see the lines above)'; fi
 
 # API key from the backup: check a stored key row exists in the restored database (not that the API accepts one).
 keys=$(remote "$dc exec -T postgres psql -U automaton -d automaton -Atc 'select count(*) from \"ApiKeys\"'" 2>/dev/null | tr -d '[:space:]')

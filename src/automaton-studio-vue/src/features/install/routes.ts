@@ -10,4 +10,10 @@ export const installRoutes: RouteRecordRaw[] = [
       layout: 'auth', // Use auth layout (no navigation)
     },
   },
+  {
+    path: '/install/backup-key',
+    name: 'install-backup-key',
+    component: () => import('./views/BackupKeyView.vue'),
+    meta: { requiresAuth: true, layout: 'auth' },
+  },
 ]

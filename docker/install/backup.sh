@@ -42,6 +42,7 @@ recipient_file="$config_dir/backup-recipient"
 identity_file="$config_dir/secrets/backup-key"
 status_dir="$config_dir/status"
 request_dir=${AUTOMATON_BACKUP_REQUEST_DIR:-/var/lib/automaton/backup/requests}
+key_handover_dir=${AUTOMATON_BACKUP_KEY_HANDOVER_DIR:-/var/lib/automaton/backup/key-handover}
 settings_file="$config_dir/backup-settings"
 settings_request="$request_dir/settings.json"
 name_pattern='^automaton-[0-9]{8}T[0-9]{6}Z$'
@@ -90,6 +91,7 @@ list_backups() {
 
 # Studio reads this file (public metadata only: names, times, sizes, last error).
 write_status() {
+    remove_confirmed_key
     local ok="$1" error="$2"
     install -d -m 0755 "$status_dir"
     # When the timer fires next (empty if it is not installed); systemd prints it in the server's time zone.
@@ -100,10 +102,10 @@ write_status() {
     if [[ -n "$next_raw" && "$next_raw" != n/a ]]; then
         next_run=$(date -u -d "$next_raw" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || true)
     fi
-    python3 - "$backup_root" "$status_dir/backup.json" "$ok" "$error" "$configured_keep" "$recipient_file" "$next_run" "$nightly_time" <<'PY'
+    python3 - "$backup_root" "$status_dir/backup.json" "$ok" "$error" "$configured_keep" "$recipient_file" "$next_run" "$nightly_time" "$key_handover_dir" <<'PY'
 import json, os, shlex, sys, tempfile
 from datetime import datetime, timezone
-root, target, ok, error, keep, recipient_file, next_run, nightly_time = sys.argv[1:]
+root, target, ok, error, keep, recipient_file, next_run, nightly_time, handover_dir = sys.argv[1:]
 identity_file = os.path.join(os.path.dirname(recipient_file), 'secrets', 'backup-key')
 previous = {}
 try:
@@ -136,7 +138,16 @@ if os.path.isdir(root):
                     for block in iter(lambda: source.read(1024 * 1024), b''):
                         digest.update(block)
                 archive_hash = digest.hexdigest()
-        backups.append({'name': name, 'createdAt': created.isoformat().replace('+00:00', 'Z'), 'sizeBytes': size,
+        apps = {}
+        try:
+            for line in open(os.path.join(path, 'app-data', 'manifest.tsv')):
+                fields = line.rstrip('\n').split('\t')
+                if len(fields) == 5:
+                    entry = apps.setdefault(fields[1], {'id': fields[1], 'kind': fields[0], 'sizeBytes': 0})
+                    entry['sizeBytes'] += os.path.getsize(os.path.join(path, 'app-data', fields[4]))
+        except OSError:
+            pass
+        backups.append({'name': name, 'createdAt': created.isoformat().replace('+00:00', 'Z'), 'sizeBytes': size, 'apps': sorted(apps.values(), key=lambda a: a['id']),
                         'archiveSizeBytes': archive_size, 'archiveSha256': archive_hash, 'archiveMtimeNs': archive_mtime_ns})
 now = datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
 status = {
@@ -149,6 +160,7 @@ status = {
     'directory': root,
     'backupRecipient': open(recipient_file).read().strip() if os.path.isfile(recipient_file) else None,
     'backupKeyCommand': 'sudo cat ' + shlex.quote(identity_file) if os.path.isfile(identity_file) else None,
+    'backupKeyRemoveCommand': 'sudo rm -f ' + shlex.quote(identity_file) + ' ' + shlex.quote(os.path.join(handover_dir, 'backup-key')) if os.path.isfile(identity_file) else None,
     'backups': backups,
 }
 fd, temporary = tempfile.mkstemp(dir=os.path.dirname(target))
@@ -201,7 +213,7 @@ WantedBy=timers.target
 UNIT
     # The API container never gets root: it only drops request.json here, and this path unit starts the same service.
     install -d -m 0755 "$(dirname "$request_dir")"
-    install -d -m 0700 "$request_dir"
+    install -d -m 0700 "$request_dir" "$key_handover_dir"
     cat > /etc/systemd/system/automaton-backup-request.service <<UNIT
 [Unit]
 Description=Start an Automaton backup requested from Studio or the CLI
@@ -246,18 +258,54 @@ TriggerLimitIntervalSec=0
 [Install]
 WantedBy=multi-user.target
 UNIT
-    chmod 0644 /etc/systemd/system/automaton-backup.service /etc/systemd/system/automaton-backup.timer \
+    cat > /etc/systemd/system/automaton-backup-restore.service <<UNIT
+[Unit]
+Description=Restore one app from a backup requested from an app
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env bash $install_dir/restore.sh --install-dir $install_dir --apply-app-request
+UNIT
+    cat > /etc/systemd/system/automaton-backup-restore.path <<UNIT
+[Unit]
+Description=Watch for Automaton app restore requests
+
+[Path]
+PathExists=$request_dir/restore-app.json
+Unit=automaton-backup-restore.service
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    chmod 0644 /etc/systemd/system/automaton-backup-restore.service /etc/systemd/system/automaton-backup-restore.path \
+        /etc/systemd/system/automaton-backup.service /etc/systemd/system/automaton-backup.timer \
         /etc/systemd/system/automaton-backup-request.service /etc/systemd/system/automaton-backup-request.path \
         /etc/systemd/system/automaton-backup-settings.service /etc/systemd/system/automaton-backup-settings.path
     systemctl daemon-reload
-    systemctl enable automaton-backup.timer automaton-backup-request.path automaton-backup-settings.path >/dev/null
+    systemctl enable automaton-backup.timer automaton-backup-request.path automaton-backup-settings.path automaton-backup-restore.path >/dev/null
     systemctl restart automaton-backup.timer
-    systemctl start automaton-backup-request.path automaton-backup-settings.path
+    systemctl start automaton-backup-request.path automaton-backup-settings.path automaton-backup-restore.path
     echo "Nightly backups enabled (automaton-backup.timer) at $nightly_time UTC; keeping the newest $keep in $backup_root."
 }
 
-# Only the public key (backup-recipient) needs to live on the server. The installer shows a new private key once and
-# removes it (AUTOMATON_SHOW_BACKUP_KEY=1); unattended runs keep it 0600 and Studio warns until it is removed; restoring needs it from the administrator's password manager (restore.sh --key <file>).
+# Only the public key (backup-recipient) needs to live on the server. A new private key stays in the root-only secrets/backup-key
+# and is never printed: setup shows it once to the first administrator through a copy in the handover folder, and
+# confirming that step deletes both; restoring needs it from the administrator's password manager (restore.sh --key <file>).
+offer_key_to_setup() {
+    install -d -m 0700 "$key_handover_dir"
+    install -m 0600 "$identity_file" "$key_handover_dir/backup-key"
+}
+
+remove_confirmed_key() {
+    # An original removed by hand must not leave the setup copy behind (#2208).
+    [[ -e "$identity_file" ]] || rm -f -- "$key_handover_dir/backup-key" "$key_handover_dir/confirmed"
+    [[ -f "$key_handover_dir/confirmed" ]] || return 0
+    rm -f -- "$identity_file" "$key_handover_dir/backup-key" "$key_handover_dir/confirmed"
+}
+
 initialize_backup_key() {
     if [[ -s "$recipient_file" && ! -L "$recipient_file" ]]; then
         return 0
@@ -273,18 +321,10 @@ initialize_backup_key() {
         generated=$(docker run --rm -v "$config_dir/secrets:/keys" "$age_image" age-keygen -o /keys/.backup-key.partial 2>&1 >/dev/null)
         recipient=$(sed -n 's/^Public key: //p' <<< "$generated")
         [[ "$recipient" =~ ^age1[0-9a-z]+$ ]] || { rm -f -- "$temporary_identity"; echo 'Could not initialize the encrypted backup key.' >&2; return 1; }
-        if [[ "${AUTOMATON_SHOW_BACKUP_KEY:-}" == 1 ]]; then
-            # Only the installer asks for this, with its output on the administrator's screen: a nightly, Studio or update
-            # run would write the key to a journal or a log. Show it first so a failed print leaves nothing half done.
-            echo 'SAVE THIS BACKUP KEY NOW in your password manager. It is shown only once and is not kept on this server;'
-            echo 'without it the encrypted backups cannot be restored:'
-            grep -v '^#' "$temporary_identity" || { rm -f -- "$temporary_identity"; return 1; }
-            rm -f -- "$temporary_identity"
-        else
-            chmod 0600 "$temporary_identity"
-            mv -- "$temporary_identity" "$identity_file"
-            echo 'The backup key is kept in secrets/backup-key. Save it in a password manager and remove it from the server (see the backup docs).' >&2
-        fi
+        chmod 0600 "$temporary_identity"
+        mv -- "$temporary_identity" "$identity_file"
+        offer_key_to_setup
+        echo 'The backup key is kept in the root-only file secrets/backup-key until the first administrator saves it in Studio.' >&2
         printf '%s\n' "$recipient" > "$recipient_file"
         chmod 0644 "$recipient_file"
         return 0
@@ -343,6 +383,11 @@ backup_app_data() {
 }
 # app-data:end
 
+stopped_or_running_worker() {
+    # A Worker hidden by a compose profile is unknown to compose, but its container still holds the keys.
+    docker ps -aq --filter "label=com.docker.compose.project=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$1")" --filter label=com.docker.compose.service=worker | head -n1
+}
+
 take_backup() {
     install -d -m 0700 "$install_dir/backups" "$backup_root"
     local name="automaton-$(date -u +%Y%m%dT%H%M%SZ)"
@@ -350,9 +395,10 @@ take_backup() {
     rm -rf -- "$working"
     mkdir -m 0700 "$working"
     local api worker
-    api=$("${compose[@]}" ps -q api)
-    worker=$("${compose[@]}" ps -q worker)
-    [[ -n "$api" && -n "$worker" ]] || { echo 'API and Worker containers must exist to back up their Data Protection keys.' >&2; return 1; }
+    api=$("${compose[@]}" ps -aq api)
+    [[ -n "$api" ]] || { echo 'The API container is missing, so its Data Protection keys cannot be backed up. Start the server once (docker compose up -d api) or restore from an earlier backup; nothing was changed.' >&2; return 1; }
+    worker=$(stopped_or_running_worker "$api")
+    [[ -n "$worker" ]] || { echo 'The Worker container is missing, so its Data Protection keys cannot be backed up. Create it (docker compose create worker) or restore from an earlier backup; nothing was changed.' >&2; return 1; }
     "${compose[@]}" exec -T postgres pg_dump -U automaton -d automaton --format=custom --compress=6 < /dev/null > "$working/database.dump"
     # pg_restore --list fails on a truncated or corrupt custom-format archive.
     "${compose[@]}" exec -T postgres pg_restore --list < "$working/database.dump" > /dev/null || { echo 'The database dump did not complete.' >&2; return 1; }

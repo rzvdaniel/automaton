@@ -76,6 +76,47 @@ public class InstallController(InstallService installService, IConfiguration con
     public async Task<IActionResult> GetBackups(CancellationToken token)
         => Ok(await InstallationBackups.ReadAsync(configuration, token));
 
+    /// <summary>Asked by Studio after every sign-in; anyone else gets a plain "no", never an error.</summary>
+    [HttpGet("backup-key/pending")]
+    [Authorize]
+    public async Task<IActionResult> GetBackupKeyPending(CancellationToken token)
+        => Ok(new
+        {
+            Pending = Automaton.Api.Authentication.InteractiveSessionPolicy.IsAllowed(User)
+                && await IsFirstSystemAdministratorAsync(token)
+                && await BackupKeyHandover.ReadAsync(configuration, token) is not null
+        });
+
+    /// <summary>The private backup key, once, to the only system administrator (the first one) while setup has not confirmed it was saved.</summary>
+    [HttpGet("backup-key")]
+    [Authorize(Policy = Automaton.Api.Authentication.InteractiveSessionPolicy.Name, Roles = UserRole.SystemAdministrator)]
+    public async Task<IActionResult> GetBackupKey(CancellationToken token)
+    {
+        if (!await IsFirstSystemAdministratorAsync(token)) return NotFound();
+        var key = await BackupKeyHandover.ReadAsync(configuration, token);
+        return key is null ? NotFound() : Ok(new { Key = key });
+    }
+
+    [HttpPost("backup-key/confirm")]
+    [Authorize(Policy = Automaton.Api.Authentication.InteractiveSessionPolicy.Name, Roles = UserRole.SystemAdministrator)]
+    public async Task<IActionResult> ConfirmBackupKey(CancellationToken token)
+    {
+        if (!await IsFirstSystemAdministratorAsync(token) || !BackupKeyHandover.Confirm(configuration)) return NotFound();
+        // The root backup service removes the original key when it next runs; ask it to run now.
+        await InstallationBackups.RequestAsync(configuration, "backup key confirmation", DateTimeOffset.UtcNow, token);
+        return NoContent();
+    }
+
+    private async Task<bool> IsFirstSystemAdministratorAsync(CancellationToken token)
+    {
+        if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return false;
+        var administrators = await (from membership in db.UserRoles
+                                    join role in db.Roles on membership.RoleId equals role.Id
+                                    where role.Name == UserRole.SystemAdministrator
+                                    select membership.UserId).Take(2).ToListAsync(token);
+        return administrators.Count == 1 && administrators[0] == userId;
+    }
+
     [HttpPost("backups")]
     [Authorize(Policy = "DeveloperApiAccess", Roles = UserRole.SystemAdministrator)]
     public async Task<IActionResult> StartBackup(CancellationToken token)

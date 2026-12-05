@@ -266,6 +266,7 @@ const PERMISSION_LABELS: Record<string, string> = {
   'notify:email': 'send email',
   'backups:read': 'read backups',
   'backups:run': 'start backups',
+  'backups:restore': 'restore one app',
   'server:read': 'server status',
   'server:restart': 'restart server',
   'server:update-os': 'OS updates',

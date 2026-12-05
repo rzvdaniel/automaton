@@ -4,7 +4,11 @@ using System.Text.RegularExpressions;
 namespace Automaton.Api.Services;
 
 public sealed record InstallationBackup(string Name, DateTimeOffset CreatedAt, long SizeBytes, string RestoreCommand,
-    long? ArchiveSizeBytes, string? ArchiveSha256);
+    long? ArchiveSizeBytes, string? ArchiveSha256, IReadOnlyList<InstallationBackupApp>? Apps = null);
+
+public sealed record InstallationBackupApp(string Id, string Kind, long SizeBytes);
+
+public sealed record AppRestoreStatus(string State, string? Backup, string? App, DateTimeOffset? StartedAt, DateTimeOffset? FinishedAt, string? Error);
 
 public sealed record InstallationBackupStatus(
     bool Available,
@@ -21,7 +25,9 @@ public sealed record InstallationBackupStatus(
     bool TriggerAvailable = false,
     bool RequestPending = false,
     string? Hint = null,
-    string? NightlyTime = null);
+    string? BackupKeyRemoveCommand = null,
+    string? NightlyTime = null,
+    AppRestoreStatus? AppRestore = null);
 
 public enum InstallationBackupRequestResult { Accepted, InProgress, TriggerMissing, TriggerBlocked }
 
@@ -48,6 +54,7 @@ public static partial class InstallationBackups
         var stalled = pending && DateTime.UtcNow - File.GetLastWriteTimeUtc(request) > InstallationUpdate.PickupTimeout;
         return status with
         {
+            AppRestore = await ReadRestoreAsync(configuration, token),
             TriggerAvailable = Directory.Exists(requests),
             RequestPending = pending,
             Hint = stalled ? "The server has not picked up the backup request. On the server, run: sudo bash /opt/automaton-server/backup.sh --install-timer" : null
@@ -73,6 +80,58 @@ public static partial class InstallationBackups
             {
                 requestedBy = InstallationUpdate.SafeLabel(requestedBy), requestedAtUtc = now
             }), token);
+            File.Move(temporary, target);
+            return InstallationBackupRequestResult.Accepted;
+        }
+        catch (IOException) when (File.Exists(target)) { return InstallationBackupRequestResult.InProgress; }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return InstallationBackupRequestResult.TriggerBlocked;
+        }
+        finally
+        {
+            try { File.Delete(temporary); } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    private static readonly TimeSpan RestoreStuckAfter = TimeSpan.FromHours(2);
+
+    /// <summary>The backup must be listed in the status and the app must be one the backup holds data for; anything else is refused.</summary>
+    public static bool HasAppData(InstallationBackupStatus status, string backup, string app)
+        => status.Backups.Any(item => item.Name == backup && item.Apps is not null && item.Apps.Any(entry => entry.Id == app));
+
+    public static bool IsRestoreRunning(string requests, AppRestoreStatus? restore)
+        => File.Exists(Path.Combine(requests, "restore-app.json"))
+            || restore is { State: "running", StartedAt: { } started } && DateTimeOffset.UtcNow - started < RestoreStuckAfter;
+
+    private static async Task<AppRestoreStatus?> ReadRestoreAsync(IConfiguration configuration, CancellationToken token)
+    {
+        var path = Path.Combine(configuration["Installation:StatusDirectory"] ?? DefaultStatusDirectory, "restore-app.json");
+        if (!File.Exists(path)) return null;
+        try
+        {
+            await using var stream = File.OpenRead(path);
+            return await JsonSerializer.DeserializeAsync<AppRestoreStatus>(stream, JsonOptions, token);
+        }
+        catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
+        {
+            return new("failed", null, null, null, null, "The restore status could not be read.");
+        }
+    }
+
+    /// <summary>Drops restore-app.json for the root unit automaton-backup-restore.path, which validates it again and runs restore.sh --app.</summary>
+    public static async Task<InstallationBackupRequestResult> RequestAppRestoreAsync(
+        IConfiguration configuration, string backup, string app, CancellationToken token)
+    {
+        var requests = RequestsDirectory(configuration);
+        if (!Directory.Exists(requests)) return InstallationBackupRequestResult.TriggerMissing;
+        var target = Path.Combine(requests, "restore-app.json");
+        if (Directory.Exists(target)) return InstallationBackupRequestResult.TriggerBlocked;
+        if (File.Exists(target)) return InstallationBackupRequestResult.InProgress;
+        var temporary = Path.Combine(requests, $".restore-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            await File.WriteAllTextAsync(temporary, JsonSerializer.Serialize(new { backup, app }), token);
             File.Move(temporary, target);
             return InstallationBackupRequestResult.Accepted;
         }
@@ -137,9 +196,11 @@ public static partial class InstallationBackups
             var backups = (file.Backups ?? [])
                 .Where(backup => backup.Name is not null && NamePattern().IsMatch(backup.Name))
                 .Select(backup => new InstallationBackup(backup.Name!, backup.CreatedAt, backup.SizeBytes,
-                    $"sudo bash {InstallDirectory}/restore.sh {backup.Name}", backup.ArchiveSizeBytes, backup.ArchiveSha256))
+                    $"sudo bash {InstallDirectory}/restore.sh {backup.Name}", backup.ArchiveSizeBytes, backup.ArchiveSha256,
+                    (backup.Apps ?? []).Where(app => app.Id is not null && AppIdPattern().IsMatch(app.Id))
+                        .Select(app => new InstallationBackupApp(app.Id!, app.Kind ?? "web", app.SizeBytes)).ToList()))
                 .ToList();
-            return new(true, file.LastAttemptAt, file.LastSuccessAt, file.LastError, file.Keep, file.Directory, backupNow, file.BackupRecipient, file.BackupKeyCommand, backups, file.NextRunAt, NightlyTime: file.NightlyTime);
+            return new(true, file.LastAttemptAt, file.LastSuccessAt, file.LastError, file.Keep, file.Directory, backupNow, file.BackupRecipient, file.BackupKeyCommand, backups, file.NextRunAt, NightlyTime: file.NightlyTime, BackupKeyRemoveCommand: file.BackupKeyRemoveCommand);
         }
         catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
         {
@@ -174,6 +235,9 @@ public static partial class InstallationBackups
     [GeneratedRegex(@"^([01][0-9]|2[0-3]):[0-5][0-9]$")]
     private static partial Regex TimePattern();
 
+    [GeneratedRegex(@"^[a-zA-Z0-9][a-zA-Z0-9_.-]*$")]
+    private static partial Regex AppIdPattern();
+
     [GeneratedRegex(@"^automaton-[0-9]{8}T[0-9]{6}Z$")]
     private static partial Regex NamePattern();
 
@@ -188,6 +252,7 @@ public static partial class InstallationBackups
         public string? Directory { get; init; }
         public string? BackupRecipient { get; init; }
         public string? BackupKeyCommand { get; init; }
+        public string? BackupKeyRemoveCommand { get; init; }
         public List<StatusBackup>? Backups { get; init; }
     }
 
@@ -198,5 +263,13 @@ public static partial class InstallationBackups
         public long SizeBytes { get; init; }
         public long? ArchiveSizeBytes { get; init; }
         public string? ArchiveSha256 { get; init; }
+        public List<StatusApp>? Apps { get; init; }
+    }
+
+    private sealed class StatusApp
+    {
+        public string? Id { get; init; }
+        public string? Kind { get; init; }
+        public long SizeBytes { get; init; }
     }
 }

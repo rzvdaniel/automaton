@@ -64,6 +64,7 @@ services:
       - ${BACKUP_DIR:?}/nightly:/app/installation-backups:ro
       - /var/lib/automaton/update/requests:/app/update-requests
       - /var/lib/automaton/backup/requests:/app/backup-requests
+      - /var/lib/automaton/backup/key-handover:/app/backup-key-handover
       - /var/lib/automaton/update/status:/app/update-status:ro
       - /var/lib/automaton/restart/requests:/app/restart-requests
       - /var/lib/automaton/restart/status:/app/restart-status:ro

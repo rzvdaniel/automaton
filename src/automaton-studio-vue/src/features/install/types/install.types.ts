@@ -118,6 +118,8 @@ export interface InstallationBackupStatus {
   backupRecipient: string | null
   /** Set only while the private key is still on the server; null when it is kept off the server. */
   backupKeyCommand: string | null
+  /** The command that deletes the private key from the server; set with backupKeyCommand. */
+  backupKeyRemoveCommand?: string | null
   backups: InstallationBackup[]
   /** When the host timer next starts a backup, if the host reports it. */
   nextRunAt?: string | null

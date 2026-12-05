@@ -61,6 +61,7 @@ describe('BackupsPanel', () => {
       backupNowCommand: 'sudo bash /opt/automaton-server/backup.sh',
       backupRecipient: 'age1recipient',
       backupKeyCommand: 'sudo cat /etc/automaton/secrets/backup-key',
+      backupKeyRemoveCommand: 'sudo rm /etc/automaton/secrets/backup-key',
       backups: [{
         name: 'automaton-20261101T031000Z',
         createdAt: '2026-11-01T03:10:00Z',
@@ -79,6 +80,7 @@ describe('BackupsPanel', () => {
     expect(wrapper.text()).toContain('sudo bash /opt/automaton-server/backup.sh')
     expect(wrapper.text()).toContain('age1recipient')
     expect(wrapper.text()).toContain('sudo cat /etc/automaton/secrets/backup-key')
+    expect(wrapper.text()).toContain('sudo rm /etc/automaton/secrets/backup-key')
     expect(wrapper.find('[data-test="backup-key-on-server"]').exists()).toBe(true)
     expect(wrapper.text()).not.toContain('older than')
   })

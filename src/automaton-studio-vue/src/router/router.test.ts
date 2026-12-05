@@ -1,8 +1,13 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import router from './index'
 import { useAuthStore } from '@/features/auth/stores/auth.store'
+import { installService } from '@/features/install/services/install.service'
+
+vi.mock('@/features/install/services/install.service', () => ({
+  installService: { isBackupKeyPending: vi.fn().mockResolvedValue(false) },
+}))
 
 describe('studio router', () => {
   it('makes Home the start page', () => {
@@ -177,5 +182,43 @@ describe('the Admin menu entry', () => {
     await router.replace('/home')
     await router.push('/admin')
     expect(router.currentRoute.value.name).toBe(name)
+  })
+})
+
+describe('the backup key step', () => {
+  beforeEach(async () => {
+    setActivePinia(createPinia())
+    await router.replace('/login')
+    vi.mocked(installService.isBackupKeyPending).mockReset()
+  })
+
+  function signedIn(justSignedIn: boolean) {
+    const auth = useAuthStore()
+    auth.accessToken = 'token'
+    auth.user = { id: 'u1', email: 'a@b.c', name: 'A' } as typeof auth.user
+    auth.isInitialized = true
+    auth.justSignedIn = justSignedIn
+  }
+
+  it('follows a sign-in with a pending key and remembers where the person was going', async () => {
+    vi.mocked(installService.isBackupKeyPending).mockResolvedValue(true)
+    signedIn(true)
+    await router.push('/apps')
+    expect(router.currentRoute.value.name).toBe('install-backup-key')
+    expect(router.currentRoute.value.query.next).toBe('/apps')
+  })
+
+  it('leaves everyone else where they were going', async () => {
+    vi.mocked(installService.isBackupKeyPending).mockResolvedValue(false)
+    signedIn(true)
+    await router.push('/apps')
+    expect(router.currentRoute.value.name).toBe('apps')
+  })
+
+  it('never shows the page when nothing is pending', async () => {
+    vi.mocked(installService.isBackupKeyPending).mockResolvedValue(false)
+    signedIn(false)
+    await router.push('/install/backup-key')
+    expect(router.currentRoute.value.name).toBe('home')
   })
 })

@@ -84,6 +84,7 @@ elif args[0]=='cp':
         item=tarfile.TarInfo('entry'); item.size=len(data)
         archive.addfile(item, io.BytesIO(data))
 elif args[0]=='ps':
+    if 'label=com.docker.compose.service=worker' in args: print('container-worker')
     if os.environ.get('FAKE_WEBSITE_HOST')=='1' and 'label=com.docker.compose.service=website-green' in args: print('abc123')
 elif args[0]=='compose':
     if 'config' in args and '--format' in args: print(open(args[args.index('-f')+1]).read())

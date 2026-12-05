@@ -4,7 +4,9 @@ You do the separate security pass of pull request PR_URL (for ISSUE_URL). You di
 
 Follow the "Security pass" part of .agents/skills/pr-review/SKILL.md: look only for security problems (auth, tokens, secrets, permission checks, input reaching files, shell or queries, anything an app or anonymous visitor can reach).
 
-Do not post anything on the PR and do not use `gh pr review`: the finish script records your review. If the environment variable REVIEW_PREVIOUS_FINDINGS names a file, this is a re-review: it holds the result of the earlier round and REVIEW_PREVIOUS_COMMIT is the commit that round saw. Review the changes since that commit (`git diff $REVIEW_PREVIOUS_COMMIT..HEAD`) and check that each earlier Important finding is fixed; report any that is not. When done, write one JSON file to the path in the environment variable REVIEW_RESULT_FILE (`echo "$REVIEW_RESULT_FILE"`), exactly:
+The commit under review is in the environment variable REVIEW_COMMIT. Your checkout is `main`, not the pull request: diff with `git diff origin/main...$REVIEW_COMMIT`, read changed files with `git show $REVIEW_COMMIT:<path>`, and do not check the pull request out.
+
+Do not post anything on the PR and do not use `gh pr review`: the finish script records your review. If the environment variable REVIEW_PREVIOUS_FINDINGS names a file, this is a re-review: it holds the result of the earlier round and REVIEW_PREVIOUS_COMMIT is the commit that round saw. Review the changes since that commit (`git diff $REVIEW_PREVIOUS_COMMIT..$REVIEW_COMMIT`) and check that each earlier Important finding is fixed; report any that is not. When done, write one JSON file to the path in the environment variable REVIEW_RESULT_FILE (`echo "$REVIEW_RESULT_FILE"`), exactly:
 
 ```json
 {"verdict": "approve", "tier": "medium", "findings": [{"severity": "important", "file": "path", "line": 1, "summary": "the failing case"}]}
