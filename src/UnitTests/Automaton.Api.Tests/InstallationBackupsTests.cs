@@ -30,6 +30,25 @@ public sealed class InstallationBackupsTests
     }
 
     [Test]
+    public async Task PassesOnBackupWarningsAndReportsAnEmptyListWithoutAny()
+    {
+        using var directory = new AppAuthorizationTestData.TemporaryDirectory();
+        var path = Path.Combine(directory.Path, "backup.json");
+        await File.WriteAllTextAsync(path, """
+            {"warnings":["App notes: volume notes_data is not covered"],"backups":[
+             {"name":"automaton-20261101T031000Z","createdAt":"2026-11-01T03:10:00Z","sizeBytes":1,"warnings":["App notes: volume notes_data is not covered"]}]}
+            """);
+        var status = await InstallationBackups.ReadAsync(Configuration(directory.Path), CancellationToken.None);
+        Assert.That(status.Warnings, Is.EqualTo(new[] { "App notes: volume notes_data is not covered" }));
+        Assert.That(status.Backups[0].Warnings, Is.EqualTo(new[] { "App notes: volume notes_data is not covered" }));
+
+        await File.WriteAllTextAsync(path, """{"backups":[{"name":"automaton-20261101T031000Z","createdAt":"2026-11-01T03:10:00Z","sizeBytes":1}]}""");
+        status = await InstallationBackups.ReadAsync(Configuration(directory.Path), CancellationToken.None);
+        Assert.That(status.Warnings, Is.Empty);
+        Assert.That(status.Backups[0].Warnings, Is.Empty);
+    }
+
+    [Test]
     public async Task ReportsThePrivateKeyOnlyWhileTheHostStillHoldsIt()
     {
         using var directory = new AppAuthorizationTestData.TemporaryDirectory();
