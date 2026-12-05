@@ -393,7 +393,12 @@ backup_warnings() {
     local working="$1" helper="$2" server_project="$3" previous="$4" out="$1/warnings.txt"
     : > "$out"
     local manifest="$working/app-data/manifest.tsv" container app project label type name source dest mount_source
-    local mount_points covered=" $(cut -f3 "$manifest" | sort -u | tr '\n' ' ')"
+    local mount_points covered=" $(cut -f3 "$manifest" | sort -u | tr '\n' ' ')" covered_binds=() kind id vol sub mp
+    while IFS=$'\t' read -r kind id vol sub _; do
+        [[ "$kind" == web ]] || continue
+        mp=$(docker volume inspect --format '{{.Mountpoint}}' "$vol" 2>/dev/null) || continue
+        [[ -n "$mp" ]] && covered_binds+=("$mp/$sub")
+    done < "$manifest"
     while IFS=$'\t' read -r container app project; do
         [[ -n "$container" && "$project" != "$server_project" ]] || continue
         label=${app:-$project}
@@ -402,13 +407,18 @@ backup_warnings() {
             [[ "$dest" =~ ^/(tmp|var/tmp|run|var/run|proc|sys|dev)(/|$) ]] && continue
             [[ "$type" == volume || "$type" == bind ]] || continue
             [[ "$type" == volume && "$covered" == *" $name "* ]] && continue
+            if [[ "$type" == bind ]]; then
+                local b skip=0
+                for b in "${covered_binds[@]}"; do [[ "$source" == "$b" || "$source" == "$b"/* ]] && skip=1; done
+                ((skip)) && continue
+            fi
             mount_source=$source
             [[ "$type" == volume ]] && mount_source=$name
             if [[ -n $(docker run --rm --user 0:0 --entrypoint sh -v "$mount_source:/v:ro" "$helper" -c 'find /v -type f 2>/dev/null | head -n1' < /dev/null 2>/dev/null) ]]; then
                 echo "App $label keeps files in $dest, which the backup does not cover." >> "$out"
             fi
         done < <(docker inspect --format '{{range .Mounts}}{{if .RW}}{{.Type}}{{"\t"}}{{.Name}}{{"\t"}}{{.Source}}{{"\t"}}{{.Destination}}{{"\n"}}{{end}}{{end}}' "$container" 2>/dev/null)
-        if docker diff "$container" 2>/dev/null | awk -v mounts="$mount_points" 'BEGIN { split(mounts, m, "\n") } $1 == "A" || $1 == "C" { for (i in m) if (m[i] != "" && ($2 == m[i] || index($2, m[i] "/") == 1)) next; if ($2 !~ /^\/(tmp|var\/tmp|run|var\/run|proc|sys|dev|etc)(\/|$)/ && $2 !~ /^\/(var)?$/) found = 1 } END { exit !found }'; then
+        if docker diff "$container" 2>/dev/null | awk -v mounts="$mount_points" 'BEGIN { split(mounts, m, "\n") } $1 == "A" || $1 == "C" { for (i in m) if (m[i] != "" && ($2 == m[i] || index($2, m[i] "/") == 1 || index(m[i], $2 "/") == 1)) next; if ($2 !~ /^\/(tmp|var\/tmp|run|var\/run|proc|sys|dev|etc)(\/|$)/ && $2 !~ /^\/(var)?$/) found = 1 } END { exit !found }'; then
             echo "App $label keeps files in its container layer, which the backup does not cover." >> "$out"
         fi
     done < <(docker ps --format '{{.ID}}\t{{.Label "com.automaton.app-id"}}\t{{.Label "com.docker.compose.project"}}' | awk -F'\t' '$2 != "" || $3 != ""')
