@@ -47,12 +47,21 @@ describe('CopyCommand', () => {
     vi.useRealTimers()
   })
 
-  it('does not copy when the click ends a drag to select text', async () => {
+  it('does not copy after a drag, then copies a plain click while text is still selected', async () => {
     vi.spyOn(window, 'getSelection').mockReturnValue({ toString: () => 'automaton' } as Selection)
     const wrapper = mount(CopyCommand, { props: { command: 'automaton deploy' } })
-    await wrapper.get('button').trigger('click')
+    const button = wrapper.get('button')
+
+    button.element.dispatchEvent(new MouseEvent('pointerdown', { clientX: 10, clientY: 10, bubbles: true }))
+    button.element.dispatchEvent(new MouseEvent('pointermove', { clientX: 60, clientY: 10, bubbles: true }))
+    await button.trigger('click')
     expect(writeText).not.toHaveBeenCalled()
-    expect(wrapper.get('button').text()).toContain('Click to copy')
+    expect(button.text()).toContain('Click to copy')
+
+    button.element.dispatchEvent(new MouseEvent('pointerdown', { clientX: 30, clientY: 10, bubbles: true }))
+    await button.trigger('click')
+    expect(writeText).toHaveBeenCalledWith('automaton deploy')
+    expect(button.text()).toContain('Copied')
     vi.restoreAllMocks()
   })
 })
