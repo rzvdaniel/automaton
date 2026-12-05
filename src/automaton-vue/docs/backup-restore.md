@@ -71,6 +71,8 @@ sudo bash /opt/automaton-server/restore.sh automaton-20261101T031500Z --app <app
 
 The app id is the one in Studio's URL for the app; for a Compose app use its project name (`pdf-summarizer`). If the id is not in the backup, the command lists what is. The app's containers are stopped, its data replaced with the backed-up files, and the containers started again. The app itself must already exist (redeploy it first if you deleted it); a Compose volume that no longer exists is recreated. A safety backup is taken first.
 
+An app that holds the approved `backups:restore` permission (Backup Warden asks for it) can do the same for a system administrator: it offers the apps in the chosen backup, and after the administrator types the app's name it asks the server to run `restore.sh --app` through the root unit `automaton-backup-restore.path` (installed by `backup.sh --install-timer`, which updates run). A safety backup comes first, and the result is shown as it runs. Only a system administrator can start it, only for a backup still on the server, and it cannot restore the database or the whole server.
+
 On a new server the Runner's workspace volume has a different name. If the host has exactly one Runner workspace volume, web app data is restored into it and the command says so; with none, install the Runner first, and the app is skipped.
 
 To move to a new server, install the same release there, copy a backup folder into `/opt/automaton-server/backups/nightly/`, restore it, and copy `/etc/automaton` if existing sessions and Runners must keep working.
