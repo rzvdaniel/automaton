@@ -53,7 +53,7 @@ default_time=03:00
 min_keep=3
 valid_time() { [[ "$1" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]]; }
 valid_keep() { [[ "$1" =~ ^[0-9]{1,3}$ ]] && ((10#$1 >= min_keep)); }
-# load_settings <settings file>: sets keep (unless --keep was given) and nightly_time; a bad value falls back to the default.
+# load_settings <settings file>: sets configured_keep (the saved number, shown in the status), keep (unless --keep was given) and nightly_time; a bad value falls back to the default.
 load_settings() {
     local file="$1" saved_keep='' saved_time=''
     if [[ -f "$file" && ! -L "$file" ]]; then
@@ -62,7 +62,8 @@ load_settings() {
     fi
     valid_keep "$saved_keep" || saved_keep=$default_keep
     valid_time "$saved_time" || saved_time=$default_time
-    keep=${keep:-$((10#$saved_keep))}
+    configured_keep=$((10#$saved_keep))
+    keep=${keep:-$configured_keep}
     nightly_time=$saved_time
 }
 save_settings() {
@@ -99,7 +100,7 @@ write_status() {
     if [[ -n "$next_raw" && "$next_raw" != n/a ]]; then
         next_run=$(date -u -d "$next_raw" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || true)
     fi
-    python3 - "$backup_root" "$status_dir/backup.json" "$ok" "$error" "$keep" "$recipient_file" "$next_run" "$nightly_time" <<'PY'
+    python3 - "$backup_root" "$status_dir/backup.json" "$ok" "$error" "$configured_keep" "$recipient_file" "$next_run" "$nightly_time" <<'PY'
 import json, os, shlex, sys, tempfile
 from datetime import datetime, timezone
 root, target, ok, error, keep, recipient_file, next_run, nightly_time = sys.argv[1:]
@@ -169,6 +170,7 @@ apply_settings() {
     valid_keep "$new_keep" && valid_time "$new_time" || { echo 'Ignored an invalid backup settings request.' >&2; return 1; }
     save_settings "$settings_file" "$((10#$new_keep))" "$new_time"
     keep=$((10#$new_keep))
+    configured_keep=$keep
     nightly_time=$new_time
     install_timer
     write_status settings '' || true
