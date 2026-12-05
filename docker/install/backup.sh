@@ -267,6 +267,11 @@ backup_app_data() {
 }
 # app-data:end
 
+stopped_or_running_worker() {
+    # A Worker hidden by a compose profile is unknown to compose, but its container still holds the keys.
+    docker ps -aq --filter "label=com.docker.compose.project=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$1")" --filter label=com.docker.compose.service=worker | head -n1
+}
+
 take_backup() {
     install -d -m 0700 "$install_dir/backups" "$backup_root"
     local name="automaton-$(date -u +%Y%m%dT%H%M%SZ)"
@@ -274,9 +279,10 @@ take_backup() {
     rm -rf -- "$working"
     mkdir -m 0700 "$working"
     local api worker
-    api=$("${compose[@]}" ps -q api)
-    worker=$("${compose[@]}" ps -q worker)
-    [[ -n "$api" && -n "$worker" ]] || { echo 'API and Worker containers must exist to back up their Data Protection keys.' >&2; return 1; }
+    api=$("${compose[@]}" ps -aq api)
+    [[ -n "$api" ]] || { echo 'The API container is missing, so its Data Protection keys cannot be backed up. Start the server once (docker compose up -d api) or restore from an earlier backup; nothing was changed.' >&2; return 1; }
+    worker=$(stopped_or_running_worker "$api")
+    [[ -n "$worker" ]] || { echo 'The Worker container is missing, so its Data Protection keys cannot be backed up. Create it (docker compose create worker) or restore from an earlier backup; nothing was changed.' >&2; return 1; }
     "${compose[@]}" exec -T postgres pg_dump -U automaton -d automaton --format=custom --compress=6 < /dev/null > "$working/database.dump"
     # pg_restore --list fails on a truncated or corrupt custom-format archive.
     "${compose[@]}" exec -T postgres pg_restore --list < "$working/database.dump" > /dev/null || { echo 'The database dump did not complete.' >&2; return 1; }
