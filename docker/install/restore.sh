@@ -33,16 +33,20 @@ while (($#)); do
     esac
 done
 [[ $EUID -eq 0 ]] || { echo 'Run as root (sudo).' >&2; exit 1; }
+# The request is consumed before the lock so a busy lock cannot leave it to be retried forever.
 # Held for the whole restore so the watchdog does not start the stopped containers on a half-restored database.
+request=''
+if [[ -n "$from_request" ]]; then
+    request_file="${AUTOMATON_BACKUP_REQUEST_DIR:-/var/lib/automaton/backup/requests}/restore-app.json"
+    request=$(cat -- "$request_file" 2>/dev/null) || true
+    rm -f -- "$request_file"
+fi
 exec 8>"${AUTOMATON_LOCK_FILE:-/run/lock/automaton-install.lock}"
 flock -n 8 || { echo 'Another installation, update or restore is running.' >&2; exit 1; }
 status_file=''
 if [[ -n "$from_request" ]]; then
     config_dir=$(grep -m1 '^CONFIG_DIR=' "$install_dir/.env" | cut -d= -f2-)
     status_file="${config_dir:-/etc/automaton}/status/restore-app.json"
-    request_file="${AUTOMATON_BACKUP_REQUEST_DIR:-/var/lib/automaton/backup/requests}/restore-app.json"
-    request=$(cat -- "$request_file" 2>/dev/null) || true
-    rm -f -- "$request_file"
     # The API only drops this file after checking the viewer; it is checked again here because this unit runs as root.
     values=$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d["backup"], d["app"])' "$request" 2>/dev/null) || values=''
     read -r name app <<< "$values"
