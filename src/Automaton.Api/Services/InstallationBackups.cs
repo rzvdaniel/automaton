@@ -20,7 +20,8 @@ public sealed record InstallationBackupStatus(
     DateTimeOffset? NextRunAt = null,
     bool TriggerAvailable = false,
     bool RequestPending = false,
-    string? Hint = null);
+    string? Hint = null,
+    string? BackupKeyRemoveCommand = null);
 
 public enum InstallationBackupRequestResult { Accepted, InProgress, TriggerMissing, TriggerBlocked }
 
@@ -103,7 +104,7 @@ public static partial class InstallationBackups
                 .Select(backup => new InstallationBackup(backup.Name!, backup.CreatedAt, backup.SizeBytes,
                     $"sudo bash {InstallDirectory}/restore.sh {backup.Name}", backup.ArchiveSizeBytes, backup.ArchiveSha256))
                 .ToList();
-            return new(true, file.LastAttemptAt, file.LastSuccessAt, file.LastError, file.Keep, file.Directory, backupNow, file.BackupRecipient, file.BackupKeyCommand, backups, file.NextRunAt);
+            return new(true, file.LastAttemptAt, file.LastSuccessAt, file.LastError, file.Keep, file.Directory, backupNow, file.BackupRecipient, file.BackupKeyCommand, backups, file.NextRunAt, BackupKeyRemoveCommand: file.BackupKeyRemoveCommand);
         }
         catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
         {
@@ -148,6 +149,7 @@ public static partial class InstallationBackups
         public string? Directory { get; init; }
         public string? BackupRecipient { get; init; }
         public string? BackupKeyCommand { get; init; }
+        public string? BackupKeyRemoveCommand { get; init; }
         public List<StatusBackup>? Backups { get; init; }
     }
 

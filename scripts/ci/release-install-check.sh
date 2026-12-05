@@ -678,7 +678,9 @@ checks() { # checks LABEL [SMOKE_LABEL]
         summary "- $1: Traefik's access log has ${log_bytes//[[:space:]]/} bytes after requests"
     fi
 
+    first_setup=false
     if [[ -z "${password:-}" ]]; then
+        first_setup=true
         step 'Set the administrator password from the one-time link'
         # The installer writes the link after the API turns healthy: wait for it (up to 5 minutes).
         link=''
@@ -695,6 +697,35 @@ checks() { # checks LABEL [SMOKE_LABEL]
             curl -s -o /dev/null -w '%{http_code}' -X POST "https://api.$domain/api/Account/ResetUserPassword" -H 'Content-Type: application/json' --data-binary @-)
         [[ "$status" == 204 || "$status" == 200 ]] || fail "$1: setting the administrator password returned HTTP $status"
         printf '%s' "$password" | remote 'install -m 0600 /dev/stdin /root/ci-password'
+    fi
+
+    if $first_setup; then
+        step 'Save the backup key in setup, then the server keeps no private key'
+        # The installer and the service logs must not contain the key (#2194); it comes only through the signed-in setup step.
+        token=$(jq -n --arg e "$email" --arg p "$password" '{email:$e,password:$p}' |
+            curl -fsS -X POST "https://api.$domain/api/Account/LoginUser" -H 'Content-Type: application/json' --data-binary @- | jq -r '.accessToken // empty')
+        [[ -n "$token" ]] || fail "$1: signing in as the administrator failed"
+        (umask 077; curl -fsS "https://api.$domain/api/install/backup-key" -H "Authorization: Bearer $token" | jq -r '.key // empty' > "$work/backup-key")
+        [[ -s "$work/backup-key" ]] || fail "$1: setup did not hand over the backup key"
+        grep -q '^AGE-SECRET-KEY-' "$work/backup-key" || fail "$1: the handed-over backup key is not an age key"
+        key_secret=$(cat "$work/backup-key")
+        if remote 'cat /var/log/automaton-install.log; cd /opt/automaton-server && docker compose --env-file release.env logs --no-color 2>&1' 2>/dev/null | grep -qF -- "$key_secret"; then
+            fail "$1: the installer output or the service logs contain the private backup key"
+        fi
+        if $use_bundle; then
+            repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+            (
+                cd "$repo_root/src/automaton-studio-vue"
+                AUTOMATON_TEST_STUDIO_URL="https://studio.$domain" AUTOMATON_TEST_ADMIN_EMAIL="$email" AUTOMATON_TEST_ADMIN_PASSWORD="$password" \
+                AUTOMATON_SMOKE_DIR="${STUDIO_SMOKE_DIR:-$work/studio-smoke}/backup-key" \
+                    npx playwright test --config smoke/branch-check.config.ts backup-key
+            ) || fail "$1: Continue is not disabled until the backup key is confirmed saved"
+        fi
+        [[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "https://api.$domain/api/install/backup-key/confirm" -H "Authorization: Bearer $token")" == 204 ]] || fail "$1: confirming the backup key failed"
+        [[ "$(curl -s -o /dev/null -w '%{http_code}' "https://api.$domain/api/install/backup-key" -H "Authorization: Bearer $token")" == 404 ]] || fail "$1: the backup key can still be read after confirmation"
+        for _ in $(seq 1 24); do remote 'test ! -e /etc/automaton/secrets/backup-key' && break; sleep 5; done
+        remote 'test ! -e /etc/automaton/secrets/backup-key && test -z "$(ls -A /var/lib/automaton/backup/key-handover)"' || fail "$1: a private backup key file is still on the server after confirmation"
+        summary "- $1: setup handed over the backup key once; no private key file remains and the logs hold none"
     fi
 
     step 'CLI login, Runner, hello app'
@@ -1126,7 +1157,6 @@ test -s /root/ci-archive
 REMOTE
     archive_path=$(remote 'cat /root/ci-archive')
     # The backup key never goes into the log: a file in the private work directory, then a root-only file on the rebuilt server.
-    remote 'cat /etc/automaton/secrets/backup-key' > "$work/backup-key" || fail 'Restore check: the first install has no backup key to restore with'
     [[ -s "$work/backup-key" ]] || fail 'Restore check: the backup key is empty'
     scp "${ssh_opts[@]}" "root@$ip:$archive_path" "$work/backup.tar.age" >/dev/null
     old_password="$password"

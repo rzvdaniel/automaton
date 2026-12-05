@@ -1,3 +1,4 @@
+import axios from 'axios'
 import apiClient from '@/shared/services/api/axios-instance'
 import type { InstallCommand, InstallationStatusResponse, InstallationCheck, InstallationBackupStatus, InstallationUpdateStatus, InstallationSummary } from '../types/install.types'
 
@@ -43,6 +44,21 @@ class InstallService {
 
   async startUpdate(version = 'latest'): Promise<void> {
     await apiClient.post('/api/install/update', { version })
+  }
+
+  /** The private backup key during first setup; null once it was confirmed or when there is none to show. */
+  async getBackupKey(): Promise<string | null> {
+    try {
+      const { data } = await apiClient.get<{ key: string }>('/api/install/backup-key')
+      return data.key
+    } catch (error) {
+      if (axios.isAxiosError(error) && error.response?.status === 404) return null
+      throw error
+    }
+  }
+
+  async confirmBackupKey(): Promise<void> {
+    await apiClient.post('/api/install/backup-key/confirm')
   }
 
   async install(command: InstallCommand, setupToken: string): Promise<void> {

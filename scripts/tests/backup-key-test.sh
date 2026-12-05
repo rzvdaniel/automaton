@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The private backup key stays off the server: with backup-recipient present and backup-key absent, backup.sh never
-# creates a key pair and keeps the same recipient; a first key is shown once and no private key stays on disk.
+# creates a key pair and keeps the same recipient; a first key is handed to setup and removed once confirmed.
 # Runs initialize_backup_key from docker/install/backup.sh against a fake docker; touches only a temp directory.
 #   scripts/tests/backup-key-test.sh
 set -euo pipefail
@@ -24,6 +24,8 @@ chmod +x "$work/bin/docker"
 export PATH="$work/bin:$PATH" FAKE_DOCKER_LOG="$work/docker.log"
 
 source <(sed -n '/^initialize_backup_key() {/,/^}/p' "$repo/docker/install/backup.sh")
+key_handover_dir=$work/h0
+source <(sed -n "/^offer_key_to_setup() {/,/^}/p" "$repo/docker/install/backup.sh")
 age_image=example.invalid/age@sha256:$(printf 'a%.0s' {1..64})
 
 # Existing server: recipient present, private key already removed.
@@ -42,15 +44,18 @@ out=$(initialize_backup_key 2>&1) || fail "unattended generation failed: $out"
 ! grep -q AGE-SECRET-KEY <<< "$out" || fail 'an unattended run printed the private key'
 [[ $(stat -c %a "$identity_file") == 600 ]] || fail 'the unattended key is not 0600 on disk'
 
-# Fresh install (installer sets the flag): key shown once, nothing private left on disk.
-export AUTOMATON_SHOW_BACKUP_KEY=1
+# Fresh install: never printed; a copy waits in the handover folder until setup confirms it.
 config_dir=$work/fresh; mkdir -p "$config_dir"
 recipient_file=$config_dir/backup-recipient identity_file=$config_dir/secrets/backup-key
+key_handover_dir=$work/handover
+source <(sed -n '/^offer_key_to_setup() {/,/^}/p;/^remove_confirmed_key() {/,/^}/p' "$repo/docker/install/backup.sh")
 out=$(initialize_backup_key 2>&1) || fail "fresh key generation failed: $out"
-grep -q AGE-SECRET-KEY-1TESTSECRET <<< "$out" || fail 'the key was not shown'
-grep -qi 'save' <<< "$out" || fail 'no "save this now" notice'
+! grep -q AGE-SECRET-KEY <<< "$out" || fail 'the key was printed'
 [[ $(cat "$recipient_file") == age1newrecipient0000 ]] || fail 'wrong recipient written'
-[[ -z $(grep -rl AGE-SECRET-KEY "$config_dir" 2>/dev/null || true) ]] || fail 'a private key stayed on disk'
-out2=$(initialize_backup_key 2>&1) || fail 'second run failed'
-! grep -q AGE-SECRET-KEY <<< "$out2" || fail 'the key was shown twice'
+grep -q AGE-SECRET-KEY-1TESTSECRET "$key_handover_dir/backup-key" || fail 'no handover copy'
+remove_confirmed_key
+[[ -e $identity_file ]] || fail 'the key was removed before confirmation'
+touch "$key_handover_dir/confirmed"
+remove_confirmed_key
+[[ -z $(grep -rl AGE-SECRET-KEY "$config_dir" "$key_handover_dir" 2>/dev/null || true) ]] || fail 'a private key stayed on disk after confirmation'
 echo 'backup-key-test: ok'

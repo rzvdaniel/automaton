@@ -93,7 +93,7 @@ Users, projects, Runners and secrets come back, and new deployments work. Runner
 
 ## Servers installed before the key was kept off the server
 
-Older installs still hold the private key in `/etc/automaton/secrets/backup-key`, and Studio warns about it. Once you have saved it (`sudo cat /etc/automaton/secrets/backup-key` into your password manager) and checked that you can read it back, remove it: `sudo shred -u /etc/automaton/secrets/backup-key`. Updates and nightly backups keep working: they only need `/etc/automaton/backup-recipient`, never create a new key while it exists, and keep encrypting to the same recipient. Do not delete the recipient file.
+A new install shows the private key once during setup (**Save your backup key**) and deletes the server's copy when you confirm. If you skipped that step, or on an older install, the key is still in `/etc/automaton/secrets/backup-key` and the Backups page warns about it with the commands to read and remove it. Once you have saved it (`sudo cat /etc/automaton/secrets/backup-key` into your password manager) and checked that you can read it back, remove it: `sudo shred -u /etc/automaton/secrets/backup-key`. Updates and nightly backups keep working: they only need `/etc/automaton/backup-recipient`, never create a new key while it exists, and keep encrypting to the same recipient. Do not delete the recipient file.
 
 ## Alerts when something is missing
 

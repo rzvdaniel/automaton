@@ -29,7 +29,7 @@ less install-automaton.sh
 sudo bash install-automaton.sh --domain example.com --email you@example.com --quiet
 ```
 
-The installer checks DNS first and tells you which names to fix. It installs Docker if needed and starts the server. `--quiet` keeps the one-time setup link and the backup key out of the terminal: you read the token from a file in step 3, and the backup key stays in the root-only file `/etc/automaton/secrets/backup-key`. Copy that file to a password manager, then delete it from the server.
+The installer checks DNS first and tells you which names to fix. It installs Docker if needed and starts the server. `--quiet` keeps the one-time setup link out of the terminal: you read the token from a file in step 3. The installer never prints the backup key: after the first administrator signs in, Studio shows it once on a **Save your backup key** step. Save it in a password manager, tick the box and continue; the server then deletes its copy. If you skip the step, the key stays in the root-only file `/etc/automaton/secrets/backup-key` and the Backups page keeps warning.
 
 Check it:
 

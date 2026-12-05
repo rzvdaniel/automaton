@@ -60,7 +60,7 @@ async function submit() {
     setupToken.value = ''
     password.value = ''
     confirmPassword.value = ''
-    await router.replace('/login?setup=complete')
+    await router.replace({ path: '/login', query: { setup: 'complete', redirect: '/install/backup-key' } })
   } catch (cause) {
     error.value = axios.isAxiosError(cause) && typeof cause.response?.data?.message === 'string'
       ? cause.response.data.message : 'Setup could not be completed. Check your entries and retry.'

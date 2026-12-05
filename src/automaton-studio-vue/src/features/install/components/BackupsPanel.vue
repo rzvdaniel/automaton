@@ -220,8 +220,9 @@ async function copy(command: string) {
       </div>
 
       <Message v-if="status.backupRecipient && status.backupKeyCommand" severity="warn" :closable="false" data-test="backup-key-on-server">
-        The private backup key is still on this server, so anyone who breaks in could decrypt the backups. Save it in a password manager, then remove it from the server:
-        <code>{{ status.backupKeyCommand }}</code>
+        The private backup key is still on this server, so anyone who breaks in could decrypt the backups. Save it in a password manager, then remove it from the server.
+        <div class="mt-2">Read it: <code data-test="backup-key-read-command">{{ status.backupKeyCommand }}</code></div>
+        <div v-if="status.backupKeyRemoveCommand" class="mt-2">Remove it: <code data-test="backup-key-remove-command">{{ status.backupKeyRemoveCommand }}</code></div>
         <div class="mt-2"><code>{{ status.backupRecipient }}</code></div>
       </Message>
       <Message v-else-if="status.backupRecipient" severity="info" :closable="false" data-test="backup-key-off-server">
