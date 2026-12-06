@@ -8,7 +8,7 @@ public sealed record RestoreCheckResult(string State, DateTimeOffset? CheckedAt,
 public sealed record RestoreCheckStatus(bool Enabled, string Schedule, DateTimeOffset? NextRunAt, RestoreCheckResult? Latest,
     IReadOnlyList<RestoreCheckResult> History, bool TriggerAvailable, bool RequestPending)
 {
-    public bool NeverRan => Latest is null;
+    public bool NeverRan => Latest is null && History.Count == 0;
     public bool Failed => Latest?.State == "failed";
 }
 
