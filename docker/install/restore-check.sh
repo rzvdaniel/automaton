@@ -65,7 +65,40 @@ apply_settings() {
     printf 'check=%s\nschedule=%s\n' "$new_check" "$new_schedule" > "$settings_file.tmp"
     mv -f -- "$settings_file.tmp" "$settings_file"
     install_timer
-    if [[ "$new_check" == off ]]; then record off 'Restore checks are switched off.' '' '' '' '' '' false; fi
+    if [[ "$new_check" == off ]]; then
+        record off 'Restore checks are switched off.' '' '' '' '' '' false
+    else
+        record_settings
+    fi
+}
+
+# Keeps backup.json in step with the saved setting, schedule and next run without adding a result.
+record_settings() {
+    local next_raw next_run=''
+    next_raw=$(systemctl show automaton-restore-check.timer -p NextElapseUSecRealtime --value 2>/dev/null || true)
+    if [[ -n "$next_raw" && "$next_raw" != n/a ]]; then
+        next_run=$(date -u -d "$next_raw" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || true)
+    fi
+    install -d -m 0755 "$status_dir"
+    python3 - "$status_dir/backup.json" "$next_run" "$schedule" <<'PY'
+import json, os, sys, tempfile
+target, next_run, schedule = sys.argv[1:]
+try:
+    status = json.load(open(target))
+except (OSError, ValueError):
+    status = {}
+current = status.get('restoreCheck') or {}
+current.update(enabled=True, schedule=schedule, nextRunAt=next_run or None)
+if current.get('state') == 'off':
+    current['state'] = 'pending'
+    current['message'] = 'Restore checks are switched on; the next run is scheduled.'
+status['restoreCheck'] = current
+fd, temporary = tempfile.mkstemp(dir=os.path.dirname(target))
+with os.fdopen(fd, 'w') as stream:
+    json.dump(status, stream, indent=2)
+os.chmod(temporary, 0o644)
+os.replace(temporary, target)
+PY
 }
 
 install_timer() {
@@ -177,7 +210,7 @@ result = {
     'encryptedFileTested': encrypted == 'true',
 }
 history = [result] + list(previous.get('history', []))
-status['restoreCheck'] = dict(result, schedule=schedule, nextRunAt=next_run or None, history=history[:int(limit)])
+status['restoreCheck'] = dict(result, enabled=state != 'off', schedule=schedule, nextRunAt=next_run or None, history=history[:int(limit)])
 fd, temporary = tempfile.mkstemp(dir=os.path.dirname(target))
 with os.fdopen(fd, 'w') as stream:
     json.dump(status, stream, indent=2)

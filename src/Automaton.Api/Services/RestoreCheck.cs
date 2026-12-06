@@ -33,8 +33,8 @@ public static class RestoreCheck
         var latest = file is null ? null : ToResult(file);
         var history = (file?.History ?? []).Select(ToResult).Take(HistoryLimit).ToList();
         var schedule = settings?.Schedule ?? (IsValidSchedule(file?.Schedule) ? file!.Schedule! : DefaultSchedule);
-        var enabled = settings?.Enabled ?? latest?.State != "off";
-        return new(enabled, schedule, file?.NextRunAt, latest is { State: "off" } ? null : latest, history,
+        var enabled = settings?.Enabled ?? file?.Enabled ?? latest?.State != "off";
+        return new(enabled, schedule, file?.NextRunAt, latest is { State: "off" or "pending" } ? null : latest, history,
             Directory.Exists(requests), File.Exists(Path.Combine(requests, RunRequestFile)));
     }
 
@@ -112,6 +112,7 @@ public static class RestoreCheck
 
     private sealed class StatusFile
     {
+        public bool? Enabled { get; init; }
         public string? State { get; init; }
         public DateTimeOffset? CheckedAt { get; init; }
         public string? Message { get; init; }
