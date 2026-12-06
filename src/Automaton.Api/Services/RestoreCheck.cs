@@ -33,10 +33,13 @@ public static class RestoreCheck
         var latest = file is null ? null : ToResult(file);
         var history = (file?.History ?? []).Select(ToResult).Take(HistoryLimit).ToList();
         var schedule = settings?.Schedule ?? (IsValidSchedule(file?.Schedule) ? file!.Schedule! : DefaultSchedule);
-        var enabled = settings?.Enabled ?? file?.Enabled ?? latest?.State != "off";
+        var enabled = IsEnabled(settings, file, latest);
         return new(enabled, schedule, file?.NextRunAt, latest is { State: "off" or "pending" } ? null : latest, history,
             Directory.Exists(requests), File.Exists(Path.Combine(requests, RunRequestFile)));
     }
+
+    private static bool IsEnabled(RestoreCheckSettingsRequest? settings, StatusFile? file, RestoreCheckResult? latest)
+        => settings?.Enabled ?? file?.Enabled ?? latest?.State != "off";
 
     private static async Task<StatusFile?> ReadFileAsync(IConfiguration configuration, CancellationToken token)
     {
