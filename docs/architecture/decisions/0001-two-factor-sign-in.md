@@ -4,7 +4,7 @@ Status: proposed, revised 7 December 2026 (first version 6 December; two indepen
 
 ## Context
 
-- Password sign-in: `AccountController.LoginUser` sends `SignInUserQuery` through MediatR to `SignInUserQueryHandler`, which calls `SignInManager.CheckPasswordSignInAsync(lockoutOnFailure: true)` and then `AuthTokenService.IssueForUserAsync`. `GitHubAuthController` calls the same method and links accounts by email; the plan is to remove it first, as its own issue, once the owner confirms.
+- Password sign-in: `AccountController.LoginUser` sends `SignInUserQuery` through MediatR to `SignInUserQueryHandler`, which calls `SignInManager.CheckPasswordSignInAsync(lockoutOnFailure: true)` and then `AuthTokenService.IssueForUserAsync`. `GitHubAuthController` calls the same method, skips the lockout and links accounts by email. **Precondition:** it is removed (planned as its own issue, once the owner confirms) or routed through `SecondFactorVerifier` before two-factor ships; until then the second step can be bypassed.
 - Sessions are our JWT plus refresh token, not the Identity cookie, so `TwoFactorSignInAsync` does not apply. `ApplicationUser.TwoFactorEnabled` exists, nothing uses it, and it stays unused: our own table is the source of truth.
 - `Automaton.Identity` is referenced by Api and Worker and cannot reference Api. `AuthTokenService`, `JsonWebToken`, `IAuditEventService` and the existing `ISecretProtector` (Data Protection) are in Api. Entities and migrations live in `Automaton.Infrastructure`.
 - Installs already persist Data Protection keys (`DataProtection__KeysPath`, a volume) and the readiness check reports "Persistent keys" when missing; GitHub tokens and MCP login already depend on them.
@@ -46,9 +46,9 @@ Registered by `AddAutomatonTwoFactor()` in the **API only**; the Worker does not
 
 | Port | Adapter | Why a port |
 |---|---|---|
-| `ISessionIssuer` (issue a session for a user, revoke a user's refresh tokens) | `AuthTokenSessionIssuer` in Api over `AuthTokenService`; also does the "last sign-in" update the password path does | `AuthTokenService` is in Api |
+| `ISessionIssuer` (issue a session for a user, revoke a user's refresh tokens) | `AuthTokenSessionIssuer` in Api over `AuthTokenService`; also does the "last sign-in" update (`UsersService.MarkSuccessfulLoginAsync`). The password path no longer calls it itself, and never when it returns a challenge. | `AuthTokenService` is in Api |
 | `ITwoFactorAudit` | adapter in Api over `IAuditEventService` | `IAuditEventService` is in Api |
-| `ISecretProtector` (defined in Identity) | adapter in Api over the existing Data Protection helper, with its own purpose string | the helper is in Api |
+| `ISecretProtector` (defined in Identity) | adapter in Api over the existing Data Protection helper, with the purpose string `Automaton.TwoFactor.Secret` (keys use application name `Automaton.Api`) | the helper is in Api |
 
 Everything else (database, time via `TimeProvider`, `UserManager`) is used directly.
 
@@ -66,20 +66,20 @@ Everything else (database, time via `TimeProvider`, `UserManager`) is used direc
 
 ## Rules
 
-- **Own failure counter.** Wrong codes count against `UserTwoFactor`, not the password lockout. A correct password never clears it, so having the password does not allow unlimited code guessing. Five wrong codes on one challenge consume it; the account locks for the configured time. The lock is checked again in the second step.
-- **Single-use challenges.** A challenge is a random token stored hashed. Verification consumes it with one conditional update (`consumed at` still null and not expired), so a stolen or replayed token cannot mint a second session, and a reset or lockout deletes the user's open challenges.
-- **Replay.** A code is accepted only for a time step greater than the last accepted one (window: the current step and one before), and the save checks the row version, so racing requests cannot use one code twice. Using a recovery code is one conditional update (`used at` null).
+- **Own failure counter.** Wrong codes count against `UserTwoFactor`, not the password lockout. A correct password never clears it, so having the password does not allow unlimited code guessing. Five wrong codes on one challenge consume it. Further failures add a short, increasing delay instead of a hard lock, and a valid recovery code is still accepted during the delay, so someone with only the password cannot lock the real user out. The delay is checked again in the second step.
+- **Single-use challenges.** A challenge is a random token stored hashed. Verification consumes it with one conditional update (`consumed at` still null and not expired), so a stolen or replayed token cannot mint a second session. The same update also requires the user's `UserTwoFactor` to still be `Enabled`, so a reset that races with a verification wins; a reset also deletes the user's open challenges.
+- **Replay.** A code is accepted only for a time step greater than the last accepted one, within one step either side of now (phones that run ahead or behind still work). The row version is a concurrency token and a `DbUpdateConcurrencyException` counts as a refusal, so racing requests cannot use one code twice. Using a recovery code is one conditional update (`used at` null); success means exactly one row changed, as in `ApplicationDbContext.RunnerAdmission.cs`.
 - **Fail closed.** If the database, the protector or the clock fails, sign-in is refused. If the secret cannot be decrypted (keys lost), the authenticator code is refused and the account is not changed, so recovery codes still work; the failure is audited.
 - **Secrets.** Never in logs, audit metadata, exceptions or error bodies. Recovery codes are shown once, at confirmation and after regeneration. Compare in constant time.
-- **Enrolment needs a session.** Only a signed-in user can start it. The secret stays pending until a valid code confirms it. Requiring two-factor for administrators is not in this release: it needs forced enrolment, which an attacker with only the password could claim.
-- **Reset.** An administrator can reset another user (not themselves) and must send their own current code with the request; the reset is audited and revokes the target's refresh tokens. The host operator runs `docker/install/reset-two-factor.sh <email>`, which runs a command in the API container that calls the same `TwoFactorReset`; there is no watcher and no mounted folder. Access tokens already issued stay valid until they expire, as after a password reset today; this is documented.
-- **Rate limits.** ASP.NET rate limiting on the two-factor endpoints, per IP and per account.
+- **Enrolment needs a session.** Only a signed-in user can start it. The secret stays pending until a valid code confirms it. `ApplicationUser.TwoFactorEnabled` stays false, so Identity's own behaviour does not change. Requiring two-factor for administrators is not in this release: it needs forced enrolment, which an attacker with only the password could claim.
+- **Reset.** An administrator can reset another user (not themselves) and must send their own current code with the request; the reset is audited and revokes the target's refresh tokens. The host operator runs `docker/install/reset-two-factor.sh <email>`, which runs `docker compose exec api dotnet Automaton.Api.dll reset-two-factor <email>`. `Program.cs` gets one branch: for those arguments it builds the app without the migrate and initialise steps, resolves `TwoFactorReset`, runs it as the host operator and exits with a status code. There is no watcher and no mounted folder. Access tokens already issued stay valid until they expire, as after a password reset today; this is documented.
+- **Rate limits.** ASP.NET rate limiting on the two-factor endpoints, keyed by IP and, once a challenge is resolved, by its user id.
 - **Small methods.** Complexity below 15 (`CA1502`). No MediatR.
 
 ## Tests
 
-- **Unit, no server:** `TotpAlgorithm` against the RFC vectors; the verifier, enrolment and reset with an in-memory database and a fake clock. Each outcome: no two-factor, challenge, right code, wrong code, replayed step, recovery code once, expired or reused challenge, locked account, five wrong codes, password login not clearing the counter, undecryptable secret with recovery code, concurrent use of one code.
-- **`Automaton.Architecture.Tests`:** `Automaton.Identity` does not reference `Automaton.Api` (exists). New source-scan tests: files under `TwoFactor` use none of `Microsoft.AspNetCore.Mvc`, `Automaton.Api` or `MediatR`; only `AuthTokenSessionIssuer` calls `IssueForUserAsync`.
+- **Unit, no server:** `TotpAlgorithm` against the RFC vectors; the verifier, enrolment and reset against SQLite in memory (the EF InMemory provider cannot run the conditional updates) and a fake clock. Each outcome: no two-factor, challenge, right code, wrong code, replayed step, recovery code once, expired or reused challenge, locked account, five wrong codes, password login not clearing the counter, a recovery code accepted during the delay, a reset racing a verification, a phone one step ahead, undecryptable secret with recovery code, concurrent use of one code.
+- **`Automaton.Architecture.Tests`:** `Automaton.Identity` does not reference `Automaton.Api` (exists). New source-scan tests: files under `TwoFactor` use none of `Microsoft.AspNetCore.Mvc`, `Automaton.Api` or `MediatR`; only `AuthTokenSessionIssuer` calls `IssueForUserAsync` (this fails while `GitHubAuthController` still does, which enforces the precondition).
 - **Release check:** a real install proves enrol, challenge, wrong code, recovery code once, and the host reset (#2266).
 
 ## Alternatives rejected
@@ -104,4 +104,4 @@ Everything else (database, time via `TimeProvider`, `UserManager`) is used direc
 
 ## Revision
 
-7 December 2026: replaced the aggregate, domain events, registry, folder watcher and most interfaces with concrete classes and three ports. Added: its own failure counter, single-use stored challenges, a strictly increasing time step, no state change on decrypt failure, step-up for disable and regenerate, reset by an administrator needing their own code, API-only registration, rate limits, and the removal of the GitHub bypass. Deferred: forced two-factor for administrators, domain events, passkeys, company login, email link.
+7 December 2026: replaced the aggregate, domain events, registry, folder watcher and most interfaces with concrete classes and three ports. Added: its own failure counter, single-use stored challenges, a strictly increasing time step, no state change on decrypt failure, step-up for disable and regenerate, reset by an administrator needing their own code, API-only registration, rate limits, and the GitHub bypass as a precondition. Second round: a real host-reset command, delay instead of a lock, one step of skew either side, SQLite for the conditional-update tests, reset winning races. Deferred: forced two-factor for administrators, domain events, passkeys, company login, email link.
