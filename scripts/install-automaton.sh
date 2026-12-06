@@ -61,7 +61,7 @@ for dir in "$install_dir" "$config_dir"; do
     [[ ! -L "$dir" ]] || { echo 'Installation/configuration directories must not be symlinks.' >&2; exit 1; }
 done
 exec 9>/run/lock/automaton-install.lock
-flock -n 9 || { echo 'Another installer is running.' >&2; exit 1; }
+flock -w "${AUTOMATON_LOCK_WAIT_SECONDS:-60}" 9 || { echo 'Another installer is running.' >&2; exit 1; }
 unset API_IMAGE WORKER_IMAGE STUDIO_IMAGE STORE_IMAGE RESPONDER_IMAGE POSTGRES_IMAGE RABBITMQ_IMAGE TRAEFIK_IMAGE RUNNER_IMAGE
 compose=(docker compose --project-directory "$install_dir" --env-file "$install_dir/release.env" --env-file "$install_dir/.env" -f "$install_dir/compose.yaml")
 if [[ -e "$install_dir/compose.override.yaml" || -L "$install_dir/compose.override.yaml" ]]; then

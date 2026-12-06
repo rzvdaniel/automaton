@@ -533,6 +533,7 @@ on_failure() {
     echo "--- last lines of the install log (it holds no secrets)"
     remote "tail -n 40 /var/log/automaton-install.log | grep -viE 'token|secret|password|key|link|code='" 2>/dev/null || true
     low_memory_note
+    remote 'echo "--- holder of /run/lock/automaton-install.lock"; (lslocks 2>/dev/null | grep -F automaton-install.lock) || fuser -v /run/lock/automaton-install.lock 2>&1 || echo "no process holds it now"' 2>/dev/null || true
 }
 
 # healthy-wait:begin
@@ -1095,6 +1096,7 @@ REMOTE
     remote "printf 'keep=14\\ntime=01:00\\n' > /etc/automaton/backup-settings" || fail 'Backup settings check: could not save the settings'
 
     step "Upgrade $first to $VERSION"
+    wait_install_lock
     if $use_bundle; then
         scp "${ssh_opts[@]}" "$BUNDLE_ARCHIVE" "root@$ip:/root/automaton-server.tar.gz" >/dev/null
         scp "${ssh_opts[@]}" "$BUNDLE_CHECKSUM" "root@$ip:/root/automaton-server.tar.gz.sha256" >/dev/null

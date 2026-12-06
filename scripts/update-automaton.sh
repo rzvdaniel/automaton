@@ -49,7 +49,7 @@ backup_root=${backup_root:-$install_dir/backups}
 [[ "$keep_backups" =~ ^[1-9][0-9]*$ ]] || { echo '--keep-backups must be 1 or more.' >&2; exit 1; }
 
 exec 9>/run/lock/automaton-install.lock
-flock -n 9 || { echo 'Another installation or update is running.' >&2; exit 1; }
+flock -w "${AUTOMATON_LOCK_WAIT_SECONDS:-60}" 9 || { echo 'Another installation or update is running.' >&2; exit 1; }
 for file in "$install_dir/release.env" "$install_dir/compose.yaml" "$install_dir/.env" "$config_dir/installation.json" "$config_dir/appsettings.Production.json"; do
     [[ -f "$file" && ! -L "$file" ]] || { echo "Existing installation is incomplete: $file. Restore it from backup." >&2; exit 1; }
 done
