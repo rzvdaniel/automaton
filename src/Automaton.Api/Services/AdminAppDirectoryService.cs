@@ -145,6 +145,7 @@ public sealed class AdminAppDirectoryService(ApplicationDbContext db, AdminAutho
     private static readonly string[] MentionablePermissions =
     [
         AppPermissionApproval.BackupsRead,
+        AppPermissionApproval.BackupsCheck,
         AppPermissionApproval.BackupsRun,
         AppPermissionApproval.BackupsRestore,
         AppPermissionApproval.ServerRestart,

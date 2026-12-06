@@ -3,6 +3,7 @@
 # counts with the live database, read every app-data archive to the end, and record the result in status/backup.json.
 #
 #   restore-check.sh                  run one check now
+#   restore-check.sh --apply-settings apply a change of the setting or schedule requested from Studio or an app
 #   restore-check.sh --install-timer  install the weekly timer and the unit that runs a check requested from Studio or the CLI
 set -euo pipefail
 umask 077
@@ -13,11 +14,12 @@ while (($#)); do
     case "$1" in
         --install-dir) install_dir="${2:?Missing installation directory}"; shift 2 ;;
         --install-timer) mode=timer; shift ;;
+        --apply-settings) mode=settings; shift ;;
         --help) sed -n '2,6p' "$0"; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 2 ;;
     esac
 done
-[[ $EUID -eq 0 || $mode != timer ]] || { echo 'Run as root (sudo).' >&2; exit 1; }
+[[ $EUID -eq 0 || ( $mode != timer && $mode != settings ) ]] || { echo 'Run as root (sudo).' >&2; exit 1; }
 [[ -r "$install_dir/release.env" && -r "$install_dir/.env" ]] || { echo "No Automaton installation found in $install_dir." >&2; exit 1; }
 
 backup_root="$install_dir/backups/nightly"
@@ -26,6 +28,7 @@ config_dir=${config_dir:-/etc/automaton}
 status_dir="$config_dir/status"
 request_dir=${AUTOMATON_BACKUP_REQUEST_DIR:-/var/lib/automaton/backup/requests}
 settings_file="$config_dir/restore-check-settings"
+settings_request="$request_dir/restore-check-settings.json"
 identity_file="$config_dir/secrets/backup-key"
 postgres_image=$(grep -m1 '^POSTGRES_IMAGE=' "$install_dir/release.env" | cut -d= -f2-)
 age_image=$(grep -m1 '^AGE_IMAGE=' "$install_dir/release.env" | cut -d= -f2- || true)
@@ -48,6 +51,55 @@ load_settings() {
     schedule=$saved_schedule
 }
 # settings:end
+
+# The API only drops restore-check-settings.json; this root unit validates it again before anything is saved.
+apply_settings() {
+    local request values new_check new_schedule
+    request=$(cat -- "$settings_request" 2>/dev/null) || true
+    rm -f -- "$settings_request"
+    values=$(python3 -c 'import json, sys; d = json.loads(sys.argv[1]); print(d.get("check", ""), d.get("schedule", ""))' "$request" 2>/dev/null) \
+        || { echo 'Ignored an unreadable restore check settings request.' >&2; return 1; }
+    read -r new_check new_schedule <<<"$values"
+    [[ "$new_check" =~ ^(on|off)$ && "$new_schedule" =~ ^(daily|weekly|monthly)$ ]] \
+        || { echo 'Ignored an invalid restore check settings request.' >&2; return 1; }
+    printf 'check=%s\nschedule=%s\n' "$new_check" "$new_schedule" > "$settings_file.tmp"
+    mv -f -- "$settings_file.tmp" "$settings_file"
+    install_timer
+    if [[ "$new_check" == off ]]; then
+        record off 'Restore checks are switched off.' '' '' '' '' '' false
+    else
+        record_settings
+    fi
+}
+
+# Keeps backup.json in step with the saved setting, schedule and next run without adding a result.
+record_settings() {
+    local next_raw next_run=''
+    next_raw=$(systemctl show automaton-restore-check.timer -p NextElapseUSecRealtime --value 2>/dev/null || true)
+    if [[ -n "$next_raw" && "$next_raw" != n/a ]]; then
+        next_run=$(date -u -d "$next_raw" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || true)
+    fi
+    install -d -m 0755 "$status_dir"
+    python3 - "$status_dir/backup.json" "$next_run" "$schedule" <<'PY'
+import json, os, sys, tempfile
+target, next_run, schedule = sys.argv[1:]
+try:
+    status = json.load(open(target))
+except (OSError, ValueError):
+    status = {}
+current = status.get('restoreCheck') or {}
+current.update(enabled=True, schedule=schedule, nextRunAt=next_run or None)
+if current.get('state') == 'off':
+    current['state'] = 'pending'
+    current['message'] = 'Restore checks are switched on; the next run is scheduled.'
+status['restoreCheck'] = current
+fd, temporary = tempfile.mkstemp(dir=os.path.dirname(target))
+with os.fdopen(fd, 'w') as stream:
+    json.dump(status, stream, indent=2)
+os.chmod(temporary, 0o644)
+os.replace(temporary, target)
+PY
+}
 
 install_timer() {
     load_settings "$settings_file"
@@ -100,11 +152,32 @@ TriggerLimitIntervalSec=0
 [Install]
 WantedBy=multi-user.target
 UNIT
+    cat > /etc/systemd/system/automaton-restore-check-settings.service <<UNIT
+[Unit]
+Description=Apply restore check settings requested from Studio or an app
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env bash $install_dir/restore-check.sh --install-dir $install_dir --apply-settings
+UNIT
+    cat > /etc/systemd/system/automaton-restore-check-settings.path <<UNIT
+[Unit]
+Description=Watch for Automaton restore check settings requests
+
+[Path]
+PathExists=$settings_request
+Unit=automaton-restore-check-settings.service
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    chmod 0644 /etc/systemd/system/automaton-restore-check-settings.service /etc/systemd/system/automaton-restore-check-settings.path
     chmod 0644 /etc/systemd/system/automaton-restore-check{,-request}.service /etc/systemd/system/automaton-restore-check.timer /etc/systemd/system/automaton-restore-check-request.path
     systemctl daemon-reload
-    systemctl enable automaton-restore-check.timer automaton-restore-check-request.path >/dev/null
+    systemctl enable automaton-restore-check.timer automaton-restore-check-request.path automaton-restore-check-settings.path >/dev/null
     systemctl restart automaton-restore-check.timer
-    systemctl start automaton-restore-check-request.path
+    systemctl start automaton-restore-check-request.path automaton-restore-check-settings.path
     echo "Restore checks enabled (automaton-restore-check.timer, $schedule)."
 }
 
@@ -137,7 +210,7 @@ result = {
     'encryptedFileTested': encrypted == 'true',
 }
 history = [result] + list(previous.get('history', []))
-status['restoreCheck'] = dict(result, schedule=schedule, nextRunAt=next_run or None, history=history[:int(limit)])
+status['restoreCheck'] = dict(result, enabled=state != 'off', schedule=schedule, nextRunAt=next_run or None, history=history[:int(limit)])
 fd, temporary = tempfile.mkstemp(dir=os.path.dirname(target))
 with os.fdopen(fd, 'w') as stream:
     json.dump(status, stream, indent=2)
@@ -309,5 +382,6 @@ run_check() {
 
 case "$mode" in
     timer) install_timer ;;
+    settings) apply_settings ;;
     check) load_settings "$settings_file"; run_check ;;
 esac

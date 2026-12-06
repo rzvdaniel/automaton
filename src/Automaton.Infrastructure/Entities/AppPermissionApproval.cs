@@ -6,6 +6,7 @@ namespace Automaton.Api.Entities;
 public sealed class AppPermissionApproval
 {
     public const string BackupsRead = "backups:read";
+    public const string BackupsCheck = "backups:check";
     public const string BackupsRun = "backups:run";
     public const string BackupsRestore = "backups:restore";
     public const string ServerRestart = "server:restart";

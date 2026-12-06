@@ -67,6 +67,7 @@ public class NotificationService(
             result.AddRange(await RunnersOfflineAsync(token));
             result.AddRange(await CertificatesAsync(token));
             if (await BackupFailedAsync(token) is { } backup) result.Add(backup);
+            if (RestoreCheckFailed(await RestoreCheck.ReadAsync(configuration, token)) is { } restore) result.Add(restore);
         }
         var apps = await new AppListingService(db, authorization).ListAsync(null, token);
         var failing = HomeNeedsYouService.AppCards(apps).ToList();
@@ -117,6 +118,12 @@ public class NotificationService(
         return Make(NotificationKinds.BackupFailed, NotificationSeverity.Warning, "The last backup failed", backup.LastError!,
             "Open backups", "/admin/backups", [backup.LastAttemptAt?.UtcTicks.ToString() ?? "failed"]);
     }
+
+    internal static (NotificationItem, string)? RestoreCheckFailed(RestoreCheckStatus status)
+        => !status.Enabled || !status.Failed ? null
+            : Make(NotificationKinds.RestoreCheckFailed, NotificationSeverity.Warning, "The last backup did not restore",
+                status.Latest?.Message ?? "The restore check failed.", "Open backups", "/admin/backups",
+                [status.Latest?.CheckedAt?.UtcTicks.ToString() ?? "failed"]);
 
     private static (NotificationItem, string) Make(string kind, string severity, string title, string detail, string label, string path,
         IReadOnlyList<string> fingerprint, int count = 1, IReadOnlyList<string>? subjects = null)

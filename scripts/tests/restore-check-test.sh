@@ -110,4 +110,11 @@ export -f docker
 run_check >/dev/null
 unset -f docker
 [[ $(state state) == off ]] || fail 'the setting off must show off in backup.json'
+
+# Switching the check back on must show on, with the new schedule, in backup.json.
+status_dir=$config/status schedule=daily
+systemctl() { echo 'Mon 2030-01-07 03:00:00 UTC'; }
+eval "$(sed -n '/^record_settings() {/,/^}/p' "$repo/docker/install/restore-check.sh")"
+record_settings
+[[ $(state enabled) == True && $(state schedule) == daily && $(state state) == pending ]] || fail 'switching on must update backup.json'
 echo PASS
