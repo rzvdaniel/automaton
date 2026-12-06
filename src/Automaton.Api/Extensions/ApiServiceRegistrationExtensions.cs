@@ -297,6 +297,8 @@ internal static class ApiAuthorizationRegistration
 
             AppPermissionAuthenticationOptions.AddPermissionPolicy(options,
                 AppPermissionAuthenticationOptions.BackupsReadPolicy, AppPermissionApproval.BackupsRead);
+            AppPermissionAuthenticationOptions.AddPermissionPolicy(options,
+                AppPermissionAuthenticationOptions.BackupsCheckPolicy, AppPermissionApproval.BackupsCheck);
             AppPermissionAuthenticationOptions.AddAppOnlyPermissionPolicy(options,
                 AppPermissionAuthenticationOptions.BackupsRunPolicy, AppPermissionApproval.BackupsRun);
             AppPermissionAuthenticationOptions.AddAppOnlyPermissionPolicy(options,

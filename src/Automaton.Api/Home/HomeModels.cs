@@ -23,6 +23,7 @@ public static class HomeCardKeys
     public const string NoRunner = "no-runner";
     public const string NoSmtp = "no-smtp";
     public const string NoBackup = "no-backup";
+    public const string RestoreCheck = "restore-check";
     public const string PermissionRequests = "permission-requests";
     public const string ServerUpdate = "server-update";
     public const string RunnerUpdate = "runner-update";

@@ -42,8 +42,21 @@ public class HomeNeedsYouService(
         if (!BackupRecent(await InstallationBackups.ReadAsync(configuration, token)))
             cards.Add(new(HomeCardKeys.NoBackup, HomeCardKeys.NoBackup, "info", "Back up this server",
                 "No recent successful backup was found.", "Open backups", "/admin/backups", true));
+        if (RestoreCheckCard(await RestoreCheck.ReadAsync(configuration, token)) is { } restoreCheck) cards.Add(restoreCheck);
         cards.AddRange(await CatalogCardsAsync(userId, token));
         return cards;
+    }
+
+    internal static HomeCard? RestoreCheckCard(RestoreCheckStatus status)
+    {
+        if (!status.Enabled) return null;
+        if (status.Failed)
+            return new(HomeCardKeys.RestoreCheck, HomeCardKeys.RestoreCheck, "warn", "The last backup did not restore",
+                status.Latest?.Message ?? "The restore check failed.", "Open backups", "/admin/backups", false);
+        return status.NeverRan
+            ? new(HomeCardKeys.RestoreCheck, HomeCardKeys.RestoreCheck, "info", "No backup has been proven yet",
+                "The restore check has not run. It restores the latest backup into a throwaway database to prove it works.", "Open backups", "/admin/backups", false)
+            : null;
     }
 
     /// <summary>A card for each installation readiness check that reports an error. Backups have their own card. Home only: it opens a broker connection, so notifications do not run it.</summary>

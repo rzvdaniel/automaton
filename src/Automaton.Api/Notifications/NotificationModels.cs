@@ -24,6 +24,7 @@ public static class NotificationKinds
     public const string RunnerOffline = "runner-offline";
     public const string CertificateExpiring = "certificate-expiring";
     public const string BackupFailed = "backup-failed";
+    public const string RestoreCheckFailed = "restore-check-failed";
 
     /// <summary>Kinds that live in the feed, so Home does not repeat them as Needs-you cards.</summary>
     public static readonly IReadOnlySet<string> InFeed = new HashSet<string>(StringComparer.Ordinal)
