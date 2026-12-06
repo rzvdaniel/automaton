@@ -100,7 +100,7 @@ public sealed class MachineApplicationStorageCleanup
         }
     }
 
-    private static bool IsOwnedVolume(string json, Guid appId, string volume)
+    internal static bool IsOwnedVolume(string json, Guid appId, string volume)
     {
         try
         {

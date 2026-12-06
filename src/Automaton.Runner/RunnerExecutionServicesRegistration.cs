@@ -23,6 +23,8 @@ internal static class RunnerExecutionServicesRegistration
         services.AddSingleton<HostContainerBuildCleanupService>();
         services.AddSingleton<HostContainerResultNotifier>();
         services.AddSingleton<HostContainerExecutionApiClient>();
+        services.AddSingleton<AppVolumeFiles>();
+        services.AddSingleton<AppFilesTunnelHandler>();
         services.AddSingleton<RunnerTunnel>();
         services.AddSingleton<IRunnerExecutionExecutor, RunnerExecutionExecutor>();
         services.AddSingleton<RunnerFileTransferExecutor>();

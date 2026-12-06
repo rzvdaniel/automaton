@@ -141,6 +141,7 @@ namespace Automaton.Api.Services
                 ActivityType.AppPublished => $"Published app '{entityName}'",
                 ActivityType.AppUnpublished => $"Unpublished app '{entityName}'",
                 ActivityType.AppDataGrantAdded => $"Granted access to data of app '{entityName}'",
+                ActivityType.AppFilesAccessed => $"Looked at data files of app '{entityName}'",
                 ActivityType.AppDataGrantRemoved => $"Removed access to data of app '{entityName}'",
                 _ => $"Performed action on '{entityName}'"
             };

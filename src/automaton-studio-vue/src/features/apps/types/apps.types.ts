@@ -730,3 +730,18 @@ export interface MyTeam {
   id: string
   displayName: string
 }
+
+export interface AppFileEntry {
+  name: string
+  kind: 'file' | 'folder' | 'link'
+  size: number | null
+  modified: string | null
+}
+
+export interface AppFileListing {
+  volume: string
+  volumes: string[]
+  path: string
+  totalBytes: number | null
+  entries: AppFileEntry[]
+}

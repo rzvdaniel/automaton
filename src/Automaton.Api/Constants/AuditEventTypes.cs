@@ -12,6 +12,7 @@ public static class AuditEventTypes
     public const string AppDataGrantAdded = "AppDataGrantAdded";
     public const string AppRestartedForSecrets = "AppRestartedForSecrets";
     public const string AppDataGrantRemoved = "AppDataGrantRemoved";
+    public const string AppFilesAccessed = "AppFilesAccessed";
     public const string AppEmailSent = "AppEmailSent";
     public const string AppEmailRefused = "AppEmailRefused";
     public const string NotifyRecipientsChanged = "NotifyRecipientsChanged";

@@ -17,14 +17,17 @@ internal sealed class RunnerTunnelRequestHandler
     private readonly TunnelForwarderConfig config;
     private readonly RunnerAppSlots slots;
     private readonly MachineStaticSitePublisher? staticSitePublisher;
+    private readonly AppFilesTunnelHandler? appFiles;
     private readonly HttpMessageInvoker invoker;
     private readonly ForwarderRequestConfig requestConfig;
 
     public RunnerTunnelRequestHandler(
         IHttpForwarder forwarder,
         TunnelForwarderConfig config,
-        MachineStaticSitePublisher? staticSitePublisher)
+        MachineStaticSitePublisher? staticSitePublisher,
+        AppFilesTunnelHandler? appFiles = null)
     {
+        this.appFiles = appFiles;
         this.forwarder = forwarder;
         this.config = config;
         this.staticSitePublisher = staticSitePublisher;
@@ -62,7 +65,12 @@ internal sealed class RunnerTunnelRequestHandler
             return;
         }
 
-        try { await ForwardAsync(context); }
+        try
+        {
+            if (appFiles is not null && context.Request.Headers[TunnelHeaders.Destination] == TunnelDestinations.AppFiles)
+                await appFiles.HandleAsync(context);
+            else await ForwardAsync(context);
+        }
         finally { CompleteRequest(); }
     }
 

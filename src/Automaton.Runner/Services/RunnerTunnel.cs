@@ -19,7 +19,8 @@ namespace Automaton.Runner.Console.Services;
 public sealed class RunnerTunnel(
     ConfigurationService configService,
     IOptions<TunnelForwarderConfig> options,
-    MachineStaticSitePublisher? staticSitePublisher = null) : IAsyncDisposable
+    MachineStaticSitePublisher? staticSitePublisher = null,
+    AppFilesTunnelHandler? appFiles = null) : IAsyncDisposable
 {
     internal const string ConnectPath = "api/runner-tunnel/connect";
     private static readonly Serilog.ILogger Logger = Log.ForContext<RunnerTunnel>();
@@ -155,7 +156,7 @@ public sealed class RunnerTunnel(
         });
         var built = builder.Build();
         handler = new RunnerTunnelRequestHandler(
-            built.Services.GetRequiredService<Yarp.ReverseProxy.Forwarder.IHttpForwarder>(), config, staticSitePublisher)
+            built.Services.GetRequiredService<Yarp.ReverseProxy.Forwarder.IHttpForwarder>(), config, staticSitePublisher, appFiles)
         {
             TryBeginRequest = () => TryBeginRequest(),
             CompleteRequest = () => CompleteRequest()

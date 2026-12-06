@@ -19,6 +19,7 @@ public static class AuditActions
     public const string Succeeded = "Succeeded";
     public const string Failed = "Failed";
     public const string Added = "Added";
+    public const string Viewed = "Viewed";
     public const string Removed = "Removed";
     public const string Published = "Published";
     public const string Unpublished = "Unpublished";

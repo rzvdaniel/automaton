@@ -25,6 +25,7 @@ public static class TunnelDestinations
     public const string FastApi = "fast-api";
     public const string RuntimeGateway = "runtime-gateway";
     public const string StaticSite = "static-site";
+    public const string AppFiles = "app-files";
 }
 
 /// <summary>
@@ -36,5 +37,6 @@ public static class TunnelHeaders
     public const string Destination = "X-Automaton-Tunnel-Destination";
     public const string AppId = "X-Automaton-Tunnel-App";
     public const string TargetId = "X-Automaton-Tunnel-Target";
-    public static readonly string[] All = [Destination, AppId, TargetId];
+    public const string Volume = "X-Automaton-Tunnel-Volume";
+    public static readonly string[] All = [Destination, AppId, TargetId, Volume];
 }

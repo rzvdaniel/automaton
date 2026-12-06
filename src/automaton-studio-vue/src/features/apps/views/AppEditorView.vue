@@ -21,6 +21,7 @@ import { useHomeStore } from '@/features/home/stores/home.store'
 import AppOverview from '../components/AppOverview.vue'
 import AppSettingsPage from '../components/AppSettingsPage.vue'
 import AppBackupsTab from '../components/AppBackupsTab.vue'
+import AppFilesTab from '../components/AppFilesTab.vue'
 import ShareDialog from '../components/ShareDialog.vue'
 import {
   appTabs,
@@ -118,6 +119,14 @@ let unsubscribeBackendRuntimeLogs: (() => void) | null = null
 
 const app = computed(() => editorStore.currentApp)
 const canManage = computed(() => app.value?.canUpdate !== false)
+// Managers always get the tab; an administrator who does not manage the app gets it only while a data grant is active.
+const grantedFiles = ref(false)
+const canViewData = computed(() => canManage.value || grantedFiles.value)
+watch(() => [app.value?.id, canManage.value] as const, async ([id, manages]) => {
+  grantedFiles.value = false
+  if (!id || manages || !isAdministrator) return
+  grantedFiles.value = await appsService.filesAvailable(id)
+})
 const hasSecrets = computed(() => (app.value?.application?.secrets?.length ?? 0) > 0 || savedSecretCount.value > 0)
 const tabs = computed(() => appTabs({
   hasActions: actions.value.length > 0,
@@ -126,6 +135,7 @@ const tabs = computed(() => appTabs({
   isPublishable: kind.value !== 'tool',
   isAdmin: isAdministrator,
   canRestore: canApprove,
+  canViewData: canViewData.value,
   canOpenFiles: canApprove,
   waitingPermissions: waitingPermissions.value.length,
 }))
@@ -590,6 +600,7 @@ async function handleSharingChanged() {
           @share="showShareDialog = true"
         />
         <AppBackupsTab v-else-if="shownView === 'backups'" :app-id="app.id" :app-name="app.name" />
+        <AppFilesTab v-else-if="shownView === 'files'" :app-id="app.id" />
         <AppSettingsPage v-else-if="shownView === 'settings'" :app="app" />
         <AppAdminTab
           v-else-if="shownView === 'admin'"
