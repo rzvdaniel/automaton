@@ -5,6 +5,7 @@
 import apiClient from '@/shared/services/api/axios-instance'
 import { APP_ACTION_TIMEOUT_MS, DROPPED_CALL_POLLS, DROPPED_CALL_POLL_MS, isConnectionDropped } from '../utils/app-action-error'
 import type {
+  AppFileListing,
   InstallSource,
   CatalogQuery,
   CatalogResponse,
@@ -247,6 +248,34 @@ class AppsService {
       blob: response.data,
       fileName,
     }
+  }
+
+  /** GET /api/apps/{id}/files/available: whether this person may look at the app's data folder. */
+  async filesAvailable(id: string): Promise<boolean> {
+    try {
+      await apiClient.get(`/api/apps/${id}/files/available`)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /** GET /api/apps/{id}/files?path= */
+  async listFiles(id: string, path: string): Promise<AppFileListing> {
+    const { data } = await apiClient.get<AppFileListing>(`/api/apps/${id}/files`, { params: { path } })
+    return data
+  }
+
+  /** GET /api/apps/{id}/files/content?view=true: the file as text, at most 1 MB. */
+  async viewFile(id: string, path: string): Promise<string> {
+    const { data } = await apiClient.get<string>(`/api/apps/${id}/files/content`, { params: { path, view: true }, responseType: 'text', transformResponse: (body) => body })
+    return data
+  }
+
+  /** GET /api/apps/{id}/files/content: the file as a download. */
+  async downloadFile(id: string, path: string): Promise<Blob> {
+    const { data } = await apiClient.get<Blob>(`/api/apps/${id}/files/content`, { params: { path }, responseType: 'blob' })
+    return data
   }
 
   /**

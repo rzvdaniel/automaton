@@ -20,6 +20,7 @@ describe('app page navigation', () => {
     expect(labels({ canManage: true })).toEqual(['Overview', 'Activity', 'Settings', 'Source', 'Docs'])
     expect(labels({ isAdmin: true })).toEqual(['Overview', 'Activity', 'Admin'])
     expect(labels({ canRestore: true, canManage: true })).toEqual(['Overview', 'Activity', 'Backups', 'Settings', 'Source', 'Docs'])
+    expect(labels({ canViewData: true, canManage: true })).toEqual(['Overview', 'Activity', 'Files', 'Settings', 'Source', 'Docs'])
     expect(labels({ isAdmin: true, canOpenFiles: true })).toEqual(['Overview', 'Activity', 'Source', 'Docs', 'Admin'])
   })
 
@@ -34,12 +35,11 @@ describe('app page navigation', () => {
     for (const view of ['logs', 'deployments']) expect(resolveAppView(view)).toBe('activity')
     for (const view of ['runtime', 'targets', 'contract']) expect(resolveAppView(view)).toBe('overview')
     expect(resolveAppView('more')).toBe('settings')
-    for (const view of ['actions', 'docs', 'source', 'secrets', 'domain', 'store', 'backups', 'settings', 'admin']) expect(resolveAppView(view)).toBe(view)
+    for (const view of ['actions', 'docs', 'source', 'secrets', 'domain', 'store', 'backups', 'files', 'settings', 'admin']) expect(resolveAppView(view)).toBe(view)
   })
 
   it('falls back to Overview for removed authoring views and unknown values', () => {
     expect(resolveAppView('build')).toBe('overview')
-    expect(resolveAppView('files')).toBe('overview')
     expect(resolveAppView('snapshots')).toBe('overview')
     expect(resolveAppView('publishing')).toBe('overview')
     expect(resolveAppView('unknown')).toBe('overview')

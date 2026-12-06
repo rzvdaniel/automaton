@@ -1,6 +1,6 @@
 import type { LocationQuery, LocationQueryRaw } from 'vue-router'
 
-export const APP_VIEW_KEYS = ['overview', 'activity', 'actions', 'docs', 'source', 'secrets', 'domain', 'store', 'backups', 'settings', 'admin'] as const
+export const APP_VIEW_KEYS = ['overview', 'activity', 'actions', 'docs', 'source', 'secrets', 'domain', 'store', 'backups', 'files', 'settings', 'admin'] as const
 
 export type AppViewKey = (typeof APP_VIEW_KEYS)[number]
 
@@ -23,6 +23,7 @@ const LABELS: Record<AppViewKey, string> = {
   domain: 'Domain',
   store: 'Store listing',
   backups: 'Backups',
+  files: 'Files',
   settings: 'Settings',
   admin: 'Admin',
 }
@@ -37,6 +38,8 @@ export interface AppTabOptions {
   isAdmin?: boolean
   /** System administrators see and restore the backups that hold this app's data. */
   canRestore?: boolean
+  /** The person may look at the app's data folder: its managers, and administrators holding a data grant. */
+  canViewData?: boolean
   /** System administrators open the files of every app; administrators only moderate. */
   canOpenFiles?: boolean
   /** Permission requests waiting on this app; badge on the Admin tab. */
@@ -44,10 +47,11 @@ export interface AppTabOptions {
 }
 
 /** The tabs of the app page, in order; each shows only when it applies to this app and person. */
-export function appTabs({ hasActions = false, hasSecrets = false, canManage = false, isPublishable = false, isAdmin = false, canRestore = false, canOpenFiles = false, waitingPermissions = 0 }: AppTabOptions = {}): ReadonlyArray<AppTab> {
+export function appTabs({ hasActions = false, hasSecrets = false, canManage = false, isPublishable = false, isAdmin = false, canRestore = false, canViewData = false, canOpenFiles = false, waitingPermissions = 0 }: AppTabOptions = {}): ReadonlyArray<AppTab> {
   const keys: AppViewKey[] = ['overview', 'activity']
   if (hasActions) keys.push('actions')
   if (canRestore) keys.push('backups')
+  if (canViewData) keys.push('files')
   if (canManage) keys.push('settings')
   if (canManage && hasSecrets) keys.push('secrets')
   if (canManage && isPublishable) keys.push('domain')

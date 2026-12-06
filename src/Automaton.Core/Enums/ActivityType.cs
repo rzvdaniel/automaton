@@ -22,6 +22,7 @@ namespace Automaton.Core.Enums
         AppPublished,
         AppUnpublished,
         AppDataGrantAdded,
-        AppDataGrantRemoved
+        AppDataGrantRemoved,
+        AppFilesAccessed
     }
 }
