@@ -41,7 +41,7 @@ case ${1:-} in
     [[ -n $line ]] || exit 1
     at=
     if [[ $line =~ resets[[:space:]]+([0-9]{1,2}(:[0-9]{2})?[ap]m)[[:space:]]*\(([A-Za-z_/+-]+)\) ]]; then
-      at=$(date -d "${BASH_REMATCH[1]} ${BASH_REMATCH[3]}" +%s 2>/dev/null || true)
+      at=$(date -d "$(date -u -d "@$now" +%F) ${BASH_REMATCH[1]} ${BASH_REMATCH[3]}" +%s 2>/dev/null || true) # the day of $now, so a faked clock works
       [[ -z $at || $at -gt $now ]] || at=$((at + 86400))
     fi
     [[ -n $at ]] || at=$((now + 3600))

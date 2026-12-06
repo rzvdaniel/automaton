@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Test agent-run.sh with fake claude/agy/gh and a temp repo: shared checkout stays on main, worktree removed after the run.
 set -euo pipefail
+export GITHUB_RUN_ATTEMPT=1 # CI sets 2 on a rerun; the work folder name carries the attempt
 unset AGENT_CLI AGENT_MODEL AGENT_REPO AGENT_RECORD AGENT_EFFORT AGENT_FALLBACK_CLI AGENT_FALLBACK_MODEL AGENT_TASK_TIMEOUT AGENT_AGY_TIMEOUT AGENT_TIMEOUT_KILL_AFTER ISSUE_URL PR_URL
 tools=$(cd "$(dirname "$0")" && pwd)
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
