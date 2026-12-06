@@ -523,7 +523,7 @@ case "$mode" in
     list) list_backups ;;
     backup)
         exec 9>"${AUTOMATON_BACKUP_LOCK_FILE:-/run/lock/automaton-backup.lock}"
-        flock -n 9 || { echo 'Another backup is running.' >&2; exit 1; }
+        flock -w "${AUTOMATON_BACKUP_LOCK_WAIT:-3600}" 9 || { echo 'Another backup is running.' >&2; exit 1; }
         # Lets the API refuse a server restart while this backup runs (the status directory is mounted read-only into it).
         install -d -m 0755 "$status_dir" && : > "$status_dir/backup.running"
         trap 'resume_paused; rm -f -- "$status_dir/backup.running"' EXIT

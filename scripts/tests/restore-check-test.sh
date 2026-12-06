@@ -47,7 +47,7 @@ make_backup() { # <name>
 make_backup automaton-20261201T030000Z
 make_backup automaton-20261202T030000Z
 
-export AUTOMATON_BACKUP_LOCK_FILE=$work/backup.lock AUTOMATON_RESTORE_CHECK_LOCK_FILE=$work/check.lock AUTOMATON_BACKUP_REQUEST_DIR=$work/requests AUTOMATON_RESTORE_CHECK_LOCK_WAIT=1
+export AUTOMATON_BACKUP_LOCK_FILE=$work/backup.lock AUTOMATON_RESTORE_CHECK_LOCK_FILE=$work/check.lock AUTOMATON_BACKUP_REQUEST_DIR=$work/requests AUTOMATON_RESTORE_CHECK_LOCK_WAIT=1 AUTOMATON_LOCK_FILE=$work/install.lock
 run_check() { bash "$install/restore-check.sh" --install-dir "$install"; }
 state() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["restoreCheck"][sys.argv[2]])' "$config/status/backup.json" "$1"; }
 nothing_left() {

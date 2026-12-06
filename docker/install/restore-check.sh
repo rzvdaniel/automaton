@@ -259,6 +259,8 @@ run_check() {
 
     exec 7>"${AUTOMATON_RESTORE_CHECK_LOCK_FILE:-/run/lock/automaton-restore-check.lock}"
     flock -n 7 || { echo 'Another restore check is running.'; exit 0; }
+    exec 8>"${AUTOMATON_LOCK_FILE:-/run/lock/automaton-install.lock}"
+    flock -n 8 || skip 'An installation, update or restore is running.'
     exec 9>"${AUTOMATON_BACKUP_LOCK_FILE:-/run/lock/automaton-backup.lock}"
     flock -w "${AUTOMATON_RESTORE_CHECK_LOCK_WAIT:-120}" 9 || skip 'A backup is running.'
 
