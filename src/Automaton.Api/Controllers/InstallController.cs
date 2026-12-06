@@ -18,6 +18,8 @@ namespace Automaton.Api.Controllers;
 
 public sealed record InstallAppRestoreBody(string? Backup);
 
+public sealed record BackupKeyBody(string? Key);
+
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public class InstallController(InstallService installService, IConfiguration configuration,
     IWebHostEnvironment environment, ApplicationDbContext db, SmtpSettingsService smtpSettings,
@@ -101,13 +103,29 @@ public class InstallController(InstallService installService, IConfiguration con
 
     [HttpPost("backup-key/confirm")]
     [Authorize(Policy = Automaton.Api.Authentication.InteractiveSessionPolicy.Name, Roles = UserRole.SystemAdministrator)]
-    public async Task<IActionResult> ConfirmBackupKey(CancellationToken token)
+    public async Task<IActionResult> ConfirmBackupKey([FromBody] BackupKeyBody? body, CancellationToken token)
     {
-        if (!await IsFirstSystemAdministratorAsync(token) || !BackupKeyHandover.Confirm(configuration)) return NotFound();
+        if (!await IsFirstSystemAdministratorAsync(token)) return NotFound();
+        var recipient = (await InstallationBackups.ReadAsync(configuration, token)).BackupRecipient;
+        switch (BackupKeyHandover.Confirm(configuration, body?.Key, recipient))
+        {
+            case BackupKeyConfirmation.NoKey: return NotFound();
+            case BackupKeyConfirmation.Rejected: return BadRequest(new { Message = NotTheBackupKey });
+        }
         // The root backup service removes the original key when it next runs; ask it to run now.
         await InstallationBackups.RequestAsync(configuration, "backup key confirmation", DateTimeOffset.UtcNow, token);
         return NoContent();
     }
+
+    [HttpPost("backup-key/test")]
+    [Authorize(Policy = Automaton.Api.Authentication.InteractiveSessionPolicy.Name, Roles = UserRole.SystemAdministrator)]
+    public async Task<IActionResult> TestBackupKey([FromBody] BackupKeyBody? body, CancellationToken token)
+    {
+        var recipient = (await InstallationBackups.ReadAsync(configuration, token)).BackupRecipient;
+        return BackupKeyProof.Matches(body?.Key, recipient) ? NoContent() : BadRequest(new { Message = NotTheBackupKey });
+    }
+
+    private const string NotTheBackupKey = "This is not the backup key";
 
     private async Task<bool> IsFirstSystemAdministratorAsync(CancellationToken token)
     {

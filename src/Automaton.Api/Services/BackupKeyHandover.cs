@@ -1,5 +1,7 @@
 namespace Automaton.Api.Services;
 
+public enum BackupKeyConfirmation { NoKey, Rejected, Confirmed }
+
 public static class BackupKeyHandover
 {
     public const string DefaultDirectory = "/app/backup-key-handover";
@@ -15,19 +17,20 @@ public static class BackupKeyHandover
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    /// <summary>Deletes the copy and leaves a marker the host's backup.sh turns into removing the original key.</summary>
-    public static bool Confirm(IConfiguration configuration)
+    /// <summary>Only a pasted key that matches the recipient deletes the copy and leaves the marker the host's backup.sh turns into removing the original key.</summary>
+    public static BackupKeyConfirmation Confirm(IConfiguration configuration, string? pastedKey, string? recipient)
     {
         var directory = Directory(configuration);
         var path = Path.Combine(directory, KeyFile);
-        if (!File.Exists(path)) return false;
+        if (!File.Exists(path)) return BackupKeyConfirmation.NoKey;
+        if (!BackupKeyProof.Matches(pastedKey, recipient)) return BackupKeyConfirmation.Rejected;
         try
         {
             File.WriteAllText(Path.Combine(directory, ConfirmedFile), string.Empty);
             File.Delete(path);
-            return true;
+            return BackupKeyConfirmation.Confirmed;
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { return false; }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { return BackupKeyConfirmation.NoKey; }
     }
 
     private static string Directory(IConfiguration configuration)

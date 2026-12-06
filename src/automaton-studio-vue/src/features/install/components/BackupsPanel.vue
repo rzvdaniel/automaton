@@ -4,6 +4,7 @@ import Button from 'primevue/button'
 import Message from 'primevue/message'
 import CopyCommand from '@/features/apps/components/CopyCommand.vue'
 import { RouterLink } from 'vue-router'
+import BackupKeyPaste from './BackupKeyPaste.vue'
 import { installService } from '../services/install.service'
 import { appsService } from '@/features/apps/services/apps.service'
 import type { AppListItem } from '@/features/apps/types/apps.types'
@@ -201,10 +202,12 @@ function formatSize(bytes: number) {
             </template>
             <span class="studio-muted">Public key, to check which private key you need</span>
             <CopyCommand :command="status.backupRecipient!" />
+            <BackupKeyPaste action-label="Test my key" :run="installService.testBackupKey" />
           </section>
           <section v-else-if="status.backupRecipient" class="studio-card" data-test="backup-key-off-server">
             <span>The key is kept off this server</span>
             <code class="key-public">{{ status.backupRecipient }}</code>
+            <BackupKeyPaste action-label="Test my key" :run="installService.testBackupKey" />
           </section>
         </template>
 

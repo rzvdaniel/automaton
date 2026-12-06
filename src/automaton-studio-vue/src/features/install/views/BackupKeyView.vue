@@ -3,8 +3,8 @@ import { ref, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Card from 'primevue/card'
 import Button from 'primevue/button'
-import Checkbox from 'primevue/checkbox'
 import Message from 'primevue/message'
+import BackupKeyPaste from '../components/BackupKeyPaste.vue'
 import { installService } from '../services/install.service'
 
 const router = useRouter()
@@ -12,8 +12,6 @@ const route = useRoute()
 const leave = () => router.replace(typeof route.query.next === 'string' ? route.query.next : '/')
 const loading = ref(true)
 const key = ref('')
-const saved = ref(false)
-const saving = ref(false)
 const error = ref('')
 
 onMounted(async () => {
@@ -39,15 +37,13 @@ function download() {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-async function proceed() {
-  saving.value = true
-  error.value = ''
-  try {
-    await installService.confirmBackupKey()
-    key.value = ''
-    await leave()
-  } catch { error.value = 'The server could not delete its copy. Try again.' }
-  finally { saving.value = false }
+async function confirm(pasted: string) {
+  await installService.confirmBackupKey(pasted)
+}
+
+async function accepted() {
+  key.value = ''
+  await leave()
 }
 </script>
 
@@ -61,18 +57,14 @@ async function proceed() {
         <div v-else-if="key" class="flex flex-column gap-4">
           <Message severity="warn" :closable="false" data-test="backup-key-warning">
             Your backups are encrypted and cannot be opened without this key. Nobody can recover it for you, not even us.
-            It is shown only once; after you continue the server deletes its copy.
+            It is shown only once; paste it back below; once it matches, the server deletes its copy.
           </Message>
           <pre class="p-3 surface-ground border-round" style="white-space: pre-wrap; word-break: break-all" data-test="backup-key">{{ key }}</pre>
           <div class="flex gap-2">
             <Button label="Copy" icon="pi pi-copy" severity="secondary" data-test="copy-key" @click="copy" />
             <Button label="Download" icon="pi pi-download" severity="secondary" data-test="download-key" @click="download" />
           </div>
-          <label class="flex align-items-center gap-3 text-lg font-bold" for="saved-key">
-            <Checkbox v-model="saved" input-id="saved-key" binary size="large" data-test="saved-key" />
-            I saved it in my password manager
-          </label>
-          <Button label="Continue" :disabled="!saved || saving" :loading="saving" data-test="continue" @click="proceed" />
+          <BackupKeyPaste action-label="Check key and continue" :run="confirm" @accepted="accepted" />
         </div>
         <Button v-else-if="error" label="Continue" @click="leave" />
       </template>
