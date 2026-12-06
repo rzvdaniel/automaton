@@ -148,3 +148,25 @@ export interface InstallationBackupStatus {
   /** Set when the host has not picked up a backup request. */
   hint?: string | null
 }
+
+export interface RestoreCheckResult {
+  state: string
+  checkedAt: string | null
+  message: string | null
+  backup: string | null
+  checks: string[]
+  tables: number | null
+  apps: number | null
+  restoreSeconds: number | null
+  encryptedFileTested: boolean
+}
+
+export interface RestoreCheckStatus {
+  enabled: boolean
+  schedule: 'daily' | 'weekly' | 'monthly'
+  nextRunAt: string | null
+  latest: RestoreCheckResult | null
+  history: RestoreCheckResult[]
+  triggerAvailable: boolean
+  requestPending: boolean
+}

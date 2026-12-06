@@ -1,6 +1,6 @@
 import axios from 'axios'
 import apiClient from '@/shared/services/api/axios-instance'
-import type { InstallCommand, InstallationStatusResponse, InstallationCheck, InstallationBackupStatus, InstallationUpdateStatus, InstallationSummary } from '../types/install.types'
+import type { InstallCommand, InstallationStatusResponse, InstallationCheck, InstallationBackupStatus, InstallationUpdateStatus, InstallationSummary, RestoreCheckStatus } from '../types/install.types'
 
 class InstallService {
   async getStatus(): Promise<InstallationStatusResponse> {
@@ -35,6 +35,19 @@ class InstallService {
   async getBackups(): Promise<InstallationBackupStatus> {
     const { data } = await apiClient.get<InstallationBackupStatus>('/api/install/backups')
     return data
+  }
+
+  async getRestoreCheck(): Promise<RestoreCheckStatus> {
+    const { data } = await apiClient.get<RestoreCheckStatus>('/api/install/backups/restore-check')
+    return data
+  }
+
+  async setRestoreCheck(enabled: boolean, schedule: string): Promise<void> {
+    await apiClient.put('/api/install/backups/restore-check', { enabled, schedule })
+  }
+
+  async runRestoreCheck(): Promise<void> {
+    await apiClient.post('/api/install/backups/restore-check/run')
   }
 
   /** Restores one app's data from a backup still on the server (system administrators). */
