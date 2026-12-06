@@ -67,6 +67,14 @@ describe('AppRuntimeView runtime bootstrap', () => {
     expect(allow).not.toContain('clipboard-read')
   })
 
+  it('lets external links in the app frame open in an unsandboxed new tab', async () => {
+    const wrapper = await mountView(true)
+    const tokens = (wrapper.get('iframe').attributes('sandbox') ?? '').split(/\s+/)
+
+    expect(tokens).toContain('allow-popups')
+    expect(tokens).toContain('allow-popups-to-escape-sandbox')
+  })
+
   it('renews the app session while the app stays open, and stops after unmount', async () => {
     vi.useFakeTimers()
     try {
