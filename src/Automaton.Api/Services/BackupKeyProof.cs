@@ -12,9 +12,14 @@ public static class BackupKeyProof
     public static bool Matches(string? pastedKey, string? recipient)
     {
         if (string.IsNullOrWhiteSpace(pastedKey) || string.IsNullOrWhiteSpace(recipient)) return false;
-        var derived = RecipientOf(pastedKey.Trim());
+        var derived = RecipientOf(KeyLine(pastedKey));
         return derived is not null && string.Equals(derived, recipient.Trim(), StringComparison.Ordinal);
     }
+
+    // age-keygen files carry "# created" and "# public key" comment lines above the secret line.
+    private static string KeyLine(string text)
+        => text.Split('\n').Select(l => l.Trim())
+            .FirstOrDefault(l => l.Length > 0 && !l.StartsWith('#')) ?? "";
 
     public static string? RecipientOf(string privateKey)
     {

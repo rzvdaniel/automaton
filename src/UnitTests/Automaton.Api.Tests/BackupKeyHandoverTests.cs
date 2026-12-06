@@ -41,6 +41,8 @@ public sealed class BackupKeyHandoverTests
         Assert.That(BackupKeyProof.Matches(Key, Recipient), Is.True);
         Assert.That(BackupKeyProof.Matches(Key.ToLowerInvariant(), Recipient), Is.True);
         Assert.That(BackupKeyProof.Matches(OtherKey, Recipient), Is.False);
+        var file = $"# created: 2026-01-01T00:00:00Z\n# public key: {Recipient}\n{Key}\n";
+        Assert.That(BackupKeyProof.Matches(file, Recipient), Is.True);
         Assert.That(BackupKeyProof.Matches(Key, null), Is.False);
         Assert.That(BackupKeyProof.Matches("", Recipient), Is.False);
     }
