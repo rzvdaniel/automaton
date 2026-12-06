@@ -1,141 +1,107 @@
-# ADR 0001: Two-factor sign-in as a hexagonal module
+# ADR 0001: Two-factor sign-in, small and concrete
 
-Status: proposed, 6 December 2026. Part of #1720 (steps 1 and 2 of 4; passkeys and company login stay there).
+Status: proposed, revised 7 December 2026 (first version 6 December; two independent reviews changed it, see Revision). Part of #1720. First release: authenticator code and recovery codes only. Company login (OIDC) is the second step and stays in #1720.
 
 ## Context
 
-- Password sign-in: `AccountController.LoginUser` sends `SignInUserQuery` through MediatR to `SignInUserQueryHandler`, which checks the password with `SignInManager.CheckPasswordSignInAsync(lockoutOnFailure: true)` and calls `AuthTokenService.IssueForUserAsync`. GitHub sign-in (`GitHubAuthController`) calls the same method. They are the only two callers.
-- Sessions are our JWT plus refresh token, not the Identity cookie, so `SignInManager.TwoFactorSignInAsync` does not apply. `ApplicationUser.TwoFactorEnabled` exists and nothing uses it.
-- `Automaton.Identity` (user lookup, email confirmation) is referenced by Api and Worker and cannot reference Api. `AuthTokenService`, `JsonWebToken` and `IAuditEventService` are in Api. Entities and migrations live in `Automaton.Infrastructure`.
+- Password sign-in: `AccountController.LoginUser` sends `SignInUserQuery` through MediatR to `SignInUserQueryHandler`, which calls `SignInManager.CheckPasswordSignInAsync(lockoutOnFailure: true)` and then `AuthTokenService.IssueForUserAsync`. `GitHubAuthController` calls the same method and links accounts by email; the plan is to remove it first, as its own issue, once the owner confirms.
+- Sessions are our JWT plus refresh token, not the Identity cookie, so `TwoFactorSignInAsync` does not apply. `ApplicationUser.TwoFactorEnabled` exists, nothing uses it, and it stays unused: our own table is the source of truth.
+- `Automaton.Identity` is referenced by Api and Worker and cannot reference Api. `AuthTokenService`, `JsonWebToken`, `IAuditEventService` and the existing `ISecretProtector` (Data Protection) are in Api. Entities and migrations live in `Automaton.Infrastructure`.
+- Installs already persist Data Protection keys (`DataProtection__KeysPath`, a volume) and the readiness check reports "Persistent keys" when missing; GitHub tokens and MCP login already depend on them.
 - MediatR is being removed. New code does not use it.
-- More ways to sign in (passkeys, company login) and more ways to recover (email link, an administrator, the host) are planned. A solo owner who loses a phone must still get back in, and a small server may have no mail server.
 
 ## Decision
 
-Build two-factor as one self-contained module in `Automaton.Identity/TwoFactor`, shaped as ports and adapters. The core knows nothing about ASP.NET, EF Core, Data Protection, JWT or HTTP. Everything it needs from outside is a port; everything that drives it is an adapter.
+One self-contained module in `Automaton.Identity/TwoFactor`: small concrete classes, with a port only where the code crosses a real boundary. Domain logic does not depend on ASP.NET, JWT or HTTP.
 
 ```mermaid
 flowchart LR
-    subgraph Driving adapters
-      PW[Password login]
-      GH[GitHub callback]
-      HTTP[Two-factor controller]
-      HOST[Host reset watcher]
-    end
-    subgraph Core
-      F[AuthenticationFlow]
-      E[Enrolment]
-      R[Reset]
-      A[TwoFactorAccount aggregate]
-    end
-    subgraph Driven adapters
-      DB[EF store]
-      DP[Data Protection]
-      S[Session issuer]
-      AU[Audit]
-    end
-    PW --> F
-    GH --> F
-    HTTP --> F
-    HTTP --> E
-    HTTP --> R
-    HOST --> R
-    F --> A
-    E --> A
-    R --> A
-    A -.ports.-> DB
-    A -.ports.-> DP
-    F -.ports.-> S
-    F -.ports.-> AU
+    PW[Password login] --> V[SecondFactorVerifier]
+    CT[TwoFactorController] --> V
+    CT --> E[TwoFactorEnrolment]
+    CT --> R[TwoFactorReset]
+    CLI[Host reset command] --> R
+    V --> DB[(Entities in Infrastructure)]
+    E --> DB
+    R --> DB
+    V -.port.-> S[ISessionIssuer]
+    V -.port.-> A[ITwoFactorAudit]
+    E -.port.-> P[ISecretProtector]
 ```
 
-### The core
+### Classes (Identity, concrete)
 
-- **Aggregate `TwoFactorAccount`** (one per user) holds the state (`NotEnrolled`, `Pending`, `Enabled`), the protected TOTP secret, the last accepted time step and the recovery codes. It has the behaviour: `BeginEnrolment`, `ConfirmEnrolment`, `Verify`, `UseRecoveryCode`, `Disable`, `Reset`. It returns domain events (`Enabled`, `Disabled`, `Reset`, `RecoveryCodeUsed`, `VerificationFailed`) that the use cases hand to the audit port. Invalid transitions throw a domain exception, so no caller can skip a rule. Value objects: `TotpSecret`, `OneTimeCode`, `RecoveryCode`, `AuthenticationMethod`.
-- **Use cases** are small classes behind inbound interfaces, which are the module's contract:
-  - `IAuthenticationFlow`: `CompleteAsync(PrimaryAuthentication)` returns a `SignInOutcome` (`SignedIn`, `ChallengeRequired`, `EnrolmentRequired`); `VerifySecondFactorAsync(challenge, SecondFactorProof)` returns the session.
-  - `ITwoFactorEnrolment`: start, confirm, regenerate recovery codes, disable.
-  - `ITwoFactorReset`: `ResetAsync(ResetRequest)`.
-- **Strategies that already have two implementations:**
-  - `ISecondFactorMethod` (`kind`, `VerifyAsync`): `TotpSecondFactor`, `RecoveryCodeSecondFactor`. A `SecondFactorRegistry` picks one by `kind` and lists the kinds a user may use. A passkey is a third class.
-  - `IResetAuthorizer` (`CanReset(actor, target)`): `AdministratorResetPolicy` (not your own account, administrators only) and `HostOperatorResetPolicy`. Email self-service is a third policy.
-- **`TotpAlgorithm`** is a pure static class (RFC 6238 over `HMACSHA1`, no new dependency).
-- **Time** uses `TimeProvider`, not a port of our own.
+| Class | Does |
+|---|---|
+| `TotpAlgorithm` | RFC 6238 over `HMACSHA1`, static, tested with the RFC vectors. No dependency. |
+| `TwoFactorEnrolment` | Start (new secret, pending), confirm (valid code activates it and returns the recovery codes once), regenerate codes, disable. Disable and regenerate need a current code. |
+| `SecondFactorVerifier` | Takes a challenge and a code or recovery code, returns a session grant or a refusal. |
+| `LoginChallenges` | Issues and consumes challenges (below). |
+| `TwoFactorReset` | Clears a user's two-factor and revokes their sessions. One method, two callers. |
+| `TwoFactorOptions` | Code window, challenge lifetime, attempt limits, recovery code count, issuer name. |
 
-### Ports (what the core needs)
+Registered by `AddAutomatonTwoFactor()` in the **API only**; the Worker does not register it (its Data Protection application name differs and it never signs users in).
 
-| Port | Adapter | Where |
+### Ports (the real boundaries)
+
+| Port | Adapter | Why a port |
 |---|---|---|
-| `ITwoFactorStore` (load and save the aggregate; save checks a version and returns false on conflict) | `EfTwoFactorStore` | Identity |
-| `ISecretProtector` | `DataProtectionSecretProtector` (keys are on the server and in every backup) | Identity |
-| `IChallengeTokens` (issue, read; 5 minutes, bound to the user and a purpose) | `DataProtectionChallengeTokens` | Identity |
-| `IAttemptLimiter` (record a failure, is locked) | `IdentityAttemptLimiter` over `UserManager` lockout, so wrong codes share the password counter | Identity |
-| `IUserDirectory` (find by email, is administrator, is deleted) | `IdentityUserDirectory` | Identity |
-| `ITwoFactorSettings` (`RequireTwoFactorForAdministrators`) | settings adapter | Identity |
-| `ISessionIssuer` (returns a `SessionGrant`) | `AuthTokenSessionIssuer` over `AuthTokenService` | Api |
-| `ISessionRevoker` (revoke a user's refresh tokens) | `RefreshTokenSessionRevoker` | Api |
-| `IAuthenticationAudit` | `AuditEventAuthenticationAudit` over `IAuditEventService` | Api |
+| `ISessionIssuer` (issue a session for a user, revoke a user's refresh tokens) | `AuthTokenSessionIssuer` in Api over `AuthTokenService`; also does the "last sign-in" update the password path does | `AuthTokenService` is in Api |
+| `ITwoFactorAudit` | adapter in Api over `IAuditEventService` | `IAuditEventService` is in Api |
+| `ISecretProtector` (defined in Identity) | adapter in Api over the existing Data Protection helper, with its own purpose string | the helper is in Api |
 
-The two Api adapters are the only code outside Identity that the module needs, because the things they wrap live in Api.
+Everything else (database, time via `TimeProvider`, `UserManager`) is used directly.
 
-### Driving adapters (what calls the core)
+### Data (Infrastructure, additive migration)
 
-| Adapter | Does | Where |
-|---|---|---|
-| Password login | Checks the password and lockout, then `IAuthenticationFlow.CompleteAsync(Password)`. Replaces the MediatR query and handler, which are deleted. | Api |
-| GitHub callback | `CompleteAsync(ExternalProvider("github", satisfiesSecondFactor: true))`, because GitHub has its own two-factor. | Api |
-| `TwoFactorController` | HTTP for the second step, enrolment and administrator reset. Thin: maps DTOs to use cases. | Api |
-| `HostResetRequestWatcher` | A hosted service that reads a root-only folder mounted into the API container (as the backup key handover is). `docker/install/reset-two-factor.sh <email>` writes a request there; the watcher calls `ITwoFactorReset` as the host operator and writes the result. One code path, audited, no SQL. | Identity (service), script in `docker/install` |
-
-Adding a login method means a new driving adapter that calls `CompleteAsync`. Adding a recovery path means a new `IResetAuthorizer` and a driving adapter that calls `ITwoFactorReset`. Neither touches the aggregate.
+- `UserTwoFactor`: user id, state (`Pending`, `Enabled`), protected secret, last accepted time step, failed attempts, locked until, row version.
+- `TwoFactorRecoveryCode`: user id, SHA-256 of a code with at least 128 bits of randomness, used at.
+- `LoginChallenge`: SHA-256 of a random 256-bit token, user id, expiry (5 minutes), attempts, consumed at.
 
 ### Contracts
 
-- The login response has a stable `status` discriminator: `signedIn` (the token, as today), `challenge` (a `challenge` token and `methods: [{kind}]`) or `enrolmentRequired` (an enrol-only token). Users without two-factor get `signedIn` exactly as now. The shapes are in the OpenAPI spec the install check already reads.
-- `POST api/Account/two-factor` takes `{ challenge, kind, code }`. Enrolment and administrator reset are `api/Account/two-factor/...` and `api/Admin/users/{id}/two-factor/reset`.
-- Domain events are the module's output contract to the audit port.
-
-### Where it lives
-
-- **`Automaton.Identity/TwoFactor/`** holds the module in four folders: `Domain`, `Application` (use cases, inbound interfaces, ports, strategies), `Adapters` (EF store, Data Protection, Identity lockout, host watcher) and the registration `AddAutomatonTwoFactor()` with `TwoFactorOptions` (code window, challenge lifetime, recovery code count, issuer name).
-- **`Automaton.Infrastructure`:** the two persistence records `TwoFactorAccountRecord` and `TwoFactorRecoveryCodeRecord` and an additive migration, because the `DbContext` and migrations live there. The domain aggregate is separate and the EF adapter maps between them.
-- **`Automaton.Api`:** the two adapters above, password login, GitHub glue and the controller.
-- **`automaton-studio-vue/src/features/auth`:** the challenge screen, a Two-factor section in account settings, `status` handling in `auth.store.ts` and `auth.service.ts`.
+- The login response has `status`: `signedIn` (the token, exactly as now, for users without two-factor) or `challenge` (a `challenge` token and `methods`: `totp`, `recoverycode`). Shapes go in the OpenAPI spec the install check reads.
+- `POST api/Account/two-factor` takes `{ challenge, kind, code }`. Enrolment, disable and regenerate live under `api/Account/two-factor/...`; administrator reset is `api/Admin/users/{id}/two-factor/reset`.
+- The 429 and refusal bodies never say which part was wrong beyond "code not accepted".
 
 ## Rules
 
-- **Fail closed.** If the store, the protector or the clock fails, sign-in is refused, never completed without the second factor. A secret that can no longer be decrypted (lost Data Protection keys) puts the account in a "needs reset" state and is audited.
-- **Concurrency.** The aggregate has a version. Using a recovery code or accepting a time step saves with the expected version; a conflict means the second request is refused, so a code cannot be used twice by racing requests.
-- **Secrets.** Never in logs, audit metadata, exceptions or error bodies. Recovery codes appear once, at enrolment and after regeneration. Codes compare in constant time; the window is the current step and one either side.
-- **Enrolment is two steps.** The secret is pending until a valid code confirms it, and enrolment is not complete until the user confirms they saved the recovery codes (the pattern of the backup key check, #2245).
-- **Reset and disable revoke refresh tokens** through `ISessionRevoker`.
-- **Small classes.** Complexity below 15 per method (`CA1502` is a build error). A new port or strategy needs a second implementation or a hard boundary (Api and Identity, the database, the clock); nothing else gets an interface.
-- **No MediatR** in new code.
+- **Own failure counter.** Wrong codes count against `UserTwoFactor`, not the password lockout. A correct password never clears it, so having the password does not allow unlimited code guessing. Five wrong codes on one challenge consume it; the account locks for the configured time. The lock is checked again in the second step.
+- **Single-use challenges.** A challenge is a random token stored hashed. Verification consumes it with one conditional update (`consumed at` still null and not expired), so a stolen or replayed token cannot mint a second session, and a reset or lockout deletes the user's open challenges.
+- **Replay.** A code is accepted only for a time step greater than the last accepted one (window: the current step and one before), and the save checks the row version, so racing requests cannot use one code twice. Using a recovery code is one conditional update (`used at` null).
+- **Fail closed.** If the database, the protector or the clock fails, sign-in is refused. If the secret cannot be decrypted (keys lost), the authenticator code is refused and the account is not changed, so recovery codes still work; the failure is audited.
+- **Secrets.** Never in logs, audit metadata, exceptions or error bodies. Recovery codes are shown once, at confirmation and after regeneration. Compare in constant time.
+- **Enrolment needs a session.** Only a signed-in user can start it. The secret stays pending until a valid code confirms it. Requiring two-factor for administrators is not in this release: it needs forced enrolment, which an attacker with only the password could claim.
+- **Reset.** An administrator can reset another user (not themselves) and must send their own current code with the request; the reset is audited and revokes the target's refresh tokens. The host operator runs `docker/install/reset-two-factor.sh <email>`, which runs a command in the API container that calls the same `TwoFactorReset`; there is no watcher and no mounted folder. Access tokens already issued stay valid until they expire, as after a password reset today; this is documented.
+- **Rate limits.** ASP.NET rate limiting on the two-factor endpoints, per IP and per account.
+- **Small methods.** Complexity below 15 (`CA1502`). No MediatR.
 
 ## Tests
 
-- **Core with no framework:** every use case and the aggregate run against in-memory fakes of the ports. The RFC 6238 vectors cover `TotpAlgorithm`. Each outcome is tested: no two-factor, challenge, right code, wrong code, replayed step, recovery code once, expired challenge, locked account, enrol-only challenge, concurrent use of one code.
-- **Adapter contract tests:** one shared test set that any `ITwoFactorStore` must pass, run against the EF adapter and the fake.
-- **`Automaton.Architecture.Tests`:** `Automaton.Identity` does not reference `Automaton.Api`; files under `TwoFactor/Domain` and `TwoFactor/Application` import none of `Microsoft.AspNetCore`, `Microsoft.EntityFrameworkCore`, `Microsoft.AspNetCore.DataProtection` or `Automaton.Api`; only `AuthTokenSessionIssuer` calls `IssueForUserAsync`.
-- **Release check:** a real fresh install proves enrol, challenge, wrong code, recovery code once, and the host reset (#2266).
+- **Unit, no server:** `TotpAlgorithm` against the RFC vectors; the verifier, enrolment and reset with an in-memory database and a fake clock. Each outcome: no two-factor, challenge, right code, wrong code, replayed step, recovery code once, expired or reused challenge, locked account, five wrong codes, password login not clearing the counter, undecryptable secret with recovery code, concurrent use of one code.
+- **`Automaton.Architecture.Tests`:** `Automaton.Identity` does not reference `Automaton.Api` (exists). New source-scan tests: files under `TwoFactor` use none of `Microsoft.AspNetCore.Mvc`, `Automaton.Api` or `MediatR`; only `AuthTokenSessionIssuer` calls `IssueForUserAsync`.
+- **Release check:** a real install proves enrol, challenge, wrong code, recovery code once, and the host reset (#2266).
 
 ## Alternatives rejected
 
 | Option | Why not |
 |---|---|
-| Identity's `AuthenticatorTokenProvider` and recovery codes | Plain secret in `AspNetUserTokens`, no replay guard, recovery codes not hashed, and it would spread the rules over Identity internals. |
+| The first version of this ADR (aggregate, domain events, about 14 interfaces, a folder watcher) | Reviewers found it larger than a first release needs, and it did not remove the real risks. A port is now added only at a boundary. |
+| Identity's `AuthenticatorTokenProvider` | Plain secret in `AspNetUserTokens`, no replay guard, recovery codes not hashed. |
 | `SignInManager.TwoFactorSignInAsync` and its cookie | We issue our own JWT and refresh token. |
-| Services in `Automaton.Api` next to `AuthTokenService` | Not reusable by the Worker or a CLI, and every rule would depend on ASP.NET types. |
-| A new project | One more project and reference for about twenty small types; a folder with architecture tests gives the same boundary. We can promote it later. |
-| A third-party OTP library | The algorithm is short and has published vectors; a dependency on the sign-in path adds supply chain surface. |
-| Email or SMS codes | Weaker, and a small server often has no SMTP. |
-| Mandatory two-factor | Locks out existing owners on upgrade. The administrator requirement is a setting, off by default. |
-| Resetting from the host with SQL | Duplicates the rules and skips the audit. The watcher reuses the use case. |
+| Email link sign-in without passwords | Still one factor, needs working outgoing mail (a small server may have none), and replaces passwords for every user. It can come later as another way in. |
+| Passkeys first | The right long-term answer, but they need a WebAuthn library, browser support and a lost-device path. A later second factor. |
+| Services in `Automaton.Api` | Rules would depend on ASP.NET types and could not be reused by a CLI. |
+| Email or SMS codes | Weaker, and needs mail. |
+| Mandatory two-factor | Locks out existing owners on upgrade. |
 
 ## Consequences
 
-- The login response has an extra shape, but only for users with two-factor. An older cached Studio build shows an error for such a user until it reloads.
-- Losing the phone and the recovery codes needs another administrator or the host. That is deliberate, and the setup and the docs say so.
-- The migration adds two tables and nothing else, so backups, `restore.sh` and the restore check cover them.
-- Passkeys add one `ISecondFactorMethod` and an enrolment screen. Company login adds a driving adapter and decides whether the provider's two-factor counts. An email reset adds an `IResetAuthorizer` and an adapter.
-- It is more types than a single service. That is the price of a core that tests without ASP.NET and of paths that can be added without editing the aggregate.
+- Extra login response shape, only for users with two-factor. A cached older Studio build shows an error for such a user until it reloads.
+- Losing the phone and the recovery codes needs another administrator or the host.
+- The migration adds three tables, so backups, `restore.sh` and the restore check cover them. The Data Protection key volume must be in every backup, as the readiness check already says.
+- Company login (the second step) is a new entry point that verifies the identity with the provider and issues the session through the same port; whether the provider's own two-factor counts as the second factor is decided there. Passkeys would add a second-factor kind next to `totp`. Neither changes the tables above except by adding to them.
+
+## Revision
+
+7 December 2026: replaced the aggregate, domain events, registry, folder watcher and most interfaces with concrete classes and three ports. Added: its own failure counter, single-use stored challenges, a strictly increasing time step, no state change on decrypt failure, step-up for disable and regenerate, reset by an administrator needing their own code, API-only registration, rate limits, and the removal of the GitHub bypass. Deferred: forced two-factor for administrators, domain events, passkeys, company login, email link.
