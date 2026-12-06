@@ -39,10 +39,11 @@ make_backup() { # <name>
     local dir=$backups/$1
     mkdir -p "$dir/app-data"
     "${compose[@]}" exec -T postgres pg_dump -U automaton -d automaton --format=custom < /dev/null > "$dir/database.dump"
+    "${compose[@]}" exec -T postgres pg_restore --data-only -f - < "$dir/database.dump" | awk '/^COPY /{n=$2;sub(/^public\./,"",n);r[n]=0;c=n;next}/^\\\.$/{c="";next}c!=""{r[c]++}END{for(t in r)print t,r[t]}' | sort > "$dir/table-counts.txt"
     mkdir "$work/a"; head -c 20000 /dev/urandom > "$work/a/file"
     tar -C "$work/a" -czf "$dir/app-data/1.tar.gz" .; rm -rf "$work/a"
     printf 'web\tapp-one\tvol\tworkspace/data/app-one\t1.tar.gz\n' > "$dir/app-data/manifest.tsv"
-    (cd "$dir" && sha256sum database.dump app-data/1.tar.gz app-data/manifest.tsv > SHA256SUMS)
+    (cd "$dir" && sha256sum database.dump table-counts.txt app-data/1.tar.gz app-data/manifest.tsv > SHA256SUMS)
 }
 make_backup automaton-20261201T030000Z
 make_backup automaton-20261202T030000Z
@@ -69,12 +70,26 @@ cp "$work/good.dump" "$backups/automaton-20261202T030000Z/database.dump"
 archive=$backups/automaton-20261202T030000Z/app-data/1.tar.gz
 cp "$archive" "$work/good.tar.gz"
 head -c 10000 "$work/good.tar.gz" > "$archive"
-(cd "$backups/automaton-20261202T030000Z" && sha256sum database.dump app-data/1.tar.gz app-data/manifest.tsv > SHA256SUMS)
+(cd "$backups/automaton-20261202T030000Z" && sha256sum database.dump table-counts.txt app-data/1.tar.gz app-data/manifest.tsv > SHA256SUMS)
 if run_check >/dev/null 2>&1; then fail 'a truncated app-data archive must fail'; fi
 [[ $(state state) == failed ]] || fail 'a truncated archive must show failed'
 nothing_left truncated
 cp "$work/good.tar.gz" "$archive"
+(cd "$backups/automaton-20261202T030000Z" && sha256sum database.dump table-counts.txt app-data/1.tar.gz app-data/manifest.tsv > SHA256SUMS)
+
+# Rows added to the live database after the backup never fail the check; a restore with fewer rows than the backup holds does.
+"${compose[@]}" exec -T postgres psql -U automaton -d automaton -q -c 'insert into users select g, g::text from generate_series(100,400) g' < /dev/null
+run_check >/dev/null || fail 'growth of the live database after the backup must not fail the check'
+sed -i 's/^users 50$/users 80/' "$backups/automaton-20261202T030000Z/table-counts.txt"
+(cd "$backups/automaton-20261202T030000Z" && sha256sum database.dump table-counts.txt app-data/1.tar.gz app-data/manifest.tsv > SHA256SUMS)
+if run_check >/dev/null 2>&1; then fail 'a restore with fewer rows than the backup must fail'; fi
+[[ $(state state) == failed ]] || fail 'fewer restored rows must show failed'
+sed -i 's/^users 80$/users 50/' "$backups/automaton-20261202T030000Z/table-counts.txt"
+(cd "$backups/automaton-20261202T030000Z" && sha256sum database.dump table-counts.txt app-data/1.tar.gz app-data/manifest.tsv > SHA256SUMS)
+rm "$backups/automaton-20261202T030000Z/table-counts.txt"
 (cd "$backups/automaton-20261202T030000Z" && sha256sum database.dump app-data/1.tar.gz app-data/manifest.tsv > SHA256SUMS)
+run_check >/dev/null || fail 'a backup without a manifest must still pass'
+[[ $(state state) == proven ]] || fail 'a backup without a manifest must be proven'
 
 # Two requests at once run one check.
 before=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["restoreCheck"]["history"]))' "$config/status/backup.json")

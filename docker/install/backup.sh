@@ -481,6 +481,10 @@ take_backup() {
     "${compose[@]}" exec -T postgres pg_dump -U automaton -d automaton --format=custom --compress=6 < /dev/null > "$working/database.dump"
     # pg_restore --list fails on a truncated or corrupt custom-format archive.
     "${compose[@]}" exec -T postgres pg_restore --list < "$working/database.dump" > /dev/null || { echo 'The database dump did not complete.' >&2; return 1; }
+    "${compose[@]}" exec -T postgres pg_restore --data-only -f - < "$working/database.dump" \
+        | awk '/^COPY / { name = $2; gsub(/"/, "", name); if (name ~ /^public\./) { sub(/^public\./, "", name); rows[name] = 0; current = name } else current = ""; next } /^\\\.$/ { current = ""; next } current != "" { rows[current]++ } END { for (t in rows) print t, rows[t] }' \
+        | sort > "$working/table-counts.txt"
+    [[ -s "$working/table-counts.txt" ]] || { echo 'The row counts of the database dump could not be read.' >&2; return 1; }
     docker cp "$api:/app/data-protection-keys/." - | gzip > "$working/api-keys.tar.gz"
     docker cp "$worker:/app/data-protection-keys/." - | gzip > "$working/worker-keys.tar.gz"
     for archive in api-keys worker-keys; do tar -tzf "$working/$archive.tar.gz" >/dev/null; done
@@ -493,7 +497,7 @@ take_backup() {
     backup_warnings "$working" "$helper" "$server_project" "${previous:+$backup_root/$previous}"
     cp "$install_dir/version" "$working/version" 2>/dev/null || true
     [[ -z "$safety" ]] || : > "$working/safety"
-    (cd "$working" && sha256sum database.dump api-keys.tar.gz worker-keys.tar.gz $(find app-data -type f | sort) > SHA256SUMS && sha256sum -c --quiet SHA256SUMS)
+    (cd "$working" && sha256sum database.dump table-counts.txt api-keys.tar.gz worker-keys.tar.gz $(find app-data -type f | sort) > SHA256SUMS && sha256sum -c --quiet SHA256SUMS)
     mv -- "$working" "$backup_root/$name"
     if [[ -n "$age_image" ]]; then
         [[ "$age_image" =~ @sha256:[0-9a-f]{64}$ ]] || { echo 'The release manifest has an invalid pinned age image.' >&2; return 1; }

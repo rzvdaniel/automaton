@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prove the latest backup restores: restore its database.dump into a throwaway PostgreSQL (no network), compare table and row
-# counts with the live database, read every app-data archive to the end, and record the result in status/backup.json.
+# counts with the backup's table-counts.txt, read every app-data archive to the end, and record the result in status/backup.json.
 #
 #   restore-check.sh                  run one check now
 #   restore-check.sh --apply-settings apply a change of the setting or schedule requested from Studio or an app
@@ -282,7 +282,8 @@ check_files() {
 
 # restore_and_compare <database.dump>: sets restored_tables and restore_seconds
 restore_and_compare() {
-    local dump="$1" started ready=0 live restored name rows_live rows_restored allowed
+    local dump="$1" backup_dir started ready=0 restored name rows_expected rows_restored expected
+    backup_dir=$(dirname "$dump")
     throwaway_volume="automaton-restore-check-$$"
     throwaway="automaton-restore-check-$$"
     docker volume create --label automaton.resource=restore-check "$throwaway_volume" >/dev/null
@@ -303,17 +304,19 @@ restore_and_compare() {
     restore_seconds=$(($(date +%s) - started))
     passed 'database.dump restored into a throwaway database'
     restored=$(docker exec "$throwaway" psql -U automaton -d automaton -Atc "$table_counts_sql") || { fail_check 'The restored database cannot be read.'; return 1; }
-    live=$("${compose[@]}" exec -T postgres psql -U automaton -d automaton -Atc "$table_counts_sql" < /dev/null) || { fail_check 'The live database cannot be read for the comparison.'; return 1; }
-    [[ "$(cut -d' ' -f1 <<< "$live")" == "$(cut -d' ' -f1 <<< "$restored")" ]] || { fail_check 'The restored tables differ from the live database.'; return 1; }
     restored_tables=$(grep -c . <<< "$restored" || true)
-    while read -r name rows_live; do
+    if [[ ! -f "$backup_dir/table-counts.txt" ]]; then
+        passed "$restored_tables tables restored, row counts not compared (this backup has no table-counts.txt)"; return 0
+    fi
+    expected=$(sort "$backup_dir/table-counts.txt")
+    [[ "$(cut -d' ' -f1 <<< "$expected")" == "$(cut -d' ' -f1 <<< "$restored")" ]] || { fail_check 'The restored tables differ from the tables in the backup.'; return 1; }
+    while read -r name rows_expected; do
         rows_restored=$(awk -v n="$name" '$1 == n { print $2 }' <<< "$restored")
-        allowed=$((rows_live / 10 + 10))
-        if ((rows_restored > rows_live + allowed || rows_restored + allowed < rows_live)); then
-            fail_check "Table $name has $rows_restored rows in the restore and $rows_live in the live database."; return 1
+        if ((rows_restored < rows_expected)); then
+            fail_check "Table $name has $rows_restored rows in the restore and $rows_expected in the backup."; return 1
         fi
-    done <<< "$live"
-    passed "$restored_tables tables and their row counts match the live database"
+    done <<< "$expected"
+    passed "$restored_tables tables and their row counts match the backup"
 }
 
 # open_encrypted <backup name>: decrypt that backup's .tar.age into the working folder (needs the backup key on the host)
