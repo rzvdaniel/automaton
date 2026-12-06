@@ -168,6 +168,7 @@ status = {
     'backupRecipient': open(recipient_file).read().strip() if os.path.isfile(recipient_file) else None,
     'backupKeyCommand': 'sudo cat ' + shlex.quote(identity_file) if os.path.isfile(identity_file) else None,
     'backupKeyRemoveCommand': 'sudo rm -f ' + shlex.quote(identity_file) + ' ' + shlex.quote(os.path.join(handover_dir, 'backup-key')) if os.path.isfile(identity_file) else None,
+    'restoreCheck': previous.get('restoreCheck'),
     'warnings': backups[0]['warnings'] if backups else [],
     'backups': backups,
 }
@@ -296,6 +297,9 @@ UNIT
     systemctl enable automaton-backup.timer automaton-backup-request.path automaton-backup-settings.path automaton-backup-restore.path >/dev/null
     systemctl restart automaton-backup.timer
     systemctl start automaton-backup-request.path automaton-backup-settings.path automaton-backup-restore.path
+    if [[ -f "$install_dir/restore-check.sh" ]]; then
+        bash "$install_dir/restore-check.sh" --install-dir "$install_dir" --install-timer || echo 'Warning: restore checks could not be enabled.' >&2
+    fi
     echo "Nightly backups enabled (automaton-backup.timer) at $nightly_time UTC; keeping the newest $keep in $backup_root."
 }
 
@@ -519,12 +523,16 @@ case "$mode" in
     list) list_backups ;;
     backup)
         exec 9>"${AUTOMATON_BACKUP_LOCK_FILE:-/run/lock/automaton-backup.lock}"
-        flock -n 9 || { echo 'Another backup is running.' >&2; exit 1; }
+        flock -w "${AUTOMATON_BACKUP_LOCK_WAIT:-3600}" 9 || { echo 'Another backup is running.' >&2; exit 1; }
         # Lets the API refuse a server restart while this backup runs (the status directory is mounted read-only into it).
         install -d -m 0755 "$status_dir" && : > "$status_dir/backup.running"
         trap 'resume_paused; rm -f -- "$status_dir/backup.running"' EXIT
         if take_backup; then
             write_status true ''
+            # The first backup is proven right away; later checks follow the timer.
+            if [[ -f "$install_dir/restore-check.sh" ]] && ! grep -q '"restoreCheck": {' "$status_dir/backup.json" 2>/dev/null; then
+                systemctl start --no-block automaton-restore-check.service >/dev/null 2>&1 || true
+            fi
         else
             write_status false 'The last backup failed. Run: sudo journalctl -u automaton-backup.service'
             exit 1
