@@ -58,6 +58,8 @@ remove_confirmed_key
 touch "$key_handover_dir/confirmed"
 remove_confirmed_key
 [[ -z $(grep -rl AGE-SECRET-KEY "$config_dir" "$key_handover_dir" 2>/dev/null || true) ]] || fail 'a private key stayed on disk after confirmation'
+! grep -qF AGE-SECRET-KEY-1TESTSECRET "$work/docker.log" || fail 'the pasted key text reached the docker log'
+! grep -rqF AGE-SECRET-KEY-1TESTSECRET "$work/backups" 2>/dev/null || fail 'the key text reached the backup folder'
 # Removed by hand before confirming (#2208): neither the shown command nor removing only the original leaves a copy.
 source <(sed -n '/^write_status() {/,/^PY$/p' "$repo/docker/install/backup.sh"; echo '}')
 printf '#!/usr/bin/env bash\n' > "$work/bin/systemctl"; chmod +x "$work/bin/systemctl"

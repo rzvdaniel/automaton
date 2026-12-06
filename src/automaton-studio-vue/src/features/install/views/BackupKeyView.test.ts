@@ -13,26 +13,31 @@ const options = { global: { stubs: {
   Card: { template: '<section><slot name="content" /></section>' },
   Button: { props: ['label', 'disabled'], template: '<button :disabled="disabled">{{ label }}</button>' },
   Message: { template: '<div><slot /></div>' },
-  Checkbox: { props: ['modelValue'], emits: ['update:modelValue'], template: '<input type="checkbox" :checked="modelValue" @change="$emit(\'update:modelValue\', $event.target.checked)" />' },
 } } }
 
 describe('save your backup key step', () => {
-  it('keeps Continue disabled until the box is ticked, then confirms', async () => {
+  it('confirms only after the pasted key is accepted', async () => {
     vi.mocked(installService.getBackupKey).mockResolvedValue('AGE-SECRET-KEY-1TEST')
-    vi.mocked(installService.confirmBackupKey).mockResolvedValue()
+    vi.mocked(installService.confirmBackupKey).mockRejectedValueOnce(Object.assign(new Error('bad'), { isAxiosError: true, response: { status: 400 } }))
+    vi.mocked(installService.confirmBackupKey).mockResolvedValueOnce()
     const wrapper = mount(BackupKeyView, options)
     await flushPromises()
 
     expect(wrapper.get('[data-test=backup-key]').text()).toBe('AGE-SECRET-KEY-1TEST')
-    const button = () => wrapper.findAll('button').find((b) => b.text() === 'Continue')!
+    expect(wrapper.get('[data-test=key-state]').text()).toContain('Waiting for you to paste')
+    const button = () => wrapper.get('[data-test=check-key]')
     expect(button().attributes('disabled')).toBeDefined()
 
-    await wrapper.get('input[type=checkbox]').setValue(true)
-    expect(button().attributes('disabled')).toBeUndefined()
+    await wrapper.get('[data-test=pasted-key]').setValue('AGE-SECRET-KEY-1WRONG')
     await button().trigger('click')
     await flushPromises()
+    expect(wrapper.get('[data-test=key-state]').text()).toContain('This is not the backup key')
+    expect(replace).not.toHaveBeenCalled()
 
-    expect(installService.confirmBackupKey).toHaveBeenCalled()
+    await wrapper.get('[data-test=pasted-key]').setValue('AGE-SECRET-KEY-1TEST')
+    await button().trigger('click')
+    await flushPromises()
+    expect(installService.confirmBackupKey).toHaveBeenLastCalledWith('AGE-SECRET-KEY-1TEST')
     expect(replace).toHaveBeenCalledWith('/')
   })
 

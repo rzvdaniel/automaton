@@ -72,8 +72,12 @@ class InstallService {
     }
   }
 
-  async confirmBackupKey(): Promise<void> {
-    await apiClient.post('/api/install/backup-key/confirm')
+  async confirmBackupKey(key: string): Promise<void> {
+    await apiClient.post('/api/install/backup-key/confirm', { key })
+  }
+
+  async testBackupKey(key: string): Promise<void> {
+    await apiClient.post('/api/install/backup-key/test', { key })
   }
 
   async install(command: InstallCommand, setupToken: string): Promise<void> {

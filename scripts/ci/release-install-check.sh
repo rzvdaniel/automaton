@@ -734,7 +734,13 @@ checks() { # checks LABEL [SMOKE_LABEL]
                     npx playwright test --config smoke/branch-check.config.ts backup-key
             ) || fail "$1: Continue is not disabled until the backup key is confirmed saved"
         fi
-        [[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "https://api.$domain/api/install/backup-key/confirm" -H "Authorization: Bearer $token")" == 204 ]] || fail "$1: confirming the backup key failed"
+        confirm_backup_key() { # confirm_backup_key KEY: the HTTP status of confirming with that pasted key, the key sent on stdin only
+            jq -n --arg k "$1" '{key:$k}' | curl -s -o /dev/null -w '%{http_code}' -X POST "https://api.$domain/api/install/backup-key/confirm" \
+                -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data-binary @-
+        }
+        [[ "$(confirm_backup_key "${key_secret%?}X")" == 400 ]] || fail "$1: a wrong backup key was not rejected"
+        [[ "$(curl -s -o /dev/null -w '%{http_code}' "https://api.$domain/api/install/backup-key" -H "Authorization: Bearer $token")" == 200 ]] || fail "$1: the server deleted its backup key copy after a wrong key"
+        [[ "$(confirm_backup_key "$key_secret")" == 204 ]] || fail "$1: confirming the backup key failed"
         [[ "$(curl -s -o /dev/null -w '%{http_code}' "https://api.$domain/api/install/backup-key" -H "Authorization: Bearer $token")" == 404 ]] || fail "$1: the backup key can still be read after confirmation"
         for _ in $(seq 1 24); do remote 'test ! -e /etc/automaton/secrets/backup-key' && break; sleep 5; done
         remote 'test ! -e /etc/automaton/secrets/backup-key && test -z "$(ls -A /var/lib/automaton/backup/key-handover)"' || fail "$1: a private backup key file is still on the server after confirmation"
