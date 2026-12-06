@@ -7,7 +7,7 @@ import { installService } from '../services/install.service'
 
 import { appsService } from '@/features/apps/services/apps.service'
 
-vi.mock('../services/install.service', () => ({ installService: { getBackups: vi.fn(), startBackup: vi.fn() } }))
+vi.mock('../services/install.service', () => ({ installService: { getBackups: vi.fn(), startBackup: vi.fn(), getRestoreCheck: vi.fn().mockRejectedValue(new Error('none')) } }))
 vi.mock('@/features/apps/services/apps.service', () => ({ appsService: { getApps: vi.fn(), getCatalog: vi.fn() } }))
 
 const RouterLinkStub = { props: ['to'], template: '<a :data-to="JSON.stringify(to)"><slot /></a>' }

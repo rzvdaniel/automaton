@@ -5,6 +5,7 @@ import Message from 'primevue/message'
 import CopyCommand from '@/features/apps/components/CopyCommand.vue'
 import { RouterLink } from 'vue-router'
 import BackupKeyPaste from './BackupKeyPaste.vue'
+import RestoreCheckCard from './RestoreCheckCard.vue'
 import { installService } from '../services/install.service'
 import { appsService } from '@/features/apps/services/apps.service'
 import type { AppListItem } from '@/features/apps/types/apps.types'
@@ -190,6 +191,8 @@ function formatSize(bytes: number) {
               </div>
             </div>
           </div>
+
+          <RestoreCheckCard v-if="status.available" />
 
           <section v-if="keyOnServer" class="studio-card key-card" data-test="backup-key-on-server">
             <h2 class="key-card__title">Your backup key is still on this server</h2>
