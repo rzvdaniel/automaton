@@ -13,7 +13,7 @@
 #   release-install-check.sh --only <steps> --target <domain>
 #                                             run only the named steps against an already installed test server
 #                                             (skips install and teardown; never runs install, upgrade or restore).
-#                                             Steps: install, upgrade, smoke, scan, restore, data, runner, email, api
+#                                             Steps: install, upgrade, smoke, scan, restore, restorecheck, data, runner, email, api
 # Environment: DEPTH=quick|full (default full; quick skips the ZAP scans and destructive checks, #2090), HCLOUD_TOKEN (project "automaton-ci" only), CLOUDFLARE_DNS_TOKEN (Zone.DNS edit on the test domain only),
 # API_SPEC (path of the release's openapi.json: the fresh scan also scans the whole API signed in), VERSION / PREVIOUS (X.Y.Z), optional CI_DOMAIN (automatontest.fyi), CI_EMAIL, SERVER_TYPES ("cx23 cpx12"),
 # LOCATIONS ("nbg1 fsn1 hel1"), CI_TLS_CERT / CI_TLS_KEY (PEM of the wildcard for *.ci.$CI_DOMAIN and *.apps.ci.$CI_DOMAIN, from
@@ -71,7 +71,7 @@ write_timing_summary() {
 }
 
 # step-selection:begin
-VALID_STEPS=(install upgrade smoke scan restore data runner email schedules secrets api)
+VALID_STEPS=(install upgrade smoke scan restore restorecheck data runner email schedules secrets api)
 TARGET_FORBIDDEN_STEPS=(install upgrade restore)
 ONLY_STEPS=()
 TARGET_DOMAIN=''
@@ -964,6 +964,25 @@ REMOTE
     summary "- reset mail: passed"
 }
 
+check_restore_check() {
+    [[ "$mode" == fresh || "$mode" == all ]] || return 0
+    step_selected restorecheck && with_restore || return 0
+    step 'Restore check proves the first backup'
+    remote "bash -s" <<'REMOTE' || { on_failure; fail 'Restore check: the first backup was not proven (see the lines above)'; }
+set -euo pipefail
+dir=/opt/automaton-server
+[[ -n "$(bash $dir/backup.sh --install-dir $dir --list)" ]] || bash $dir/backup.sh --install-dir $dir
+bash $dir/restore-check.sh --install-dir $dir
+for _ in $(seq 1 60); do
+    state=$(python3 -c 'import json; print(json.load(open("/etc/automaton/status/backup.json"))["restoreCheck"]["state"])' 2>/dev/null || true)
+    [[ "$state" == proven ]] && exit 0
+    [[ "$state" == failed ]] && break
+    sleep 5
+done
+echo "The restore check state is '$state'" >&2; exit 1
+REMOTE
+    summary '- restore check: the first backup is proven in backup.json'
+}
 check_schedule_and_secret() {
     step 'Schedule and secret change without manual restart'
     remote "bash -s" <<REMOTE || { on_failure; fail 'Schedule or secret check failed (see the lines above)'; }
@@ -1239,6 +1258,7 @@ REMOTE
         scan "fresh install" api
         check_email_delivery
         check_schedule_and_secret
+        check_restore_check
         if depth_is_full; then
         allowlist_runner destructive   # the scans may be skipped (--only), the ban check needs the runner exempt
         step 'Destructive checks (Docker restart, full disk, SSH and firewall, ban)'
@@ -1315,6 +1335,7 @@ scan "$mode" "$([[ "$mode" == fresh ]] && echo api)"
 if [[ "$mode" == fresh || "$mode" == upgrade ]]; then
     check_email_delivery
     check_schedule_and_secret
+    check_restore_check
 fi
 summary "- $mode: passed"
 echo "All checks passed ($mode)"
