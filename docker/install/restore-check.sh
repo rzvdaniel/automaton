@@ -303,12 +303,12 @@ restore_and_compare() {
         || { fail_check 'The database dump does not restore.'; return 1; }
     restore_seconds=$(($(date +%s) - started))
     passed 'database.dump restored into a throwaway database'
-    restored=$(docker exec "$throwaway" psql -U automaton -d automaton -Atc "$table_counts_sql") || { fail_check 'The restored database cannot be read.'; return 1; }
+    restored=$(docker exec "$throwaway" psql -U automaton -d automaton -Atc "$table_counts_sql" | LC_ALL=C sort) || { fail_check 'The restored database cannot be read.'; return 1; }
     restored_tables=$(grep -c . <<< "$restored" || true)
     if [[ ! -f "$backup_dir/table-counts.txt" ]]; then
         passed "$restored_tables tables restored, row counts not compared (this backup has no table-counts.txt)"; return 0
     fi
-    expected=$(sort "$backup_dir/table-counts.txt")
+    expected=$(LC_ALL=C sort "$backup_dir/table-counts.txt")
     [[ "$(cut -d' ' -f1 <<< "$expected")" == "$(cut -d' ' -f1 <<< "$restored")" ]] || { fail_check 'The restored tables differ from the tables in the backup.'; return 1; }
     while read -r name rows_expected; do
         rows_restored=$(awk -v n="$name" '$1 == n { print $2 }' <<< "$restored")

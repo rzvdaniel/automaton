@@ -33,13 +33,13 @@ for _ in $(seq 1 60); do
     sleep 2
 done
 "${compose[@]}" exec -T postgres psql -U automaton -d automaton -v ON_ERROR_STOP=1 -q \
-    -c 'create table users(id int primary key, name text); create table apps(id int primary key); insert into users select g, g::text from generate_series(1,50) g; insert into apps select g from generate_series(1,5) g' < /dev/null
+    -c 'create table users(id int primary key, name text); create table apps(id int primary key); create table "__History"(id int primary key); create table "AspNetRoles"(id int primary key); insert into users select g, g::text from generate_series(1,50) g; insert into apps select g from generate_series(1,5) g' < /dev/null
 
 make_backup() { # <name>
     local dir=$backups/$1
     mkdir -p "$dir/app-data"
     "${compose[@]}" exec -T postgres pg_dump -U automaton -d automaton --format=custom < /dev/null > "$dir/database.dump"
-    "${compose[@]}" exec -T postgres pg_restore --data-only -f - < "$dir/database.dump" | awk '/^COPY /{n=$2;sub(/^public\./,"",n);r[n]=0;c=n;next}/^\\\.$/{c="";next}c!=""{r[c]++}END{for(t in r)print t,r[t]}' | sort > "$dir/table-counts.txt"
+    "${compose[@]}" exec -T postgres pg_restore --data-only -f - < "$dir/database.dump" | awk '/^COPY /{n=$2;gsub(/"/,"",n);sub(/^public\./,"",n);r[n]=0;c=n;next}/^\\\.$/{c="";next}c!=""{r[c]++}END{for(t in r)print t,r[t]}' | LC_ALL=C sort > "$dir/table-counts.txt"
     mkdir "$work/a"; head -c 20000 /dev/urandom > "$work/a/file"
     tar -C "$work/a" -czf "$dir/app-data/1.tar.gz" .; rm -rf "$work/a"
     printf 'web\tapp-one\tvol\tworkspace/data/app-one\t1.tar.gz\n' > "$dir/app-data/manifest.tsv"
@@ -57,7 +57,7 @@ nothing_left() {
 }
 
 run_check >/dev/null || fail 'a good backup must pass'
-[[ $(state state) == proven && $(state tables) == 2 && $(state apps) == 1 ]] || fail "a good backup must be proven with its counts, got $(state state) $(state tables) $(state apps)"
+[[ $(state state) == proven && $(state tables) == 4 && $(state apps) == 1 ]] || fail "a good backup must be proven with its counts, got $(state state) $(state tables) $(state apps)"
 nothing_left good
 
 cp "$backups/automaton-20261202T030000Z/database.dump" "$work/good.dump"

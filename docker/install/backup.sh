@@ -483,7 +483,7 @@ take_backup() {
     "${compose[@]}" exec -T postgres pg_restore --list < "$working/database.dump" > /dev/null || { echo 'The database dump did not complete.' >&2; return 1; }
     "${compose[@]}" exec -T postgres pg_restore --data-only -f - < "$working/database.dump" \
         | awk '/^COPY / { name = $2; gsub(/"/, "", name); if (name ~ /^public\./) { sub(/^public\./, "", name); rows[name] = 0; current = name } else current = ""; next } /^\\\.$/ { current = ""; next } current != "" { rows[current]++ } END { for (t in rows) print t, rows[t] }' \
-        | sort > "$working/table-counts.txt"
+        | LC_ALL=C sort > "$working/table-counts.txt"
     [[ -s "$working/table-counts.txt" ]] || { echo 'The row counts of the database dump could not be read.' >&2; return 1; }
     docker cp "$api:/app/data-protection-keys/." - | gzip > "$working/api-keys.tar.gz"
     docker cp "$worker:/app/data-protection-keys/." - | gzip > "$working/worker-keys.tar.gz"
