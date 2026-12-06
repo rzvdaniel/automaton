@@ -16,6 +16,7 @@ internal static class ServerCommand
         command.AddCommand(BuildStatus(config));
         command.AddCommand(BuildBackup(config));
         command.AddCommand(BuildBackupStatus(config));
+        command.AddCommand(RestoreCheckCommand.Build(config));
         command.AddCommand(BuildPasswordLink(config));
         return command;
     }
@@ -218,7 +219,7 @@ internal static class ServerCommand
         return command;
     }
 
-    private static async Task RunAsync(
+    internal static async Task RunAsync(
         InvocationContext context, ConfigService config, Func<AutomatonApiClient, bool, CancellationToken, Task<bool>> body, Option<bool> json)
     {
         var asJson = context.ParseResult.GetValueForOption(json);

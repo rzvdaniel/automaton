@@ -120,4 +120,20 @@ public sealed class RestoreCheckTests
         Assert.That(Directory.GetFiles(directory.Path, "*.tmp"), Is.Empty);
         Assert.That((await RestoreCheck.ReadAsync(configuration, CancellationToken.None)).RequestPending, Is.True);
     }
+
+    [Test]
+    public async Task AReEnabledCheckWithEarlierHistoryIsNotNeverRunAndAnEmptyHistoryIs()
+    {
+        using var directory = new AppAuthorizationTestData.TemporaryDirectory();
+        var path = Path.Combine(directory.Path, "backup.json");
+        await File.WriteAllTextAsync(path, File_(Entry("pending", 29, "pending"), "\"schedule\":\"weekly\",\"history\":[" + Entry("proven", 20) + "]"));
+        var withHistory = await RestoreCheck.ReadAsync(Configuration(directory.Path, directory.Path), CancellationToken.None);
+        Assert.That(withHistory.Latest, Is.Null);
+        Assert.That(withHistory.NeverRan, Is.False);
+        Assert.That(HomeNeedsYouService.RestoreCheckCard(withHistory), Is.Null);
+
+        await File.WriteAllTextAsync(path, File_(Entry("pending", 29, "pending"), "\"schedule\":\"weekly\",\"history\":[]"));
+        var empty = await RestoreCheck.ReadAsync(Configuration(directory.Path, directory.Path), CancellationToken.None);
+        Assert.That(empty.NeverRan, Is.True);
+    }
 }

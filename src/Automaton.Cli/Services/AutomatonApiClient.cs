@@ -264,6 +264,26 @@ public class AutomatonApiClient : IDisposable
         await EnsureSuccessAsync(response);
     }
 
+    internal async Task<JsonElement> GetRestoreCheckAsync(CancellationToken ct = default)
+    {
+        using var response = await _http.GetAsync("api/Install/backups/restore-check", ct);
+        await EnsureSuccessAsync(response);
+        return await ReadJsonAsync(response, ct);
+    }
+
+    internal async Task SetRestoreCheckAsync(bool enabled, string schedule, CancellationToken ct = default)
+    {
+        using var response = await _http.PutAsync("api/Install/backups/restore-check",
+            new StringContent(JsonSerializer.Serialize(new { enabled, schedule }, JsonOptions), Encoding.UTF8, "application/json"), ct);
+        await EnsureSuccessAsync(response);
+    }
+
+    internal async Task StartRestoreCheckAsync(CancellationToken ct = default)
+    {
+        using var response = await PostJsonAsync("api/Install/backups/restore-check/run", "{}", ct);
+        await EnsureSuccessAsync(response);
+    }
+
     /// <summary>Asks the server for a one-time password link for an administrator; the setup token is the proof of root on the server.</summary>
     internal async Task<(string Url, DateTimeOffset ExpiresAt)> CreatePasswordLinkAsync(string email, string setupToken, CancellationToken ct = default)
     {
