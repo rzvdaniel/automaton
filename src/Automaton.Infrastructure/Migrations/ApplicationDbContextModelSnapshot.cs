@@ -2371,6 +2371,44 @@ namespace Automaton.Infrastructure.Migrations
                     b.ToTable("InvitationTokens");
                 });
 
+            modelBuilder.Entity("Automaton.Api.Entities.LoginChallenge", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("ConsumedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Purpose")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("citext");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("citext");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("LoginChallenges");
+                });
+
             modelBuilder.Entity("Automaton.Api.Entities.MarketplaceCategory", b =>
                 {
                     b.Property<Guid>("Id")
@@ -3701,6 +3739,33 @@ namespace Automaton.Infrastructure.Migrations
                     b.ToTable("Settings");
                 });
 
+            modelBuilder.Entity("Automaton.Api.Entities.TwoFactorRecoveryCode", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("CodeHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("citext");
+
+                    b.Property<DateTime?>("UsedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CodeHash")
+                        .IsUnique();
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("TwoFactorRecoveryCodes");
+                });
+
             modelBuilder.Entity("Automaton.Api.Entities.UserGitHubToken", b =>
                 {
                     b.Property<Guid>("Id")
@@ -3841,6 +3906,33 @@ namespace Automaton.Infrastructure.Migrations
                         .IsUnique();
 
                     b.ToTable("UserSettings");
+                });
+
+            modelBuilder.Entity("Automaton.Api.Entities.UserTwoFactor", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("DelayUntil")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("FailedAttempts")
+                        .HasColumnType("integer");
+
+                    b.Property<long?>("LastAcceptedTimeStep")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("ProtectedSecret")
+                        .IsRequired()
+                        .HasMaxLength(2048)
+                        .HasColumnType("character varying(2048)");
+
+                    b.Property<int>("State")
+                        .HasColumnType("integer");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("UserTwoFactors");
                 });
 
             modelBuilder.Entity("Automaton.Api.Entities.WebApp", b =>
@@ -4614,6 +4706,15 @@ namespace Automaton.Infrastructure.Migrations
                     b.Navigation("Execution");
                 });
 
+            modelBuilder.Entity("Automaton.Api.Entities.LoginChallenge", b =>
+                {
+                    b.HasOne("Automaton.Api.Entities.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Automaton.Api.Entities.Organization", b =>
                 {
                     b.HasOne("Automaton.Api.Entities.ApplicationUser", "Owner")
@@ -4953,6 +5054,15 @@ namespace Automaton.Infrastructure.Migrations
                     b.Navigation("SecretDefinition");
                 });
 
+            modelBuilder.Entity("Automaton.Api.Entities.TwoFactorRecoveryCode", b =>
+                {
+                    b.HasOne("Automaton.Api.Entities.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Automaton.Api.Entities.UserHomeDismissal", b =>
                 {
                     b.HasOne("Automaton.Api.Entities.ApplicationUser", null)
@@ -4987,6 +5097,15 @@ namespace Automaton.Infrastructure.Migrations
                 });
 
             modelBuilder.Entity("Automaton.Api.Entities.UserNotificationAck", b =>
+                {
+                    b.HasOne("Automaton.Api.Entities.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Automaton.Api.Entities.UserTwoFactor", b =>
                 {
                     b.HasOne("Automaton.Api.Entities.ApplicationUser", null)
                         .WithMany()
