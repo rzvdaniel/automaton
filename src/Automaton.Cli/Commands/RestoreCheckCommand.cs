@@ -56,10 +56,7 @@ internal static class RestoreCheckCommand
 
     internal static async Task<bool> SetAsync(AutomatonApiClient client, bool on, bool off, string? schedule, bool asJson, TextWriter output, CancellationToken ct)
     {
-        if (on == off && string.IsNullOrWhiteSpace(schedule)) throw new InvalidOperationException("Use --on or --off, and optionally --schedule daily, weekly or monthly.");
-        if (on && off) throw new InvalidOperationException("Use either --on or --off, not both.");
-        if (schedule is not null && !Schedules.Contains(schedule))
-            throw new InvalidOperationException($"Choose a schedule: {string.Join(", ", Schedules)}.");
+        Validate(on, off, schedule);
         var current = on != off && schedule is not null ? default : await client.GetRestoreCheckAsync(ct);
         var enabled = on || (!off && current.TryGetProperty("enabled", out var flag) && flag.ValueKind == JsonValueKind.True);
         var chosen = schedule ?? Text(current, "schedule") ?? "weekly";
@@ -68,6 +65,14 @@ internal static class RestoreCheckCommand
         if (asJson) output.WriteLine(JsonSerializer.Serialize(new { success = true, enabled, schedule = chosen, message }));
         else output.WriteLine(message);
         return true;
+    }
+
+    private static void Validate(bool on, bool off, string? schedule)
+    {
+        if (on == off && string.IsNullOrWhiteSpace(schedule)) throw new InvalidOperationException("Use --on or --off, and optionally --schedule daily, weekly or monthly.");
+        if (on && off) throw new InvalidOperationException("Use either --on or --off, not both.");
+        if (schedule is not null && !Schedules.Contains(schedule))
+            throw new InvalidOperationException($"Choose a schedule: {string.Join(", ", Schedules)}.");
     }
 
     internal static async Task<bool> RunAsync(AutomatonApiClient client, bool asJson, TextWriter output, CancellationToken ct)
