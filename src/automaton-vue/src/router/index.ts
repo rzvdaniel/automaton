@@ -10,6 +10,12 @@ function redirectToStore(to: RouteLocationNormalized) {
   return false
 }
 
+function redirectToServices() {
+  if (typeof window === 'undefined') return false
+  window.location.replace(publicAppConfig.servicesUrl)
+  return false
+}
+
 
 
 export const routes: RouteRecordRaw[] = [
@@ -95,6 +101,7 @@ export const routes: RouteRecordRaw[] = [
       name: 'pricing',
       component: () => import('@/views/PricingView.vue'),
     },
+    { path: '/services/:rest(.*)*', name: 'services', component: HomeView, beforeEnter: redirectToServices },
     { path: '/creators/:rest(.*)*', name: 'creators', component: HomeView, beforeEnter: redirectToStore },
     {
       path: '/:pathMatch(.*)*',

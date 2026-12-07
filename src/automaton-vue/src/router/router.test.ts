@@ -45,4 +45,12 @@ describe('catalog and live routes', () => {
     const nav = buildSiteNav({ docsUrl: 'https://automaton.monster/docs', githubUrl: 'https://github.com/rzvdaniel/automaton' })
     expect(nav.find((item) => item.key === 'blog')?.href).toBe('https://blog.automaton.monster')
   })
+
+  it('includes Services in the header menu and redirects /services to services.automaton.monster', () => {
+    const nav = buildSiteNav({ docsUrl: 'https://automaton.monster/docs', githubUrl: 'https://github.com/rzvdaniel/automaton' })
+    expect(nav.find((item) => item.key === 'services')?.href).toBe('https://services.automaton.monster')
+    const resolved = router.resolve('/services')
+    expect(resolved.name).toBe('services')
+    expect(resolved.matched.some((record) => Boolean(record.beforeEnter))).toBe(true)
+  })
 })

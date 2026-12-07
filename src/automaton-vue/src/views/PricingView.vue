@@ -46,22 +46,21 @@ import { publicAppConfig } from '@/config/publicAppConfig'
           <article class="plan-card">
             <div class="plan-top">
               <div>
-                <span class="plan-badge plan-badge-soon">Under consideration</span>
-                <h2>Managed hosting</h2>
+                <span class="plan-badge">By the Automaton team</span>
+                <h2>Migration &amp; Managed Care</h2>
               </div>
+              <div class="plan-price">From €1,500</div>
             </div>
             <p class="plan-copy">
-              Prefer someone else to run the installation? We are considering a managed option for
-              individuals and teams who want that help.
+              Want us to move your organization off big cloud providers onto your own European VPS or
+              on-premise server—and optionally handle updates and backups?
             </p>
             <ul class="feature-list">
-              <li>No public managed service is being offered here yet</li>
-              <li>No pricing, launch date or SLA has been announced</li>
-              <li>The open-source installation remains available independently</li>
+              <li>Fixed-price Migrate &amp; Handover on your own server</li>
+              <li>Optional monthly Managed Care with opt-in health alerts</li>
+              <li>Zero lock-in: you always own your server, domain and data</li>
             </ul>
-            <a :href="publicAppConfig.githubUrl + '/issues'" class="button"
-              >Discuss what you need</a
-            >
+            <a :href="publicAppConfig.servicesUrl" class="button primary">See Services &amp; Pricing →</a>
           </article>
         </div>
       </section>
