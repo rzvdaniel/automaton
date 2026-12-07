@@ -94,7 +94,7 @@ export const routes: RouteRecordRaw[] = [
       path: '/hire',
       name: 'hire',
       component: () => import('@/views/HireView.vue'),
-      meta: { seo: { title: 'Hire me', description: 'Razvan Predescu, creator of Automaton, is open to contract work or permanent roles.' } },
+      meta: { seo: { title: 'Hire me', description: 'Razvan Daniel Predescu, senior platform and AI engineer in Spain, creator of Automaton, open to permanent roles.' } },
     },
     {
       path: '/pricing',
