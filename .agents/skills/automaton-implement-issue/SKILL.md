@@ -72,6 +72,8 @@ Create a to-do item for each step and tick them off.
      output and screenshot to the PR. Viewing checks change nothing; saving checks use throwaway `e2e-` apps. A change that
      also needs new API code cannot be proven this way: say so in the PR instead of "not run".
    - Install check (`scripts/ci/release-install-check.sh`): iterate against the test server with `--only <steps> --target <test server>` (e.g. `scripts/ci/release-install-check.sh --only smoke --target <test server>`, never `restore`) to get feedback in minutes.
+     A check also runs on the previous release before the upgrade, so it must pass there or be skipped for it. Proof that
+     something was removed belongs in the PR (or a unit test), never in the install check.
 4. **Docs.** Find every user page the change makes wrong: search `src/automaton-vue/docs` for the feature's words
    (commands, labels, messages). Update them in this PR and name them on the Docs line; "none" only with a real reason.
    An app's own `docs/` (apps repository) are part of that app's change too. There is no separate docs walk before a release.
