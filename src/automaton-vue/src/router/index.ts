@@ -1,14 +1,6 @@
 import type { RouteLocationNormalized, RouteRecordRaw } from 'vue-router'
 import HomeView from '@/views/HomeView.vue'
 import { seoTags, type SeoMeta } from '@/seo/useSeo'
-import { publicAppConfig } from '@/config/publicAppConfig'
-
-// The public app store moved to its own site with the same paths (it maps /apps to /).
-function redirectToStore(to: RouteLocationNormalized) {
-  if (typeof window === 'undefined') return false
-  window.location.replace(new URL(to.fullPath, publicAppConfig.storeUrl).toString())
-  return false
-}
 
 
 
@@ -18,7 +10,7 @@ export const routes: RouteRecordRaw[] = [
       name: 'home',
       component: HomeView,
     },
-    { path: '/apps/:rest(.*)*', name: 'apps', component: HomeView, beforeEnter: redirectToStore },
+    { path: '/apps/:rest(.*)*', name: 'apps', redirect: '/live' },
     {
       path: '/product',
       name: 'product',
@@ -86,16 +78,12 @@ export const routes: RouteRecordRaw[] = [
       meta: { seo: { title: 'Get started', description: 'Install Automaton on your server with the one-command installer, with a coding agent, or join a server someone already runs.' } },
     },
     {
-      path: '/cli',
-      name: 'cli',
-      component: () => import('@/views/CliView.vue'),
+      path: '/hire',
+      name: 'hire',
+      component: () => import('@/views/HireView.vue'),
+      meta: { seo: { title: 'Hire me', description: 'Razvan Daniel Predescu, senior platform and AI engineer in Spain, creator of Automaton, open to permanent roles.' } },
     },
-    {
-      path: '/pricing',
-      name: 'pricing',
-      component: () => import('@/views/PricingView.vue'),
-    },
-    { path: '/creators/:rest(.*)*', name: 'creators', component: HomeView, beforeEnter: redirectToStore },
+    { path: '/creators/:rest(.*)*', name: 'creators', redirect: '/live' },
     {
       path: '/:pathMatch(.*)*',
       name: 'not-found',

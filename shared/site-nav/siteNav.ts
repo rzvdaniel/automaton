@@ -2,7 +2,7 @@
 // the App Store that used to share this list is retired (#1931).
 // `path` is a page of the website (a router link); `href` is a full URL.
 
-export type SiteNavKey = 'product' | 'use-cases' | 'catalog' | 'live-apps' | 'docs' | 'blog' | 'github'
+export type SiteNavKey = 'product' | 'use-cases' | 'catalog' | 'live-apps' | 'docs' | 'blog' | 'hire' | 'github'
 
 export interface SiteNavItem {
   key: SiteNavKey
@@ -28,6 +28,7 @@ export function buildSiteNav({ docsUrl, githubUrl, blogUrl = defaultBlogUrl }: S
     { key: 'live-apps', label: 'Live apps', path: '/live' },
     { key: 'docs', label: 'Docs', href: docsUrl },
     { key: 'blog', label: 'Blog', href: blogUrl },
+    { key: 'hire', label: 'Hire me', path: '/hire' },
     { key: 'github', label: 'GitHub', href: githubUrl, external: true },
   ]
 }

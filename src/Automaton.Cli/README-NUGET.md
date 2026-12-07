@@ -101,7 +101,7 @@ Refresh mode safety rules:
 
 ## Learn more
 
-- Documentation: https://automaton.monster/cli
+- Documentation: https://automaton.monster/docs/cli
 
 ## Upgrading
 

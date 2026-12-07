@@ -24,13 +24,14 @@ import { publicAppConfig } from '@/config/publicAppConfig'
         <b>Start</b>
         <RouterLink to="/how-setup-works">How setup works</RouterLink>
         <RouterLink to="/get-started">Get started</RouterLink>
-        <RouterLink to="/cli">CLI</RouterLink>
+        <a href="/docs/cli">CLI</a>
         <a :href="publicAppConfig.llmsUrl">llms.txt</a>
       </div>
       <div>
         <b>Project</b>
         <a :href="publicAppConfig.docsUrl">Docs</a>
         <a :href="publicAppConfig.blogUrl">Blog</a>
+        <RouterLink to="/hire">Hire me</RouterLink>
         <a :href="publicAppConfig.githubUrl" target="_blank" rel="noopener">GitHub</a>
         <a :href="`${publicAppConfig.githubUrl}/releases`" target="_blank" rel="noopener">Releases</a>
         <a href="/docs/what-is-automaton">What is Automaton</a>
