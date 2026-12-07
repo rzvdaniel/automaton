@@ -46,21 +46,21 @@ import { publicAppConfig } from '@/config/publicAppConfig'
           <article class="plan-card">
             <div class="plan-top">
               <div>
-                <span class="plan-badge">By the Automaton team</span>
-                <h2>Migration &amp; Managed Care</h2>
+                <span class="plan-badge">By the creator of Automaton</span>
+                <h2>Migrate &amp; Handover</h2>
               </div>
               <div class="plan-price">From €1,500</div>
             </div>
             <p class="plan-copy">
-              Want us to move your organization off big cloud providers onto your own European VPS or
-              on-premise server—and optionally handle updates and backups?
+              Want Automaton set up on your own Linux server or VPS, with your apps migrated and a
+              clear handover?
             </p>
             <ul class="feature-list">
-              <li>Fixed-price Migrate &amp; Handover on your own server</li>
-              <li>Optional monthly Managed Care with opt-in health alerts</li>
-              <li>Zero lock-in: you always own your server, domain and data</li>
+              <li>Fixed-price setup on a server you own</li>
+              <li>Up to 3 apps migrated or installed, with HTTPS and backups configured</li>
+              <li>Zero lock-in and no recurring fee required</li>
             </ul>
-            <a :href="publicAppConfig.servicesUrl" class="button primary">See Services &amp; Pricing →</a>
+            <a :href="publicAppConfig.servicesUrl" class="button primary">See Setup &amp; Pricing →</a>
           </article>
         </div>
       </section>

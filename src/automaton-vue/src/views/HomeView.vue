@@ -19,12 +19,12 @@ useSiteTheme()
   <div>
     <p class="eyebrow">Open-source app platform · self-hosted</p>
     <h1>A small cloud of your own.</h1>
-    <p class="lede">Run your team's apps, APIs and internal tools on a server you own, with automatic HTTPS, sign-in, secrets and nightly backups built in. Keep data in-house and cut cloud bills by 60–80%.</p>
+    <p class="lede">Run your team's apps, APIs and internal tools on a server you own, with automatic HTTPS, sign-in, secrets and nightly backups built in. Keep data in-house on a predictable VPS bill.</p>
     <div class="row">
       <RouterLink class="btn primary" to="/get-started">Install free in 2 min →</RouterLink>
-      <a class="btn" :href="publicAppConfig.servicesUrl">Have us migrate your team →</a>
+      <a class="btn" :href="publicAppConfig.servicesUrl">Have it set up for you →</a>
     </div>
-    <div class="trust"><span>Apache 2.0</span><span>Runs on a €10/mo VPS or on-prem</span><span>Optional managed care</span></div>
+    <div class="trust"><span>Apache 2.0</span><span>Runs on a €10/mo VPS or on-prem</span><span>No vendor lock-in</span></div>
   </div>
 
   <div class="studio-preview" role="region" aria-label="Automaton Studio preview">
@@ -75,7 +75,7 @@ useSiteTheme()
 <section class="band alt"><div class="wrap">
   <div class="head">
     <p class="eyebrow">Two ways to start</p>
-    <h2>Run it yourself for free, or let us build and care for your private cloud.</h2>
+    <h2>Run it yourself for free, or have it set up and handed over.</h2>
     <p>Same open-source platform either way. No lock-in: you always own the server, domain and data.</p>
   </div>
   <div class="two-ways">
@@ -97,17 +97,17 @@ useSiteTheme()
 
     <article class="way-card way-card-accent">
       <div class="way-top">
-        <span class="way-badge accent">By the Automaton team</span>
+        <span class="way-badge accent">By the creator of Automaton</span>
         <strong class="way-price accent">From €1,500 fixed</strong>
       </div>
-      <h3>Migration &amp; Managed Care</h3>
-      <p class="soft">For small organizations and agencies leaving big cloud providers who do not want to hire a dedicated DevOps engineer.</p>
+      <h3>Migrate &amp; Handover</h3>
+      <p class="soft">For small organizations and teams moving apps onto their own Linux server or VPS without hiring a DevOps engineer.</p>
       <ul class="way-list">
-        <li><strong>Migrate &amp; Handover:</strong> We move your apps to your own EU VPS or on-prem server, test restores and train your team.</li>
-        <li><strong>Optional Managed Care:</strong> Opt-in health, backup and error alerts routed to our team so we handle issues before users notice.</li>
-        <li><strong>Zero lock-in:</strong> Cancel care anytime—everything stays running on your server.</li>
+        <li><strong>Server &amp; HTTPS setup:</strong> Provision Automaton on a server you own (Hetzner, OVHcloud, Scaleway or on-premise).</li>
+        <li><strong>Apps migrated:</strong> Up to 3 apps moved or installed from open catalogs, with team sign-in and backups configured.</li>
+        <li><strong>Handover &amp; support:</strong> Walkthrough session plus 30 days of email support—zero recurring fees or lock-in.</li>
       </ul>
-      <a class="btn primary" :href="publicAppConfig.servicesUrl">See Services &amp; Pricing →</a>
+      <a class="btn primary" :href="publicAppConfig.servicesUrl">See Setup &amp; Pricing →</a>
     </article>
   </div>
 </div></section>
@@ -121,7 +121,7 @@ useSiteTheme()
   <div class="cmp-scroll"><table class="cmp">
     <thead><tr><th>What you need</th><th>Big Cloud / PaaS</th><th>Bare Linux VPS</th><th class="us">Automaton</th></tr></thead>
     <tbody>
-      <tr><td>Monthly bill (10 apps)</td><td class="raw">€200 – €800+ / mo</td><td class="raw">€15 / mo + DevOps time</td><td class="us">€15 / mo, predictable</td></tr>
+      <tr><td>Monthly bill</td><td class="raw">Per-app and per-seat cloud bills</td><td class="raw">Fixed VPS + manual DevOps time</td><td class="us">Fixed VPS cost, no per-seat tax</td></tr>
       <tr><td>Address and HTTPS</td><td class="raw">Built in on paid tiers</td><td class="raw">DNS, proxy and certs wired by hand</td><td class="us">Every app gets automatic Let's Encrypt HTTPS</td></tr>
       <tr><td>Who can open it</td><td class="raw">Per-seat pricing tax</td><td class="raw">Public, or build auth per app</td><td class="us">Per app: private, signed-in team, or public</td></tr>
       <tr><td>Backups &amp; updates</td><td class="raw">Paid add-ons</td><td class="raw">If someone remembers</td><td class="us">Nightly backups and health-checked deploys</td></tr>
@@ -136,7 +136,7 @@ useSiteTheme()
     <div class="cap"><p class="eyebrow">01 · Any stack</p><h3>One <code>automaton.json</code></h3><p>Deploy Node, .NET, Python, Go or static sites from Git, CLI or AI coding agents.</p></div>
     <div class="cap"><p class="eyebrow">02 · Open catalog</p><h3>One-click tools</h3><p>Install analytics, monitoring, bookmarks and internal tools straight from GitHub catalogs.</p></div>
     <div class="cap"><p class="eyebrow">03 · Team control</p><h3>Private by default</h3><p>Invite people, group them into teams, manage per-app secrets and control access.</p></div>
-    <div class="cap"><p class="eyebrow">04 · Recovery</p><h3>Backups that restore</h3><p>Automated nightly backups, versioned updates and health-checked deploys built in.</p></div>
+    <div class="cap"><p class="eyebrow">04 · Recovery</p><h3>Backups &amp; safe updates</h3><p>Automated nightly backups, versioned updates and health-checked deploys built in.</p></div>
   </div>
   <div class="row" style="margin-top:24px">
     <RouterLink class="btn" to="/product">See the whole product →</RouterLink>
