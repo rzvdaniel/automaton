@@ -16,6 +16,7 @@ case "$*" in
   "ps -aq "*) [[ -z ${FAKE_NO_WORKER:-} ]] || exit 0
      case "$*" in *service=worker*) echo workercontainer ;; esac ;;
   "compose ps -aq api") echo apicontainer ;;
+  "compose exec -T postgres pg_restore --data-only"*) cat > /dev/null; printf 'COPY public.apps (id) FROM stdin;\n1\n\\.\n' ;;
   "compose exec "*) cat > /dev/null; echo fake-dump ;;
   "cp "*) tar -cf - -C "$FAKE_KEYS" . ;;
 esac
