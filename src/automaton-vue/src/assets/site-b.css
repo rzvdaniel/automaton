@@ -330,13 +330,14 @@
 .site.b .sp-stat b { display: block; margin-top: 2px; font: 700 15px var(--display) }
 .site.b .sp-stat b.ok { color: var(--ok) }
 .site.b .two-ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px }
-.site.b .way-card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 28px; display: flex; flex-direction: column; gap: 14px }
+.site.b .way-card { min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 28px; display: flex; flex-direction: column; gap: 14px }
 .site.b .way-card-accent { border: 2px solid var(--brand) }
 .site.b .way-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap }
 .site.b .way-badge { padding: 4px 10px; border-radius: 999px; background: var(--panel); color: var(--soft); font: 600 12px var(--body); text-transform: uppercase; letter-spacing: .06em }
 .site.b .way-badge.accent { background: var(--brand-wash); color: var(--brand-ink) }
 .site.b .way-price { font: 800 18px var(--display) }
 .site.b .way-price.accent { color: var(--brand-ink) }
+.site.b .way-card .chat { overflow-wrap: anywhere }
 .site.b .way-card h3 { font-size: 1.5rem }
 .site.b .way-list { padding-left: 18px; color: var(--soft); display: grid; gap: 8px; margin-bottom: auto }
 .site.b .way-card .btn { justify-content: center; margin-top: 8px }

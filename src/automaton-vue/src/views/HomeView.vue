@@ -57,8 +57,8 @@ useSiteTheme()
         </div>
         <div class="sp-row">
           <div>
-            <b>Site Analytics</b>
-            <code>stats.your-domain.eu · Catalog</code>
+            <b>Website Monitor</b>
+            <code>monitor.your-domain.eu · Catalog</code>
           </div>
           <div class="sp-tags"><span class="sp-tag">1-click</span><span class="sp-pill ok">Live</span></div>
         </div>
@@ -84,7 +84,7 @@ useSiteTheme()
         <strong class="way-price">Free</strong>
       </div>
       <h3>Self-Host Yourself</h3>
-      <p class="soft">For developers and teams comfortable with Linux. Install on any Ubuntu or Debian VPS or office machine in two minutes.</p>
+      <p class="soft">For developers and teams comfortable with Linux. Install on an x86_64 Ubuntu or Debian 12 server with your own domain. <a href="/docs/install">Check the requirements</a>.</p>
       <div class="chat"><b>One-command install</b>curl -fL https://raw.githubusercontent.com/rzvdaniel/automaton/main/scripts/install-automaton.sh -o install-automaton.sh<br>sudo bash install-automaton.sh --domain example.com --email me@example.com</div>
       <ul class="way-list">
         <li>Full Studio, CLI, Runners and open app catalog</li>
@@ -132,7 +132,7 @@ useSiteTheme()
   <div class="head"><p class="eyebrow">One platform</p><h2>Everything an app needs after it is built</h2></div>
   <div class="grid four">
     <div class="cap"><p class="eyebrow">01 · Any stack</p><h3>One <code>automaton.json</code></h3><p>Deploy Node, .NET, Python, Go or static sites from Git, CLI or AI coding agents.</p></div>
-    <div class="cap"><p class="eyebrow">02 · Open catalog</p><h3>One-click tools</h3><p>Install analytics, monitoring, bookmarks and internal tools straight from GitHub catalogs.</p></div>
+    <div class="cap"><p class="eyebrow">02 · Open catalog</p><h3>One-click tools</h3><p>Install a blog, website monitoring, polls and server tools straight from GitHub catalogs.</p></div>
     <div class="cap"><p class="eyebrow">03 · Team control</p><h3>Private by default</h3><p>Invite people, group them into teams, manage per-app secrets and control access.</p></div>
     <div class="cap"><p class="eyebrow">04 · Recovery</p><h3>Backups &amp; safe updates</h3><p>Automated nightly backups, versioned updates and health-checked deploys built in.</p></div>
   </div>
