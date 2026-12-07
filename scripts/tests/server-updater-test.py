@@ -105,6 +105,9 @@ elif args[0]=='compose':
         elif command[0]=='pg_dump':
             if '--format=custom' not in command or command[command.index('-d')+1]!='automaton': sys.exit(2)
             sys.stdout.buffer.write(b'PGDMP-fake-custom-archive')
+        elif command[:2]==['pg_restore','--data-only']:
+            if sys.stdin.buffer.read()!=b'PGDMP-fake-custom-archive': sys.exit(1)
+            print('COPY public.users (id) FROM stdin;\n1\n\\.')
         elif command[:2]==['pg_restore','--list']:
             if sys.stdin.buffer.read()!=b'PGDMP-fake-custom-archive': sys.exit(1)
             print('; Archive created by fake pg_dump')
