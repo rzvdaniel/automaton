@@ -115,6 +115,7 @@ public static class RateLimitingServiceCollectionExtensions
     private static void AddAuthenticationPolicies(RateLimiterOptions options, RateLimitingOptions configuredOptions)
     {
         AddRemoteIpPolicy(options, RateLimitPolicyNames.AuthLogin, configuredOptions.AuthLogin);
+        AddRemoteIpPolicy(options, RateLimitPolicyNames.AuthTwoFactor, configuredOptions.AuthTwoFactor);
         AddRemoteIpPolicy(options, RateLimitPolicyNames.AuthRegistration, configuredOptions.AuthRegistration);
         AddRemoteIpPolicy(options, RateLimitPolicyNames.AuthForgotPassword, configuredOptions.AuthForgotPassword);
         AddRemoteIpPolicy(options, RateLimitPolicyNames.AuthResendConfirmation, configuredOptions.AuthResendConfirmation);

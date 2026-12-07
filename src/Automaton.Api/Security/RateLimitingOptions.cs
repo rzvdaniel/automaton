@@ -11,6 +11,7 @@ public class RateLimitingOptions
     public RateLimitPolicyOptions AppStaticAssets { get; set; } = new(3000, 60);
     public int MaxConcurrentMultipartRequests { get; set; } = 2;
     public RateLimitPolicyOptions AuthLogin { get; set; } = new(5, 60);
+    public RateLimitPolicyOptions AuthTwoFactor { get; set; } = new(10, 60);
     public RateLimitPolicyOptions AuthRegistration { get; set; } = new(3, 3600);
     public RateLimitPolicyOptions AuthForgotPassword { get; set; } = new(5, 3600);
     public RateLimitPolicyOptions AuthResendConfirmation { get; set; } = new(3, 3600);

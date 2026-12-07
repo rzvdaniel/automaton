@@ -7,6 +7,7 @@ public static class RateLimitPolicyNames
     public const string AuthForgotPassword = "AuthForgotPassword";
     public const string AuthResendConfirmation = "AuthResendConfirmation";
     public const string AuthResetPassword = "AuthResetPassword";
+    public const string AuthTwoFactor = "AuthTwoFactor";
     public const string AuthRefreshToken = "AuthRefreshToken";
     public const string ApiKeyValidation = "ApiKeyValidation";
     public const string InvitationAccept = "InvitationAccept";

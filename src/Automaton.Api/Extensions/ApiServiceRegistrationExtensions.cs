@@ -1,4 +1,5 @@
 using Automaton.Core.Logs;
+using Automaton.Identity.TwoFactor;
 using Automaton.Ai.Extensions;
 using Automaton.AiGuidance;
 using Automaton.Mcp.Client.Extensions;
@@ -746,6 +747,12 @@ internal static class ApiAccountRegistration
         services.AddTransient<UserHardDeleteService>();
         services.AddScoped<ConfirmedEmailGuardService>();
         services.AddScoped<AuthTokenService>();
+        services.AddAutomatonTwoFactor();
+        services.AddScoped<ISessionIssuer, AuthTokenSessionIssuer>();
+        services.AddScoped<ITwoFactorAudit, TwoFactorAuditAdapter>();
+        services.AddSingleton<ITwoFactorSecretProtector, TwoFactorSecretProtector>();
+        services.AddSingleton<TwoFactorUserRateLimiter>();
+        services.AddScoped<PasswordSignInService>();
         services.AddTransient<RoleManagerService>();
         return services;
     }
