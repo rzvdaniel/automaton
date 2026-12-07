@@ -195,7 +195,7 @@ useSiteTheme()
 .site.b .hire .h-eye { font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--brand-ink); }
 .site.b .hire .h-status-pill { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 999px; background: var(--ok-wash); color: var(--ok); font-size: 13px; font-weight: 700; }
 .site.b .hire .h-status-pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); display: block; }
-.site.b .hire { display: grid; gap: 64px; padding: 56px 0 80px; }
+.site.b .hire { display: grid; gap: 64px; padding-block: 56px 80px; }
 .site.b .hire header.h-hero { display: grid; gap: 18px; }
 .site.b .hire header.h-hero h1 { font-size: clamp(2.1rem, 4.8vw, 3.3rem); font-weight: 800; max-width: 20ch; }
 .site.b .hire .h-subtitle { font-size: 1.05rem; font-weight: 600; color: var(--brand-ink); }
