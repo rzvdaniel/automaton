@@ -85,16 +85,6 @@ export const routes: RouteRecordRaw[] = [
       component: () => import('@/views/GetStartedView.vue'),
       meta: { seo: { title: 'Get started', description: 'Install Automaton on your server with the one-command installer, with a coding agent, or join a server someone already runs.' } },
     },
-    {
-      path: '/cli',
-      name: 'cli',
-      component: () => import('@/views/CliView.vue'),
-    },
-    {
-      path: '/pricing',
-      name: 'pricing',
-      component: () => import('@/views/PricingView.vue'),
-    },
     { path: '/creators/:rest(.*)*', name: 'creators', component: HomeView, beforeEnter: redirectToStore },
     {
       path: '/:pathMatch(.*)*',

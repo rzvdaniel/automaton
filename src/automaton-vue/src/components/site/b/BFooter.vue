@@ -24,7 +24,7 @@ import { publicAppConfig } from '@/config/publicAppConfig'
         <b>Start</b>
         <RouterLink to="/how-setup-works">How setup works</RouterLink>
         <RouterLink to="/get-started">Get started</RouterLink>
-        <RouterLink to="/cli">CLI</RouterLink>
+        <a href="/docs/cli">CLI</a>
         <a :href="publicAppConfig.llmsUrl">llms.txt</a>
       </div>
       <div>
