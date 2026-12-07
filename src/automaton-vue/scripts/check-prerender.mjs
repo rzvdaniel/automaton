@@ -14,6 +14,7 @@ const pages = [
   ['roadmap/index.html', 'Where Automaton is going.', 'https://automaton.monster/roadmap'],
   ['get-started/index.html', 'Pick how you want to begin', 'https://automaton.monster/get-started'],
   ['cli/index.html', 'One CLI to create, deploy and publish apps on your own server.', 'https://automaton.monster/cli'],
+  ['hire/index.html', 'I build and run software people can host themselves.', 'https://automaton.monster/hire'],
   ['pricing/index.html', 'Own your installation.', 'https://automaton.monster/pricing'],
   ['catalog/index.html', 'Official catalog · free to install', 'https://automaton.monster/catalog'],
   ['live/index.html', 'Public apps · this server', 'https://automaton.monster/live'],

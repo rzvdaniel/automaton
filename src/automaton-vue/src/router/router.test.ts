@@ -37,7 +37,7 @@ describe('catalog and live routes', () => {
       blogUrl: 'https://blog.automaton.monster',
       githubUrl: 'https://github.com/rzvdaniel/automaton',
     })
-    expect(nav.map((item) => item.key).slice(-3)).toEqual(['docs', 'blog', 'github'])
+    expect(nav.map((item) => item.key).slice(-4)).toEqual(['docs', 'blog', 'hire', 'github'])
     expect(nav.find((item) => item.key === 'blog')?.href).toBe('https://blog.automaton.monster')
   })
 
