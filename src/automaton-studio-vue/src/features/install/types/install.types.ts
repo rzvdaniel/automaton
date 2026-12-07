@@ -20,7 +20,6 @@ export interface InstallCommand {
 export interface InstallationStatusResponse {
   installationComplete: boolean
   setupTokenRequired: boolean
-  gitHubEnabled: boolean
   userSignUp: boolean
 }
 

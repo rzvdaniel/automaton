@@ -16,7 +16,7 @@ const options = { global: { stubs: {
 describe('first administrator setup', () => {
   afterEach(() => window.history.replaceState(null, '', '/'))
   it('accepts the setup link and removes its token from the address bar', async () => {
-    vi.mocked(installService.getStatus).mockResolvedValue({ installationComplete: false, setupTokenRequired: true, gitHubEnabled: false, userSignUp: false })
+    vi.mocked(installService.getStatus).mockResolvedValue({ installationComplete: false, setupTokenRequired: true, userSignUp: false })
     window.history.replaceState(null, '', '/install?source=installer#token=link-token')
     const wrapper = mount(InstallView, options)
     await flushPromises()
@@ -33,7 +33,7 @@ describe('first administrator setup', () => {
     expect(wrapper.find('form').exists()).toBe(false)
   })
   it('keeps setup closed for an existing installation', async () => {
-    vi.mocked(installService.getStatus).mockResolvedValue({ installationComplete: true, setupTokenRequired: true, gitHubEnabled: false, userSignUp: false })
+    vi.mocked(installService.getStatus).mockResolvedValue({ installationComplete: true, setupTokenRequired: true, userSignUp: false })
     const wrapper = mount(InstallView, options)
     await flushPromises()
     expect(wrapper.text()).toContain('already configured')

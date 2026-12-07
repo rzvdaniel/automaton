@@ -14,12 +14,6 @@ export const authRoutes: RouteRecordRaw[] = [
     meta: { layout: 'auth', requiresAuth: true },
   },
   {
-    path: '/auth/github/callback',
-    name: 'github-callback',
-    component: () => import('./views/GitHubCallbackView.vue'),
-    meta: { layout: 'auth', requiresAuth: false },
-  },
-  {
     // Signed-in users whose administrator set their password land here before anything else.
     path: '/change-password',
     name: 'change-password',

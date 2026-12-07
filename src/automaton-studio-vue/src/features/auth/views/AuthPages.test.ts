@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
   forgotPassword: vi.fn(),
 }))
 vi.mock('@/features/install/services/install.service', () => ({ installService: { getStatus: mocks.getStatus } }))
-vi.mock('../services/auth.service', () => ({ authService: { startGitHubLogin: vi.fn(), resetPassword: mocks.resetPassword, forgotPassword: mocks.forgotPassword } }))
+vi.mock('../services/auth.service', () => ({ authService: { resetPassword: mocks.resetPassword, forgotPassword: mocks.forgotPassword } }))
 vi.mock('../composables/useAuth', () => ({ useAuth: () => ({
   login: vi.fn(), isLoading: ref(false), error: ref(null), clearError: vi.fn(),
 }) }))
@@ -43,7 +43,7 @@ describe('sign-in page', () => {
   afterEach(() => vi.clearAllMocks())
 
   it('shows the headline, labelled fields, the invite hint and the agent note', async () => {
-    mocks.getStatus.mockResolvedValue({ installationComplete: true, gitHubEnabled: false, userSignUp: false })
+    mocks.getStatus.mockResolvedValue({ installationComplete: true, userSignUp: false })
     const { wrapper } = await mountAt(LoginView, '/login')
     const text = wrapper.text()
     expect(text).toContain('All your AI-built apps, on your server.')
@@ -54,12 +54,6 @@ describe('sign-in page', () => {
     expect(text).toContain('Forgot password?')
     expect(text).not.toContain('Continue with GitHub')
     expect(text).not.toContain('Sign up')
-  })
-
-  it('offers GitHub only when the server has it configured', async () => {
-    mocks.getStatus.mockResolvedValue({ installationComplete: true, gitHubEnabled: true, userSignUp: false })
-    const { wrapper } = await mountAt(LoginView, '/login')
-    expect(wrapper.text()).toContain('Continue with GitHub')
   })
 })
 

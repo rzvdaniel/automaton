@@ -8,13 +8,11 @@ import Password from 'primevue/password'
 import Button from 'primevue/button'
 import Message from 'primevue/message'
 import { useAuth } from '../composables/useAuth'
-import { authService } from '../services/auth.service'
 import type { LoginFormErrors } from '../types/auth.types'
 
 const { login, isLoading, error, clearError } = useAuth()
 const route = useRoute()
 const router = useRouter()
-const gitHubEnabled = ref(false)
 const userSignUp = ref(false)
 const serverHost = window.location.host
 
@@ -38,7 +36,6 @@ onMounted(async () => {
   try {
     const status = await installService.getStatus()
     if (!status.installationComplete) { await router.replace('/install'); return }
-    gitHubEnabled.value = status.gitHubEnabled
     userSignUp.value = status.userSignUp
   } catch {
     // Keep password login available if the optional installation-status check fails.
@@ -108,9 +105,6 @@ function hasError(field: keyof LoginFormErrors): boolean {
   return submitted.value && !!formErrors.value[field]
 }
 
-function continueWithGitHub() {
-  authService.startGitHubLogin(redirectTo.value)
-}
 </script>
 
 <template>
@@ -182,16 +176,6 @@ function continueWithGitHub() {
             class="auth-primary"
             :loading="isLoading"
             :disabled="isLoading"
-          />
-
-          <Button
-            v-if="gitHubEnabled"
-            type="button"
-            label="Continue with GitHub"
-            icon="pi pi-github"
-            class="auth-outline"
-            :disabled="isLoading"
-            @click="continueWithGitHub"
           />
 
           <div v-if="userSignUp" class="auth-center">

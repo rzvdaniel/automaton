@@ -209,10 +209,6 @@ function hasError(field: keyof RegisterFormErrors): boolean {
   return submitted.value && !!formErrors.value[field]
 }
 
-function continueWithGitHub() {
-  authService.startGitHubLogin('/')
-}
-
 function handleTurnstileVerified(token: string) {
   turnstileToken.value = token
   turnstileError.value = null
@@ -398,15 +394,6 @@ function handleTurnstileError() {
             class="auth-primary"
             :loading="isLoading"
             :disabled="isLoading"
-          />
-
-          <Button
-            type="button"
-            label="Continue with GitHub"
-            icon="pi pi-github"
-            class="auth-outline"
-            :disabled="isLoading"
-            @click="continueWithGitHub"
           />
 
           <div class="text-center">

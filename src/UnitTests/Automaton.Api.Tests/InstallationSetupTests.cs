@@ -1,5 +1,4 @@
 using Automaton.Api.Application.Commands;
-using Automaton.Api.Authentication.GitHub;
 using Automaton.Api.Controllers;
 using Automaton.Api.Data;
 using Automaton.Api.Entities;
@@ -257,22 +256,6 @@ public sealed class InstallationReadinessTests
             Assert.That(checks.Single(check => check.Name == "SMTP").Status, Is.EqualTo("unverified"));
         });
     }
-}
-
-[TestFixture]
-public sealed class OptionalGitHubAuthenticationTests
-{
-    [Test]
-    public async Task UnconfiguredGitHubDoesNotRegisterRemoteHandler()
-    {
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddAuthentication().AddGitHubOAuth(new ConfigurationBuilder().Build());
-        await using var provider = services.BuildServiceProvider();
-        var scheme = await provider.GetRequiredService<IAuthenticationSchemeProvider>().GetSchemeAsync(GitHubAuthenticationDefaults.Scheme);
-        Assert.That(scheme, Is.Null);
-    }
-
 }
 
 internal static class InstallationTestFixture

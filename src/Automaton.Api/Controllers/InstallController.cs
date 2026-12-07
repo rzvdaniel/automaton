@@ -31,8 +31,6 @@ public class InstallController(InstallService installService, IConfiguration con
         => Ok(new
         {
             InstallationComplete = await installService.InstallationComplete(),
-            GitHubEnabled = !string.IsNullOrWhiteSpace(configuration["GitHub:ClientId"])
-                && !string.IsNullOrWhiteSpace(configuration["GitHub:ClientSecret"]),
             UserSignUp = configuration.GetValue<bool>("AppConfig:UserSignUp"),
             SetupTokenRequired = !environment.IsDevelopment() || !string.IsNullOrWhiteSpace(InstallationSetupAccess.ExpectedToken(configuration))
         });
