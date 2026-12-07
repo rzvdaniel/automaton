@@ -31,12 +31,6 @@ const defaultStudioUrl = import.meta.env.DEV
   ? 'http://localhost:5173/'
   : 'https://studio.automaton.monster/'
 
-// Old store paths (/apps, /creators) still redirect to our Front Keeper app (#1931);
-// Catalog and Live apps are website pages now (#2041).
-const defaultStoreUrl = import.meta.env.DEV
-  ? 'http://localhost:5176/'
-  : 'https://live.automaton.monster/'
-
 const defaultApiBaseUrl = import.meta.env.DEV
   ? 'https://localhost:7091/'
   : 'https://api.automaton.monster/'
@@ -49,7 +43,6 @@ const publicSiteUrl = ensureTrailingSlash(
   import.meta.env.VITE_PUBLIC_SITE_URL || defaultPublicSiteUrl,
 )
 const studioUrl = ensureTrailingSlash(import.meta.env.VITE_STUDIO_URL || defaultStudioUrl)
-const storeUrl = ensureTrailingSlash(import.meta.env.VITE_STORE_URL || defaultStoreUrl)
 const publicAppsBaseUrl = trimTrailingSlash(
   import.meta.env.VITE_PUBLIC_APPS_BASE_URL || defaultPublicAppsBaseUrl,
 )
@@ -94,7 +87,6 @@ export const publicAppConfig = {
   blogUrl: 'https://blog.automaton.monster',
   publicSiteUrl,
   studioUrl,
-  storeUrl,
   publicAppsBaseUrl,
   docsUrl: joinUrl(publicSiteUrl, 'docs'),
   apiBaseUrl,

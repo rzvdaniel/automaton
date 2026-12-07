@@ -1,14 +1,6 @@
 import type { RouteLocationNormalized, RouteRecordRaw } from 'vue-router'
 import HomeView from '@/views/HomeView.vue'
 import { seoTags, type SeoMeta } from '@/seo/useSeo'
-import { publicAppConfig } from '@/config/publicAppConfig'
-
-// The public app store moved to its own site with the same paths (it maps /apps to /).
-function redirectToStore(to: RouteLocationNormalized) {
-  if (typeof window === 'undefined') return false
-  window.location.replace(new URL(to.fullPath, publicAppConfig.storeUrl).toString())
-  return false
-}
 
 
 
@@ -18,7 +10,7 @@ export const routes: RouteRecordRaw[] = [
       name: 'home',
       component: HomeView,
     },
-    { path: '/apps/:rest(.*)*', name: 'apps', component: HomeView, beforeEnter: redirectToStore },
+    { path: '/apps/:rest(.*)*', name: 'apps', redirect: '/live' },
     {
       path: '/product',
       name: 'product',
@@ -95,7 +87,7 @@ export const routes: RouteRecordRaw[] = [
       name: 'pricing',
       component: () => import('@/views/PricingView.vue'),
     },
-    { path: '/creators/:rest(.*)*', name: 'creators', component: HomeView, beforeEnter: redirectToStore },
+    { path: '/creators/:rest(.*)*', name: 'creators', redirect: '/live' },
     {
       path: '/:pathMatch(.*)*',
       name: 'not-found',
