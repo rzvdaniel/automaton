@@ -671,6 +671,16 @@ checks() { # checks LABEL [SMOKE_LABEL]
     [[ "$(code "https://api.$domain/health")" == 200 ]] || fail "$1: API health is not 200"
     [[ "$(code "https://api.$domain/api/install/status")" == 200 ]] || fail "$1: API install status is not 200"
     [[ "$(code "https://studio.$domain/")" == 200 ]] || fail "$1: Studio is not 200"
+    # GitHub sign-in is removed (#2272): the route answers 404, the install status has no gitHubEnabled and the Studio bundle has no GitHub button.
+    # Only a candidate run installs the new code; a published release may still ship it.
+    if $use_bundle; then
+        [[ "$(code "https://api.$domain/auth/github/login")" == 404 ]] || fail "$1: /auth/github/login does not answer 404"
+        curl -fsS "https://api.$domain/api/install/status" | grep -qi 'githubenabled' && fail "$1: the install status still has gitHubEnabled"
+        studio_js=$(curl -fsS "https://studio.$domain/" | grep -oE '/assets/[^"]+\.js' | sort -u | while read -r f; do curl -fsS "https://studio.$domain$f"; done || true)
+        [[ -n "$studio_js" ]] || fail "$1: could not read the Studio bundle"
+        grep -q 'Continue with GitHub' <<<"$studio_js" && fail "$1: the Studio login still offers Continue with GitHub"
+        summary "- $1: no GitHub sign-in (route 404, no status field, no button)"
+    fi
     # The built-in store page is retired (#1931): store.<domain> redirects to Front Keeper or shows the install hint, and no store container runs.
     # Only a candidate run installs the new code (use_bundle); a run on a published release (a branch dispatch included) tests a release that may still ship the store.
     if $use_bundle && { [[ "$1" != "fresh install of $first" ]] || [[ "$first" == "$VERSION" ]]; }; then

@@ -36,8 +36,6 @@ public sealed class ApiRouteAuthorizationTests
         "POST /api/Token/RefreshAccessToken - sign-in",
         "POST /api/Token/RevokeRefreshToken - sign-in",
         "POST /api/Token/Logout - sign-in",
-        "GET /auth/github/login - sign-in",
-        "GET /auth/github/callback - sign-in",
         // invite and first-run install, checked by token or setup state
         "GET /api/invitations/validate/{token} - invite and first-run install",
         "POST /api/invitations/accept/{token}/complete - invite and first-run install",
