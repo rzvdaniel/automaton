@@ -26,7 +26,7 @@ flowchart LR
     R --> DB
     V -.port.-> S[ISessionIssuer]
     V -.port.-> A[ITwoFactorAudit]
-    E -.port.-> P[ISecretProtector]
+    E -.port.-> P[ITwoFactorSecretProtector]
 ```
 
 ### Classes (Identity, concrete)
@@ -46,15 +46,15 @@ Registered by `AddAutomatonTwoFactor()` in the **API only**; the Worker does not
 
 | Port | Adapter | Why a port |
 |---|---|---|
-| `ISessionIssuer` (issue a session for a user, revoke a user's refresh tokens) | `AuthTokenSessionIssuer` in Api over `AuthTokenService`; also does the "last sign-in" update (`UsersService.MarkSuccessfulLoginAsync`). The password path no longer calls it itself, and never when it returns a challenge. | `AuthTokenService` is in Api |
+| `ISessionIssuer` (issue a session for a user, revoke a user's refresh tokens, optionally keeping the current one) | `AuthTokenSessionIssuer` in Api over `AuthTokenService`; also does the "last sign-in" update (`UsersService.MarkSuccessfulLoginAsync`). The password path no longer calls it itself, and never when it returns a challenge. | `AuthTokenService` is in Api |
 | `ITwoFactorAudit` | adapter in Api over `IAuditEventService` | `IAuditEventService` is in Api |
-| `ISecretProtector` (defined in Identity) | adapter in Api over the existing Data Protection helper, with the purpose string `Automaton.TwoFactor.Secret` (keys use application name `Automaton.Api`) | the helper is in Api |
+| `ITwoFactorSecretProtector` (defined in Identity; named so it does not clash with the Api `ISecretProtector`) | adapter in Api over the existing Data Protection helper, with the purpose string `Automaton.TwoFactor.Secret` (keys use application name `Automaton.Api`) | the helper is in Api |
 
 Everything else (database, time via `TimeProvider`, `UserManager`) is used directly.
 
 ### Data (Infrastructure, additive migration)
 
-- `UserTwoFactor`: user id, state (`Pending`, `Enabled`), protected secret, last accepted time step, failed attempts, locked until, row version.
+- `UserTwoFactor`: user id, state (`Pending`, `Enabled`), protected secret, last accepted time step, failed attempts, delay until.
 - `TwoFactorRecoveryCode`: user id, SHA-256 of a code with at least 128 bits of randomness, used at.
 - `LoginChallenge`: SHA-256 of a random 256-bit token, user id, expiry (5 minutes), attempts, consumed at.
 
@@ -68,11 +68,11 @@ Everything else (database, time via `TimeProvider`, `UserManager`) is used direc
 
 - **Own failure counter.** Wrong codes count against `UserTwoFactor`, not the password lockout. A correct password never clears it, so having the password does not allow unlimited code guessing. Five wrong codes on one challenge consume it. Further failures add a short, increasing delay instead of a hard lock, and a valid recovery code is still accepted during the delay, so someone with only the password cannot lock the real user out. The delay is checked again in the second step.
 - **Single-use challenges.** A challenge is a random token stored hashed. Verification consumes it with one conditional update (`consumed at` still null and not expired), so a stolen or replayed token cannot mint a second session. The same update also requires the user's `UserTwoFactor` to still be `Enabled`, so a reset that races with a verification wins; a reset also deletes the user's open challenges.
-- **Replay.** A code is accepted only for a time step greater than the last accepted one, within one step either side of now (phones that run ahead or behind still work). The row version is a concurrency token and a `DbUpdateConcurrencyException` counts as a refusal, so racing requests cannot use one code twice. Using a recovery code is one conditional update (`used at` null); success means exactly one row changed, as in `ApplicationDbContext.RunnerAdmission.cs`.
+- **Replay.** A code is accepted only for a time step greater than the last accepted one, within one step either side of now (phones that run ahead or behind still work). Accepting a step is a conditional update (`last accepted step` still lower), and success means exactly one row changed, so racing requests cannot use one code twice. Confirming enrolment records its step as the last accepted. Using a recovery code is one conditional update (`used at` null); success means exactly one row changed, as in `ApplicationDbContext.RunnerAdmission.cs`.
 - **Fail closed.** If the database, the protector or the clock fails, sign-in is refused. If the secret cannot be decrypted (keys lost), the authenticator code is refused and the account is not changed, so recovery codes still work; the failure is audited.
 - **Secrets.** Never in logs, audit metadata, exceptions or error bodies. Recovery codes are shown once, at confirmation and after regeneration. Compare in constant time.
 - **Enrolment needs a session.** Only a signed-in user can start it. The secret stays pending until a valid code confirms it. `ApplicationUser.TwoFactorEnabled` stays false, so Identity's own behaviour does not change. Requiring two-factor for administrators is not in this release: it needs forced enrolment, which an attacker with only the password could claim.
-- **Reset.** An administrator can reset another user (not themselves) and must send their own current code with the request; the reset is audited and revokes the target's refresh tokens. The host operator runs `docker/install/reset-two-factor.sh <email>`, which runs `docker compose exec api dotnet Automaton.Api.dll reset-two-factor <email>`. `Program.cs` gets one branch: for those arguments it builds the app without the migrate and initialise steps, resolves `TwoFactorReset`, runs it as the host operator and exits with a status code. There is no watcher and no mounted folder. Access tokens already issued stay valid until they expire, as after a password reset today; this is documented.
+- **Reset.** An administrator can reset another user (not themselves) and must send their own current code with the request; the reset is audited and revokes the target's refresh tokens. Disabling two-factor also revokes the user's refresh tokens, and enabling it revokes their other ones. The host operator runs `docker/install/reset-two-factor.sh <email>`, which runs `docker compose exec api dotnet Automaton.Api.dll reset-two-factor <email>`. `Program.cs` gets one branch: for those arguments it builds the app without the migrate and initialise steps, resolves `TwoFactorReset`, runs it as the host operator and exits with a status code. There is no watcher and no mounted folder. Access tokens already issued stay valid until they expire, as after a password reset today; this is documented.
 - **Rate limits.** ASP.NET rate limiting on the two-factor endpoints, keyed by IP and, once a challenge is resolved, by its user id.
 - **Small methods.** Complexity below 15 (`CA1502`). No MediatR.
 
