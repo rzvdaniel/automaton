@@ -46,21 +46,22 @@ import { publicAppConfig } from '@/config/publicAppConfig'
           <article class="plan-card">
             <div class="plan-top">
               <div>
-                <span class="plan-badge">By the creator of Automaton</span>
-                <h2>Migrate &amp; Handover</h2>
+                <span class="plan-badge plan-badge-soon">Under consideration</span>
+                <h2>Managed hosting</h2>
               </div>
-              
             </div>
             <p class="plan-copy">
-              Want Automaton set up on your own Linux server or VPS, with your apps migrated and a
-              clear handover?
+              Prefer someone else to run the installation? We are considering a managed option for
+              individuals and teams who want that help.
             </p>
             <ul class="feature-list">
-              <li>Setup on a server you own, scope and price agreed after a conversation</li>
-              <li>Up to 3 apps migrated or installed, with HTTPS and off-server backups configured</li>
-              <li>Zero lock-in and no recurring fee required</li>
+              <li>No public managed service is being offered here yet</li>
+              <li>No pricing, launch date or SLA has been announced</li>
+              <li>The open-source installation remains available independently</li>
             </ul>
-            <a :href="publicAppConfig.servicesUrl" class="button primary">Start a conversation →</a>
+            <a :href="publicAppConfig.githubUrl + '/issues'" class="button"
+              >Discuss what you need</a
+            >
           </article>
         </div>
       </section>

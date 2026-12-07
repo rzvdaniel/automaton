@@ -92,7 +92,6 @@ export const publicAppConfig = {
   githubUrl: 'https://github.com/rzvdaniel/automaton',
   exampleAppsUrl: 'https://github.com/rzvdaniel/automaton-apps',
   blogUrl: 'https://blog.automaton.monster',
-  servicesUrl: 'https://services.automaton.monster',
   publicSiteUrl,
   studioUrl,
   storeUrl,

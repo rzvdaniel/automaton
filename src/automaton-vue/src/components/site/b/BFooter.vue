@@ -22,7 +22,6 @@ import { publicAppConfig } from '@/config/publicAppConfig'
       </div>
       <div>
         <b>Start</b>
-        <a :href="publicAppConfig.servicesUrl">Services</a>
         <RouterLink to="/how-setup-works">How setup works</RouterLink>
         <RouterLink to="/get-started">Get started</RouterLink>
         <RouterLink to="/cli">CLI</RouterLink>
