@@ -24,10 +24,10 @@ useSiteTheme()
       <RouterLink class="btn primary" to="/get-started">Install free in 2 min →</RouterLink>
       <a class="btn" :href="publicAppConfig.servicesUrl">Have it set up for you →</a>
     </div>
-    <div class="trust"><span>Apache 2.0</span><span>Runs on a €10/mo VPS or on-prem</span><span>No vendor lock-in</span></div>
+    <div class="trust"><span>Apache 2.0</span><span>Runs on a small VPS or on-prem</span><span>No vendor lock-in</span></div>
   </div>
 
-  <div class="studio-preview" role="region" aria-label="Automaton Studio preview">
+  <div class="studio-preview" role="region" aria-label="Example of apps in Automaton Studio">
     <div class="sp-bar">
       <div class="sp-dots"><i /><i /><i /><span>studio.your-domain.eu</span></div>
       <span class="sp-pill ok"><i class="sp-dot" />eu-server-01 · Healthy</span>
@@ -35,7 +35,7 @@ useSiteTheme()
     <div class="sp-body">
       <div class="sp-head">
         <div>
-          <span class="sp-kicker">Running apps</span>
+          <span class="sp-kicker">Example · Running apps</span>
           <strong>Team Cloud</strong>
         </div>
         <RouterLink class="sp-cta" to="/catalog">+ Install from catalog</RouterLink>
@@ -64,7 +64,6 @@ useSiteTheme()
         </div>
       </div>
       <div class="sp-stats">
-        <div class="sp-stat"><span>Server cost</span><b>€14 / mo</b></div>
         <div class="sp-stat"><span>Last backup</span><b class="ok">03:00 OK</b></div>
         <div class="sp-stat"><span>TLS certs</span><b>Auto-renew</b></div>
       </div>
@@ -98,7 +97,7 @@ useSiteTheme()
     <article class="way-card way-card-accent">
       <div class="way-top">
         <span class="way-badge accent">By the creator of Automaton</span>
-        <strong class="way-price accent">From €1,500 fixed</strong>
+        <strong class="way-price accent">From €1,500</strong>
       </div>
       <h3>Migrate &amp; Handover</h3>
       <p class="soft">For small organizations and teams moving apps onto their own Linux server or VPS without hiring a DevOps engineer.</p>
@@ -115,17 +114,16 @@ useSiteTheme()
 <section class="band"><div class="wrap">
   <div class="head">
     <p class="eyebrow">Why Automaton</p>
-    <h2>The simplicity of PaaS, at the price of a VPS.</h2>
+    <h2>More than a bare server.</h2>
     <p>No autoscaling or multi-region failover: built for small and medium workloads where predictable cost and data ownership matter.</p>
   </div>
   <div class="cmp-scroll"><table class="cmp">
-    <thead><tr><th>What you need</th><th>Big Cloud / PaaS</th><th>Bare Linux VPS</th><th class="us">Automaton</th></tr></thead>
+    <thead><tr><th>What you need</th><th>Bare Linux VPS</th><th class="us">Automaton</th></tr></thead>
     <tbody>
-      <tr><td>Monthly bill</td><td class="raw">Per-app and per-seat cloud bills</td><td class="raw">Fixed VPS + manual DevOps time</td><td class="us">Fixed VPS cost, no per-seat tax</td></tr>
-      <tr><td>Address and HTTPS</td><td class="raw">Built in on paid tiers</td><td class="raw">DNS, proxy and certs wired by hand</td><td class="us">Every app gets automatic Let's Encrypt HTTPS</td></tr>
-      <tr><td>Who can open it</td><td class="raw">Per-seat pricing tax</td><td class="raw">Public, or build auth per app</td><td class="us">Per app: private, signed-in team, or public</td></tr>
-      <tr><td>Backups &amp; updates</td><td class="raw">Paid add-ons</td><td class="raw">If someone remembers</td><td class="us">Nightly backups and health-checked deploys</td></tr>
-      <tr><td>Data location</td><td class="raw">US vendor terms</td><td class="raw">Your server</td><td class="us">Your EU server or office hardware</td></tr>
+      <tr><td>Monthly cost</td><td class="raw">Fixed VPS + manual DevOps time</td><td class="us">Your server bill, no per-seat fee</td></tr>
+      <tr><td>Address and HTTPS</td><td class="raw">DNS, proxy and certs wired by hand</td><td class="us">Every app gets automatic Let's Encrypt HTTPS</td></tr>
+      <tr><td>Who can open it</td><td class="raw">Public, or build auth per app</td><td class="us">Per app: private, signed-in team, or public</td></tr>
+      <tr><td>Backups &amp; updates</td><td class="raw">If someone remembers</td><td class="us">Nightly backups and health-checked deploys</td></tr>
     </tbody>
   </table></div>
 </div></section>

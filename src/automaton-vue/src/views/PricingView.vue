@@ -56,8 +56,8 @@ import { publicAppConfig } from '@/config/publicAppConfig'
               clear handover?
             </p>
             <ul class="feature-list">
-              <li>Fixed-price setup on a server you own</li>
-              <li>Up to 3 apps migrated or installed, with HTTPS and backups configured</li>
+              <li>Setup on a server you own, price agreed before we start</li>
+              <li>Up to 3 apps migrated or installed, with HTTPS and off-server backups configured</li>
               <li>Zero lock-in and no recurring fee required</li>
             </ul>
             <a :href="publicAppConfig.servicesUrl" class="button primary">See Setup &amp; Pricing →</a>
