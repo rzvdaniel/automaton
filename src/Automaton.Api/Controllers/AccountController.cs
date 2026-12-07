@@ -7,7 +7,7 @@ using Automaton.Api.Services;
 using Automaton.Api.Models;
 using Automaton.Api.Application.Commands;
 using Automaton.Api.Data;
-using Automaton.Api.Application.Queries;
+using Automaton.Identity.TwoFactor;
 using Automaton.Api.Middleware;
 using Automaton.Api.Security;
 
@@ -20,12 +20,15 @@ public class AccountController : BaseController
     private readonly ApplicationDbContext dataContext;
     private readonly UsersService userManagerService;
     private readonly ConfirmedEmailGuardService confirmedEmailGuardService;
+    private readonly PasswordSignInService passwordSignIn;
 
     public AccountController(ConfigurationService configurationService,
         ApplicationDbContext dataContext,
         UsersService userManagerService,
-        ConfirmedEmailGuardService confirmedEmailGuardService)
+        ConfirmedEmailGuardService confirmedEmailGuardService,
+        PasswordSignInService passwordSignIn)
     {
+        this.passwordSignIn = passwordSignIn;
         this.configurationService = configurationService;
         this.dataContext = dataContext;
         this.userManagerService = userManagerService;
@@ -36,16 +39,16 @@ public class AccountController : BaseController
     [AllowAnonymous]
     [EnableRateLimiting(RateLimitPolicyNames.AuthLogin)]
     [EmailRateLimit("auth:login:email", 10, 900)]
-    public async Task<ActionResult<JsonWebToken>> LoginUser(SignInUserCommand signInUserCommand, CancellationToken cancellationToken)
+    public async Task<ActionResult<LoginResponse>> LoginUser(SignInUserCommand signInUserCommand, CancellationToken cancellationToken)
     {
-        var signInUserQuery = new SignInUserQuery(configurationService.RefreshTokenLifetime, signInUserCommand.Email, signInUserCommand.Password);
         try
         {
-            var jwt = await Mediator.Send(signInUserQuery, cancellationToken);
-            RefreshTokenCookieService.AppendRefreshToken(HttpContext, jwt.RefreshToken, configurationService.RefreshTokenLifetime);
-            jwt.RefreshToken = string.Empty;
+            var result = await passwordSignIn.SignInAsync(signInUserCommand.Email, signInUserCommand.Password, cancellationToken);
+            if (result.Status == SignInStatus.Challenge)
+                return Ok(LoginResponses.Challenge(result.ChallengeToken!));
 
-            return Ok(jwt);
+            RefreshTokenCookieService.AppendRefreshToken(HttpContext, result.Grant!.RefreshToken, configurationService.RefreshTokenLifetime);
+            return Ok(LoginResponses.SignedIn(result.Grant));
         }
         catch (InvalidCredentialsException error)
         {

@@ -93,9 +93,9 @@ public sealed class DistributedPlatformArchitectureTests
     }
 
     [Test]
-    public void IssueForUserAsyncIsCalledOnlyFromPasswordSignInAndTheSessionIssuer()
+    public void IssueForUserAsyncIsCalledOnlyFromTheSessionIssuer()
     {
-        var allowed = new[] { "SignInUserQueryHandler.cs", "AuthTokenService.cs" };
+        var allowed = new[] { "AuthTokenSessionIssuer.cs", "AuthTokenService.cs" };
         var callers = Directory.EnumerateFiles(Path.Combine(FindRepositoryRoot(), "src"), "*.cs", SearchOption.AllDirectories)
             .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}UnitTests{Path.DirectorySeparatorChar}")
                 && !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")

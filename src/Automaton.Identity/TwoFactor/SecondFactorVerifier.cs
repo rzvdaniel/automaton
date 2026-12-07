@@ -81,7 +81,7 @@ public sealed class SecondFactorVerifier(
         if (outcome == CodeCheck.Accepted)
         {
             var grant = await sessions.IssueAsync(row.UserId, cancellationToken);
-            await audit.RecordAsync("two-factor.sign-in", row.UserId, null, cancellationToken);
+            await audit.RecordAsync(kind == RecoveryKind ? "two-factor.recovery-code-used" : "two-factor.sign-in", row.UserId, null, cancellationToken);
             return new SignInResult(SignInStatus.SignedIn, grant);
         }
 
@@ -127,6 +127,7 @@ public sealed class SecondFactorVerifier(
 
     private async Task RecordFailureAsync(LoginChallenge challenge, Guid userId, CancellationToken cancellationToken)
     {
+        await audit.RecordAsync("two-factor.failed", userId, null, cancellationToken);
         await challenges.RecordFailureAsync(challenge.Id, cancellationToken);
         await db.UserTwoFactors.Where(t => t.UserId == userId)
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.FailedAttempts, t => t.FailedAttempts + 1), cancellationToken);

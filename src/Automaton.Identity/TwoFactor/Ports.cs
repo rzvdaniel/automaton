@@ -1,6 +1,6 @@
 namespace Automaton.Identity.TwoFactor;
 
-public sealed record SessionGrant(string AccessToken, string RefreshToken, DateTime ExpiresAt);
+public sealed record SessionGrant(string AccessToken, string RefreshToken, DateTime ExpiresAt, Guid UserId = default);
 
 public interface ISessionIssuer
 {

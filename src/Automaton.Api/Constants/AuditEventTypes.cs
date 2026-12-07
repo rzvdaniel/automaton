@@ -72,6 +72,11 @@ public static class AuditEventTypes
     public const string UserCreatedByAdministrator = "UserCreatedByAdministrator";
     public const string UserFirstSignInCompleted = "UserFirstSignInCompleted";
     public const string UserDisabled = "UserDisabled";
+    public const string TwoFactorEnabled = "TwoFactorEnabled";
+    public const string TwoFactorDisabled = "TwoFactorDisabled";
+    public const string TwoFactorReset = "TwoFactorReset";
+    public const string RecoveryCodeUsed = "RecoveryCodeUsed";
+    public const string TwoFactorFailed = "TwoFactorFailed";
     public const string UserEnabled = "UserEnabled";
     public const string UserDeleted = "UserDeleted";
     public const string UserRoleChanged = "UserRoleChanged";

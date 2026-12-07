@@ -1,33 +1,32 @@
 using Automaton.Api.Entities;
-using Automaton.Api.Application.Queries.Handlers;
+using Automaton.Api.Services;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Logging.Abstractions;
-using Automaton.Api.Application.Queries;
 
 namespace Automaton.Api.Tests;
 
 [TestFixture]
-public class SignInUserQueryHandlerTests
+public class PasswordSignInServiceTests
 {
     [Test]
-    public void Handle_WhenUserIsMissing_ThrowsInvalidCredentials()
+    public void SignIn_WhenUserIsMissing_ThrowsInvalidCredentials()
     {
         var userManager = new TestUserManager();
         var signInManager = new TestSignInManager(userManager)
         {
             NextResult = SignInResult.Failed
         };
-        var handler = new SignInUserQueryHandler(userManager, signInManager, null!, null!);
+        var handler = new PasswordSignInService(userManager, signInManager, null!);
 
-        var act = async () => await handler.Handle(new SignInUserQuery(4, "missing@example.com", "pw"), CancellationToken.None);
+        var act = async () => await handler.SignInAsync("missing@example.com", "pw", CancellationToken.None);
 
         Assert.That(act, Throws.TypeOf<Automaton.Api.Services.InvalidCredentialsException>().With.Message.EqualTo("Wrong email or password."));
     }
 
     [Test]
-    public async Task Handle_WhenLockoutIsDisabled_EnablesItBeforePasswordCheck()
+    public async Task SignIn_WhenLockoutIsDisabled_EnablesItBeforePasswordCheck()
     {
         var user = CreateUser(lockoutEnabled: false);
         var userManager = new TestUserManager(user);
@@ -35,11 +34,11 @@ public class SignInUserQueryHandlerTests
         {
             NextResult = SignInResult.Failed
         };
-        var handler = new SignInUserQueryHandler(userManager, signInManager, null!, null!);
+        var handler = new PasswordSignInService(userManager, signInManager, null!);
 
         try
         {
-            await handler.Handle(new SignInUserQuery(4, user.Email!, "wrong-password"), CancellationToken.None);
+            await handler.SignInAsync(user.Email!, "wrong-password", CancellationToken.None);
         }
         catch
         {
@@ -52,7 +51,7 @@ public class SignInUserQueryHandlerTests
     }
 
     [Test]
-    public void Handle_WhenUserIsLockedOut_ThrowsInvalidCredentials()
+    public void SignIn_WhenUserIsLockedOut_ThrowsInvalidCredentials()
     {
         var user = CreateUser(lockoutEnabled: true);
         var userManager = new TestUserManager(user);
@@ -60,9 +59,9 @@ public class SignInUserQueryHandlerTests
         {
             NextResult = SignInResult.LockedOut
         };
-        var handler = new SignInUserQueryHandler(userManager, signInManager, null!, null!);
+        var handler = new PasswordSignInService(userManager, signInManager, null!);
 
-        var act = async () => await handler.Handle(new SignInUserQuery(4, user.Email!, "pw"), CancellationToken.None);
+        var act = async () => await handler.SignInAsync(user.Email!, "pw", CancellationToken.None);
 
         Assert.That(act, Throws.TypeOf<Automaton.Api.Services.InvalidCredentialsException>().With.Message.EqualTo("Wrong email or password."));
     }

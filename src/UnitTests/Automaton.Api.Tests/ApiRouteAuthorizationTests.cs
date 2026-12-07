@@ -27,6 +27,7 @@ public sealed class ApiRouteAuthorizationTests
     [
         // sign-in
         "POST /api/Account/LoginUser - sign-in",
+        "POST /api/Account/two-factor - sign-in, second step",
         "GET /api/Account/IsPublicUsernameAvailable - sign-in",
         "POST /api/Account/ForgotUserPassword - sign-in",
         "POST /api/Account/ResetUserPassword - sign-in",
