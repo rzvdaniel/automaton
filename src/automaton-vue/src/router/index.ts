@@ -77,6 +77,12 @@ export const routes: RouteRecordRaw[] = [
       component: () => import('@/views/GetStartedView.vue'),
       meta: { seo: { title: 'Get started', description: 'Install Automaton on your server with the one-command installer, with a coding agent, or join a server someone already runs.' } },
     },
+    {
+      path: '/hire',
+      name: 'hire',
+      component: () => import('@/views/HireView.vue'),
+      meta: { seo: { title: 'Hire me', description: 'Razvan Daniel Predescu, senior platform and AI engineer in Spain, creator of Automaton, open to permanent roles.' } },
+    },
     { path: '/creators/:rest(.*)*', name: 'creators', redirect: '/live' },
     {
       path: '/:pathMatch(.*)*',

@@ -13,6 +13,7 @@ const pages = [
   ['how-setup-works/index.html', 'From a rented server to your first app.', 'https://automaton.monster/how-setup-works'],
   ['roadmap/index.html', 'Where Automaton is going.', 'https://automaton.monster/roadmap'],
   ['get-started/index.html', 'Pick how you want to begin', 'https://automaton.monster/get-started'],
+  ['hire/index.html', 'Razvan Daniel Predescu', 'https://automaton.monster/hire'],
   ['catalog/index.html', 'Official catalog · free to install', 'https://automaton.monster/catalog'],
   ['live/index.html', 'Public apps · this server', 'https://automaton.monster/live'],
   ['404/index.html', 'Page not found', 'https://automaton.monster/404'],
