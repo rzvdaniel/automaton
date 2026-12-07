@@ -20,7 +20,7 @@ useSiteTheme()
     <h1>A small cloud of your own.</h1>
     <p class="lede">Run your team's apps, APIs and internal tools on a server you own, with automatic HTTPS, sign-in, secrets and nightly backups built in. Keep data in-house on a predictable VPS bill.</p>
     <div class="row">
-      <RouterLink class="btn primary" to="/get-started">Install free in 2 min →</RouterLink>
+      <RouterLink class="btn primary" to="/get-started">Install free →</RouterLink>
     </div>
     <div class="trust"><span>Apache 2.0</span><span>Runs on a small VPS or on-prem</span><span>No vendor lock-in</span></div>
   </div>
@@ -109,6 +109,9 @@ useSiteTheme()
   </div>
 </div></section>
 
+<section id="preview" class="band"><div class="wrap">
+  <div class="head"><p class="eyebrow">Preview</p><h2>What preview means</h2><p>Automaton works and runs real apps. Things may still change between releases, so back up your data and tell us what breaks.</p></div>
+</div></section>
     </main>
     <BFinal />
     <BFooter />
