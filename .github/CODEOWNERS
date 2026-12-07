@@ -18,7 +18,6 @@
 /src/Automaton.Api/Controllers/ApiKeysController.cs            @rzvdaniel
 /src/Automaton.Api/Controllers/CliAuthorizationController.cs   @rzvdaniel
 /src/Automaton.Api/Controllers/TokenController.cs              @rzvdaniel
-/src/Automaton.Api/Controllers/GitHubAuthController.cs         @rzvdaniel
 /src/Automaton.Api/Controllers/AppSecretsController.cs         @rzvdaniel
 /src/Automaton.Api/Controllers/RunnerRuntimeSecretsController.cs @rzvdaniel
 /src/Automaton.Api/Controllers/RunnerEnrollmentsController.cs  @rzvdaniel

@@ -19,10 +19,6 @@ class AuthService {
     return (import.meta.env.VITE_API_BASE_URL || window.location.origin).replace(/\/$/, '')
   }
 
-  private getGitHubAuthBaseUrl(): string {
-    return (import.meta.env.VITE_GITHUB_AUTH_API_BASE_URL || this.getApiBaseUrl()).replace(/\/$/, '')
-  }
-
   /**
    * Login user with email and password
    * POST /api/Account/LoginUser
@@ -93,17 +89,6 @@ class AuthService {
 
   storeAccessToken(accessToken: string): void {
     tokenStorage.setAccessToken(accessToken)
-  }
-
-  startGitHubLogin(returnUrl?: string): void {
-    const authBaseUrl = this.getGitHubAuthBaseUrl()
-    const loginUrl = new URL(`${authBaseUrl}/auth/github/login`)
-
-    if (returnUrl) {
-      loginUrl.searchParams.set('returnUrl', returnUrl)
-    }
-
-    window.location.assign(loginUrl.toString())
   }
 
   /**

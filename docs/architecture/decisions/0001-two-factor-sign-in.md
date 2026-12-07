@@ -4,7 +4,7 @@ Status: proposed, revised 7 December 2026 (first version 6 December; two indepen
 
 ## Context
 
-- Password sign-in: `AccountController.LoginUser` sends `SignInUserQuery` through MediatR to `SignInUserQueryHandler`, which calls `SignInManager.CheckPasswordSignInAsync(lockoutOnFailure: true)` and then `AuthTokenService.IssueForUserAsync`. `GitHubAuthController` calls the same method, skips the lockout and links accounts by email. **Precondition:** it is removed (planned as its own issue, once the owner confirms) or routed through `SecondFactorVerifier` before two-factor ships; until then the second step can be bypassed.
+- Password sign-in: `AccountController.LoginUser` sends `SignInUserQuery` through MediatR to `SignInUserQueryHandler`, which calls `SignInManager.CheckPasswordSignInAsync(lockoutOnFailure: true)` and then `AuthTokenService.IssueForUserAsync`. GitHub sign-in (`GitHubAuthController`) was removed in #2272, so no other path issues a session.
 - Sessions are our JWT plus refresh token, not the Identity cookie, so `TwoFactorSignInAsync` does not apply. `ApplicationUser.TwoFactorEnabled` exists, nothing uses it, and it stays unused: our own table is the source of truth.
 - `Automaton.Identity` is referenced by Api and Worker and cannot reference Api. `AuthTokenService`, `JsonWebToken`, `IAuditEventService` and the existing `ISecretProtector` (Data Protection) are in Api. Entities and migrations live in `Automaton.Infrastructure`.
 - Installs already persist Data Protection keys (`DataProtection__KeysPath`, a volume) and the readiness check reports "Persistent keys" when missing; GitHub tokens and MCP login already depend on them.

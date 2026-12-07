@@ -28,7 +28,6 @@ using Automaton.Api.Enums;
 using Automaton.Api.Services.Interfaces;
 using Automaton.Api.Extensions;
 using Automaton.Api.Entities;
-using Automaton.Api.Authentication.GitHub;
 using Automaton.Api.Areas.Identity;
 using Automaton.Api.Data;
 using Automaton.Api.Services.Mcp;
@@ -125,7 +124,6 @@ internal static class ApiCoreOptionRegistration
         services.Configure<WebAppConfig>(applicationBuilder.Configuration.GetSection("WebAppConfig"));
         services.Configure<PublishedAppsConfig>(applicationBuilder.Configuration.GetSection("PublishedApps"));
         services.Configure<MediaStorageOptions>(applicationBuilder.Configuration.GetSection(MediaStorageOptions.SectionName));
-        services.Configure<GitHubOAuthOptions>(applicationBuilder.Configuration.GetSection("GitHub"));
         services.Configure<AppsTunnelConfig>(applicationBuilder.Configuration.GetSection("AppsTunnel"));
         services.Configure<HostedRunnerOptions>(applicationBuilder.Configuration.GetSection("HostedRunners"));
         services.Configure<RunnerEnrollmentOptions>(applicationBuilder.Configuration.GetSection(RunnerEnrollmentOptions.SectionName));
@@ -230,8 +228,7 @@ internal static class ApiAuthenticationRegistration
                     options.QueryParameterName = "api_key";
                 })
             .AddScheme<AppPermissionAuthenticationOptions, AppPermissionAuthenticationHandler>(
-                AppPermissionAuthenticationOptions.Scheme, _ => { })
-            .AddGitHubOAuth(applicationBuilder.Configuration);
+                AppPermissionAuthenticationOptions.Scheme, _ => { });
 
         // Define specific authorization policies for different access levels
         return services;

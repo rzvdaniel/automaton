@@ -63,7 +63,6 @@ jobs:
             VITE_RUNTIME_CONFIG=true
             VITE_API_BASE_URL=
             VITE_PUBLIC_APPS_BASE_URL=
-            VITE_GITHUB_AUTH_API_BASE_URL=
             VITE_SUBSCRIPTIONS_ENABLED=false
             VITE_APP_TITLE=Automaton Studio
       - name: Check the image size against its baseline

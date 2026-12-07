@@ -38,7 +38,7 @@ describe('registration availability', () => {
     mocks.registrationStatus.mockResolvedValue({ enabled: true, message: null })
     const wrapper = await mountView()
     expect(wrapper.find('form').exists()).toBe(true)
-    expect(wrapper.text()).toContain('Continue with GitHub')
+    expect(wrapper.text()).not.toContain('Continue with GitHub')
   })
   it('keeps sign-in available when the status request fails', async () => {
     mocks.registrationStatus.mockRejectedValue(new Error('offline'))

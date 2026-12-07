@@ -92,6 +92,22 @@ public sealed class DistributedPlatformArchitectureTests
         });
     }
 
+    [Test]
+    public void IssueForUserAsyncIsCalledOnlyFromPasswordSignInAndTheSessionIssuer()
+    {
+        var allowed = new[] { "SignInUserQueryHandler.cs", "AuthTokenService.cs" };
+        var callers = Directory.EnumerateFiles(Path.Combine(FindRepositoryRoot(), "src"), "*.cs", SearchOption.AllDirectories)
+            .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}UnitTests{Path.DirectorySeparatorChar}")
+                && !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")
+                && !path.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
+            .Where(path => File.ReadAllText(path).Contains("IssueForUserAsync"))
+            .Select(Path.GetFileName)
+            .Order()
+            .ToArray();
+
+        Assert.That(callers, Is.EquivalentTo(allowed));
+    }
+
     private static string[] GetProjectReferences(string projectName)
     {
         var projectPath = Path.Combine(
