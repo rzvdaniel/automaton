@@ -97,7 +97,7 @@ useSiteTheme()
     <article class="way-card way-card-accent">
       <div class="way-top">
         <span class="way-badge accent">By the creator of Automaton</span>
-        <strong class="way-price accent">From €1,500</strong>
+        <strong class="way-price accent">Let's talk</strong>
       </div>
       <h3>Migrate &amp; Handover</h3>
       <p class="soft">For small organizations and teams moving apps onto their own Linux server or VPS without hiring a DevOps engineer.</p>
@@ -106,7 +106,7 @@ useSiteTheme()
         <li><strong>Apps migrated:</strong> Up to 3 apps moved or installed from open catalogs, with team sign-in and backups configured.</li>
         <li><strong>Handover &amp; support:</strong> Walkthrough session plus 30 days of email support—zero recurring fees or lock-in.</li>
       </ul>
-      <a class="btn primary" :href="publicAppConfig.servicesUrl">See Setup &amp; Pricing →</a>
+      <a class="btn primary" :href="publicAppConfig.servicesUrl">Start a conversation →</a>
     </article>
   </div>
 </div></section>
