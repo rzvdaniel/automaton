@@ -23,7 +23,7 @@ For each environment (test, production, temporary servers):
 
 ## Boards and issues
 - Issue tracker, boards or projects (URL, purpose, fields and their exact option names), parent issues, labels in use.
-- Where each kind of issue is filed; how items are added and their status/priority set.
+- Where each kind of issue is filed; how items are added and their status/priority set. Release cards (`Release X.Y.Z` issues, kept by `release-card.py`) live in Releasing, Verify, Inbox and Done; they are not agent work and never count as Running (#2303).
 
 ## Release and production
 - The release command; how to check it; how long it takes; the test-environment update step.
