@@ -35,7 +35,6 @@ class AuthService {
     return data
   }
 
-  /** POST /api/Account/two-factor: 401 for a wrong code, 429 while the user must wait. */
   async verifyTwoFactor(challenge: string, kind: TwoFactorKind, code: string): Promise<JsonWebToken> {
     const { data } = await apiClient.post<JsonWebToken>('/api/Account/two-factor', { challenge, kind, code })
     tokenStorage.setAccessToken(data.accessToken)
