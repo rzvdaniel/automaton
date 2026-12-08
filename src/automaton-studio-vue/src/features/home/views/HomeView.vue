@@ -679,12 +679,12 @@ onBeforeUnmount(() => {
 .home-empty__line { margin: 0 0 8px; color: var(--ink-soft); max-width: 52ch; }
 .home-empty__buttons { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
 .home-hint { margin: 0; color: var(--ink-soft); font-size: 14px; }
-.btn-ink.p-button { background: var(--ink); border-color: var(--ink); color: var(--paper); border-radius: 999px; font-weight: 600; }
-.btn-ink.p-button:hover { background: var(--ink); border-color: var(--signal); color: var(--paper); }
 .btn-outline.p-button { background: transparent; border: 1px solid var(--line); color: var(--ink); border-radius: 999px; font-weight: 600; }
 </style>
 
 <style>
+.btn-ink.p-button { background: var(--ink); border-color: var(--ink); color: var(--paper); border-radius: 999px; font-weight: 600; }
+.btn-ink.p-button:hover { background: var(--ink); border-color: var(--signal); color: var(--paper); }
 .need {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
   padding: 14px 16px; background: var(--paper); border: 1px solid var(--line); border-radius: 12px;
