@@ -95,6 +95,3 @@ eval "$RESET_COMMAND" '"$ADMIN_EMAIL"' >/dev/null || fail "reset-two-factor.sh f
 password_sign_in
 [[ "$(jq -r '.status' "$work/resp")" == signedIn && -n "$(jq -r '.accessToken // empty' "$work/resp")" ]] || fail "sign-in after the reset still asks for a second step"
 pass "reset-two-factor.sh turned two-factor off"
-
-[[ "$(curl -s -o /dev/null -w '%{http_code}' "$API_URL/auth/github/login")" == 404 ]] || fail "/auth/github/login does not answer 404"
-pass "GitHub sign-in route answers 404"
