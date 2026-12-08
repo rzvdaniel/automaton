@@ -434,9 +434,9 @@ def ensure_pinned_release_issue(client: SummaryClient, repo: str, version: str, 
     title = f"Release {version}"
     existing = client.find_issue_by_title(repo, title)
     if existing:
-        if not dry_run and existing.get("state") == "CLOSED":
-            client.reopen_issue(repo, existing["number"])
         issue = existing
+        if existing.get("state") == "CLOSED":
+            return issue
     else:
         if dry_run:
             return {"number": 0, "title": title, "state": "OPEN", "url": ""}

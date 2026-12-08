@@ -46,6 +46,9 @@ class FakeClient:
         self.issues[n]["state"] = "CLOSED"
         self.closed.append(n)
 
+    def unpin_if_pinned(self, repo, n):
+        pass
+
     def comment(self, repo, n, body):
         self.comments.append((n, body))
 
@@ -127,8 +130,20 @@ class ReleaseCardTests(unittest.TestCase):
         old = c.card("0.2.229")
         self.assertEqual(c.column(old), "Done")
         self.assertEqual(c.issues[old]["state"], "CLOSED")
-        self.assertTrue(any(n == old and "Superseded" in b for n, b in c.comments))
+        self.assertTrue(any(n == old and "superseded by 0.2.230" in b for n, b in c.comments))
         self.assertEqual(c.column(c.card("0.2.230")), "Releasing")
+        go(c, "start", "0.2.231")
+        self.assertEqual(c.issues[c.card("0.2.230")]["state"], "CLOSED")
+        self.assertEqual(c.issues[c.card("0.2.231")]["state"], "OPEN")
+
+    def test_deployed_closes_once_with_comment(self):
+        c = FakeClient()
+        go(c, "start", "0.2.228")
+        go(c, "deploy", "0.2.228", result="success")
+        go(c, "deploy", "0.2.228", result="success")
+        n = c.card("0.2.228")
+        self.assertEqual(c.issues[n]["state"], "CLOSED")
+        self.assertEqual([b for m, b in c.comments if m == n], ["Closed: deployed to production."])
 
     def test_deployed_older_card_is_not_superseded_again(self):
         c = FakeClient()
@@ -136,7 +151,7 @@ class ReleaseCardTests(unittest.TestCase):
         go(c, "deploy", "0.2.229", result="success")
         c.issues[c.card("0.2.229")]["state"] = "OPEN"
         go(c, "start", "0.2.230")
-        self.assertEqual(c.comments, [])
+        self.assertEqual(len(c.comments), 1)
 
     def test_running_twice_does_not_duplicate_card_or_checklist(self):
         c = FakeClient()
