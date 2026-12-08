@@ -159,6 +159,8 @@ function verificationSeverity(confirmed: boolean) {
 const actionBusy = ref(false)
 const showDelete = ref(false)
 const deleteInput = ref('')
+const showTwoFactorReset = ref(false)
+const ownCode = ref('')
 
 function failure(error: unknown, fallback: string) {
   const message = (error as { response?: { data?: { message?: string } } }).response?.data?.message
@@ -215,6 +217,22 @@ async function submitDelete() {
     goBack()
   } catch (error) {
     failure(error, `Could not delete ${target.name}.`)
+  } finally {
+    actionBusy.value = false
+  }
+}
+
+async function submitTwoFactorReset() {
+  const target = user.value
+  if (!target || !ownCode.value.trim()) return
+  actionBusy.value = true
+  try {
+    await adminUsersService.resetTwoFactor(target.id, ownCode.value.trim())
+    toast.add({ severity: 'success', summary: 'Two-factor Reset', detail: `${target.name} can sign in with the password and set up two-factor again.`, life: 4000 })
+    showTwoFactorReset.value = false
+    ownCode.value = ''
+  } catch (error) {
+    failure(error, `Could not reset two-factor for ${target.name}.`)
   } finally {
     actionBusy.value = false
   }
@@ -365,6 +383,15 @@ onMounted(() => {
                   @click="confirmToggleLock"
                 />
                 <Button
+                  v-if="!isViewingSelf"
+                  label="Reset two-factor"
+                  icon="pi pi-key"
+                  outlined
+                  data-testid="reset-two-factor"
+                  :disabled="actionBusy"
+                  @click="ownCode = ''; showTwoFactorReset = true"
+                />
+                <Button
                   v-if="canHardDelete"
                   label="Delete permanently"
                   icon="pi pi-trash"
@@ -417,6 +444,19 @@ onMounted(() => {
         </div>
       </div>
     </template>
+
+    <Dialog v-model:visible="showTwoFactorReset" modal header="Reset two-factor" :style="{ width: '30rem' }" :breakpoints="{ '640px': '95vw' }">
+      <p>
+        Reset two-factor sign-in for <strong>{{ user?.name }}</strong>? Their authenticator and recovery codes stop working and their
+        other sessions are signed out. They sign in with the password and set up two-factor again. Enter your own current
+        authenticator code to confirm.
+      </p>
+      <InputText v-model="ownCode" placeholder="Your 6-digit code" autocomplete="one-time-code" inputmode="numeric" class="w-full" data-testid="own-code" @keyup.enter="submitTwoFactorReset" />
+      <template #footer>
+        <Button label="Cancel" text :disabled="actionBusy" @click="showTwoFactorReset = false" />
+        <Button label="Reset two-factor" icon="pi pi-key" severity="danger" data-testid="confirm-reset" :loading="actionBusy" :disabled="!ownCode.trim()" @click="submitTwoFactorReset" />
+      </template>
+    </Dialog>
 
     <Dialog v-model:visible="showDelete" modal header="Delete user permanently" :style="{ width: '30rem' }" :breakpoints="{ '640px': '95vw' }">
       <p>

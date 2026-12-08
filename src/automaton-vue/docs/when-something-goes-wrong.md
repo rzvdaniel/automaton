@@ -60,6 +60,15 @@ Studio shows memory and disk under **Server** (see [A tour of Studio](./studio-t
 - Nobody can sign up on their own. An administrator creates or invites each user.
 - Too many failed sign-ins ban your address for an hour. See [A banned address](#a-banned-address).
 
+## I lost my phone and my recovery codes
+
+Someone with two-factor sign-in who has lost both the authenticator and the recovery codes needs a reset. After it they sign in with the password alone and can set up two-factor again.
+
+- **Another administrator:** open the person under People, press **Reset two-factor** and enter your own current authenticator code. You cannot reset your own account. The reset is recorded in the audit log and signs the person out of their other sessions.
+- **The server owner (no other administrator):** on the server run `sudo bash /opt/automaton-server/reset-two-factor.sh me@example.com`. It prints the result and exits with a non-zero status if the email is unknown.
+
+Access tokens already issued stay valid until they expire, a few minutes at most.
+
 ## The app loads but the page is blank
 
 - **Entry point mismatch.** The configured output directory must contain the entry file the runtime expects.

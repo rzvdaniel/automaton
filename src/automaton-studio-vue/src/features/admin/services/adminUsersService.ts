@@ -87,6 +87,10 @@ class AdminUsersService {
     return data
   }
 
+  async resetTwoFactor(userId: string, code: string): Promise<void> {
+    await apiClient.post(`/api/admin/users/${userId}/two-factor/reset`, { code })
+  }
+
   async hardDeleteUser(userId: string, confirmationText: string): Promise<void> {
     await apiClient.delete(`/api/admin/users/${userId}/hard`, {
       data: { confirmationText },
