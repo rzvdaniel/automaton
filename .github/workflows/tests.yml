@@ -106,6 +106,7 @@ jobs:
       - run: bash scripts/tests/install-check-depth-test.sh
       - run: bash scripts/tests/install-check-timing-test.sh
       - run: bash scripts/tests/install-check-fail2ban-test.sh
+      - run: bash scripts/tests/report-full-scan-failure-test.sh
       - run: bash scripts/tests/pull-and-scan-retry-test.sh
       - run: bash scripts/tests/audit-compare-test.sh
       - run: |
