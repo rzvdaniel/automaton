@@ -122,15 +122,15 @@ class HardToUndo(unittest.TestCase):
 
 class FullScan(unittest.TestCase):
     PATHS = ["scripts/ci/release-full-scan.sh"]
-    PASSED = [{"head_sha": HEAD, "conclusion": "success"}]
+    PASSED = [{"display_title": "Security full scan (scripts " + HEAD + ")", "conclusion": "success"}]
 
     def rows(self, runs, body=BODY):
         return outcomes(gate.check(dict(pr(self.PATHS, body=body), scan_runs=runs), REAL))
 
     def test_blocks_without_a_passing_scan_of_the_commit(self):
         self.assertEqual(self.rows([]).get("full-scan"), "FAIL")
-        self.assertEqual(self.rows([{"head_sha": OLD, "conclusion": "success"}]).get("full-scan"), "FAIL")
-        self.assertEqual(self.rows([{"head_sha": HEAD, "conclusion": "failure"}]).get("full-scan"), "FAIL")
+        self.assertEqual(self.rows([{"display_title": "Security full scan (scripts " + OLD + ")", "conclusion": "success"}]).get("full-scan"), "FAIL")
+        self.assertEqual(self.rows([{"display_title": "Security full scan (scripts " + HEAD + ")", "conclusion": "failure"}]).get("full-scan"), "FAIL")
 
     def test_allows_with_a_passing_scan(self):
         self.assertNotIn("full-scan", self.rows(self.PASSED))

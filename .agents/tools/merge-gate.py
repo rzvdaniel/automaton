@@ -340,8 +340,8 @@ def full_scan_row(pr: dict, body: str) -> tuple[str, str, str] | None:
     if not any(FULL_SCAN_PATHS.search(path) for path in pr["paths"]):
         return None
     head = pr["headRefOid"]
-    if not any(run.get("head_sha") == head and run.get("conclusion") == "success" for run in pr.get("scan_runs", [])):
-        return "FAIL", "full-scan", f"the scan changed; run Security full scan on this branch and pass it on {head[:8]} first"
+    if not any(head in run.get("display_title", "") and run.get("conclusion") == "success" for run in pr.get("scan_runs", [])):
+        return "FAIL", "full-scan", f"the scan changed; run Security full scan with scripts_ref set to the full commit sha and pass it on {head[:8]} first"
     if CLOSING.search(body):
         return "FAIL", "full-scan", "a scan change says Part of #N; close the issue after a Security full scan on main shows the findings"
     return "PASS", "full-scan", f"Security full scan passed on {head[:8]}"
@@ -523,7 +523,7 @@ def main() -> int:
         name, old, status, deletions = row.split("\t")
         pr["files"].append({"path": name, "status": status, "deletions": int(deletions)})
         pr["paths"] += [name] + ([old] if old else [])
-    pr["scan_runs"] = json.loads(gh("api", f"repos/{slug}/actions/workflows/security-full-scan.yml/runs?head_sha={pr['headRefOid']}&per_page=20")).get("workflow_runs", [])
+    pr["scan_runs"] = json.loads(gh("api", f"repos/{slug}/actions/workflows/security-full-scan.yml/runs?status=success&per_page=50")).get("workflow_runs", [])
     pr["holds"] = []
 
     def note_hold(ref: str, number, labels) -> None:

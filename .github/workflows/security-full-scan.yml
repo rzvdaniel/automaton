@@ -1,4 +1,5 @@
 name: Security full scan
+run-name: Security full scan (scripts ${{ inputs.scripts_ref || 'default branch' }})
 # Weekly signed-in full ZAP scan of the newest server release on a throwaway Hetzner server (project "automaton-ci"): the
 # AJAX spider crawls Studio signed in as the install's administrator, the API comes from the release's OpenAPI file, and ZAP's
 # active scan attacks both. Active scans create junk data, so never run this against the shared test server or production.
@@ -16,7 +17,7 @@ on:
         description: 'Server types to try in order'
         default: 'cx23 cpx12'
       scripts_ref:
-        description: 'Branch or commit whose scan scripts to run (default: the default branch); the merge gate wants a passing run of a scan change'
+        description: 'Full commit sha whose scan scripts to run (default: the default branch); the merge gate wants a passing run naming the PR head'
         required: false
       locations:
         description: 'Locations to try in order'
