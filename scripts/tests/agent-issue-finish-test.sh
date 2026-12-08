@@ -210,16 +210,13 @@ grep -q 'PR #11 passes the gate but was not merged\.' "$t/comments" || fail "6: 
 run FAKE_OPEN=13 FAKE_MERGED= FAKE_CLOSED= FAKE_CHECK=failed
 ! grep -q fix-pr "$t/started" 2>/dev/null || fail "5c: fix round after a failed check"
 grep -q '^move o/r 5 Inbox' "$t/board" || fail "5c: card not Inbox"
-# 7. A board move that keeps failing (#2289): retried 3 times, a comment on the issue, non-zero exit.
 rc=0; run FAKE_OPEN= FAKE_MERGED=11 FAKE_CLOSED= FAKE_MOVE_FAIL=1 || rc=$?
 [ "$rc" != 0 ] || fail "7: exit 0 after a failed move"
 [ "$(grep -c '^move o/r 5 Done' "$t/board")" = 3 ] || fail "7: expected 3 tries: $(cat "$t/board")"
 [ "$(grep -c 'could not be moved to Done' "$t/comments")" = 1 ] || fail "7: comment: $(cat "$t/comments" 2>/dev/null)"
-# 7a. A move that fails once and then works: retried, no comment, exit 0.
 printf '#!/bin/sh\necho "$*" >> "$FAKE_DIR/board"\nif [ "$1" = move ] && [ "$(grep -c "^move" "$FAKE_DIR/board")" = 1 ]; then exit 1; fi\nexit 0\n' > "$t/tools/board.sh"
 run FAKE_OPEN= FAKE_MERGED=11 FAKE_CLOSED=
 [ "$(grep -c '^move o/r 5 Done' "$t/board")" = 2 ] && [ ! -f "$t/comments" ] || fail "7a: retry: $(cat "$t/board")"
-# 8. A skipped run: the card goes to Inbox with exactly one comment.
 printf '#!/bin/sh\necho "$*" >> "$FAKE_DIR/board"\nexit 0\n' > "$t/tools/board.sh"
 run STEP=skipped FAKE_OPEN= FAKE_MERGED= FAKE_CLOSED=
 [ "$(grep -c '^move o/r 5 Inbox' "$t/board")" = 1 ] && [ "$(wc -l < "$t/comments")" = 1 ] && grep -q 'was skipped' "$t/comments" || fail "8: skipped: $(cat "$t/board" "$t/comments")"

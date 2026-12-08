@@ -98,7 +98,6 @@ jobs:
         run: bash "$HOME/automaton/.agents/tools/agent-issue-finish.sh"
 
   skipped:
-    # A skipped run (actor not allowed) has no settle job: its card goes to Inbox with a comment (#2289).
     needs: run
     if: always() && needs.run.result == 'skipped'
     runs-on: [self-hosted, agent]
