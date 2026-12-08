@@ -26,7 +26,7 @@ on:
         description: 'Locations to try in order'
         default: 'nbg1 fsn1 hel1'
       depth:
-        description: 'quick skips the ZAP scans and the destructive checks (release runs, about 10 minutes); full runs everything (nightly)'
+        description: 'quick skips the ZAP scans and the destructive checks (release runs, about 15 minutes); full runs everything (nightly)'
         type: choice
         options: [quick, full]
         default: quick
@@ -187,6 +187,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      issues: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -297,8 +298,35 @@ jobs:
           MODE: ${{ github.event.schedule == '17 22 * * 0' && 'fresh' || inputs.mode || 'all' }}
           # The weekly certificate check and a dispatch without depth run quick; Agent Keeper dispatches full nightly.
           DEPTH: ${{ inputs.depth || 'quick' }}
+          TIMING_FILE: ${{ runner.temp }}/install-check-timing.json
           TLS_MODE: ${{ (github.event.schedule == '17 22 * * 0' || inputs.tls == 'letsencrypt') && 'letsencrypt' || 'custom' }}
         run: bash scripts/ci/release-install-check.sh "$MODE"
+      # A passing run on the default branch only (#2295): its durations feed later comparisons.
+      - name: Upload the step timings
+        if: github.ref_name == github.event.repository.default_branch
+        uses: actions/upload-artifact@v4
+        with:
+          name: install-check-timing-${{ inputs.depth || 'quick' }}-${{ github.event.schedule == '17 22 * * 0' && 'fresh' || inputs.mode || 'all' }}
+          path: ${{ runner.temp }}/install-check-timing.json
+          retention-days: 90
+          if-no-files-found: ignore
+      - name: Compare install check timing
+        if: github.ref_name == github.event.repository.default_branch
+        continue-on-error: true
+        env:
+          ARTIFACT_NAME: install-check-timing-${{ inputs.depth || 'quick' }}-${{ github.event.schedule == '17 22 * * 0' && 'fresh' || inputs.mode || 'all' }}
+          REPORT: '1'
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          history="$RUNNER_TEMP/timing-history"; mkdir -p "$history"
+          for id in $(gh api "repos/$GH_REPO/actions/artifacts?name=$ARTIFACT_NAME&per_page=30" \
+              --jq ".artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == \"${{ github.event.repository.default_branch }}\") | select(.workflow_run.id != $RUN_ID) | .id" | head -n 10); do
+            mkdir -p "$history/$id"
+            gh api "repos/$GH_REPO/actions/artifacts/$id/zip" > "$history/$id.zip" && unzip -qo "$history/$id.zip" -d "$history/$id" || true
+            [[ -f "$history/$id/install-check-timing.json" ]] && mv "$history/$id/install-check-timing.json" "$history/$id.json"
+          done
+          bash scripts/ci/compare-install-check-timing.sh "$RUNNER_TEMP/install-check-timing.json" "$history" || true
       - name: Upload Studio smoke screenshots
         if: always()
         uses: actions/upload-artifact@v4

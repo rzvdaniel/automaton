@@ -26,6 +26,7 @@ run_start=$SECONDS
 current_step=''
 current_step_start=0
 step_timings=()
+step_seconds=()
 
 format_duration() {
     local secs="$1"
@@ -40,6 +41,7 @@ record_step_timing() {
     if [[ -n "$current_step" ]]; then
         local elapsed=$(( SECONDS - current_step_start ))
         step_timings+=("$current_step|$(format_duration "$elapsed")")
+        step_seconds+=("$current_step|$elapsed")
     fi
 }
 
@@ -68,6 +70,15 @@ write_timing_summary() {
         summary "| $name | $dur |"
     done
     summary "| **Total** | **$(format_duration "$total")** |"
+    write_timing_file "$total"
+}
+
+write_timing_file() {
+    [[ -n "${TIMING_FILE:-}" ]] || return 0
+    local entry
+    for entry in "${step_seconds[@]}"; do printf '%s\t%s\n' "${entry%|*}" "${entry##*|}"; done \
+        | jq -Rn --arg depth "$DEPTH" --arg mode "$mode" --argjson total "$1" \
+            '{depth: $depth, mode: $mode, total: $total, steps: [inputs | split("\t") | {name: .[0], seconds: (.[1] | tonumber)}]}' > "$TIMING_FILE" || true
 }
 
 # step-selection:begin
