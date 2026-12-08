@@ -96,3 +96,20 @@ jobs:
     steps:
       - name: Move the card
         run: bash "$HOME/automaton/.agents/tools/agent-issue-finish.sh"
+
+  skipped:
+    needs: run
+    if: always() && needs.run.result == 'skipped'
+    runs-on: [self-hosted, agent]
+    timeout-minutes: 10
+    env:
+      AGENT_REPO: ${{ inputs.repo || github.repository }}
+      NUMBER: ${{ inputs.number }}
+      STEP: skipped
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      AGENT_PICKUP_URL: ${{ vars.AGENT_PICKUP_URL }}
+      AGENT_PICKUP_APP_ID: ${{ vars.AGENT_PICKUP_APP_ID }}
+      AGENT_PICKUP_KEY: ${{ secrets.AGENT_PICKUP_KEY }}
+    steps:
+      - name: Move the card
+        run: bash "$HOME/automaton/.agents/tools/agent-issue-finish.sh"

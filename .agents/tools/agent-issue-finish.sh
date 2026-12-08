@@ -36,8 +36,25 @@ defer() {
   gh pr comment "$1" -R "$repo" --body "The branch install check is still running. The card stays Running until it completes.
 <!-- automaton-deferred $head run=${GITHUB_RUN_ID:-local} -->" >/dev/null || true
 }
+move_failed=0
+# move_card <column>: a failed move is retried; if it still fails the card would stay in Running unseen, so say so on the issue and fail the run (#2289).
+move_card() {
+  local attempt
+  for attempt in 1 2 3; do
+    "$board" move "$repo" "$number" "$1" && return 0
+    sleep "${MOVE_RETRY_DELAY:-5}"
+  done
+  move_failed=1
+  gh issue comment "$number" -R "$repo" --body "Agent run ${RUN_URL:-}: the card could not be moved to $1 after 3 tries and may still show Running. Move it by hand." >/dev/null || true
+  return 1
+}
 gate_lines=""
 step=${STEP:-all}
+if [ "$step" = skipped ]; then
+  gh issue comment "$number" -R "$repo" --body "Agent run ${RUN_URL:-}: the run was skipped (the actor is not allowed to run agents). Moved to Inbox, it needs the owner. Comment here and move the card to Ready for agents to let it run again." >/dev/null || true
+  move_card Inbox || exit 1
+  exit 0
+fi
 if [ "$step" != settle ]; then
 # One run of a job through agent-run.sh, the same for every tool: run_job <job.md> <cli> <model> <pr>
 run_job() {
@@ -138,7 +155,7 @@ fi
 # Settle: the card follows its own PR only.
 merged=$(prs_json merged | head -1)
 if [ -n "$merged" ]; then
-  "$board" move "$repo" "$number" Done || true
+  move_card Done || true
 else
   # A PR whose branch check is running, or that this run left to install-check-finish.py, keeps its card where it is (#2134).
   for pr in $(prs_json open); do
@@ -167,8 +184,8 @@ else
     why="the run ended without an agent/$number- pull request (implement job: ${RESULT:-unknown})."
   fi
   gh issue comment "$number" -R "$repo" --body "Agent run ${RUN_URL:-}: not merged. Moved to Inbox, it needs the owner: $why Comment here and move the card to Ready for agents to let it run again." >/dev/null || true
-  "$board" move "$repo" "$number" Inbox || true
+  move_card Inbox || true
 fi
 # Start Agent Keeper's Pick up now (#1953); the 10-minute timer stays as the safety net.
 "$board" kick "$repo" "$number" || true
-exit 0
+exit "$move_failed"
