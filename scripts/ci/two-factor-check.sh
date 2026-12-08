@@ -1,13 +1,5 @@
 #!/usr/bin/env bash
 # Proves two-factor sign-in on a real install (#2266): enrol, password-only gets a challenge and no session, a wrong code is
-# refused, a right code signs in, a recovery code works once, reset-two-factor.sh turns it off, and GitHub sign-in is gone.
-#
-# Environment:
-#   API_URL         Base URL of the API (e.g. https://api.ci.example)
-#   ADMIN_EMAIL     Administrator email
-#   ADMIN_PASSWORD  Administrator password (never printed)
-#   RESET_COMMAND   Command that runs reset-two-factor.sh for ADMIN_EMAIL on the server (it gets the email as its last argument)
-# Prints one PASS line per result with its duration; nothing passes or fails on a duration.
 set -euo pipefail
 
 API_URL="${API_URL:?API_URL is required}"
@@ -32,7 +24,6 @@ offset = digest[-1] & 15
 print("%06d" % ((struct.unpack(">I", digest[offset:offset + 4])[0] & 0x7FFFFFFF) % 1000000))' "$1" "${2:-0}"
 }
 
-# post TOKEN PATH JSON: HTTP status on stdout, body in $work/resp; waits and retries while the rate limit answers 429 (at most 3 times).
 post() {
     local token="$1" path="$2" body="$3" status try
     local args=(-sS -o "$work/resp" -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data-binary "$body")
