@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { buildSiteNav } from '@site-nav/siteNav'
+import footer from '../components/site/b/BFooter.vue?raw'
 import { routes } from './index'
 
 const router = createRouter({ history: createMemoryHistory(), routes })
@@ -44,5 +45,13 @@ describe('catalog and live routes', () => {
   it('defaults the Blog link so shared-menu consumers without a blog URL keep building', () => {
     const nav = buildSiteNav({ docsUrl: 'https://automaton.monster/docs', githubUrl: 'https://github.com/rzvdaniel/automaton' })
     expect(nav.find((item) => item.key === 'blog')?.href).toBe('https://blog.automaton.monster')
+  })
+
+  it('opens Docs and Blog in a new tab from the header and footer', () => {
+    const nav = buildSiteNav({ docsUrl: 'https://automaton.monster/docs', githubUrl: 'https://github.com/rzvdaniel/automaton' })
+    expect(nav.find((item) => item.key === 'docs')?.external).toBe(true)
+    expect(nav.find((item) => item.key === 'blog')?.external).toBe(true)
+    expect(footer).toMatch(/publicAppConfig\.docsUrl" target="_blank" rel="noopener">Docs</)
+    expect(footer).toMatch(/publicAppConfig\.blogUrl" target="_blank" rel="noopener">Blog</)
   })
 })

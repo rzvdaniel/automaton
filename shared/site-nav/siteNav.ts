@@ -26,8 +26,8 @@ export function buildSiteNav({ docsUrl, githubUrl, blogUrl = defaultBlogUrl }: S
     { key: 'use-cases', label: 'Use cases', path: '/use-cases' },
     { key: 'catalog', label: 'Catalog', path: '/catalog' },
     { key: 'live-apps', label: 'Live apps', path: '/live' },
-    { key: 'docs', label: 'Docs', href: docsUrl },
-    { key: 'blog', label: 'Blog', href: blogUrl },
+    { key: 'docs', label: 'Docs', href: docsUrl, external: true },
+    { key: 'blog', label: 'Blog', href: blogUrl, external: true },
     { key: 'hire', label: 'Hire me', path: '/hire' },
     { key: 'github', label: 'GitHub', href: githubUrl, external: true },
   ]

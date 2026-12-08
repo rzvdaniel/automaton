@@ -12,7 +12,7 @@ useSiteTheme()
 <BHeader />
 <main class="wrap hire">
     <header class="h-hero">
-      <div><span class="h-status-pill"><i aria-hidden="true"></i>Open to permanent roles · Spain / EU (Remote or Hybrid)</span></div>
+      <div><span class="h-status-pill"><i aria-hidden="true"></i>Open to permanent and contract roles · Spain / EU (Remote or Hybrid)</span></div>
       <h1>Razvan Daniel Predescu</h1>
       <p class="h-subtitle">Senior Platform &amp; AI Engineer · .NET · Azure · Kubernetes · Terraform · AI Agents</p>
       <p class="h-lede">

@@ -18,7 +18,7 @@ useSiteTheme()
 <header class="hero slim"><div class="wrap">
   <p class="eyebrow">Use cases</p>
   <h1>Small apps that matter. <em>Kept in one place.</em></h1>
-  <p class="lede">Things too small for a cloud bill and too useful to leave on a laptop. Here is how people use one Automaton server, from a single builder to a company that keeps its data in-house.</p>
+  <p class="lede">Things too small for a cloud bill and too useful to leave on a laptop. Here is what you can do with one Automaton server, from building on your own to running a company that keeps its data in-house.</p>
 </div></header>
 <section class="band alt" style="padding-top:48px"><div class="wrap">
   <div class="cases">
