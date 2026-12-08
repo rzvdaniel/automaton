@@ -3,12 +3,13 @@ import { resolveSettingsTab, settingsTabs } from './settings-tabs'
 
 describe('settings tabs', () => {
   it('shows Email only to system administrators, with a badge while email is missing', () => {
-    expect(settingsTabs(false, true).map((tab) => tab.key)).toEqual(['account', 'connect', 'keys'])
-    expect(settingsTabs(true, false)[3]).toEqual({ key: 'email', label: 'Email', badge: undefined })
-    expect(settingsTabs(true, true)[3]?.badge).toBe('!')
+    expect(settingsTabs(false, true).map((tab) => tab.key)).toEqual(['account', 'appearance', 'connect', 'keys'])
+    expect(settingsTabs(true, false)[4]).toEqual({ key: 'email', label: 'Email', badge: undefined })
+    expect(settingsTabs(true, true)[4]?.badge).toBe('!')
   })
 
   it('opens the tab named in the hash', () => {
+    expect(resolveSettingsTab('#appearance', false)).toBe('appearance')
     expect(resolveSettingsTab('#keys', false)).toBe('keys')
     expect(resolveSettingsTab('#connect', false)).toBe('connect')
     expect(resolveSettingsTab('#email', true)).toBe('email')
