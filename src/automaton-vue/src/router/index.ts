@@ -21,7 +21,7 @@ export const routes: RouteRecordRaw[] = [
       path: '/use-cases',
       name: 'use-cases',
       component: () => import('@/views/UseCasesView.vue'),
-      meta: { seo: { title: 'Use cases', description: 'How people use one Automaton server: personal tools, team tools, a company app store, in-house data, client sharing and scheduled jobs.' } },
+      meta: { seo: { title: 'Use cases', description: 'What you can do with one Automaton server: personal tools, team tools, a company app store, in-house data, client sharing and scheduled jobs.' } },
     },
     {
       path: '/catalog',
@@ -81,7 +81,7 @@ export const routes: RouteRecordRaw[] = [
       path: '/hire',
       name: 'hire',
       component: () => import('@/views/HireView.vue'),
-      meta: { seo: { title: 'Hire me', description: 'Razvan Daniel Predescu, senior platform and AI engineer in Spain, creator of Automaton, open to permanent roles.' } },
+      meta: { seo: { title: 'Hire me', description: 'Razvan Daniel Predescu, senior platform and AI engineer in Spain, creator of Automaton, open to permanent and contract roles.' } },
     },
     { path: '/creators/:rest(.*)*', name: 'creators', redirect: '/live' },
     {
