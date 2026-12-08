@@ -29,6 +29,18 @@ export interface JsonWebToken {
   userId: string
 }
 
+export type TwoFactorKind = 'totp' | 'recoverycode'
+
+/** `signedIn` carries the token exactly as before; `challenge` asks for a second step. */
+export type LoginResponse =
+  | ({ status: 'signedIn' } & JsonWebToken)
+  | { status: 'challenge'; challenge: string; methods: TwoFactorKind[] }
+
+export interface TwoFactorEnrolmentStart {
+  secret: string
+  otpAuthUri: string
+}
+
 export interface User {
   id: string
   name: string

@@ -27,6 +27,12 @@ export const authRoutes: RouteRecordRaw[] = [
     meta: { layout: 'auth' },
   },
   {
+    path: '/two-factor',
+    name: 'two-factor',
+    component: () => import('./views/TwoFactorChallengeView.vue'),
+    meta: { layout: 'auth' },
+  },
+  {
     path: '/register',
     name: 'register',
     component: () => import('./views/RegisterView.vue'),

@@ -11,6 +11,9 @@ import type {
   ResetPasswordRequest,
   ChangePasswordRequest,
   JsonWebToken,
+  LoginResponse,
+  TwoFactorKind,
+  TwoFactorEnrolmentStart,
   User,
 } from '../types/auth.types'
 
@@ -23,13 +26,44 @@ class AuthService {
    * Login user with email and password
    * POST /api/Account/LoginUser
    */
-  async login(request: LoginRequest): Promise<JsonWebToken> {
-    const { data } = await apiClient.post<JsonWebToken>('/api/Account/LoginUser', request)
-
-    // Store access token in memory only. Refresh token is held in an HttpOnly cookie.
-    tokenStorage.setAccessToken(data.accessToken)
-
+  async login(request: LoginRequest): Promise<LoginResponse> {
+    const { data } = await apiClient.post<LoginResponse>('/api/Account/LoginUser', request)
+    if (data.status !== 'challenge') {
+      // Store access token in memory only. Refresh token is held in an HttpOnly cookie.
+      tokenStorage.setAccessToken(data.accessToken)
+    }
     return data
+  }
+
+  /** POST /api/Account/two-factor: 401 for a wrong code, 429 while the user must wait. */
+  async verifyTwoFactor(challenge: string, kind: TwoFactorKind, code: string): Promise<JsonWebToken> {
+    const { data } = await apiClient.post<JsonWebToken>('/api/Account/two-factor', { challenge, kind, code })
+    tokenStorage.setAccessToken(data.accessToken)
+    return data
+  }
+
+  async twoFactorEnabled(): Promise<boolean> {
+    const { data } = await apiClient.get<{ enabled: boolean }>('/api/Account/two-factor')
+    return data.enabled
+  }
+
+  async startTwoFactorEnrolment(): Promise<TwoFactorEnrolmentStart> {
+    const { data } = await apiClient.post<TwoFactorEnrolmentStart>('/api/Account/two-factor/enrol')
+    return data
+  }
+
+  async confirmTwoFactorEnrolment(code: string): Promise<string[]> {
+    const { data } = await apiClient.post<{ recoveryCodes: string[] }>('/api/Account/two-factor/enrol/confirm', { code })
+    return data.recoveryCodes
+  }
+
+  async regenerateRecoveryCodes(code: string): Promise<string[]> {
+    const { data } = await apiClient.post<{ recoveryCodes: string[] }>('/api/Account/two-factor/recovery-codes', { code })
+    return data.recoveryCodes
+  }
+
+  async disableTwoFactor(code: string): Promise<void> {
+    await apiClient.post('/api/Account/two-factor/disable', { code })
   }
 
   /**

@@ -42,6 +42,10 @@ A Machine Management Runner has access to the host's Docker socket to manage bou
 - Secrets reach an app's Actions and runtime containers as environment variables. A Runner fetches them with its own credential, only for targets assigned to it. Secret values are redacted from Action logs and results.
 - Static sites cannot use secrets, because everything they ship reaches the browser.
 
+## Two-factor sign-in
+
+Each person can turn on two-factor sign-in under **Settings → Account → Two-factor**. Scan the QR code with an authenticator app (or type the key), enter the first code, and save the ten recovery codes shown once; tick **I saved them** to finish. After that, sign-in asks for a code after the password. **Use a recovery code** switches the field; each recovery code works once. After several wrong codes the screen asks you to wait a moment, and a recovery code still works. Turning two-factor off or getting new recovery codes asks for a current code. If both the phone and the codes are lost, see [I lost my phone and my recovery codes](when-something-goes-wrong.md#i-lost-my-phone-and-my-recovery-codes).
+
 ## App permissions
 
 An app that needs platform access declares permissions in `automaton.json` (for example `backups:read` the read-only `server:read` and `security:read` (fail2ban bans, no firewall access), `security:manage` (unban or allowlist an address for a system administrator; approve only for an app that administrators alone can open), `server:cleanup` (read the nightly cleanup and change or run it; approve only for an app that administrators alone can open), or `notify:email`, which only emails the server's own users and an administrator-managed allowed list). Nothing is granted until a system administrator approves the request in Studio; the platform then issues a scoped key and stores it as an app secret. The API rejects calls outside the approved permissions, and revoking the approval stops the next call.

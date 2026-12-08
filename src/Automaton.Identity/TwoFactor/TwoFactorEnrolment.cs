@@ -16,6 +16,9 @@ public sealed class TwoFactorEnrolment(
 {
     private readonly CodeChecker checker = new(db, protector, clock, options);
 
+    public Task<bool> IsEnabledAsync(Guid userId, CancellationToken cancellationToken) =>
+        db.UserTwoFactors.AnyAsync(t => t.UserId == userId && t.State == UserTwoFactorState.Enabled, cancellationToken);
+
     public async Task<EnrolmentStart?> StartAsync(Guid userId, string accountName, CancellationToken cancellationToken)
     {
         if (await db.UserTwoFactors.AnyAsync(t => t.UserId == userId && t.State == UserTwoFactorState.Enabled, cancellationToken))
