@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Proves two-factor sign-in on a real install (#2266): enrol, password-only gets a challenge and no session, a wrong code is
+# Proves two-factor sign-in, recovery and reset on a real install (#2266); env: API_URL ADMIN_EMAIL ADMIN_PASSWORD RESET_COMMAND.
 set -euo pipefail
 
 API_URL="${API_URL:?API_URL is required}"
