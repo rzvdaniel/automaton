@@ -8,6 +8,37 @@ FEATURE = "**Goal**\nx\n\n**Example**\ny\n\n**Suggestion**\n- z\n\n**Done when**
 BUG = "### Problem\na\n\n### Steps\n1. b\n\n### Result\nc\n\n### Expected\nd\n\n### Done when\n- verified in CI run\n"
 
 
+SCREEN = FEATURE.replace("**Related**", "**Related**\nsrc/automaton-studio-vue/src/BackupsPanel.vue\n")
+LINK = "https://github.com/rzvdaniel/automaton/issues/7#issuecomment-99"
+
+
+class Design(unittest.TestCase):
+    def check(self, design, author="rzvdaniel-bot", labels=frozenset(), body=SCREEN):
+        body = body + ("\n**Design**\n" + design + "\n" if design is not None else "")
+        return ic.missing(body, set(labels), 7, "rzvdaniel/automaton", lambda r, c: author)
+
+    def test_screen_file_needs_design(self):
+        self.assertEqual(len(self.check(None)), 1)
+        self.assertEqual(len(self.check("")), 1)
+
+    def test_no_mock_needs_reason(self):
+        self.assertEqual(self.check("No mock: fixes a wrong label"), [])
+        self.assertEqual(len(self.check("No mock:")), 1)
+
+    def test_mock_link_must_be_trusted_and_on_this_issue(self):
+        self.assertEqual(self.check("Mock: " + LINK), [])
+        self.assertEqual(self.check("Mock: " + LINK, author="rzvdaniel"), [])
+        self.assertEqual(len(self.check("Mock: " + LINK, author="stranger")), 1)
+        self.assertEqual(len(self.check("Mock: " + LINK, author=None)), 1)
+        self.assertEqual(len(self.check("Mock: " + LINK.replace("/7#", "/8#"))), 1)
+        self.assertEqual(len(self.check("Mock: soon")), 1)
+
+    def test_no_screen_file_or_running_issue_unaffected(self):
+        self.assertEqual(self.check(None, body=FEATURE), [])
+        self.assertEqual(self.check(None, labels={"agent:in-progress"}), [])
+        self.assertEqual(self.check(None, body=FEATURE + "see a `.vue` file and src/automaton-vue/docs/x.md"), [])
+
+
 class Missing(unittest.TestCase):
     def test_complete_feature_and_bug(self):
         self.assertEqual(ic.missing(FEATURE, set()), [])

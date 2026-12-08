@@ -38,6 +38,11 @@ body:
     validations:
       required: true
   - type: textarea
+    id: design
+    attributes:
+      label: Design
+      description: "Only when the issue names a .vue file or a screen folder: `Mock: <link to a comment on this issue by the owner or bot, holding the mock>` for a new layout, redesign or style change, or `No mock: <reason>` for text and behaviour fixes. Never commit mocks."
+  - type: textarea
     id: related
     attributes:
       label: Related

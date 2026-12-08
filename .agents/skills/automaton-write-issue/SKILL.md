@@ -27,7 +27,7 @@ The section names are those of the issue forms in `.github/ISSUE_TEMPLATE/` (`fe
 `.agents/tools/issue-check.py` comments on an issue when a required section is missing, a **Done when** item
 names no check, a **Done when** item needs a human or a browser session without naming the check that runs it
 (e.g. Playwright), the body names Codex, Gemini or Antigravity as an agent tool to use or keep, or a **Before work**
-box is unticked. `Before work` and `Related` are optional.
+box is unticked. `Before work` and `Related` are optional. **Design** is required only when the issue names a `.vue` file or a screen folder (Studio, website, an app's web folder): `Mock: <link to a comment on this issue>` or `No mock: <reason>`. A mock is needed for a new layout, a redesign or a style change; text and behaviour fixes use `No mock`. The linked comment is by the owner or the bot and holds the mock (collapsed HTML or images); mocks are never committed. The check skips issues already `agent:in-progress`.
 
 For a bug:
 
@@ -50,6 +50,9 @@ Optional: owner-only prerequisites (tokens, accounts, console clicks), one check
 
 **Done when**
 Each item says how an agent checks it and where (test server, install check, CI run).
+
+**Design**
+Only for screen work: `Mock: <comment link>` or `No mock: <reason>`.
 
 **Related**
 Optional: issues, PRs and files by path.
