@@ -81,7 +81,7 @@ class FakeSummaryClient:
         return issue
 
     def reopen_issue(self, repo: str, number: int):
-        pass
+        self.reopened = getattr(self, "reopened", []) + [number]
 
     def pin_issue(self, repo: str, number: int):
         self.pinned_calls.append(number)
@@ -116,6 +116,14 @@ class ReleaseSummaryTests(unittest.TestCase):
         self.assertIn("### verified-partial (0)", body)
         self.assertIn("### failed (0)", body)
         self.assertIn("[proof](https://github.com/rzvdaniel/automaton/issues/1871)", body)
+
+    def test_summary_on_a_closed_release_issue_leaves_it_closed(self):
+        c = FakeSummaryClient()
+        c.existing_release_issue = {"number": 1950, "title": "Release 0.2.200", "state": "CLOSED", "url": "u"}
+        rs.publish_summary(c, REPO, "rzvdaniel/17", "server-v0.2.200")
+        self.assertEqual(getattr(c, "reopened", []), [])
+        self.assertEqual(c.pinned_calls, [])
+        self.assertEqual(len(c.posted_comments), 1)
 
     def test_env_gap_and_not_spot_checked_are_non_blocking(self):
         c = FakeSummaryClient()

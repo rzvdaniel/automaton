@@ -108,6 +108,12 @@ class CardClient(rs.SummaryClient):
     def close_issue(self, repo: str, number: int) -> None:
         rs.run_cmd([self.gh_bin, "issue", "close", str(number), "-R", repo])
 
+    def unpin_if_pinned(self, repo: str, number: int) -> None:
+        owner, name = repo.split("/", 1)
+        nodes = self.graphql(rs.PINNED_QUERY, o=owner, r=name).get("data", {}).get("repository", {}).get("pinnedIssues", {}).get("nodes", [])
+        if any(((n or {}).get("issue") or {}).get("number") == number for n in nodes):
+            self.unpin_issue(repo, number)
+
     def comment(self, repo: str, number: int, body: str) -> None:
         rs.run_cmd([self.gh_bin, "issue", "comment", str(number), "-R", repo, "--body", body])
 
@@ -135,8 +141,6 @@ def load_card(client, repo: str, version: str, create: bool) -> tuple[dict, dict
             print(f"No {title} issue yet; nothing to update.", file=sys.stderr)
             return None
         issue = client.create_issue(repo, title, "Release card.")
-    elif issue.get("state") == "CLOSED" and create:
-        client.reopen_issue(repo, issue["number"])
     current = client.get_issue(repo, issue["number"])
     return issue, parse_state(current.get("body", ""), version)
 
@@ -146,7 +150,10 @@ def save(client, repo: str, issue: dict, state: dict) -> str:
     column, headline = target_status(state)
     client.move(repo, issue["number"], column)
     if column == "Done":
-        client.close_issue(repo, issue["number"])
+        if issue.get("state") != "CLOSED":
+            client.unpin_if_pinned(repo, issue["number"])
+            client.comment(repo, issue["number"], f"Closed: {headline}.")
+            client.close_issue(repo, issue["number"])
     elif issue.get("state") == "CLOSED":
         client.reopen_issue(repo, issue["number"])
     print(f"Release {state['version']}: {column} ({headline})")
@@ -163,7 +170,6 @@ def supersede_older(client, repo: str, version: str) -> list[int]:
         if state["deploy"] == "deployed" or state["superseded_by"]:
             continue
         state["superseded_by"] = version
-        client.comment(repo, old["number"], f"Superseded by Release {version}; this release was never deployed.")
         save(client, repo, old, state)
         done.append(old["number"])
     return done
