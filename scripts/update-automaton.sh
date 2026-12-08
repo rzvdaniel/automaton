@@ -129,7 +129,7 @@ fi
 # previous updater predates backups get them by running update.sh again. Failures only warn.
 ensure_backups() {
     local script
-    for script in backup.sh restore-check.sh cleanup.sh restore.sh; do
+    for script in backup.sh restore-check.sh cleanup.sh restore.sh reset-two-factor.sh; do
         if [[ -f "$bundle/$script" ]]; then install -m 0700 "$bundle/$script" "$install_dir/$script"; fi
     done
     # The nightly cleanup runs in the Runner now: remove the old host timer. Failures only warn.

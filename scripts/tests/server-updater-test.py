@@ -156,6 +156,7 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
         shutil.copy2(REPO / 'scripts/update-automaton.sh', source / 'update.sh')
         shutil.copy2(REPO / 'scripts/install-automaton.sh', source / 'install.sh')
         shutil.copy2(REPO / 'docker/install/cleanup.sh', source / 'cleanup.sh')
+        shutil.copy2(REPO / 'docker/install/reset-two-factor.sh', source / 'reset-two-factor.sh')
         if with_update_trigger:
             shutil.copy2(REPO / 'docker/install/update-from-request.sh', source / 'update-from-request.sh')
         shutil.copytree(REPO / 'docker/production-host', source / 'production-host', dirs_exist_ok=True)
@@ -275,6 +276,11 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual((self.install / 'cleanup.sh').stat().st_mode & 0o777, 0o700)
         self.assertFalse((self.systemd_dir / 'automaton-cleanup.timer').exists())
+
+    def test_update_installs_the_two_factor_reset_script(self):
+        result = self.update(*self.bundle())
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.install / 'reset-two-factor.sh').stat().st_mode & 0o777, 0o700)
 
     def test_enables_updates_from_studio_before_the_api_is_recreated(self):
         log = self.root / 'docker.log'
