@@ -44,6 +44,8 @@ A Machine Management Runner has access to the host's Docker socket to manage bou
 
 ## Two-factor sign-in
 
+While two-factor is off, Home shows a banner that suggests it. **Set up** opens that section; **Dismiss** hides the banner in this browser for that person.
+
 Each person can turn on two-factor sign-in under **Settings → Account → Two-factor**. Scan the QR code with an authenticator app (or type the key), enter the first code, and save the ten recovery codes shown once; tick **I saved them** to finish. After that, sign-in asks for a code after the password. **Use a recovery code** switches the field; each recovery code works once. After several wrong codes the screen asks you to wait a moment, and a recovery code still works. Turning two-factor off or getting new recovery codes asks for a current code. If both the phone and the codes are lost, see [I lost my phone and my recovery codes](when-something-goes-wrong.md#i-lost-my-phone-and-my-recovery-codes).
 
 ## App permissions

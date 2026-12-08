@@ -11,6 +11,7 @@ import { appOpenUrl, appState } from '@/features/apps/utils/app-list-display'
 import { useAuthStore } from '@/features/auth/stores/auth.store'
 import { serverConsoleService } from '@/features/server/services/server-console.service'
 import type { HomeCard, HomePinnedApp } from '../types/home.types'
+import TwoFactorBanner from '../components/TwoFactorBanner.vue'
 import HomeAppCard from '../components/HomeAppCard.vue'
 import { appsService } from '@/features/apps/services/apps.service'
 import { approvalWaitCount } from '@/features/apps/utils/approval-waits'
@@ -390,6 +391,8 @@ onBeforeUnmount(() => {
       <h1 class="home-head__title">Home</h1>
       <p class="home-head__line">What needs you, and the apps you pinned.</p>
     </header>
+
+    <TwoFactorBanner />
 
     <div v-if="store.isLoading && !store.loaded" class="home-skeleton" aria-busy="true">
       <Skeleton v-for="i in 3" :key="i" height="84px" border-radius="12px" />
