@@ -21,7 +21,7 @@ async function mountView() {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:p(.*)*', component: TwoFactorChallengeView }] })
   await router.push('/two-factor?redirect=/apps')
   await router.isReady()
-  const wrapper = mount(TwoFactorChallengeView, { global: { plugins: [router, PrimeVue] } })
+  const wrapper = mount(TwoFactorChallengeView, { attachTo: document.body, global: { plugins: [router, PrimeVue] } })
   await flushPromises()
   return wrapper
 }
@@ -31,15 +31,16 @@ describe('two-factor challenge screen', () => {
     vi.clearAllMocks()
     error.value = null
     waitMessage.value = null
+    document.body.innerHTML = ''
   })
 
   it('asks for the code and sends it as an authenticator code', async () => {
     state.verify.mockResolvedValue(true)
     const w = await mountView()
     expect(w.text()).toContain('Enter your code')
-    await w.get('[data-test=two-factor-input]').setValue('123456')
+    await w.get('[data-test=two-factor-input]').setValue('12345')
     await w.get('form').trigger('submit')
-    expect(state.verify).toHaveBeenCalledWith('totp', '123456', '/apps')
+    expect(state.verify).toHaveBeenCalledWith('totp', '12345', '/apps')
   })
 
   it('switches the field to a recovery code', async () => {
@@ -53,15 +54,48 @@ describe('two-factor challenge screen', () => {
     expect(state.verify).toHaveBeenCalledWith('recoverycode', 'abcd-efgh', '/apps')
   })
 
-  it('shows a wrong code and clears the field', async () => {
+  it('shows a wrong code and keeps it selected', async () => {
     state.verify.mockResolvedValue(false)
     error.value = 'Code not accepted.'
     const w = await mountView()
     await w.get('[data-test=two-factor-input]').setValue('000000')
-    await w.get('form').trigger('submit')
     await flushPromises()
     expect(w.get('[data-test=two-factor-error]').text()).toContain('Code not accepted.')
-    expect((w.get('[data-test=two-factor-input]').element as HTMLInputElement).value).toBe('')
+    expect((w.get('[data-test=two-factor-input]').element as HTMLInputElement).value).toBe('000000')
+  })
+
+  it('focuses the code box on arrival and after switching kind', async () => {
+    const w = await mountView()
+    const input = w.get('[data-test=two-factor-input]').element
+    expect(document.activeElement).toBe(input)
+    ;(input as HTMLInputElement).blur()
+    await w.get('[data-test=two-factor-toggle]').trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('submits six digits once, ignoring spaces, and not five', async () => {
+    state.verify.mockResolvedValue(false)
+    const w = await mountView()
+    const input = w.get('[data-test=two-factor-input]')
+    await input.setValue('12345')
+    await flushPromises()
+    expect(state.verify).not.toHaveBeenCalled()
+    await input.setValue('123 456')
+    await flushPromises()
+    expect(state.verify).toHaveBeenCalledTimes(1)
+    expect(state.verify).toHaveBeenCalledWith('totp', '123456', '/apps')
+    await w.get('[data-test=two-factor-input]').setValue('123456 ')
+    await flushPromises()
+    expect(state.verify).toHaveBeenCalledTimes(1)
+  })
+
+  it('never auto-submits recovery codes', async () => {
+    const w = await mountView()
+    await w.get('[data-test=two-factor-toggle]').trigger('click')
+    await w.get('[data-test=two-factor-input]').setValue('123456')
+    await flushPromises()
+    expect(state.verify).not.toHaveBeenCalled()
   })
 
   it('tells the user to wait and that a recovery code still works', async () => {

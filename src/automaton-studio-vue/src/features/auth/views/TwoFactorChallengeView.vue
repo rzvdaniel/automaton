@@ -6,6 +6,7 @@ import InputText from 'primevue/inputtext'
 import Button from 'primevue/button'
 import Message from 'primevue/message'
 import { useAuth } from '../composables/useAuth'
+import { useCodeBox } from '../composables/useCodeBox'
 import type { TwoFactorKind } from '../types/auth.types'
 
 const { challenge, isLoading, error, waitMessage, verifyTwoFactor, cancelChallenge } = useAuth()
@@ -19,19 +20,30 @@ const kind = computed<TwoFactorKind>(() => (useRecoveryCode.value ? 'recoverycod
 const canUseRecovery = computed(() => challenge.value?.methods.includes('recoverycode') ?? false)
 const redirectTo = computed(() => (typeof route.query.redirect === 'string' ? route.query.redirect : '/'))
 
+const { setBox, focus } = useCodeBox(code, () => !useRecoveryCode.value, () => submit())
+
 onMounted(() => {
   if (!challenge.value) router.replace('/login')
+  else void focus()
 })
 
 function toggleKind() {
   useRecoveryCode.value = !useRecoveryCode.value
   code.value = ''
+  void focus()
 }
 
+let inFlight = false
+
 async function submit() {
-  if (!code.value.trim()) return
-  const ok = await verifyTwoFactor(kind.value, code.value.trim(), redirectTo.value)
-  if (!ok) code.value = ''
+  if (!code.value.trim() || inFlight) return
+  inFlight = true
+  try {
+    const ok = await verifyTwoFactor(kind.value, code.value.replace(/\s/g, ''), redirectTo.value)
+    if (!ok) await focus(true)
+  } finally {
+    inFlight = false
+  }
 }
 
 function backToSignIn() {
@@ -59,7 +71,7 @@ function backToSignIn() {
             v-model="code"
             :inputmode="useRecoveryCode ? 'text' : 'numeric'"
             autocomplete="one-time-code"
-            autofocus
+            :ref="setBox"
             :disabled="isLoading"
             data-test="two-factor-input"
           />

@@ -5,6 +5,7 @@ import Button from 'primevue/button'
 import Checkbox from 'primevue/checkbox'
 import InputText from 'primevue/inputtext'
 import Message from 'primevue/message'
+import { useCodeBox } from '@/features/auth/composables/useCodeBox'
 import { authService } from '@/features/auth/services/auth.service'
 
 type Step = 'loading' | 'off' | 'setup' | 'saving-codes' | 'on' | 'confirm-disable' | 'confirm-regenerate'
@@ -17,6 +18,8 @@ const recoveryCodes = ref<string[]>([])
 const saved = ref(false)
 const busy = ref(false)
 const error = ref<string | null>(null)
+
+const { setBox, focus } = useCodeBox(code, () => step.value === 'setup', () => confirmSetup())
 
 const stateLabel = computed(() => (step.value === 'on' || step.value.startsWith('confirm') ? 'on' : 'off'))
 
@@ -37,6 +40,7 @@ function failure(err: unknown): string {
 }
 
 async function run(action: () => Promise<void>) {
+  if (busy.value) return
   busy.value = true
   error.value = null
   try {
@@ -45,6 +49,7 @@ async function run(action: () => Promise<void>) {
     error.value = failure(err)
   } finally {
     busy.value = false
+    if (step.value === 'setup' || step.value.startsWith('confirm')) void focus(!!error.value)
   }
 }
 
@@ -52,6 +57,7 @@ function go(next: Step) {
   step.value = next
   code.value = ''
   error.value = null
+  if (!busy.value && next.startsWith('confirm')) void focus()
 }
 
 const startSetup = () => run(async () => {
@@ -104,7 +110,7 @@ function finishSaving() {
       <img v-if="qrDataUrl" :src="qrDataUrl" alt="QR code for your authenticator app" width="192" height="192" />
       <code data-testid="two-factor-secret">{{ secret }}</code>
       <label for="two-factor-setup-code">Code</label>
-      <InputText id="two-factor-setup-code" v-model="code" inputmode="numeric" autocomplete="one-time-code" :disabled="busy" data-testid="two-factor-code" />
+      <InputText id="two-factor-setup-code" :ref="setBox" v-model="code" inputmode="numeric" autocomplete="one-time-code" :disabled="busy" data-testid="two-factor-code" />
       <div class="actions left">
         <Button label="Turn on" :loading="busy" :disabled="busy || !code.trim()" data-testid="two-factor-confirm" @click="confirmSetup" />
         <Button label="Cancel" text :disabled="busy" @click="go('off')" />
@@ -128,7 +134,7 @@ function finishSaving() {
         {{ step === 'confirm-disable' ? 'Enter a current code to turn two-factor off.' : 'Enter a current code to get new recovery codes. The old ones stop working.' }}
       </p>
       <label for="two-factor-current-code">Code</label>
-      <InputText id="two-factor-current-code" v-model="code" inputmode="numeric" autocomplete="one-time-code" :disabled="busy" data-testid="two-factor-code" />
+      <InputText id="two-factor-current-code" :ref="setBox" v-model="code" inputmode="numeric" autocomplete="one-time-code" :disabled="busy" data-testid="two-factor-code" />
       <div class="actions left">
         <Button
           :label="step === 'confirm-disable' ? 'Turn off' : 'Get new codes'"
