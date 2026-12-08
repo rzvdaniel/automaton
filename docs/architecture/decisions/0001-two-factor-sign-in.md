@@ -1,6 +1,6 @@
 # ADR 0001: Two-factor sign-in, small and concrete
 
-Status: accepted, partly built (8 December 2026): the core, tables and sign-in API are released; Studio (#2270), reset by administrator and host (#2264) and the release check (#2266) are open. Revised 7 December 2026 (first version 6 December; two independent reviews changed it, see Revision). Part of #1720. First release: authenticator code and recovery codes only. Company login (OIDC) is the second step and stays in #1720.
+Status: accepted and built (8 December 2026): released in 0.2.227. Requiring two-factor for administrators was dropped (#2265). Revised 7 December 2026 (first version 6 December; two independent reviews changed it, see Revision). Part of #1720. First release: authenticator code and recovery codes only. Company login (OIDC) is the second step and stays in #1720.
 
 ## Context
 
