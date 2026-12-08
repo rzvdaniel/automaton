@@ -32,6 +32,12 @@ for needle in 'jail.local' 'ignoreip' 'fail2ban-client reload' 'fail2ban-client 
     grep -qF "$needle" <<< "$allow" || fail_test "allowlist_runner must mention $needle"
 done
 
+ping_pos=$(grep -n 'fail2ban-client ping' <<< "$allow" | head -n1 | cut -d: -f1)
+reload_pos=$(grep -n 'fail2ban-client reload' <<< "$allow" | head -n1 | cut -d: -f1)
+[[ -n "$ping_pos" && -n "$reload_pos" && "$ping_pos" -lt "$reload_pos" ]] \
+    || fail_test 'allowlist_runner must wait for fail2ban-client ping before reload'
+grep -qF 'did not answer ping' <<< "$allow" || fail_test 'the ping wait must be bounded with a clear error'
+
 # 3. The --target steps never touch fail2ban on someone else's server.
 target_scan=$(grep -A4 '^            scan)' "$script" | tr '\n' ' ')
 [[ "$target_scan" != *fail2ban* && "$target_scan" != *allowlist_runner* ]] \
