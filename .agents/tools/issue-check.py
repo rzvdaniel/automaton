@@ -10,7 +10,11 @@ MARKER = "<!-- issue-check -->"
 SKIP_LABELS = {"handover", "lessons", "dependencies", "dependency-advisory", "question"}
 BUG = ["Problem", "Steps", "Result", "Expected", "Done when"]
 FEATURE = ["Goal", "Example", "Suggestion", "Done when"]
-OPTIONAL = ["Related", "Before work", "Gate"]
+OPTIONAL = ["Related", "Before work", "Gate", "Design"]
+TRUSTED_MOCK_AUTHORS = {"rzvdaniel", "rzvdaniel-bot"}
+SCREEN_PATH = re.compile(r"(?:[\w./-]+\.vue\b|src/automaton-studio-vue/|src/automaton-vue/(?!docs)|\bapps?/[\w.-]+/web/)")
+MOCK_LINK = re.compile(r"^Mock:\s*(?:<)?(?:https://github\.com/([\w.-]+/[\w.-]+)/issues/(\d+)#issuecomment-(\d+))(?:>)?\s*$", re.IGNORECASE)
+NO_MOCK = re.compile(r"^No mock:\s*(.*)$", re.IGNORECASE)
 GATE_PATH = re.compile(r"(?:\.agents/tools/|\.github/workflows/|(?<![\w.-])scripts/|\btest_[\w.-]+\.py|[\w.-]+\.test\.[jt]sx?|[\w.-]+Tests?\.cs\b|\btest[\w-]*\.sh\b)")
 HEADING = re.compile(r"^[ \t]*(?:#{1,6}[ \t]*)?(?:\*\*|__)?([A-Za-z][A-Za-z ]*?)[ \t]*:?(?:\*\*|__)?[ \t]*:?[ \t]*$")
 EMPTY = {"", "_no response_", "no response", "n/a", "none", "tbd", "todo"}
@@ -97,7 +101,24 @@ def banned_tool_use(body):
     return False
 
 
-def missing(body, labels):
+def design_problem(text, number, repo, mock_author):
+    """Why the Design section is not acceptable, or None. mock_author(repo, comment_id) returns the comment's login."""
+    line = next((l.strip().lstrip("-*+ ").strip() for l in text.split("\n") if l.strip()), "")
+    m = NO_MOCK.match(line)
+    if m:
+        return None if m.group(1).strip().strip("<>").lower() not in EMPTY else "Design (No mock needs a reason)"
+    m = MOCK_LINK.match(line)
+    if not m:
+        return "Design (write `Mock: <link to a comment on this issue>` or `No mock: <reason>`)"
+    link_repo, link_number, comment_id = m.groups()
+    if number is not None and int(link_number) != number or repo and link_repo.lower() != repo.lower():
+        return "Design (the mock link must point to a comment on this issue)"
+    if (mock_author(link_repo, comment_id) or "").lower() not in TRUSTED_MOCK_AUTHORS:
+        return "Design (the mock comment is missing or not by the owner or the bot)"
+    return None
+
+
+def missing(body, labels, number=None, repo=None, mock_author=lambda repo, comment_id: None):
     """Names of required sections that are absent, plus Done when and Before work readiness checks."""
     secs = sections(body)
     required = BUG if kind(labels, secs) == "bug" else FEATURE
@@ -112,6 +133,10 @@ def missing(body, labels):
                 out.append("Done when (each item must say how and where an agent checks it, e.g. test server, install check, CI run)")
             if any(HUMAN_BROWSER.search(item) and not AUTOMATED_CHECK.search(item) for item in items):
                 out.append("Done when (an item needing a human or a browser session must name the check that runs it, e.g. Playwright)")
+    if SCREEN_PATH.search(body or "") and "agent:in-progress" not in labels:
+        problem = design_problem(secs["design"], number, repo, mock_author) if "design" in secs else "Design (a screen change needs `Mock: <link to a comment on this issue>` or `No mock: <reason>`)"
+        if problem:
+            out.append(problem)
     if "lesson" in labels and not GATE_PATH.search(secs.get("gate", "")):
         out.append("Gate (a lesson names the file it adds or changes under .agents/tools/, .github/workflows/, scripts/ or a test file)")
     if banned_tool_use(body):
@@ -144,6 +169,13 @@ def api(method, path, data=None):
         raise
 
 
+def comment_author(repo, comment_id):
+    try:
+        return (api("GET", f"repos/{repo}/issues/comments/{comment_id}").get("user") or {}).get("login")
+    except urllib.error.HTTPError:
+        return None
+
+
 def find_comment(repo, number):
     page = 1
     while True:
@@ -162,7 +194,8 @@ def run(event, repo):
     title = issue.get("title") or ""
     if SKIP_LABELS & labels or "pull_request" in issue or re.match(r"^Release \d+\.\d+\.\d+", title):
         return "skipped"
-    number, names = issue["number"], missing(issue.get("body"), labels)
+    number = issue["number"]
+    names = missing(issue.get("body"), labels, number, repo, lambda r, cid: comment_author(r, cid))
     existing = find_comment(repo, number)
     shape = any(n.startswith(("Gate", "Tools", "Done when (an item needing")) for n in names)
     if shape and "needs-shape" not in labels:
