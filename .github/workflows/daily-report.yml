@@ -1,0 +1,28 @@
+name: Daily report
+
+# Writes one issue a day in the private rzvdaniel/automaton-reports for the owner (#2324). The report text goes only to
+# that issue: this repository and its run logs are public.
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-report
+  cancel-in-progress: false
+
+jobs:
+  report:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Write the report
+        env:
+          GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
+        run: python3 .agents/tools/daily-report.py
