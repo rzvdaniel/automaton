@@ -16,14 +16,17 @@ vi.mock('qrcode', () => ({ default: { toDataURL: vi.fn().mockResolvedValue('data
 
 async function build(enabled: boolean) {
   api.twoFactorEnabled.mockResolvedValue(enabled)
-  const w = mount(TwoFactorSection, { global: { plugins: [PrimeVue] } })
+  const w = mount(TwoFactorSection, { attachTo: document.body, global: { plugins: [PrimeVue] } })
   await flushPromises()
   return w
 }
 const t = (w: ReturnType<typeof mount>, id: string) => w.get(`[data-testid=${id}]`)
 
 describe('two-factor section', () => {
-  afterEach(() => vi.clearAllMocks())
+  afterEach(() => {
+    vi.clearAllMocks()
+    document.body.innerHTML = ''
+  })
 
   it('says off and starts setup with a QR code and the key', async () => {
     api.startTwoFactorEnrolment.mockResolvedValue({ secret: 'JBSWY3DPEHPK3PXP', otpAuthUri: 'otpauth://totp/x' })
@@ -32,6 +35,10 @@ describe('two-factor section', () => {
     await t(w, 'two-factor-start').trigger('click')
     await flushPromises()
     expect(w.find('img').exists()).toBe(true)
+    expect(document.activeElement).toBe(t(w, 'two-factor-code').element)
+    await t(w, 'two-factor-code').setValue('12345')
+    await flushPromises()
+    expect(api.confirmTwoFactorEnrolment).not.toHaveBeenCalled()
     expect(t(w, 'two-factor-secret').text()).toBe('JBSWY3DPEHPK3PXP')
   })
 
@@ -42,8 +49,12 @@ describe('two-factor section', () => {
     await t(w, 'two-factor-start').trigger('click')
     await flushPromises()
     await t(w, 'two-factor-code').setValue('000000')
-    await t(w, 'two-factor-confirm').trigger('click')
     await flushPromises()
+    expect(api.confirmTwoFactorEnrolment).toHaveBeenCalledTimes(1)
+    await t(w, 'two-factor-code').setValue('000000 ')
+    await flushPromises()
+    expect(api.confirmTwoFactorEnrolment).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).toBe(t(w, 'two-factor-code').element)
     expect(t(w, 'two-factor-error').text()).toContain('Code not accepted.')
     expect(w.find('[data-testid=two-factor-setup]').exists()).toBe(true)
   })
@@ -56,7 +67,6 @@ describe('two-factor section', () => {
     await t(w, 'two-factor-start').trigger('click')
     await flushPromises()
     await t(w, 'two-factor-code').setValue('123456')
-    await t(w, 'two-factor-confirm').trigger('click')
     await flushPromises()
     expect(w.findAll('[data-testid=two-factor-codes] li')).toHaveLength(10)
     expect(t(w, 'two-factor-done').attributes('disabled')).toBeDefined()
@@ -67,12 +77,26 @@ describe('two-factor section', () => {
     expect(w.text()).not.toContain('code-0')
   })
 
+  it('focuses the code box when asking for new recovery codes without submitting six digits', async () => {
+    api.regenerateRecoveryCodes.mockResolvedValue([])
+    const w = await build(true)
+    await t(w, 'two-factor-regenerate').trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(t(w, 'two-factor-code').element)
+    await t(w, 'two-factor-code').setValue('123456')
+    await flushPromises()
+    expect(api.regenerateRecoveryCodes).not.toHaveBeenCalled()
+  })
+
   it('asks for a current code to turn it off, and says when the wait applies', async () => {
     api.disableTwoFactor.mockRejectedValueOnce({ response: { status: 429 } }).mockResolvedValueOnce(undefined)
     const w = await build(true)
     expect(t(w, 'two-factor-state').text()).toBe('Two-factor: on')
     await t(w, 'two-factor-disable').trigger('click')
+    expect(document.activeElement).toBe(t(w, 'two-factor-code').element)
     await t(w, 'two-factor-code').setValue('123456')
+    await flushPromises()
+    expect(api.disableTwoFactor).not.toHaveBeenCalled()
     await t(w, 'two-factor-step-up-submit').trigger('click')
     await flushPromises()
     expect(t(w, 'two-factor-error').text()).toContain('Wait a moment')
