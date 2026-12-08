@@ -14,6 +14,8 @@ on:
         value: ${{ jobs.image.outputs.main_sha }}
       docs_sha:
         value: ${{ jobs.image.outputs.docs_sha }}
+      digest:
+        value: ${{ jobs.image.outputs.digest }}
 
 permissions:
   contents: read
@@ -30,6 +32,7 @@ jobs:
     outputs:
       main_sha: ${{ steps.shas.outputs.main_sha }}
       docs_sha: ${{ steps.shas.outputs.docs_sha }}
+      digest: ${{ steps.push.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -56,6 +59,7 @@ jobs:
         id: image
         run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}-website" >> "$GITHUB_OUTPUT"
       - name: Build and push
+        id: push
         uses: docker/build-push-action@v6
         with:
           context: .

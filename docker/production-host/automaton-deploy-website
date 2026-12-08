@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Installed as root by update.sh from the verified release bundle at /usr/local/bin/automaton-deploy-website (root:root, mode 755).
 # Pulls the website image built by the website-image workflow and restarts website-green. Never builds.
-# Usage: automaton-deploy-website MAIN_SHA DOCS_SHA
+# Usage: automaton-deploy-website MAIN_SHA DOCS_SHA sha256:DIGEST
 #
 # Trust: this script and the compose file next to it are root-owned. The image name is fixed here to this repository's
-# website package; only a tag made of two full commit shas that GitHub says are on main is accepted.
+# website package; only two full commit shas that GitHub says are on main, plus the pushed image digest, are accepted.
+# The image is pulled by digest, so a tag overwritten after the build cannot change what runs.
 set -euo pipefail
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
@@ -16,8 +17,9 @@ state_dir=/var/lib/automaton-website
 project=automaton-prod
 main_sha="${1:-}"
 docs_sha="${2:-}"
+digest="${3:-}"
 
-[[ "$main_sha" =~ ^[0-9a-f]{40}$ && "$docs_sha" =~ ^[0-9a-f]{40}$ ]] || { echo "refused: usage automaton-deploy-website MAIN_SHA DOCS_SHA (40-character commits)" >&2; exit 1; }
+[[ "$main_sha" =~ ^[0-9a-f]{40}$ && "$docs_sha" =~ ^[0-9a-f]{40}$ && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "refused: usage automaton-deploy-website MAIN_SHA DOCS_SHA sha256:DIGEST" >&2; exit 1; }
 [[ -f "$env_file" && -f "$compose_file" ]] || { echo "Missing $env_file or $compose_file." >&2; exit 1; }
 
 fetch() { curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --max-time 120 "$@"; }
@@ -28,8 +30,7 @@ for sha in "$main_sha" "$docs_sha"; do
   [[ "$status" == behind || "$status" == identical ]] || { echo "refused: $sha is not on main (status $status)." >&2; exit 1; }
 done
 
-tag="$main_sha-$docs_sha"
-image="$image_name:$tag"
+image="$image_name@$digest"
 mkdir -p "$state_dir"
 previous="$(cat "$state_dir/current" 2>/dev/null || true)"
 docker pull "$image"

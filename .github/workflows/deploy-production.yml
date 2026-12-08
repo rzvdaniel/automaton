@@ -126,6 +126,7 @@ jobs:
         env:
           MAIN_SHA: ${{ needs.website-image.outputs.main_sha }}
           DOCS_SHA: ${{ needs.website-image.outputs.docs_sha }}
+          IMAGE_DIGEST: ${{ needs.website-image.outputs.digest }}
           PROD_SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
           PROD_SSH_USER: ${{ secrets.PROD_SSH_USER }}
           PROD_SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
@@ -139,7 +140,7 @@ jobs:
           printf '%s\n' "$PROD_SSH_KNOWN_HOSTS" > "$dir/known_hosts"
           ssh -n -i "$dir/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$dir/known_hosts" "$PROD_SSH_USER@$PROD_SSH_HOST" \
-            "sudo /usr/local/bin/automaton-deploy-website $MAIN_SHA $DOCS_SHA"
+            "sudo /usr/local/bin/automaton-deploy-website $MAIN_SHA $DOCS_SHA $IMAGE_DIGEST"
 
       - name: Check the public routes
         run: |

@@ -5,6 +5,7 @@ repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 main=0123456789abcdef0123456789abcdef01234567
 docs=89abcdef0123456789abcdef0123456789abcdef
+dig=sha256:$(printf "ab%.0s" {1..32})
 mkdir -p "$tmp/bin"
 touch "$tmp/env" "$tmp/compose.yml"
 cat > "$tmp/bin/curl" <<'FAKE'
@@ -28,27 +29,30 @@ sed -e "s#^PATH=.*#PATH=\"$tmp/bin:$PATH\"#" -e "s#^env_file=.*#env_file=$tmp/en
   -e "s#^state_dir=.*#state_dir=$tmp/state#" "$repo/docker/production-host/automaton-deploy-website" > "$tmp/wrapper"
 export FAKE_LOG="$tmp/log" FAKE_BAD=none
 bash -n "$repo/docker/production-host/automaton-deploy-website"
-image="ghcr.io/rzvdaniel/automaton-website:$main-$docs"
+image="ghcr.io/rzvdaniel/automaton-website@$dig"
 
-bash "$tmp/wrapper" $main $docs
+bash "$tmp/wrapper" $main $docs $dig
 grep -qx "docker pull $image | image=" "$FAKE_LOG"
 grep -q "up -d --no-deps --no-build --pull never --wait website-green | image=$image" "$FAKE_LOG"
 ! grep -Eq 'docker (compose .* )?build|archive' "$FAKE_LOG"
 grep -q "compare/main...$main" "$FAKE_LOG"; grep -q "compare/main...$docs" "$FAKE_LOG"
 grep -qx "$image" "$tmp/state/current"
 
-old=ghcr.io/rzvdaniel/automaton-website:old
+old=ghcr.io/rzvdaniel/automaton-website@sha256:old
 printf '%s\n' "$old" > "$tmp/state/current"
-if FAKE_UP_FAIL=1 bash "$tmp/wrapper" $main $docs 2>/dev/null; then echo "unhealthy deploy reported success"; exit 1; fi
+if FAKE_UP_FAIL=1 bash "$tmp/wrapper" $main $docs $dig 2>/dev/null; then echo "unhealthy deploy reported success"; exit 1; fi
 grep -q "up -d .* | image=$old" "$FAKE_LOG"
 grep -qx "$old" "$tmp/state/current"
 
 : > "$FAKE_LOG"
-if FAKE_BAD=$docs bash "$tmp/wrapper" $main $docs 2>/dev/null; then echo "docs commit not on main accepted"; exit 1; fi
-if FAKE_BAD=$main bash "$tmp/wrapper" $main $docs 2>/dev/null; then echo "main commit not on main accepted"; exit 1; fi
-if bash "$tmp/wrapper" ghcr.io/evil/image:latest $docs 2>/dev/null; then echo "image reference accepted"; exit 1; fi
+if FAKE_BAD=$docs bash "$tmp/wrapper" $main $docs $dig 2>/dev/null; then echo "docs commit not on main accepted"; exit 1; fi
+if FAKE_BAD=$main bash "$tmp/wrapper" $main $docs $dig 2>/dev/null; then echo "main commit not on main accepted"; exit 1; fi
+if bash "$tmp/wrapper" ghcr.io/evil/image:latest $docs $dig 2>/dev/null; then echo "image reference accepted"; exit 1; fi
+if bash "$tmp/wrapper" $main $docs 2>/dev/null; then echo "missing digest accepted"; exit 1; fi
+if bash "$tmp/wrapper" $main $docs sha256:abc 2>/dev/null; then echo "short digest accepted"; exit 1; fi
+if bash "$tmp/wrapper" $main $docs ${dig}00 2>/dev/null; then echo "long digest accepted"; exit 1; fi
 if bash "$tmp/wrapper" 0.2.170 2>/dev/null; then echo "version accepted"; exit 1; fi
-if bash "$tmp/wrapper" ${main^^} $docs 2>/dev/null; then echo "uppercase sha accepted"; exit 1; fi
+if bash "$tmp/wrapper" ${main^^} $docs $dig 2>/dev/null; then echo "uppercase sha accepted"; exit 1; fi
 ! grep -q '^docker' "$FAKE_LOG"
 grep -q 'build' "$repo/docker/production-host/docker-compose.website.yml" && { echo "compose file builds"; exit 1; }
 echo PASS
