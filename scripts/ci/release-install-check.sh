@@ -13,7 +13,7 @@
 #   release-install-check.sh --only <steps> --target <domain>
 #                                             run only the named steps against an already installed test server
 #                                             (skips install and teardown; never runs install, upgrade or restore).
-#                                             Steps: install, upgrade, smoke, scan, restore, restorecheck, data, runner, email, api
+#                                             Steps: install, upgrade, smoke, scan, restore, restorecheck, data, runner, email, schedules, secrets, twofactor, api
 # Environment: DEPTH=quick|full (default full; quick skips the ZAP scans and destructive checks, #2090), HCLOUD_TOKEN (project "automaton-ci" only), CLOUDFLARE_DNS_TOKEN (Zone.DNS edit on the test domain only),
 # API_SPEC (path of the release's openapi.json: the fresh scan also scans the whole API signed in), VERSION / PREVIOUS (X.Y.Z), optional CI_DOMAIN (automatontest.fyi), CI_EMAIL, SERVER_TYPES ("cx23 cpx12"),
 # LOCATIONS ("nbg1 fsn1 hel1"), CI_TLS_CERT / CI_TLS_KEY (PEM of the wildcard for *.ci.$CI_DOMAIN and *.apps.ci.$CI_DOMAIN, from
@@ -71,7 +71,7 @@ write_timing_summary() {
 }
 
 # step-selection:begin
-VALID_STEPS=(install upgrade smoke scan restore restorecheck data runner email schedules secrets api)
+VALID_STEPS=(install upgrade smoke scan restore restorecheck data runner email schedules secrets twofactor api)
 TARGET_FORBIDDEN_STEPS=(install upgrade restore)
 ONLY_STEPS=()
 TARGET_DOMAIN=''
@@ -989,6 +989,15 @@ echo "The restore check state is '$state'" >&2; exit 1
 REMOTE
     summary '- restore check: the first backup is proven in backup.json'
 }
+check_two_factor() {
+    step_selected twofactor && depth_is_full || return 0
+    step 'Two-factor sign-in and recovery'
+    [[ -n "$password" ]] || fail 'Two-factor check: the administrator password is not known to this run'
+    API_URL="https://api.$domain" ADMIN_EMAIL="$email" ADMIN_PASSWORD="$password" \
+        RESET_COMMAND="ssh ${ssh_opts[*]} root@$ip bash /opt/automaton-server/reset-two-factor.sh" \
+        bash "$(dirname "${BASH_SOURCE[0]}")/two-factor-check.sh" | tee "$work/two-factor.log" || fail 'Two-factor check failed (see the lines above)'
+    summary "- two-factor: $(sed -n 's/^PASS: //p' "$work/two-factor.log" | paste -sd ';' | sed 's/;/; /g')"
+}
 check_schedule_and_secret() {
     step 'Schedule and secret change without manual restart'
     remote "bash -s" <<REMOTE || { on_failure; fail 'Schedule or secret check failed (see the lines above)'; }
@@ -1265,6 +1274,7 @@ REMOTE
         check_email_delivery
         check_schedule_and_secret
         check_restore_check
+        check_two_factor
         if depth_is_full; then
         allowlist_runner destructive   # the scans may be skipped (--only), the ban check needs the runner exempt
         step 'Destructive checks (Docker restart, full disk, SSH and firewall, ban)'
