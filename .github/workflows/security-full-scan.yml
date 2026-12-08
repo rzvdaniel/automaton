@@ -15,6 +15,9 @@ on:
       server_types:
         description: 'Server types to try in order'
         default: 'cx23 cpx12'
+      scripts_ref:
+        description: 'Branch or commit whose scan scripts to run (default: the default branch); the merge gate wants a passing run of a scan change'
+        required: false
       locations:
         description: 'Locations to try in order'
         default: 'nbg1 fsn1 hel1'
@@ -114,7 +117,7 @@ jobs:
       # The default branch, never the commit under test: the scripts are the trusted part.
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ inputs.scripts_ref || github.event.repository.default_branch }}
           persist-credentials: false
       # One CI server at a time, in start order, shared with the install check (#1896).
       - name: Wait for earlier runs
@@ -135,7 +138,7 @@ jobs:
       - name: Install the release and run the full scan
         run: |
           echo "### Security full scan: $VERSION" >> "$GITHUB_STEP_SUMMARY"
-          export API_SPEC="$RUNNER_TEMP/openapi/openapi.json" FAILING_JSON="$RUNNER_TEMP/failing.json"
+          export SCAN_STAGE_FILE="$RUNNER_TEMP/scan-stage" API_SPEC="$RUNNER_TEMP/openapi/openapi.json" FAILING_JSON="$RUNNER_TEMP/failing.json"
           echo "- OpenAPI file: $(jq '.paths | length' "$API_SPEC") paths" >> "$GITHUB_STEP_SUMMARY"
           bash scripts/ci/release-install-check.sh fullscan
       # One issue per new high finding: a finding that already has an issue (open or closed) is not filed again.
@@ -162,7 +165,7 @@ jobs:
           OWNER: ${{ github.repository_owner }}
         run: |
           [[ -s "$RUNNER_TEMP/failing.json" ]] && exit 0
-          bash scripts/ci/report-full-scan-failure.sh || true
+          STAGE=$(cat "$RUNNER_TEMP/scan-stage" 2>/dev/null || echo not-started) bash scripts/ci/report-full-scan-failure.sh || true
       # The script deletes what it creates; this also covers a cancelled run.
       - name: Delete leftover servers of this run
         if: always()

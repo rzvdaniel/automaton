@@ -18,6 +18,7 @@ done
 domain="${1:?Usage: release-full-scan.sh --api-spec F --api-key-file F --password-file F DOMAIN ADMIN_EMAIL}"; email="${2:?}"
 [[ -s "$api_spec" && -s "$key_file" && -s "$password_file" ]] || { echo "::error::The OpenAPI file, API key file and password file are required"; exit 2; }
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$here/zap-exit.sh"
 zap_image="${ZAP_IMAGE:-ghcr.io/zaproxy/zaproxy:stable}"
 work=$(mktemp -d); chmod 777 "$work"
 trap 'rm -rf "$work"' EXIT
@@ -57,12 +58,17 @@ open(sys.argv[2], "w", encoding="utf-8").write(text)
 PY
 
 rc=0
+[[ -z "${SCAN_STAGE_FILE:-}" ]] || echo not-reported > "$SCAN_STAGE_FILE"
 # The credentials reach ZAP as environment variables, never in the plan file or its log.
 docker run --rm -v "$work:/zap/wrk:rw" -e CI_ADMIN_EMAIL="$email" -e CI_ADMIN_PASSWORD="$password" -e CI_API_KEY="$key" \
     "$zap_image" zap.sh -cmd -autorun /zap/wrk/plan.yaml >"$work/zap.log" 2>&1 || rc=$?
 sed -i -e "s/$key/***/g" -e "s/$password/***/g" "$work/zap.log" 2>/dev/null || true
 [[ -s "$work/full.json" && -s "$work/sites.yaml" ]] || { sed -n '/Automation plan failures/,$p' "$work/zap.log" | cut -c1-400 | head -n 20; tail -n 30 "$work/zap.log" | cut -c1-400; echo "::error::The ZAP plan produced no report (exit $rc)"; exit 1; }
-[[ "$rc" == 0 ]] || { tail -n 30 "$work/zap.log"; echo "::error::The ZAP plan did not finish cleanly (exit $rc)"; exit 1; }
+case "$(zap_exit_class "$rc")" in
+    clean) ;;
+    warnings) echo "The ZAP plan finished with warnings (exit $rc); reading the report" ;;
+    *) tail -n 30 "$work/zap.log"; echo "::error::The ZAP plan failed (exit $rc)"; exit 1 ;;
+esac
 
 # What the crawl reached: Studio pages other than the public ones need the signed-in user.
 mapfile -t routes < <(grep -oE "url: https://studio\.${domain//./\\.}[^ ]*" "$work/sites.yaml" | sed 's/^url: //' | sed -E 's#https://[^/]+##; s#[?#].*##' | sort -u)
