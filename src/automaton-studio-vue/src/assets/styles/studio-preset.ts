@@ -82,4 +82,35 @@ export const StudioPreset = definePreset(Aura, {
       },
     },
   },
+  components: {
+    message: {
+      root: { borderRadius: '12px', borderWidth: '1px' },
+      colorScheme: {
+        light: {
+          info: { background: 'var(--paper)', borderColor: 'var(--line)', color: 'var(--ink)', shadow: 'none', closeButtonHoverBackground: 'var(--line)', closeButtonFocusRing: { color: 'var(--ink-soft)', shadow: 'none' }, simple: { color: 'var(--ink-soft)' } },
+          success: { background: 'var(--paper)', borderColor: 'var(--line)', color: 'var(--ink)', shadow: 'none', closeButtonHoverBackground: 'var(--line)', closeButtonFocusRing: { color: 'var(--ink-soft)', shadow: 'none' }, simple: { color: 'var(--ink-soft)' } },
+          warn: { background: 'var(--paper)', borderColor: 'var(--warn, #d68910)', color: 'var(--ink)', shadow: 'none', closeButtonHoverBackground: 'var(--line)', closeButtonFocusRing: { color: 'var(--ink-soft)', shadow: 'none' }, simple: { color: 'var(--ink-soft)' } },
+          error: { background: 'var(--paper)', borderColor: 'var(--danger, #c0392b)', color: 'var(--ink)', shadow: 'none', closeButtonHoverBackground: 'var(--line)', closeButtonFocusRing: { color: 'var(--ink-soft)', shadow: 'none' }, simple: { color: 'var(--ink-soft)' } },
+          secondary: { background: 'var(--paper)', borderColor: 'var(--line)', color: 'var(--ink)', shadow: 'none', closeButtonHoverBackground: 'var(--line)', closeButtonFocusRing: { color: 'var(--ink-soft)', shadow: 'none' }, simple: { color: 'var(--ink-soft)' } },
+          contrast: { background: 'var(--paper)', borderColor: 'var(--line)', color: 'var(--ink)', shadow: 'none', closeButtonHoverBackground: 'var(--line)', closeButtonFocusRing: { color: 'var(--ink-soft)', shadow: 'none' }, simple: { color: 'var(--ink-soft)' } },
+        },
+        dark: {
+          info: { background: 'var(--paper)', borderColor: 'var(--line)', color: 'var(--ink)', shadow: 'none', closeButtonHoverBackground: 'var(--line)', closeButtonFocusRing: { color: 'var(--ink-soft)', shadow: 'none' }, simple: { color: 'var(--ink-soft)' } },
+          success: { background: 'var(--paper)', borderColor: 'var(--line)', color: 'var(--ink)', shadow: 'none', closeButtonHoverBackground: 'var(--line)', closeButtonFocusRing: { color: 'var(--ink-soft)', shadow: 'none' }, simple: { color: 'var(--ink-soft)' } },
+          warn: { background: 'var(--paper)', borderColor: 'var(--warn, #d68910)', color: 'var(--ink)', shadow: 'none', closeButtonHoverBackground: 'var(--line)', closeButtonFocusRing: { color: 'var(--ink-soft)', shadow: 'none' }, simple: { color: 'var(--ink-soft)' } },
+          error: { background: 'var(--paper)', borderColor: 'var(--danger, #c0392b)', color: 'var(--ink)', shadow: 'none', closeButtonHoverBackground: 'var(--line)', closeButtonFocusRing: { color: 'var(--ink-soft)', shadow: 'none' }, simple: { color: 'var(--ink-soft)' } },
+          secondary: { background: 'var(--paper)', borderColor: 'var(--line)', color: 'var(--ink)', shadow: 'none', closeButtonHoverBackground: 'var(--line)', closeButtonFocusRing: { color: 'var(--ink-soft)', shadow: 'none' }, simple: { color: 'var(--ink-soft)' } },
+          contrast: { background: 'var(--paper)', borderColor: 'var(--line)', color: 'var(--ink)', shadow: 'none', closeButtonHoverBackground: 'var(--line)', closeButtonFocusRing: { color: 'var(--ink-soft)', shadow: 'none' }, simple: { color: 'var(--ink-soft)' } },
+        },
+      },
+      css: () => `
+        .p-message-content { color: var(--ink); }
+        .p-message-text { color: var(--ink); }
+        .p-message-info > .p-message-content > svg.p-message-icon { display: none; }
+        .p-message-success .p-message-icon { color: var(--ok); }
+        .p-message-warn .p-message-icon { color: var(--warn, #d68910); }
+        .p-message-error .p-message-icon { color: var(--danger, #c0392b); }
+      `,
+    },
+  },
 })

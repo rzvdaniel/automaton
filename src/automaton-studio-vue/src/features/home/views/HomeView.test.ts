@@ -20,6 +20,9 @@ vi.mock('../services/home.service', () => ({ homeService: service }))
 const adminApps = vi.hoisted(() => ({ listApps: vi.fn(), setPermission: vi.fn() }))
 vi.mock('@/features/admin/services/adminAppsService', () => ({ adminAppsService: adminApps }))
 
+const twoFactor = vi.hoisted(() => ({ twoFactorEnabled: vi.fn(), getStoredAccessToken: vi.fn().mockReturnValue(null) }))
+vi.mock('@/features/auth/services/auth.service', () => ({ authService: twoFactor }))
+
 const notifications = vi.hoisted(() => ({ list: vi.fn(), acknowledge: vi.fn() }))
 vi.mock('../services/notifications.service', () => ({ notificationsService: notifications }))
 
@@ -43,6 +46,29 @@ describe('HomeView', () => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
     notifications.list.mockResolvedValue([])
+    twoFactor.twoFactorEnabled.mockResolvedValue(true)
+    localStorage.clear()
+  })
+
+  it('lists the two-factor card first, alone, and dismisses it', async () => {
+    twoFactor.twoFactorEnabled.mockResolvedValue(false)
+    service.get.mockResolvedValue({ needsYou: [], pinned: [] })
+    const wrapper = mountHome()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="needs-you"] [data-testid="two-factor-banner"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="two-factor-banner-setup"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="two-factor-banner-dismiss"]').trigger('click')
+    expect(wrapper.find('[data-testid="two-factor-banner"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="needs-you"]').exists()).toBe(false)
+  })
+
+  it('puts the two-factor card before the other Needs-you cards', async () => {
+    twoFactor.twoFactorEnabled.mockResolvedValue(false)
+    service.get.mockResolvedValue({ needsYou: [card('no-smtp', true)], pinned: [] })
+    const wrapper = mountHome()
+    await flushPromises()
+    const ids = wrapper.findAll('[data-testid="needs-you"] article').map((el) => el.attributes('data-testid'))
+    expect(ids).toEqual(['two-factor-banner', 'need-no-smtp'])
   })
 
   it('shows Needs-you cards and pinned apps in the saved order', async () => {

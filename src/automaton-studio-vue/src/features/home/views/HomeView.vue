@@ -12,6 +12,7 @@ import { useAuthStore } from '@/features/auth/stores/auth.store'
 import { serverConsoleService } from '@/features/server/services/server-console.service'
 import type { HomeCard, HomePinnedApp } from '../types/home.types'
 import TwoFactorBanner from '../components/TwoFactorBanner.vue'
+import { useTwoFactorNotice } from '../composables/useTwoFactorNotice'
 import HomeAppCard from '../components/HomeAppCard.vue'
 import { appsService } from '@/features/apps/services/apps.service'
 import { approvalWaitCount } from '@/features/apps/utils/approval-waits'
@@ -24,6 +25,7 @@ const router = useRouter()
 const store = useHomeStore()
 const auth = useAuthStore()
 const toast = useToast()
+const twoFactor = useTwoFactorNotice()
 
 const COLLAPSED_STORAGE_KEY = 'automaton.home.collapsedCards'
 function readCollapsed(): Set<string> {
@@ -59,7 +61,7 @@ function toggleCollapseAll() {
 }
 
 const isAdmin = computed(() => auth.user?.roles?.includes('SysAdmin') === true)
-const empty = computed(() => store.pinned.length === 0 && store.needsYou.length === 0 && store.notifications.length === 0)
+const empty = computed(() => store.pinned.length === 0 && store.needsYou.length === 0 && !twoFactor.shown.value && store.notifications.length === 0)
 
 const permissions = usePermissionRequests()
 const visibleRequests = computed(() => permissions.requests.value.slice(0, 3))
@@ -392,8 +394,6 @@ onBeforeUnmount(() => {
       <p class="home-head__line">What needs you, and the apps you pinned.</p>
     </header>
 
-    <TwoFactorBanner />
-
     <div v-if="store.isLoading && !store.loaded" class="home-skeleton" aria-busy="true">
       <Skeleton v-for="i in 3" :key="i" height="84px" border-radius="12px" />
     </div>
@@ -437,9 +437,10 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
-      <section v-if="store.needsYou.length > 0" aria-labelledby="needs-you-title" data-testid="needs-you">
+      <section v-if="store.needsYou.length > 0 || twoFactor.shown.value" aria-labelledby="needs-you-title" data-testid="needs-you">
         <h2 id="needs-you-title" class="home-section">Needs you</h2>
         <div class="home-cards">
+          <TwoFactorBanner v-if="twoFactor.shown.value" :is-admin="twoFactor.isAdmin.value" @dismiss="twoFactor.dismiss" />
           <article v-for="card in store.needsYou" :key="card.key" class="need" :data-testid="`need-${card.kind}`">
             <div class="need__text">
               <p class="need__title">{{ isInstalled(card) ? installedTitle(card) : card.title }}</p>
@@ -620,18 +621,6 @@ onBeforeUnmount(() => {
 .pin--wide { grid-column: span 2; }
 .home-skeleton, .home-cards { display: flex; flex-direction: column; gap: 8px; }
 .home-cards--apps { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; align-items: start; }
-.need {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 14px 16px; background: var(--paper); border: 1px solid var(--line); border-radius: 12px;
-}
-.need--critical { border-color: var(--danger, #c0392b); }
-.need--warning { border-color: var(--warn, #d68910); }
-.need__text { min-width: 0; }
-.need__title { margin: 0; font-weight: 600; font-size: 15px; color: var(--ink); }
-.need__detail { margin: 2px 0 0; color: var(--ink-soft); font-size: 13px; }
-.need__requests { list-style: none; margin: 6px 0 0; padding: 0; }
-.need__requests li + li { border-top: 1px solid var(--row-line); }
-.need__actions { display: flex; align-items: center; gap: 4px; }
 .pin { position: relative; display: flex; flex-direction: column; gap: 10px; padding: 14px; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; box-sizing: border-box; }
 .pin:hover { border-color: var(--ink); }
 .pin--attention, .pin--attention:hover { border-color: var(--signal); }
@@ -690,7 +679,22 @@ onBeforeUnmount(() => {
 .home-empty__line { margin: 0 0 8px; color: var(--ink-soft); max-width: 52ch; }
 .home-empty__buttons { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
 .home-hint { margin: 0; color: var(--ink-soft); font-size: 14px; }
+.btn-outline.p-button { background: transparent; border: 1px solid var(--line); color: var(--ink); border-radius: 999px; font-weight: 600; }
+</style>
+
+<style>
 .btn-ink.p-button { background: var(--ink); border-color: var(--ink); color: var(--paper); border-radius: 999px; font-weight: 600; }
 .btn-ink.p-button:hover { background: var(--ink); border-color: var(--signal); color: var(--paper); }
-.btn-outline.p-button { background: transparent; border: 1px solid var(--line); color: var(--ink); border-radius: 999px; font-weight: 600; }
+.need {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 14px 16px; background: var(--paper); border: 1px solid var(--line); border-radius: 12px;
+}
+.need--critical { border-color: var(--danger, #c0392b); }
+.need--warning { border-color: var(--warn, #d68910); }
+.need__text { min-width: 0; }
+.need__title { margin: 0; font-weight: 600; font-size: 15px; color: var(--ink); }
+.need__detail { margin: 2px 0 0; color: var(--ink-soft); font-size: 13px; }
+.need__requests { list-style: none; margin: 6px 0 0; padding: 0; }
+.need__requests li + li { border-top: 1px solid var(--row-line); }
+.need__actions { display: flex; align-items: center; gap: 4px; }
 </style>
