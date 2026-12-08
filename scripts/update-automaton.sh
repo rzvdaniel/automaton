@@ -185,18 +185,20 @@ website_deploy_user() {  # the one account whose authorized_keys has a key locke
 install_website_deploy() {
     local files="$bundle/production-host" bin="$website_host_root/usr/local/bin" lib="$website_host_root/usr/local/lib/automaton"
     local sudoers_dir="$website_host_root/etc/sudoers.d" user
-    [[ -f "$files/automaton-deploy-website" && -f "$files/docker-compose.website.yml" ]] || return 0
+    [[ -f "$files/automaton-deploy-website" && -f "$files/docker-compose.website.yml" && -f "$files/automaton-build-website" && -f "$files/docker-compose.website-build.yml" ]] || return 0
     [[ -n "$(docker ps -aq --filter label=com.docker.compose.service=website-green)" ]] || return 0
     install -d -o root -g root -m 755 "$bin" "$lib" || return 1
     [[ -d "$sudoers_dir" ]] || install -d -o root -g root -m 750 "$sudoers_dir" || return 1  # an existing directory keeps its mode
     put_root_file "$files/automaton-deploy-website" "$bin/automaton-deploy-website" 755 || return 1
     put_root_file "$files/docker-compose.website.yml" "$lib/docker-compose.website.yml" 644 || return 1
+    put_root_file "$files/automaton-build-website" "$bin/automaton-build-website" 755 || return 1
+    put_root_file "$files/docker-compose.website-build.yml" "$lib/docker-compose.website-build.yml" 644 || return 1
     if ! user=$(website_deploy_user); then
         echo 'No single account has an authorized_keys line locked to /usr/local/bin/automaton-deploy; the sudoers line for the website deploy was not installed.' >&2
         return 1
     fi
     # No argument wildcard (sudo-rs rejects it): the script and the forced command both check the version themselves.
-    printf '%s ALL=(root) NOPASSWD: /usr/local/bin/automaton-deploy-website\n' "$user" > "$working/sudoers"
+    printf '%s ALL=(root) NOPASSWD: /usr/local/bin/automaton-deploy-website\n%s ALL=(root) NOPASSWD: /usr/local/bin/automaton-build-website\n' "$user" "$user" > "$working/sudoers"
     if ! visudo -cf "$working/sudoers" >/dev/null; then
         echo 'The sudoers line for the website deploy did not validate; it was not installed.' >&2
         return 1
@@ -207,7 +209,8 @@ install_website_deploy() {
 #!/usr/bin/env bash
 set -euo pipefail
 [[ "${SSH_ORIGINAL_COMMAND:-}" =~ ^sudo\ /usr/bin/bash\ /opt/automaton-server/update\.sh\ --version\ server-v[0-9]+\.[0-9]+\.[0-9]+$ \
-  || "${SSH_ORIGINAL_COMMAND:-}" =~ ^sudo\ /usr/local/bin/automaton-deploy-website\ [0-9]+\.[0-9]+\.[0-9]+$ ]] \
+  || "${SSH_ORIGINAL_COMMAND:-}" =~ ^sudo\ /usr/local/bin/automaton-deploy-website\ [0-9a-f]{40}\ [0-9a-f]{40}$ \
+  || "${SSH_ORIGINAL_COMMAND:-}" =~ ^sudo\ /usr/local/bin/automaton-build-website\ [0-9]+\.[0-9]+\.[0-9]+$ ]] \
   || { echo "refused"; exit 1; }
 exec $SSH_ORIGINAL_COMMAND
 SCRIPT

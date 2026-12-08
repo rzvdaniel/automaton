@@ -1,38 +1,50 @@
 #!/usr/bin/env bash
 # Installed as root by update.sh from the verified release bundle at /usr/local/bin/automaton-deploy-website (root:root, mode 755).
-# Rebuilds and restarts website-green from a released commit. Usage: automaton-deploy-website X.Y.Z
+# Pulls the website image built by the website-image workflow and restarts website-green. Never builds.
+# Usage: automaton-deploy-website MAIN_SHA DOCS_SHA
 #
-# Trust: this script and the compose file next to it are root-owned and never come from the downloaded source.
-# The source is only the Docker build context. It is fetched by the exact commit sha of tag server-vX.Y.Z, and only
-# after GitHub says that commit is on main. It never touches the /opt/automaton working checkout.
+# Trust: this script and the compose file next to it are root-owned. The image name is fixed here to this repository's
+# website package; only a tag made of two full commit shas that GitHub says are on main is accepted.
 set -euo pipefail
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 repo=rzvdaniel/automaton
+image_name=ghcr.io/rzvdaniel/automaton-website
 env_file=/opt/automaton/.env
 compose_file=/usr/local/lib/automaton/docker-compose.website.yml
+state_dir=/var/lib/automaton-website
 project=automaton-prod
-version="${1:-}"
+main_sha="${1:-}"
+docs_sha="${2:-}"
 
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "refused: version must look like 0.2.103" >&2; exit 1; }
+[[ "$main_sha" =~ ^[0-9a-f]{40}$ && "$docs_sha" =~ ^[0-9a-f]{40}$ ]] || { echo "refused: usage automaton-deploy-website MAIN_SHA DOCS_SHA (40-character commits)" >&2; exit 1; }
 [[ -f "$env_file" && -f "$compose_file" ]] || { echo "Missing $env_file or $compose_file." >&2; exit 1; }
 
 fetch() { curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --max-time 120 "$@"; }
 field() { python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
 
-sha="$(fetch -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$repo/commits/server-v$version" | field sha)"
-[[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "Could not resolve server-v$version to a commit." >&2; exit 1; }
-status="$(fetch -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$repo/compare/main...$sha" | field status)"
-[[ "$status" == behind || "$status" == identical ]] || { echo "refused: $sha is not on main (status $status)." >&2; exit 1; }
+for sha in "$main_sha" "$docs_sha"; do
+  status="$(fetch -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$repo/compare/main...$sha" | field status)"
+  [[ "$status" == behind || "$status" == identical ]] || { echo "refused: $sha is not on main (status $status)." >&2; exit 1; }
+done
 
-dir="$(mktemp -d)"
-trap 'rm -rf "$dir"' EXIT
-fetch "https://github.com/$repo/archive/$sha.tar.gz" | tar -xz --strip-components=1 --no-same-owner --no-same-permissions -C "$dir"
-[[ -f "$dir/docker/Dockerfile.website" ]] || { echo "The archive for $sha has no website Dockerfile." >&2; exit 1; }
+tag="$main_sha-$docs_sha"
+image="$image_name:$tag"
+mkdir -p "$state_dir"
+previous="$(cat "$state_dir/current" 2>/dev/null || true)"
+docker pull "$image"
 
-export AUTOMATON_PRODUCTION_BUILD_CONTEXT="$dir"
-export AUTOMATON_PRODUCTION_IMAGE_TAG="$version"
+export AUTOMATON_WEBSITE_IMAGE="$image"
 compose=(docker compose -p "$project" --env-file "$env_file" -f "$compose_file")
-"${compose[@]}" build website-green
-"${compose[@]}" up -d --no-deps --no-build --wait website-green
-echo "website-green runs automaton-prod-website:$version from $sha and reports healthy."
+if ! "${compose[@]}" up -d --no-deps --no-build --pull never --wait website-green; then
+  if [[ -n "$previous" ]]; then
+    echo "The new image is not healthy; rolling back to $previous." >&2
+    AUTOMATON_WEBSITE_IMAGE="$previous" "${compose[@]}" up -d --no-deps --no-build --pull never --wait website-green || true
+  fi
+  exit 1
+fi
+if [[ "$previous" != "$image" ]]; then
+  [[ -z "$previous" ]] || printf '%s\n' "$previous" > "$state_dir/previous"
+  printf '%s\n' "$image" > "$state_dir/current"
+fi
+echo "website-green runs $image and reports healthy. Previous image kept for rollback: ${previous:-none}."

@@ -82,7 +82,9 @@ jobs:
       - run: python3 scripts/tests/server-update-request-test.py
       - run: python3 scripts/tests/server-restart-request-test.py
       - run: python3 scripts/tests/server-os-update-request-test.py
+      - run: bash scripts/tests/build-website-test.sh
       - run: bash scripts/tests/deploy-website-test.sh
+      - run: bash scripts/tests/website-image-test.sh
       - run: bash scripts/tests/agent-studio-check-test.sh
       - run: bash scripts/tests/verify-release-website-test.sh
       - run: bash -n docker/install/backup.sh docker/install/restore.sh docker/install/restore-check.sh

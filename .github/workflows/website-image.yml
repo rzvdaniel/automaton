@@ -1,0 +1,68 @@
+name: Website image
+
+# Called by Deploy website and Deploy production. Builds the website image on GitHub and pushes it to ghcr.io; it deploys nothing.
+# The tag is <main commit>-<docs commit>: files come from main, the user docs from the commit of the release production runs.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Release whose commit supplies the docs, for example 0.2.103
+        required: true
+        type: string
+    outputs:
+      main_sha:
+        value: ${{ jobs.image.outputs.main_sha }}
+      docs_sha:
+        value: ${{ jobs.image.outputs.docs_sha }}
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: Build and push the website image
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      main_sha: ${{ steps.shas.outputs.main_sha }}
+      docs_sha: ${{ steps.shas.outputs.docs_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve the commits
+        id: shas
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Version must look like 0.2.103."; exit 1; }
+          git fetch --no-tags origin "refs/tags/server-v$VERSION:refs/tags/server-v$VERSION"
+          echo "main_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "docs_sha=$(git rev-parse "server-v$VERSION^{commit}")" >> "$GITHUB_OUTPUT"
+      - name: Take the docs from the release commit
+        run: bash scripts/ci/website-build-context.sh "${{ steps.shas.outputs.docs_sha }}"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Resolve image name
+        id: image
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}-website" >> "$GITHUB_OUTPUT"
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile.website
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.image.outputs.name }}:${{ steps.shas.outputs.main_sha }}-${{ steps.shas.outputs.docs_sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ steps.shas.outputs.main_sha }}

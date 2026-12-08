@@ -763,11 +763,11 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          if [[ ! -x /usr/local/bin/automaton-deploy-website ]]; then
-            echo "::warning::/usr/local/bin/automaton-deploy-website is missing: the test server has no website yet (needs a website-green container, docs/maintainers/deploy-from-github.md). Skipping so the release check still starts (#2056)."
+          if [[ ! -x /usr/local/bin/automaton-build-website ]]; then
+            echo "::warning::/usr/local/bin/automaton-build-website is missing: the test server has no website yet (needs a website-green container, docs/maintainers/deploy-from-github.md). Skipping so the release check still starts (#2056)."
             exit 0
           fi
-          sudo /usr/local/bin/automaton-deploy-website "$VERSION"
+          sudo /usr/local/bin/automaton-build-website "$VERSION"
           site="$(grep -m1 '^AUTOMATON_WEBSITE_SITE_URL=' /opt/automaton/.env | cut -d= -f2- | tr -d '\r' || true)"
           site="${site:-${AUTOMATON_TEST_WEBSITE_URL:-}}"
           if [[ -z "$site" ]]; then
