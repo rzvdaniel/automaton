@@ -1,13 +1,16 @@
 using Automaton.Api.Application.Commands;
 using Automaton.Api.Application.Queries;
 using Automaton.Api.Attributes;
+using Automaton.Api.Constants;
 using Automaton.Api.Entities;
 using Automaton.Api.Enums;
 using Automaton.Api.Models;
 using Automaton.Api.Services;
 using Automaton.Api.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
+using Automaton.Identity.TwoFactor;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using System.ComponentModel.DataAnnotations;
 
 namespace Automaton.Api.Controllers.Admin;
@@ -64,6 +67,22 @@ public class AdminUsersController : BaseController
         catch (ArgumentException exception) { return BadRequest(new { message = exception.Message }); }
         // Identity rejected the password (policy) or a duplicate slipped past the check.
         catch (InvalidOperationException exception) { return BadRequest(new { message = exception.Message }); }
+    }
+
+    [HttpPost("{userId:guid}/two-factor/reset")]
+    [EnableRateLimiting(RateLimitPolicyNames.AuthTwoFactor)]
+    public async Task<IActionResult> ResetTwoFactor(
+        [FromRoute, NotEmptyGuid] Guid userId,
+        [FromBody] TwoFactorCodeRequest request,
+        [FromServices] TwoFactorReset reset,
+        CancellationToken cancellationToken)
+    {
+        if (userId == GetUserId())
+            return BadRequest(new { message = "You cannot reset your own two-factor sign-in here." });
+
+        return await reset.ResetAsync(userId, GetUserId(), request.Code, cancellationToken)
+            ? NoContent()
+            : BadRequest(new { message = "Code not accepted." });
     }
 
     [HttpGet]

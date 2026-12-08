@@ -5,9 +5,14 @@ var corsOrigins = applicationBuilder.Configuration.GetSection("Cors:AllowedOrigi
 applicationBuilder.Services.AddAutomatonApiServices(applicationBuilder, corsOrigins);
 
 var app = applicationBuilder.Build();
+
+if (HostTwoFactorReset.TryParse(args, out var resetEmail))
+    return await HostTwoFactorReset.RunAsync(app.Services, resetEmail, Console.Out, CancellationToken.None);
+
 var logSuccessfulRequests = applicationBuilder.Configuration.GetValue<bool>("RequestLogging:LogSuccessfulRequests");
 
 await app.InitializeAutomatonApiAsync();
 app.UseAutomatonApiPipeline(corsOrigins, logSuccessfulRequests);
 
 await app.RunAsync();
+return 0;
