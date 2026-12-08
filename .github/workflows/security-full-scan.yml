@@ -154,6 +154,15 @@ jobs:
             gh issue create --title "$title" --assignee "$OWNER" \
               --body "The weekly signed-in full scan (version $VERSION) found: $(jq -r '"\(.level) \(.title), rule \(.id), at \(.where)"' <<< "$f"). Run: $RUN_URL. Move this card to Inbox on board 17." || true
           done
+      - name: Report a scan that could not run
+        if: failure() && !cancelled()
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          [[ -s "$RUNNER_TEMP/failing.json" ]] && exit 0
+          bash scripts/ci/report-full-scan-failure.sh || true
       # The script deletes what it creates; this also covers a cancelled run.
       - name: Delete leftover servers of this run
         if: always()

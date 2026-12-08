@@ -26,6 +26,7 @@ run_start=$SECONDS
 current_step=''
 current_step_start=0
 step_timings=()
+step_seconds=()
 
 format_duration() {
     local secs="$1"
@@ -40,6 +41,7 @@ record_step_timing() {
     if [[ -n "$current_step" ]]; then
         local elapsed=$(( SECONDS - current_step_start ))
         step_timings+=("$current_step|$(format_duration "$elapsed")")
+        step_seconds+=("$current_step|$elapsed")
     fi
 }
 
@@ -68,6 +70,15 @@ write_timing_summary() {
         summary "| $name | $dur |"
     done
     summary "| **Total** | **$(format_duration "$total")** |"
+    write_timing_file "$total"
+}
+
+write_timing_file() {
+    [[ -n "${TIMING_FILE:-}" ]] || return 0
+    local entry
+    for entry in "${step_seconds[@]}"; do printf '%s\t%s\n' "${entry%|*}" "${entry##*|}"; done \
+        | jq -Rn --arg depth "$DEPTH" --arg mode "$mode" --argjson total "$1" \
+            '{depth: $depth, mode: $mode, total: $total, steps: [inputs | split("\t") | {name: .[0], seconds: (.[1] | tonumber)}]}' > "$TIMING_FILE" || true
 }
 
 # step-selection:begin
@@ -563,7 +574,10 @@ allowlist_runner() { # $1 LABEL: this runner's address never trips the throwaway
 set -euo pipefail
 probe="$1"
 ssh_ip="${SSH_CONNECTION%% *}"
-log=$(grep -ho '/[^ ]*access.log' /etc/fail2ban/jail.d/automaton.conf 2>/dev/null | head -n1 || true)
+jail_log() { grep -ho '/[^ ]*access.log' /etc/fail2ban/jail.d/automaton.conf 2>/dev/null | head -n1 || true; }
+log=$(jail_log)
+# The installer sets the jails up on a best-effort basis; run it again (and show why it failed) before giving up.
+[ -n "$log" ] || { echo 'fail2ban jails missing; running fail2ban.sh again' >&2; bash /opt/automaton-server/fail2ban.sh --install-dir /opt/automaton-server >&2 || true; log=$(jail_log); }
 [ -n "$log" ] || { echo 'no Traefik access log in /etc/fail2ban/jail.d/automaton.conf (are the Automaton jails installed?)' >&2; exit 1; }
 logged_ip=$(grep -F "/$probe" "$log" 2>/dev/null | tail -n 1 | grep -o '"ClientHost":"[^"]*' | cut -d'"' -f4 || true)
 ips=$(python3 -c '

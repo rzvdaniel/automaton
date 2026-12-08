@@ -54,6 +54,7 @@ export async function signIn(browser: Browser, role: Role, viewport = { width: 1
 /** Studio keeps the session in memory and restores it from the refresh cookie, so navigate inside the app. */
 export async function goTo(page: Page, path: string): Promise<void> {
   await expect(page).not.toHaveURL(/\/login/)
+  await page.waitForFunction(() => (document.querySelector('#app') as unknown as { __vue_app__?: unknown } | null)?.__vue_app__)
   await page.evaluate(async (target) => {
     const app = (document.querySelector('#app') as unknown as { __vue_app__: { config: { globalProperties: { $router: { push(path: string): Promise<unknown> } } } } }).__vue_app__
     await app.config.globalProperties.$router.push(target)

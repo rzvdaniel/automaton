@@ -58,6 +58,16 @@ jobs:
       contents: read
       issues: read
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Move the release card to deploying
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: python3 .agents/tools/release-card.py deploy --version "$VERSION" --result started --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
       - name: Check the version
         env:
           VERSION: ${{ inputs.version }}
@@ -137,6 +147,17 @@ jobs:
             echo "$url -> $code"
             [[ "$ok" == true ]] || exit 1
           done
+
+      - name: Update the release card
+        if: ${{ always() }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
+          VERSION: ${{ inputs.version }}
+          OUTCOME: ${{ job.status }}
+        run: |
+          case "$OUTCOME" in success) result=success ;; cancelled) result=cancelled ;; *) result=failure ;; esac
+          python3 .agents/tools/release-card.py deploy --version "$VERSION" --result "$result" --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
   # Read-only: the passive ZAP baseline from outside, nothing signed in, no nmap. A finding never rolls the deploy back; it
   # fails this job and opens one issue (the owner moves it to the board Inbox).

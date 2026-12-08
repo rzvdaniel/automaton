@@ -83,6 +83,16 @@ jobs:
           until=$(bash "$HOME/automaton/.agents/tools/verify-trigger.sh" waiting)
           resets=${until:+$(date -u -d "@$until" '+%H:%M UTC')}
           python3 .agents/tools/release-summary.py --version "$VERSION" --verify-outcome "$VERIFY_OUTCOME" --run-url "$RUN_URL" ${resets:+--limit-resets "$resets"}
+      - name: Tick verification on the release card
+        if: steps.claim.outputs.claimed == 'true' && !cancelled()
+        continue-on-error: true
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          VERIFY_OUTCOME: ${{ steps.agent.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          result=failure; [[ "$VERIFY_OUTCOME" == success ]] && result=success
+          python3 .agents/tools/release-card.py step --version "$VERSION" --step verification --result "$result" --run-url "$RUN_URL"
       - name: Fail job if verification agent failed
         if: steps.claim.outputs.claimed == 'true' && steps.agent.outcome != 'success'
         run: exit 1

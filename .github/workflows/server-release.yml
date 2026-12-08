@@ -551,6 +551,87 @@ jobs:
           # The CLI files go in the same command that creates the release: a release cannot exist without them.
           gh release create "server-v$VERSION" --verify-tag --title "Automaton Server $VERSION" "${notes[@]}" cli-dist/* automaton-server.tar.gz automaton-server.tar.gz.sha256 scripts/install-automaton.sh scripts/update-automaton.sh scripts/cli/install.sh scripts/cli/install.ps1
 
+  # One board card per release (#2303): started with the release, ticked by the steps below, moved by verify-release.yml
+  # and deploy-production.yml. A card failure never fails the release.
+  card-start:
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Start the release card
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
+          VERSION: ${{ inputs.version }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 .agents/tools/release-card.py start --version "$VERSION" --run-url "$RUN_URL"
+
+  card-published:
+    needs: [card-start, promote]
+    if: ${{ !cancelled() || needs.promote.result == 'cancelled' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Tick published on the release card
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
+          VERSION: ${{ inputs.version }}
+          PROMOTE: ${{ needs.promote.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          case "$PROMOTE" in success|cancelled) result=$PROMOTE ;; *) result=failure ;; esac
+          python3 .agents/tools/release-card.py step --version "$VERSION" --step published --result "$result" --run-url "$RUN_URL"
+
+  # The full check for the new release starts here once it is published; the nightly full check stays as it is.
+  full-check:
+    needs: [card-start, promote]
+    if: ${{ !cancelled() && needs.promote.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run the full check on the published release
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          out=$(gh workflow run release-install-check.yml --ref "$GITHUB_REF_NAME" -f version="$VERSION" -f mode=all -f depth=full 2>&1)
+          echo "$out"
+          url=$(grep -oE "https://[^ ]*/runs/[0-9]+" <<< "$out" | head -1 || true)
+          [[ -n "$url" ]] || { echo "::error::release-install-check.yml started but gh did not return its run URL"; exit 1; }
+          echo "run_url=$url" >> "$GITHUB_OUTPUT"
+          run_id=${url##*/}
+          for delay in 2 4 8 16 30; do
+            gh run view "$run_id" --json status > /dev/null 2>&1 && break
+            sleep "$delay"
+          done
+          gh run watch "$run_id" --exit-status --interval 30 > /dev/null
+      - name: Tick the full check on the release card
+        if: ${{ always() }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
+          VERSION: ${{ inputs.version }}
+          OUTCOME: ${{ job.status }}
+          CHECK_URL: ${{ steps.check.outputs.run_url }}
+        run: |
+          case "$OUTCOME" in success|cancelled) result=$OUTCOME ;; *) result=failure ;; esac
+          python3 .agents/tools/release-card.py step --version "$VERSION" --step full-check --result "$result" --run-url "${CHECK_URL:-$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID}"
+
   # The install check failed or was cancelled: remove the candidate image (best effort). No stable tag or GitHub
   # release was ever created. The git tag stays (a rerun reuses it).
   withdraw:
