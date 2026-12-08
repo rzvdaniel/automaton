@@ -70,4 +70,13 @@ grep -qF 'releases/download/server-v$VERSION/install.sh' <<< "$checks_body" || f
 ! grep -Eq '(^|[[:space:]])checks "[^"]*" +[^[:space:]]+ +[^[:space:]]' "$script" || fail_test 'no checks call may pass a third (CLI version) argument'
 grep -q 'install_cli_binary' "$script" || fail_test 'base installs must still use the candidate CLI when the run provides one'
 
+grep -q '^VALID_STEPS=(.* secrets twofactor api)' "$script" || fail_test 'twofactor must be a valid step, the rest of the list unchanged'
+[[ "$(sed -n '/^check_two_factor() {/,/^}/p' "$script")" == *'step_selected twofactor && depth_is_full || return 0'* ]] || fail_test 'the two-factor step must return early unless depth is full'
+grep -q '^        check_two_factor$' "$script" || fail_test 'the full run must call check_two_factor'
+two_factor="$repo/scripts/ci/two-factor-check.sh"
+bash -n "$two_factor" || fail_test 'two-factor-check.sh must parse'
+! grep -nE 'echo[^|]*\$(ADMIN_PASSWORD|secret|token|recovery)|printf[^|]*\$ADMIN_PASSWORD' "$two_factor" || fail_test 'two-factor-check.sh must not print the password, secret or tokens'
+code=$(source <(sed -n '/^totp() {/,/^}/p' "$two_factor"); totp GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ)
+[[ "$code" =~ ^[0-9]{6}$ ]] || fail_test 'totp must print six digits'
+
 echo 'install-check-depth-test: ok'
