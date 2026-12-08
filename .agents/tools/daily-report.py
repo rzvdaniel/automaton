@@ -58,11 +58,39 @@ def last_report(gh, reports_repo):
     return found
 
 
-def need_you(gh, repo, board):
+TRUSTED = ("rzvdaniel", "rzvdaniel-bot")
+BOARD_URL = "https://github.com/users/{owner}/projects/{num}"
+
+
+def clean(text, limit=160):
+    text = re.sub(r"https?://\S+|www\.\S+", "", text)
+    text = re.sub(r"[@#\[\]()<>`*_|~]", "", text)
+    return " ".join(text.split())[:limit]
+
+
+def inbox_card(gh, repo, number, since):
+    issue = js(gh, ["issue", "view", str(number), "-R", repo, "--json", "createdAt,comments"])
+    trusted = [c for c in issue.get("comments") or []
+               if (c.get("author") or {}).get("login") in TRUSTED and c.get("createdAt", "") >= since]
+    if trusted:
+        return clean(trusted[-1]["body"])
+    return "" if issue["createdAt"] >= since else None
+
+
+def need_you(gh, repo, board, since):
     owner, num = board.split("/")
     items = js(gh, ["project", "item-list", num, "--owner", owner, "--format", "json", "-L", "200"])["items"]
-    lines = [f"- Inbox: {link(i['content']['url'], '#%s %s' % (i['content']['number'], i['content']['title']))}"
-             for i in items if i.get("status") == "Inbox" and i.get("content", {}).get("type") == "Issue"]
+    inbox = [i["content"] for i in items if i.get("status") == "Inbox" and i.get("content", {}).get("type") == "Issue"]
+    lines, others = [], 0
+    for c in inbox:
+        try:
+            reason = inbox_card(gh, repo, c["number"], since)
+        except (Unreadable, KeyError, TypeError):
+            reason = ""
+        if reason is None:
+            others += 1
+            continue
+        lines.append(f"- Inbox: {link(c['url'], '#%s %s' % (c['number'], c['title']))}" + (f": {reason}" if reason else ""))
     rels = js(gh, ["release", "list", "-R", repo, "--limit", "30", "--json", "tagName,isDraft,isPrerelease,name"])
     versions = sorted({r["tagName"][len("server-v"):] for r in rels
                        if r["tagName"].startswith("server-v") and not r["isDraft"]
@@ -70,6 +98,8 @@ def need_you(gh, repo, board):
     deployed = deployed_version(gh, repo)
     for v in [v for v in versions if deployed is None or version_key(v) > version_key(deployed)]:
         lines.append(f"- Ready to deploy, not deployed: {link(f'https://github.com/{repo}/releases/tag/server-v{v}', v)}")
+    if others:
+        lines.append(f"- {others} other cards in {link(BOARD_URL.format(owner=owner, num=num), 'Inbox')}")
     return lines
 
 
@@ -99,33 +129,37 @@ def releases(gh, repo, since):
     return lines
 
 
+def failure_reason(gh, repo, run_id):
+    jobs = js(gh, ["run", "view", str(run_id), "-R", repo, "--json", "jobs"])["jobs"]
+    for j in jobs:
+        if j.get("conclusion") != "failure":
+            continue
+        step = next((st["name"] for st in j.get("steps") or [] if st.get("conclusion") == "failure"), None)
+        if step is None:
+            continue
+        notes = js(gh, ["api", f"repos/{repo}/check-runs/{j['databaseId']}/annotations"]) or []
+        error = next((n["message"] for n in notes if n.get("annotation_level") == "failure"), None)
+        return j["name"], step, clean(error) if error else None
+    raise Unreadable()
+
+
 def failed_runs(gh, repo, since):
-    lines = []
+    groups = {}
     for wf in WATCHED_RUNS:
         runs = js(gh, ["run", "list", "-R", repo, "--workflow", wf, "--status", "failure", "--created", f">={since}",
-                       "--limit", "20", "--json", "url,displayTitle,createdAt"])
-        lines += [f"- {wf}: {link(r['url'], r['displayTitle'])}" for r in runs]
-    return lines
-
-
-def sent_back(gh, repo, since):
+                       "--limit", "20", "--json", "url,displayTitle,createdAt,databaseId"])
+        for r in sorted(runs, key=lambda r: r["createdAt"]):
+            try:
+                key = (wf, *failure_reason(gh, repo, r["databaseId"]))
+            except (Unreadable, KeyError, TypeError):
+                key = (wf, None, None, None)
+            groups.setdefault(key, []).append(r)
     lines = []
-    queries = ['"Moved to Inbox" in:comments', '"Moved back to Inbox" in:comments', "label:verification-failed"]
-    seen = {}
-    for q in queries:
-        found = js(gh, ["issue", "list", "-R", repo, "--state", "all", "--search", f"{q} updated:>={since}",
-                        "--limit", "30", "--json", "number,title,url,comments,labels"])
-        for i in found:
-            seen[i["number"]] = i
-    for i in sorted(seen.values(), key=lambda i: i["number"]):
-        reason = None
-        for c in reversed(i.get("comments") or []):
-            if c.get("createdAt", "") >= since and re.search(r"Moved (back )?to Inbox|verification failed|failed", c["body"], re.I):
-                reason = " ".join(c["body"].split())[:200]
-                break
-        if reason is None:
-            continue
-        lines.append(f"- {link(i['url'], '#%d %s' % (i['number'], i['title']))}: {reason}")
+    for (wf, job, step, error), runs in groups.items():
+        latest = runs[-1]
+        what = UNREADABLE if job is None else clean(f"{job}, step '{step}'") + (f" failed: {error}" if error else " failed")
+        count = f" ({len(runs)} runs, latest)" if len(runs) > 1 else ""
+        lines.append(f"- {wf}: {what}{count} {link(latest['url'], latest['displayTitle'])}")
     return lines
 
 
@@ -146,9 +180,9 @@ def old_prs(gh, repo, now):
 
 
 def build(gh, repo, board, now, since, owner):
-    sections = [("Needs you", lambda: need_you(gh, repo, board)),
+    sections = [("Needs you", lambda: need_you(gh, repo, board, since)),
                 ("Releases and deploys", lambda: releases(gh, repo, since)),
-                ("Failed runs and cards sent back", lambda: failed_runs(gh, repo, since) + sent_back(gh, repo, since)),
+                ("Failed runs", lambda: failed_runs(gh, repo, since)),
                 ("Issues opened and closed", lambda: issues_changed(gh, repo, since)),
                 ("Open pull requests older than a day", lambda: old_prs(gh, repo, now))]
     out = [f"@{owner} Report {now:%Y-%m-%d}, covering {since} to {stamp(now)}.", ""]

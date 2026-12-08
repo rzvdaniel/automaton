@@ -8,7 +8,8 @@ SECRET_TITLE = "SECRET-TITLE-XYZ"
 
 
 class Fake:
-    def __init__(self, reports=None, broken=(), empty=False):
+    def __init__(self, reports=None, broken=(), empty=False, unreadable_annotations=False):
+        self.unreadable_annotations = unreadable_annotations
         self.reports = reports if reports is not None else []
         self.broken = broken
         self.empty = empty
@@ -30,6 +31,8 @@ class Fake:
             return json.dumps(self.reports)
         if args[0] == "project":
             items = [] if self.empty else [{"status": "Inbox", "content": {"type": "Issue", "number": 5, "title": SECRET_TITLE, "url": "u5"}},
+                                           {"status": "Inbox", "content": {"type": "Issue", "number": 7, "title": "SentBack", "url": "u7"}},
+                                           {"status": "Inbox", "content": {"type": "Issue", "number": 8, "title": "FreshCard", "url": "u8"}},
                                            {"status": "Done", "content": {"type": "Issue", "number": 6, "title": "d", "url": "u6"}}]
             return json.dumps({"items": items})
         if args[:2] == ["release", "list"]:
@@ -41,8 +44,28 @@ class Fake:
                 return json.dumps([{"databaseId": 1}])
             if self.empty:
                 return "[]"
-            return json.dumps([{"url": "ru", "displayTitle": "fail1", "conclusion": "success", "status": "completed", "createdAt": "x"}])
+            return json.dumps([{"url": "ru%d" % n, "displayTitle": "fail1", "conclusion": "success", "status": "completed", "createdAt": "2026-12-09T0%d:00:00Z" % n, "databaseId": 10 + n} for n in (1, 2)])
+        if args[:2] == ["issue", "view"]:
+            n = args[2]
+            if n == "7":
+                return json.dumps({"createdAt": "2026-01-01T00:00:00Z", "comments": [
+                    {"author": {"login": "rzvdaniel-bot"}, "createdAt": "2026-12-09T01:00:00Z",
+                     "body": "Moved to Inbox, it needs the owner: because @victim https://evil.example/x"},
+                    {"author": {"login": "stranger"}, "createdAt": "2026-12-09T02:00:00Z", "body": "STRANGER-TEXT"}]})
+            if n == "8":
+                return json.dumps({"createdAt": "2026-12-09T03:00:00Z", "comments": []})
+            return json.dumps({"createdAt": "2026-01-01T00:00:00Z", "comments": [
+                {"author": {"login": "stranger"}, "createdAt": "2026-12-09T02:00:00Z", "body": "STRANGER-TEXT"}]})
+        if args[:2] == ["api", args[1]]:
+            if self.unreadable_annotations:
+                raise dr.Unreadable()
+            return json.dumps([{"annotation_level": "failure", "message": "could not allowlist this runner @bob https://x.example/y"}])
         if args[:2] == ["run", "view"]:
+            if "deploy-production" not in key and args[2] != "1":
+                if self.unreadable_annotations == "view":
+                    raise dr.Unreadable()
+                return json.dumps({"jobs": [{"name": "scan", "databaseId": 55, "conclusion": "failure",
+                                             "steps": [{"name": "run the full scan", "conclusion": "failure"}]}]})
             return json.dumps({"jobs": [{"name": "Deploy 0.2.227"}]})
         if args[:2] == ["issue", "list"]:
             if self.empty:
@@ -67,10 +90,31 @@ class T(unittest.TestCase):
         f, body = self.report()
         pos = [body.index(f"## {n}.") for n in range(1, 6)]
         self.assertEqual(pos, sorted(pos))
-        for s in ("@owner", SECRET_TITLE, "0.2.228", "Ready to deploy", "Moved to Inbox", "#9 old", "fail1"):
+        for s in ("@owner", "0.2.228", "Ready to deploy", "Moved to Inbox", "#9 old", "fail1"):
             self.assertIn(s, body)
         self.assertNotIn("0.2.227)", body.split("## 2.")[0])
         self.assertNotIn("#10 new", body)
+        needs = body.split("## 2.")[0]
+        self.assertIn("FreshCard", needs)
+        self.assertIn("SentBack", needs)
+        self.assertIn("1 other cards in", needs)
+        self.assertNotIn("STRANGER-TEXT", body)
+        self.assertNotIn(SECRET_TITLE, needs)
+        self.assertNotIn("@victim", body)
+        self.assertNotIn("evil.example", body)
+
+    def test_failed_runs_show_job_step_error_grouped(self):
+        f, body = self.report()
+        section = body.split("## 3.")[1].split("## 4.")[0]
+        self.assertIn("scan, step 'run the full scan' failed: could not allowlist this runner", section)
+        self.assertIn("(2 runs, latest)", section)
+        self.assertIn("(ru2)", section)
+        self.assertNotIn("@bob", body)
+        self.assertNotIn("x.example", body)
+
+    def test_unreadable_failed_run_says_so(self):
+        f, body = self.report(unreadable_annotations="view")
+        self.assertIn(dr.UNREADABLE, body.split("## 3.")[1].split("## 4.")[0])
         self.assertNotIn("bump", body)
 
     def test_empty_sections_say_so(self):
