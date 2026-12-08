@@ -523,7 +523,13 @@ def main() -> int:
         name, old, status, deletions = row.split("\t")
         pr["files"].append({"path": name, "status": status, "deletions": int(deletions)})
         pr["paths"] += [name] + ([old] if old else [])
-    pr["scan_runs"] = json.loads(gh("api", f"repos/{slug}/actions/workflows/security-full-scan.yml/runs?status=success&per_page=50")).get("workflow_runs", [])
+    pr["scan_runs"] = []
+    # Only a scan change needs the runs; a repository without the workflow (automaton-apps) answers 404.
+    if any(FULL_SCAN_PATHS.search(path) for path in pr["paths"]):
+        try:
+            pr["scan_runs"] = json.loads(gh("api", f"repos/{slug}/actions/workflows/security-full-scan.yml/runs?status=success&per_page=50")).get("workflow_runs", [])
+        except subprocess.CalledProcessError:
+            pass
     pr["holds"] = []
 
     def note_hold(ref: str, number, labels) -> None:
