@@ -191,6 +191,31 @@ describe('BackupsPanel', () => {
     expect(wrapper.get('[data-test=backup-list]').text()).toContain('No archive')
   })
 
+  it('shows one card for uncovered app files and keeps other warnings', async () => {
+    vi.mocked(appsService.getApps).mockResolvedValueOnce([])
+    vi.mocked(installService.getBackups).mockResolvedValueOnce({
+      available: true, lastAttemptAt: null, lastSuccessAt: new Date().toISOString(), lastError: null, keep: 7, directory: null,
+      backupNowCommand: 'x', backupRecipient: null, backupKeyCommand: null,
+      warnings: [
+        'App blog keeps files in /var/lib/ghost/extra, which the backup does not cover.',
+        'App notes keeps files in its container layer, which the backup does not cover.',
+        'App blog keeps files in /var/lib/ghost/extra, which the backup does not cover.',
+        'The database dump shrank by more than half since the previous backup.',
+      ],
+      backups: [],
+    })
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    const card = wrapper.get('[data-test=problem-uncovered]')
+    expect(wrapper.findAll('[data-test=problem-uncovered]')).toHaveLength(1)
+    expect(card.text()).toContain('The backup does not cover some app files')
+    expect(card.text()).toContain('blog: /var/lib/ghost/extra')
+    expect(card.text()).toContain('notes: files inside its container')
+    expect(card.text().match(/blog:/g)).toHaveLength(1)
+    expect(wrapper.get('[data-test=problem-warning]').text()).toContain('database dump shrank')
+  })
+
   it('shows the key card with copy boxes for each command', async () => {
     vi.mocked(appsService.getApps).mockResolvedValueOnce([])
     vi.mocked(installService.getBackups).mockResolvedValueOnce({

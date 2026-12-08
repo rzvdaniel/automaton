@@ -408,11 +408,11 @@ backup_warnings() {
         mp=$(docker volume inspect --format '{{.Mountpoint}}' "$vol" 2>/dev/null) || continue
         [[ -n "$mp" ]] && covered_binds+=("$mp/$sub")
     done < "$manifest"
-    while IFS=$'\t' read -r container app project; do
+    while IFS=$'\x1f' read -r container app project; do
         [[ -n "$container" && "$project" != "$server_project" ]] || continue
         label=${app:-$project}
         mount_points=$(docker inspect --format '{{range .Mounts}}{{.Destination}}{{"\n"}}{{end}}' "$container" 2>/dev/null)
-        while IFS=$'\t' read -r type name source dest; do
+        while IFS=$'\x1f' read -r type name source dest; do
             [[ "$dest" =~ ^/(tmp|var/tmp|run|var/run|proc|sys|dev)(/|$) ]] && continue
             [[ "$type" == volume || "$type" == bind ]] || continue
             [[ "$type" == volume && "$covered" == *" $name "* ]] && continue
@@ -426,11 +426,12 @@ backup_warnings() {
             if [[ -n $(docker run --rm --user 0:0 --entrypoint sh -v "$mount_source:/v:ro" "$helper" -c 'find /v -type f 2>/dev/null | head -n1' < /dev/null 2>/dev/null) ]]; then
                 echo "App $label keeps files in $dest, which the backup does not cover." >> "$out"
             fi
-        done < <(docker inspect --format '{{range .Mounts}}{{if .RW}}{{.Type}}{{"\t"}}{{.Name}}{{"\t"}}{{.Source}}{{"\t"}}{{.Destination}}{{"\n"}}{{end}}{{end}}' "$container" 2>/dev/null)
+        done < <(docker inspect --format '{{range .Mounts}}{{if .RW}}{{.Type}}{{"\x1f"}}{{.Name}}{{"\x1f"}}{{.Source}}{{"\x1f"}}{{.Destination}}{{"\n"}}{{end}}{{end}}' "$container" 2>/dev/null)
         if docker diff "$container" 2>/dev/null | awk -v mounts="$mount_points" 'BEGIN { split(mounts, m, "\n") } $1 == "A" || $1 == "C" { for (i in m) if (m[i] != "" && ($2 == m[i] || index($2, m[i] "/") == 1 || index(m[i], $2 "/") == 1)) next; if ($2 !~ /^\/(tmp|var\/tmp|run|var\/run|proc|sys|dev|etc)(\/|$)/ && $2 !~ /^\/(var)?$/) found = 1 } END { exit !found }'; then
             echo "App $label keeps files in its container layer, which the backup does not cover." >> "$out"
         fi
-    done < <(docker ps --format '{{.ID}}\t{{.Label "com.automaton.app-id"}}\t{{.Label "com.docker.compose.project"}}' | awk -F'\t' '$2 != "" || $3 != ""')
+    done < <(docker ps --format '{{.ID}}{{"\x1f"}}{{.Label "com.automaton.app-id"}}{{"\x1f"}}{{.Label "com.docker.compose.project"}}' | awk -F'\x1f' '$2 != "" || $3 != ""')
+    awk '!seen[$0]++' "$out" > "$out.tmp" && mv -- "$out.tmp" "$out"
     if [[ -n "$previous" ]]; then
         python3 - "$previous" "$working" >> "$out" <<'PY' || true
 import os, sys
