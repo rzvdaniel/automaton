@@ -9,7 +9,7 @@ covered=${tag}_data
 uncovered=${tag}_extra
 helper=alpine
 cleanup() {
-    docker rm -f "$tag-plain" "$tag-extra" "$tag-web" >/dev/null 2>&1 || true
+    docker rm -f "$tag-plain" "$tag-extra" "$tag-web" "$tag-srv" >/dev/null 2>&1 || true
     docker volume rm -f "$covered" "$uncovered" "${tag}_ws" >/dev/null 2>&1 || true
     rm -rf -- "$work"
 }
@@ -51,6 +51,14 @@ backup_warnings "$work/first" "$helper" automaton-server-test ''
 grep -q "${tag}-extra.*/extra" "$work/first/warnings.txt" || fail "no warning for the uncovered volume: $(cat "$work/first/warnings.txt")"
 grep -q "$webapp" "$work/first/warnings.txt" && fail "web app with a bind-mounted data folder got a warning: $(cat "$work/first/warnings.txt")"
 grep -q "${tag}-plain" "$work/first/warnings.txt" && fail "app with only its data folder got a warning: $(cat "$work/first/warnings.txt")"
+
+[[ $(grep -c "${tag}-extra.*/extra" "$work/first/warnings.txt") == 1 ]] || fail "uncovered folder listed more than once: $(cat "$work/first/warnings.txt")"
+srv=$tag-srv
+docker run -d --name "$srv" --label com.docker.compose.project=automaton-server-test "$helper" sleep 600 >/dev/null
+docker exec "$srv" sh -c 'echo t > /root/x'
+backup_warnings "$work/first" "$helper" automaton-server-test ''
+grep -q "automaton-server-test" "$work/first/warnings.txt" && fail "the server's own service was reported: $(cat "$work/first/warnings.txt")"
+docker rm -f "$srv" >/dev/null
 
 make_backup "$work/second" 100
 head -c 100 /dev/zero > "$work/second/database.dump"

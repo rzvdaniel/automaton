@@ -25,6 +25,18 @@ const offsiteAppId = ref<string | null>(null)
 const offsiteApp = computed(() => apps.value.find((app) => app.id === offsiteAppId.value) ?? null)
 const requesting = ref(false)
 
+const uncoveredPattern = /^App (.+?) keeps files in (.+), which the backup does not cover\.$/
+const parsedWarnings = computed(() => (status.value?.warnings ?? []).map((line) => {
+  const match = uncoveredPattern.exec(line)
+  if (!match) return { line, app: '', path: '' }
+  return { line, app: match[1], path: match[2] === 'its container layer' ? '' : match[2] }
+}))
+const uncovered = computed(() => {
+  const seen = new Set<string>()
+  return parsedWarnings.value.filter((item) => item.app && !seen.has(item.line) && !!seen.add(item.line))
+})
+const otherWarnings = computed(() => parsedWarnings.value.filter((item) => !item.app).map((item) => item.line))
+
 const staleHours = 36
 const stale = computed(() => {
   const last = status.value?.lastSuccessAt
@@ -140,7 +152,11 @@ function formatSize(bytes: number) {
           <Message v-if="appsLoaded && !offsiteApp" severity="warn" :closable="false" data-test="problem-offsite">
             No off-site copy is set up. These backups live on this server: copy them, the private key and /etc/automaton to separate storage, and turn on your host's snapshots.
           </Message>
-          <Message v-for="warning in status.warnings ?? []" :key="warning" severity="warn" :closable="false" data-test="problem-warning">{{ warning }}</Message>
+          <Message v-if="uncovered.length" severity="warn" :closable="false" data-test="problem-uncovered">
+            <div class="font-semibold">The backup does not cover some app files</div>
+            <div v-for="item in uncovered" :key="item.line" class="studio-muted">{{ item.app }}: <code v-if="item.path">{{ item.path }}</code><template v-else>files inside its container</template></div>
+          </Message>
+          <Message v-for="warning in otherWarnings" :key="warning" severity="warn" :closable="false" data-test="problem-warning">{{ warning }}</Message>
 
           <div class="grid">
             <div class="col-12 md:col-4">
