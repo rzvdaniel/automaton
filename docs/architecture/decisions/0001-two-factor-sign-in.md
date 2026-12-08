@@ -1,10 +1,10 @@
 # ADR 0001: Two-factor sign-in, small and concrete
 
-Status: proposed, revised 7 December 2026 (first version 6 December; two independent reviews changed it, see Revision). Part of #1720. First release: authenticator code and recovery codes only. Company login (OIDC) is the second step and stays in #1720.
+Status: accepted, partly built (8 December 2026): the core, tables and sign-in API are released; Studio (#2270), reset by administrator and host (#2264) and the release check (#2266) are open. Revised 7 December 2026 (first version 6 December; two independent reviews changed it, see Revision). Part of #1720. First release: authenticator code and recovery codes only. Company login (OIDC) is the second step and stays in #1720.
 
 ## Context
 
-- Password sign-in: `AccountController.LoginUser` sends `SignInUserQuery` through MediatR to `SignInUserQueryHandler`, which calls `SignInManager.CheckPasswordSignInAsync(lockoutOnFailure: true)` and then `AuthTokenService.IssueForUserAsync`. GitHub sign-in (`GitHubAuthController`) was removed in #2272, so no other path issues a session.
+- Password sign-in: `AccountController.LoginUser` sends `SignInUserQuery` through MediatR to `SignInUserQueryHandler`, which calls `SignInManager.CheckPasswordSignInAsync(lockoutOnFailure: true)` and then `AuthTokenService.IssueForUserAsync`. GitHub sign-in was removed in #2272, so no other path issues a session. This context describes the code before the module.
 - Sessions are our JWT plus refresh token, not the Identity cookie, so `TwoFactorSignInAsync` does not apply. `ApplicationUser.TwoFactorEnabled` exists, nothing uses it, and it stays unused: our own table is the source of truth.
 - `Automaton.Identity` is referenced by Api and Worker and cannot reference Api. `AuthTokenService`, `JsonWebToken`, `IAuditEventService` and the existing `ISecretProtector` (Data Protection) are in Api. Entities and migrations live in `Automaton.Infrastructure`.
 - Installs already persist Data Protection keys (`DataProtection__KeysPath`, a volume) and the readiness check reports "Persistent keys" when missing; GitHub tokens and MCP login already depend on them.
@@ -40,6 +40,8 @@ flowchart LR
 | `TwoFactorReset` | Clears a user's two-factor and revokes their sessions. One method, two callers. |
 | `TwoFactorOptions` | Code window, challenge lifetime, attempt limits, recovery code count, issuer name. |
 
+Internal helpers `CodeChecker` and `RecoveryCodes` hold the code check and recovery code handling.
+
 Registered by `AddAutomatonTwoFactor()` in the **API only**; the Worker does not register it (its Data Protection application name differs and it never signs users in).
 
 ### Ports (the real boundaries)
@@ -50,7 +52,7 @@ Registered by `AddAutomatonTwoFactor()` in the **API only**; the Worker does not
 | `ITwoFactorAudit` | adapter in Api over `IAuditEventService` | `IAuditEventService` is in Api |
 | `ITwoFactorSecretProtector` (defined in Identity; named so it does not clash with the Api `ISecretProtector`) | adapter in Api over the existing Data Protection helper, with the purpose string `Automaton.TwoFactor.Secret` (keys use application name `Automaton.Api`) | the helper is in Api |
 
-Everything else (database, time via `TimeProvider`, `UserManager`) is used directly.
+Everything else (database, time via `TimeProvider`, `UserManager`) is used directly. There is no database port: the conditional updates are part of the rules. Entities and the context are in `Automaton.Infrastructure`, under the namespaces `Automaton.Api.Entities` and `Automaton.Api.Data`.
 
 ### Data (Infrastructure, additive migration)
 
@@ -79,7 +81,7 @@ Everything else (database, time via `TimeProvider`, `UserManager`) is used direc
 ## Tests
 
 - **Unit, no server:** `TotpAlgorithm` against the RFC vectors; the verifier, enrolment and reset against SQLite in memory (the EF InMemory provider cannot run the conditional updates) and a fake clock. Each outcome: no two-factor, challenge, right code, wrong code, replayed step, recovery code once, expired or reused challenge, locked account, five wrong codes, password login not clearing the counter, a recovery code accepted during the delay, a reset racing a verification, a phone one step ahead, undecryptable secret with recovery code, concurrent use of one code.
-- **`Automaton.Architecture.Tests`:** `Automaton.Identity` does not reference `Automaton.Api` (exists). New source-scan tests: files under `TwoFactor` use none of `Microsoft.AspNetCore.Mvc`, `Automaton.Api` or `MediatR`; only `AuthTokenSessionIssuer` calls `IssueForUserAsync` (this fails while `GitHubAuthController` still does, which enforces the precondition).
+- **`Automaton.Architecture.Tests`:** `Automaton.Identity` does not reference `Automaton.Api` (exists). New source-scan tests: files under `TwoFactor` use none of `Microsoft.AspNetCore.Mvc`, `MediatR` or `Automaton.Api` (except the two Infrastructure namespaces above); only `AuthTokenSessionIssuer` calls `IssueForUserAsync`.
 - **Release check:** a real install proves enrol, challenge, wrong code, recovery code once, and the host reset (#2266).
 
 ## Alternatives rejected
