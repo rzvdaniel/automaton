@@ -38,6 +38,10 @@ public class TwoFactorController(
         return Ok(LoginResponses.SignedIn(result.Grant));
     }
 
+    [HttpGet]
+    public async Task<ActionResult<TwoFactorStatusResponse>> Status(CancellationToken cancellationToken) =>
+        Ok(new TwoFactorStatusResponse { Enabled = await enrolment.IsEnabledAsync(GetUserId(), cancellationToken) });
+
     [HttpPost("enrol")]
     public async Task<ActionResult<TwoFactorEnrolmentStartResponse>> StartEnrolment(CancellationToken cancellationToken)
     {

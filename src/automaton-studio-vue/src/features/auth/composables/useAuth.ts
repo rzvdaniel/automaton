@@ -5,7 +5,7 @@
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth.store'
-import type { LoginRequest, RegisterRequest } from '../types/auth.types'
+import type { LoginRequest, RegisterRequest, TwoFactorKind } from '../types/auth.types'
 
 export function useAuth() {
   const store = useAuthStore()
@@ -25,12 +25,22 @@ export function useAuth() {
    */
   async function login(request: LoginRequest, redirectTo: string = '/'): Promise<boolean> {
     try {
-      await store.login(request)
-      router.push(redirectTo)
+      const result = await store.login(request)
+      if (result === 'challenge') {
+        await router.push({ name: 'two-factor', query: { redirect: redirectTo } })
+        return false
+      }
+      await router.push(redirectTo)
       return true
     } catch {
       return false
     }
+  }
+
+  async function verifyTwoFactor(kind: TwoFactorKind, code: string, redirectTo: string = '/'): Promise<boolean> {
+    const ok = await store.verifyTwoFactor(kind, code)
+    if (ok) await router.push(redirectTo)
+    return ok
   }
 
   /**
@@ -80,8 +90,12 @@ export function useAuth() {
     userEmail,
     isEmailConfirmed,
     error,
+    challenge: computed(() => store.challenge),
+    waitMessage: computed(() => store.waitMessage),
     // Actions
     login,
+    verifyTwoFactor,
+    cancelChallenge: store.cancelChallenge,
     register,
     logout,
     clearError,

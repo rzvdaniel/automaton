@@ -90,7 +90,8 @@ apiClient.interceptors.response.use(
         originalRequest.url?.includes('/Account/RegisterUser') ||
         originalRequest.url?.includes('/Token/RefreshAccessToken') ||
         originalRequest.url?.includes('/Token/Logout') ||
-        originalRequest.url?.includes('/Token/RevokeRefreshToken')
+        originalRequest.url?.includes('/Token/RevokeRefreshToken') ||
+        (originalRequest.url?.includes('/Account/two-factor') && originalRequest.method !== 'get')
 
       if (isAuthRoute) {
         return Promise.reject(error)

@@ -6,7 +6,7 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { authService } from '../services/auth.service'
 import { useUserSettings } from '@/shared/composables/useUserSettings'
-import type { User, LoginRequest, RegisterRequest } from '../types/auth.types'
+import type { User, LoginRequest, RegisterRequest, TwoFactorKind } from '../types/auth.types'
 
 export const useAuthStore = defineStore('auth', () => {
   // State
@@ -16,6 +16,8 @@ export const useAuthStore = defineStore('auth', () => {
   const error = ref<string | null>(null)
   const isInitialized = ref(false)
   const justSignedIn = ref(false)
+  const challenge = ref<{ token: string; methods: TwoFactorKind[] } | null>(null)
+  const waitMessage = ref<string | null>(null)
 
   // Computed
   const isAuthenticated = computed(() => !!accessToken.value && !!user.value)
@@ -26,21 +28,19 @@ export const useAuthStore = defineStore('auth', () => {
   const isEmailConfirmed = computed(() => user.value?.emailConfirmed ?? false)
 
   // Actions
-  async function login(request: LoginRequest): Promise<void> {
+  async function login(request: LoginRequest): Promise<'signedIn' | 'challenge'> {
     isLoading.value = true
     error.value = null
+    challenge.value = null
 
     try {
-      const token = await authService.login(request)
-      accessToken.value = token.accessToken
-      justSignedIn.value = true
-
-      // Fetch user profile after login
-      await fetchUserProfile()
-
-      // Initialize user settings from server after successful login
-      const { initializeSettings } = useUserSettings()
-      await initializeSettings()
+      const response = await authService.login(request)
+      if (response.status === 'challenge') {
+        challenge.value = { token: response.challenge, methods: response.methods }
+        return 'challenge'
+      }
+      await completeSignIn(response.accessToken)
+      return 'signedIn'
     } catch (err: unknown) {
       const errorMessage = getErrorMessage(err)
       error.value = errorMessage
@@ -48,6 +48,44 @@ export const useAuthStore = defineStore('auth', () => {
     } finally {
       isLoading.value = false
     }
+  }
+
+  async function completeSignIn(token: string): Promise<void> {
+    accessToken.value = token
+    justSignedIn.value = true
+    challenge.value = null
+    await fetchUserProfile()
+    const { initializeSettings } = useUserSettings()
+    await initializeSettings()
+  }
+
+  async function verifyTwoFactor(kind: TwoFactorKind, code: string): Promise<boolean> {
+    if (!challenge.value) return false
+    isLoading.value = true
+    error.value = null
+    waitMessage.value = null
+
+    try {
+      const token = await authService.verifyTwoFactor(challenge.value.token, kind, code)
+      await completeSignIn(token.accessToken)
+      return true
+    } catch (err: unknown) {
+      const status = (err as { response?: { status?: number } })?.response?.status
+      if (status === 429) {
+        waitMessage.value = 'Too many wrong codes. Wait a moment and try again. A recovery code still works.'
+      } else {
+        error.value = status === 401 ? 'Code not accepted.' : getErrorMessage(err)
+      }
+      return false
+    } finally {
+      isLoading.value = false
+    }
+  }
+
+  function cancelChallenge(): void {
+    challenge.value = null
+    error.value = null
+    waitMessage.value = null
   }
 
   async function register(request: RegisterRequest): Promise<void> {
@@ -184,6 +222,8 @@ export const useAuthStore = defineStore('auth', () => {
     error,
     isInitialized,
     justSignedIn,
+    challenge,
+    waitMessage,
     // Computed
     isAuthenticated,
     userName,
@@ -193,6 +233,8 @@ export const useAuthStore = defineStore('auth', () => {
     isEmailConfirmed,
     // Actions
     login,
+    verifyTwoFactor,
+    cancelChallenge,
     register,
     completeExternalLogin,
     logout,

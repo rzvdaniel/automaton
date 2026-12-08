@@ -41,3 +41,8 @@ public sealed class TwoFactorRecoveryCodesResponse
 {
     public string[] RecoveryCodes { get; set; } = [];
 }
+
+public sealed class TwoFactorStatusResponse
+{
+    public bool Enabled { get; set; }
+}

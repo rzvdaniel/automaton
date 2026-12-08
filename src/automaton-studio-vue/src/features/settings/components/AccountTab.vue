@@ -11,6 +11,7 @@ import { useToast } from 'primevue/usetoast'
 import { useUserSettings } from '@/shared/composables/useUserSettings'
 import { useAuthStore } from '@/features/auth/stores/auth.store'
 import { authService } from '@/features/auth/services/auth.service'
+import TwoFactorSection from './TwoFactorSection.vue'
 import { getPublicStoreUrl } from '@/shared/utils/public-store-url'
 import type { ChangePasswordFormErrors } from '@/features/auth/types/auth.types'
 
@@ -225,6 +226,8 @@ function hasPasswordError(field: keyof ChangePasswordFormErrors): boolean {
       <p class="studio-muted lede" data-testid="password-rule">{{ passwordRule }}</p>
       <div class="actions left"><Button label="Change password" outlined @click="openPasswordDialog" /></div>
     </section>
+
+    <TwoFactorSection />
 
     <section class="studio-card" aria-labelledby="appearance-title">
       <h2 id="appearance-title" class="card-title">Appearance</h2>

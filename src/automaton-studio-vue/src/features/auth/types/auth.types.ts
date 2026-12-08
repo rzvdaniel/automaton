@@ -29,6 +29,17 @@ export interface JsonWebToken {
   userId: string
 }
 
+export type TwoFactorKind = 'totp' | 'recoverycode'
+
+export type LoginResponse =
+  | ({ status: 'signedIn' } & JsonWebToken)
+  | { status: 'challenge'; challenge: string; methods: TwoFactorKind[] }
+
+export interface TwoFactorEnrolmentStart {
+  secret: string
+  otpAuthUri: string
+}
+
 export interface User {
   id: string
   name: string

@@ -142,6 +142,15 @@ public sealed class TwoFactorControllerTests
     }
 
     [Test]
+    public async Task Status_WhenOn_ReportsEnabled()
+    {
+        var (result, _) = await PostAction(c => c.Status(default));
+
+        var body = (TwoFactorStatusResponse)((OkObjectResult)((ActionResult<TwoFactorStatusResponse>)result).Result!).Value!;
+        Assert.That(body.Enabled, Is.True);
+    }
+
+    [Test]
     public async Task NothingSecretReachesTheAuditTrail()
     {
         var challenge = await Challenge();
