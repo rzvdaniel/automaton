@@ -57,13 +57,17 @@ run_log=$(mktemp)
 git worktree add -q --detach "$wt" origin/main
 issue_number=${ISSUE_URL:-}; issue_number=${issue_number##*/}; [[ $issue_number =~ ^[0-9]+$ ]] || issue_number=
 # #2159: an implement run starts on agent/<issue>-..., the prefix the finish step looks for. An existing branch of the issue
-# (a retry) is reused; otherwise agent/<issue>-work starts from origin/main. Review, fix and verify jobs stay detached.
+# (a retry) is reused unless its PR is merged (#2317: a new round starts from main); otherwise agent/<issue>-work starts from origin/main. Review, fix and verify jobs stay detached.
 branch=
 case "${PROMPT_FILE:-}" in *review-*|*fix-*|*verify-*) ;; *) [ -z "$issue_number" ] || branch="agent/$issue_number-work" ;; esac
 start_branch() {
   [ -n "$branch" ] || return 0
   local existing
-  existing=$(git for-each-ref --format='%(refname:short)' "refs/remotes/origin/agent/$issue_number-*" | head -n 1)
+  local ref
+  existing=
+  for ref in $(git for-each-ref --format='%(refname:short)' "refs/remotes/origin/agent/$issue_number-*"); do
+    [ -z "$(gh pr list -R "${AGENT_REPO:-rzvdaniel/automaton}" --state merged --head "${ref#origin/}" --json number -q '.[].number' 2>/dev/null)" ] && { existing=$ref; break; }
+  done
   if [ -n "$existing" ]; then git checkout -q -B "${existing#origin/}" "$existing"; else git checkout -q -B "$branch" origin/main; fi
 }
 git fetch -q origin "+refs/heads/agent/$issue_number-*:refs/remotes/origin/agent/$issue_number-*" 2>/dev/null || true

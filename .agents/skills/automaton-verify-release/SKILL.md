@@ -188,6 +188,7 @@ Once that site answers (`curl -s -o /dev/null -w '%{http_code}' <website address
   (`bash .agents/tools/agent-board.sh move <owner/repo> <number> "Ready for agents"`). Add `prod-harm`
   only when the failure would harm production (data loss, security, users locked out, a broken upgrade);
   other failures reopen the issue or get a fix-forward issue without `prod-harm` and do not block the deploy.
+- A spot-check that passes on an issue still labelled `verification-failed` removes that label when it adds `verified` (#2317).
 - **Closing:** issues close at merge (`Closes #N`). A `verification-failed` spot-check reopens its issue and moves it to
   `Ready for agents`. The release summary issue lists what each deploy shipped.
 

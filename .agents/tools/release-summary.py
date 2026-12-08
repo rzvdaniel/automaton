@@ -210,6 +210,16 @@ def has_proof_artifact(client: SummaryClient, repo: str, number: int) -> bool:
     return any(isinstance(i, dict) and i.get("name") == "proof" for i in items)
 
 
+def label_predates(client: SummaryClient, repo: str, number: int, label: str, merged_at: str) -> bool:
+    """True when the label was last set before this release's PR merged: a result of an earlier round (#2317)."""
+    try:
+        events = client.api(f"repos/{repo}/issues/{number}/events?per_page=100") or []
+    except RuntimeError:
+        return False
+    times = [e.get("created_at") or "" for e in events if e.get("event") == "labeled" and (e.get("label") or {}).get("name") == label]
+    return bool(times and merged_at and max(times) < merged_at)
+
+
 def inspect_install_check(client: SummaryClient, repo: str, tag_sha: str | None) -> tuple[str, str] | None:
     """Return ('passed'|'failed'|'in progress', url) for release-install-check.yml on tag_sha if present."""
     if not tag_sha:
@@ -291,8 +301,11 @@ def collect_release_status(
                 pass
 
     issue_nums: set[int] = set()
+    merged_at: dict[int, str] = {}
     for pr in release_prs.values():
-        issue_nums.update(referenced_issues(pr, repo))
+        for n in referenced_issues(pr, repo):
+            issue_nums.add(n)
+            merged_at[n] = max(merged_at.get(n, ""), pr.get("merged_at") or "")
 
     verified: list[dict] = []
     verified_env_gap: list[dict] = []
@@ -315,6 +328,8 @@ def collect_release_status(
         entry = {"number": num, "title": title, "url": issue_url, "has_proof": has_proof}
         if "prod-harm" in labels:
             prod_harm.append(dict(entry))
+        if "verification-failed" in labels and label_predates(client, repo, num, "verification-failed", merged_at.get(num, "")):
+            labels.discard("verification-failed")
         if "verification-failed" in labels:
             entry["reason"] = "verification-failed"
             failed.append(entry)
