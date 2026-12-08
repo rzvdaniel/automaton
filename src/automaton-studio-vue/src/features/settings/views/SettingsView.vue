@@ -6,6 +6,7 @@ import { useAuthStore } from '@/features/auth/stores/auth.store'
 import { installService } from '@/features/install/services/install.service'
 import SmtpSettingsForm from '@/features/install/components/SmtpSettingsForm.vue'
 import AccountTab from '../components/AccountTab.vue'
+import AppearanceTab from '../components/AppearanceTab.vue'
 import ConnectAiSection from '../components/ConnectAiSection.vue'
 import ApiKeysSection from '../components/ApiKeysSection.vue'
 import { settingsTabs, resolveSettingsTab, type SettingsTabKey } from '../settings-tabs'
@@ -60,6 +61,7 @@ function open(key: SettingsTabKey) {
 
     <div :id="`settings-panel-${active}`" class="panel" role="tabpanel" :aria-labelledby="`settings-tab-${active}`">
       <AccountTab v-if="active === 'account'" />
+      <AppearanceTab v-else-if="active === 'appearance'" />
       <ConnectAiSection v-else-if="active === 'connect'" @open-keys="open('keys')" />
       <section v-else-if="active === 'keys'" class="studio-card"><ApiKeysSection /></section>
       <section v-else class="studio-card" data-testid="email-tab" aria-label="Email">

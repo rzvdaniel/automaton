@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onUnmounted, ref } from 'vue'
 
-const props = defineProps<{ command: string }>()
+const props = defineProps<{ command: string; columns?: boolean }>()
 
 type CopyState = 'idle' | 'copied' | 'failed'
 
@@ -51,7 +51,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <button class="copy-command__button" type="button" :data-state="copyState" @pointerdown="onPointerDown" @pointermove="onPointerMove" @click="copyCommand">
+  <button class="copy-command__button" :class="{ 'copy-command__button--columns': columns }" type="button" :data-state="copyState" @pointerdown="onPointerDown" @pointermove="onPointerMove" @click="copyCommand">
     <span class="copy-command__label">
       <i :class="copyState === 'copied' ? 'pi pi-check' : copyState === 'failed' ? 'pi pi-exclamation-circle' : 'pi pi-copy'" aria-hidden="true"></i>
       <span role="status" aria-live="polite">{{ label() }}</span>
@@ -103,4 +103,5 @@ onUnmounted(() => {
   white-space: pre-wrap;
   font-size: 13px;
 }
+.copy-command__button--columns code { column-count: 2; column-gap: 24px; font-family: var(--mono, monospace); }
 </style>

@@ -1,21 +1,17 @@
 <script setup lang="ts">
-import { ref, onMounted, watch, computed } from 'vue'
+import { ref, onMounted, computed } from 'vue'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
-import InputNumber from 'primevue/inputnumber'
 import Password from 'primevue/password'
-import SelectButton from 'primevue/selectbutton'
 import Dialog from 'primevue/dialog'
 import Message from 'primevue/message'
 import { useToast } from 'primevue/usetoast'
-import { useUserSettings } from '@/shared/composables/useUserSettings'
 import { useAuthStore } from '@/features/auth/stores/auth.store'
 import { authService } from '@/features/auth/services/auth.service'
 import TwoFactorSection from './TwoFactorSection.vue'
 import { getPublicStoreUrl } from '@/shared/utils/public-store-url'
 import type { ChangePasswordFormErrors } from '@/features/auth/types/auth.types'
 
-const { theme: themePreference, fontSize, isLoading: settingsLoading, isSaving: settingsSaving, setTheme, setFontSize } = useUserSettings()
 const authStore = useAuthStore()
 const toast = useToast()
 
@@ -29,7 +25,6 @@ const checkingUsername = ref(false)
 const usernameAvailable = ref<boolean | null>(null)
 const accountSaving = ref(false)
 const accountError = ref<string | null>(null)
-const editorFontSize = ref(14)
 
 onMounted(() => {
   if (authStore.user) {
@@ -40,9 +35,7 @@ onMounted(() => {
       originalPublicUsername.value = authStore.user.publicUsername
     }
   }
-  editorFontSize.value = fontSize.value
 })
-watch(fontSize, (size) => { editorFontSize.value = size })
 
 const usernameChanged = computed(() => publicUsername.value !== originalPublicUsername.value)
 const usernameHint = computed(() => {
@@ -109,28 +102,6 @@ async function saveAccountSettings() {
 
 function goToPublicProfile() {
   if (publicUsername.value) window.open(getPublicStoreUrl(publicUsername.value), '_blank', 'noopener')
-}
-
-const themeOptions = [
-  { label: 'Light', value: 'light', icon: 'pi pi-sun' },
-  { label: 'Dark', value: 'dark', icon: 'pi pi-moon' },
-  { label: 'System', value: 'system', icon: 'pi pi-desktop' },
-]
-
-async function handleThemeChange(newTheme: string | null) {
-  if (newTheme) await setTheme(newTheme as 'light' | 'dark' | 'system')
-}
-
-/** The editor font size saves as soon as it holds a valid, changed value. */
-async function handleFontSize(value: number | null) {
-  editorFontSize.value = value ?? editorFontSize.value
-  if (value === null || value < 10 || value > 24 || value === fontSize.value) return
-  try {
-    await setFontSize(value)
-  } catch (err) {
-    console.error('Failed to save editor settings:', err)
-    toast.add({ severity: 'error', summary: 'Save Failed', detail: 'Could not save editor settings.', life: 5000 })
-  }
 }
 
 const showPasswordDialog = ref(false)
@@ -229,45 +200,6 @@ function hasPasswordError(field: keyof ChangePasswordFormErrors): boolean {
 
     <TwoFactorSection />
 
-    <section class="studio-card" aria-labelledby="appearance-title">
-      <h2 id="appearance-title" class="card-title">Appearance</h2>
-      <div class="field">
-        <label>Theme</label>
-        <SelectButton
-          :model-value="themePreference"
-          :options="themeOptions"
-          option-label="label"
-          option-value="value"
-          :allow-empty="false"
-          :disabled="settingsSaving"
-          @update:model-value="handleThemeChange"
-        >
-          <template #option="{ option }"><i :class="option.icon" class="mr-2"></i><span>{{ option.label }}</span></template>
-        </SelectButton>
-        <small class="studio-muted">Saves when you pick one. System follows your device.</small>
-      </div>
-      <div class="field">
-        <label for="editorFontSize">Editor font size</label>
-        <InputNumber
-          id="editorFontSize"
-          :model-value="editorFontSize"
-          :min="10"
-          :max="24"
-          show-buttons
-          button-layout="horizontal"
-          suffix=" px"
-          :step="1"
-          class="font-size"
-          :disabled="settingsSaving || settingsLoading"
-          @update:model-value="handleFontSize"
-        >
-          <template #incrementbuttonicon><i class="pi pi-plus" /></template>
-          <template #decrementbuttonicon><i class="pi pi-minus" /></template>
-        </InputNumber>
-        <small class="studio-muted">10 to 24 px, used in code editors. Saves when you change it.</small>
-      </div>
-    </section>
-
     <Dialog
       v-model:visible="showPasswordDialog"
       header="Change password"
@@ -317,6 +249,5 @@ function hasPasswordError(field: keyof ChangePasswordFormErrors): boolean {
 .row :deep(.p-inputtext) { flex: 1 1 240px; max-width: 360px; }
 .actions { display: flex; justify-content: flex-end; }
 .actions.left { justify-content: flex-start; }
-.font-size { width: 10rem; }
 .error { color: var(--danger, #b42318); }
 </style>
