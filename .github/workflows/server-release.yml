@@ -592,7 +592,7 @@ jobs:
   # The full check for the new release starts here once it is published; the nightly full check stays as it is.
   full-check:
     needs: [card-start, promote]
-    if: ${{ needs.promote.result == 'success' }}
+    if: ${{ !cancelled() && needs.promote.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     permissions:
