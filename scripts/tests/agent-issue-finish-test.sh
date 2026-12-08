@@ -184,6 +184,12 @@ grep -q 'without an agent/5- pull request' "$t/comments" || fail "4: reason"
 run FAKE_OPEN= FAKE_MERGED= FAKE_CLOSED=9
 grep -q 'closed without merging' "$t/comments" || fail "4: closed reason"
 grep -q '^move o/r 5 Inbox' "$t/board" || fail "4: card not Inbox"
+# 4a. An older merged PR and a newer open one (second round, #2317): Inbox, not Done. A newer merged PR with an older closed one is Done.
+run FAKE_OPEN=12 FAKE_MERGED=11 FAKE_CLOSED=
+grep -q '^move o/r 5 Inbox' "$t/board" || fail "4a: card not Inbox"
+! grep -q '^move o/r 5 Done' "$t/board" || fail "4a: card Done on an earlier round"
+run FAKE_OPEN= FAKE_MERGED=12 FAKE_CLOSED=9
+grep -q '^move o/r 5 Done' "$t/board" || fail "4b: card not Done"
 # 5. A running branch check (#2134): no fix round, merge, Inbox comment or card move; reviews run; a deferred comment on the PR.
 run FAKE_OPEN=13 FAKE_MERGED= FAKE_CLOSED= FAKE_CHECK=pending
 ! grep -q fix-pr "$t/started" 2>/dev/null || fail "5: fix round while the check runs"

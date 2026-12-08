@@ -30,6 +30,7 @@ class FakeSummaryClient:
             {"number": 1872, "title": "Refresh checkout (#1871)", "body": "Closes #1871.", "merged_at": "2026-11-28T05:00:00Z", "merge_commit_sha": TAG_SHA},
             {"number": 1885, "title": "Security headers (#1884)", "body": "Closes #1884.", "merged_at": "2026-11-28T09:00:00Z", "merge_commit_sha": AFTER_SHA},
         ]
+        self.events = {}
         self.artifacts = {1871: [{"name": "proof", "number": 1}], 1884: []}
         self.install_runs = [{"head_sha": TAG_SHA, "status": "completed", "conclusion": "success", "html_url": "https://run/ic"}]
         self.pinned = [
@@ -56,6 +57,8 @@ class FakeSummaryClient:
         if path.startswith(f"repos/{REPO}/issues/"):
             rest = path[len(f"repos/{REPO}/issues/"):]
             num = int(rest.split("/")[0].split("?")[0])
+            if "/events" in rest:
+                return self.events.get(num, [])
             if "/artifacts" in rest:
                 return self.artifacts.get(num, [])
             return self.issues[num]
@@ -145,6 +148,17 @@ class ReleaseSummaryTests(unittest.TestCase):
         self.assertIn("ready to deploy: yes", body2)
         self.assertIn("(not verified: #1871)", body2)
         self.assertIn("[#1871]", body2)
+
+    def test_old_failed_label_before_the_merge_is_not_listed_but_a_new_one_is(self):
+        label = lambda t: [{"event": "labeled", "label": {"name": "verification-failed"}, "created_at": t}]
+        c = FakeSummaryClient()
+        c.issues[1871]["labels"] = [{"name": "verification-failed"}]
+        c.events[1871] = label("2026-11-20T00:00:00Z")
+        summary = rs.collect_release_status(c, REPO, "rzvdaniel/17", "0.2.200")
+        self.assertEqual(summary["failed"], [])
+        c.events[1871] = label("2026-11-28T06:00:00Z")
+        summary = rs.collect_release_status(c, REPO, "rzvdaniel/17", "0.2.200")
+        self.assertEqual([e["number"] for e in summary["failed"]], [1871])
 
     def test_prod_harm_blocks_deploy(self):
         c = FakeSummaryClient()

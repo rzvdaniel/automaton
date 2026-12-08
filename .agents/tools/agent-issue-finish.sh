@@ -2,7 +2,7 @@
 # Last step of agent-issue.yml (#2034). For each open agent/<N>- PR of the issue (#2120): start the main and security reviews at once, without waiting for CI, and wait for both
 # and CI; if a row other than review/security fails or a review has Important findings, run one fix round (fix-pr.md) that gets both; review the new commits
 # again (the reviewers get the earlier findings and commit), merge through the gate. Then settle the card: it follows its own PR
-# only. Merged -> Done. Anything else (open, closed unmerged, no PR) -> Inbox with a comment naming the failing gate lines.
+# only (a merged PR older than an open or closed one is an earlier round, #2317). Merged -> Done. Anything else (open, closed unmerged, no PR) -> Inbox with a comment naming the failing gate lines.
 # A branch install check of the PR head that is still queued or running (#2134): reviews only, no fix round, merge or Inbox; the PR gets a
 # "deferred" comment, the card stays Running and install-check-finish.py finishes the job when the check completes.
 # STEP=review (reviews and merge only), settle (move the card only) or all (default; tests).
@@ -153,8 +153,9 @@ fi
 [ "$step" = review ] && exit 0
 
 # Settle: the card follows its own PR only.
-merged=$(prs_json merged | head -1)
-if [ -n "$merged" ]; then
+merged=$(prs_json merged | sort -n | tail -1)
+newer=$( { prs_json open; prs_json closed; } | sort -n | tail -1)
+if [ -n "$merged" ] && [ "${newer:-0}" -le "$merged" ]; then
   move_card Done || true
 else
   # A PR whose branch check is running, or that this run left to install-check-finish.py, keeps its card where it is (#2134).

@@ -194,6 +194,10 @@ run_br 20 env   # the real query drops a PR on agent/77-x
 git -C "$t/base" push -q origin origin/main:refs/heads/agent/77-mine
 run_br 21 env
 [ "$(cat "$t/br")" = agent/77-mine ] || { echo "FAIL: existing branch not reused: $(cat "$t/br")"; exit 1; }
+# #2317: a branch whose PR is merged is not reused; a new round starts from main
+printf '#!/bin/sh\ncase "$1 $2" in "pr list") case "$*" in *"--state merged"*) echo "${FAKE_MERGED:-}";; *) echo "${FAKE_PR_HEAD:-}";; esac;; "issue comment") echo "$*" >> "%s/comments";; esac\n' "$t" > "$t/bin/gh"
+run_br 23 env FAKE_MERGED=5
+[ "$(cat "$t/br")" = agent/77-work ] || { echo "FAIL: merged branch reused: $(cat "$t/br")"; exit 1; }
 rc=0; run_br 22 env FAKE_PR_HEAD="#98 (branch issue-77-x)" || rc=$?
 [ "$rc" = 1 ] || { echo "FAIL: wrong-branch PR gave exit $rc"; exit 1; }
 grep -q '#98 (branch issue-77-x)' "$t/comments" || { echo "FAIL: comment lacks PR and branch: $(cat "$t/comments" 2>&1)"; exit 1; }
