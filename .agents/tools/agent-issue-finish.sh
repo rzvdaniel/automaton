@@ -86,8 +86,8 @@ review_piece() {
 ci_wait() { timeout 30m gh pr checks "$1" -R "$repo" --watch >/dev/null 2>&1 || true; }
 gate() { python3 "$tools/merge-gate.py" "$1" --repo "$repo" 2>&1; }
 # non_review_rows: FAIL rows other than review and security (a traceback has no FAIL rows)
-# A hold row (#2118) and an edited-review row are not fixable by a fix round: the PR stays unmerged with the reason.
-non_review_rows() { grep '^FAIL ' <<<"$1" | grep -v -E '^FAIL +(review|security|hold|edited):' || true; }
+# A hold row (#2118), an edited-review row and a mergeable row (conflict with main) are not fixable by a fix round: the PR stays unmerged with the reason.
+non_review_rows() { grep '^FAIL ' <<<"$1" | grep -v -E '^FAIL +(review|security|hold|edited|mergeable):' || true; }
 # important_findings <pr>: the Important findings of the reviews recorded in $work, one line each.
 important_findings() {
   python3 - "$work" "$1" <<'PY'

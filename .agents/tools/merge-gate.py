@@ -343,6 +343,11 @@ def check(pr: dict, patterns: list[str], security: list[str] = (), skip_ci: bool
     lesson = lesson_row(pr)
     if lesson:
         rows.append(lesson)
+    state = pr.get("mergeable")
+    if state == "CONFLICTING":
+        rows.append(("FAIL", "mergeable", "the pull request conflicts with main (GitHub reports CONFLICTING)"))
+    elif state == "UNKNOWN":
+        rows.append(("WAIT", "mergeable", "GitHub is still checking whether the pull request merges (UNKNOWN)"))
     head = pr["headRefOid"]
     paths = pr["paths"]
     # Reviews are records the finish script posts as REVIEWER; free text does not count (#2119).
@@ -490,7 +495,7 @@ def main() -> int:
     if len(args) != 1:
         print(__doc__)
         return 2
-    fields = "number,labels,headRefOid,closingIssuesReferences,baseRefName,author,body,comments,commits"
+    fields = "number,labels,mergeable,headRefOid,closingIssuesReferences,baseRefName,author,body,comments,commits"
     pr = json.loads(gh("pr", "view", args[0], "--json", fields, *repo))
     slug = repo[1] if repo else "{owner}/{repo}"
     pr["reviews"] = fetch_reviews(pr["number"], repo[1] if repo else None)

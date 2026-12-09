@@ -143,6 +143,27 @@ class Waiting(unittest.TestCase):
         self.assertEqual(outcomes(gate.check(pr(self.CODE, [review(verdict="changes")]), PATTERNS)), {"review": "FAIL"})
 
 
+class Mergeable(unittest.TestCase):
+    CODE = ["docs/a.md"]
+
+    def rows(self, state):
+        item = pr(self.CODE)
+        if state:
+            item["mergeable"] = state
+        return outcomes(gate.check(item, PATTERNS))
+
+    def test_conflicting_fails_naming_the_state(self):
+        self.assertEqual(self.rows("CONFLICTING").get("mergeable"), "FAIL")
+        row = [r for r in gate.check({**pr(self.CODE), "mergeable": "CONFLICTING"}, PATTERNS)[1] if r[1] == "mergeable"][0]
+        self.assertIn("CONFLICTING", row[2])
+
+    def test_unknown_waits(self):
+        self.assertEqual(self.rows("UNKNOWN").get("mergeable"), "WAIT")
+
+    def test_mergeable_adds_no_row(self):
+        self.assertNotIn("mergeable", self.rows("MERGEABLE"))
+
+
 class Gate(unittest.TestCase):
     def test_low_passes_without_review(self):
         self.assertEqual(failed(gate.check(pr(["README.md"]), PATTERNS)), [])
