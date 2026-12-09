@@ -373,7 +373,7 @@ jobs:
           FAILED_STEP=$(gh run view "${{ github.run_id }}" --repo "$REPO" --json jobs \
             --jq '[.jobs[] | select(.conclusion == "failure") | .steps[] | select(.conclusion == "failure") | .name][0] // "Release install check"' 2>/dev/null || echo "Release install check")
           FAILED_STEP="$FAILED_STEP" bash scripts/ci/report-install-check-failure.sh
-  # A full check finishes after verification posted the summary; this refreshes it (#2310).
+  # Refreshes the posted summary with the full check result (#2310).
   update-release-summary:
     needs: [openapi, check]
     if: always() && inputs.depth == 'full' && inputs.candidate_run_id == '' && needs.openapi.outputs.version != ''
@@ -390,5 +390,7 @@ jobs:
       - name: Refresh the release summary
         env:
           VERSION: ${{ needs.openapi.outputs.version }}
+          CHECK_RESULT: ${{ needs.check.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN || github.token }}
-        run: python3 .agents/tools/release-summary.py --version "$VERSION" --update-existing
+        run: python3 .agents/tools/release-summary.py --version "$VERSION" --update-existing --full-check-result "$CHECK_RESULT" --full-check-url "$RUN_URL"

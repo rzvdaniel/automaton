@@ -222,6 +222,17 @@ class ReleaseSummaryTests(unittest.TestCase):
         self.assertIn("**Verify run:**", new)
         self.assertEqual(new.count("Install check ("), 2)
 
+    def test_running_full_check_uses_the_passed_job_result(self):
+        c = FakeSummaryClient()
+        c.existing_release_issue = {"number": 1900, "title": "Release 0.2.200", "state": "OPEN", "url": "u"}
+        _, _, old = rs.publish_summary(c, REPO, "rzvdaniel/17", "0.2.200", run_url="https://run/v")
+        c.existing_comments = [{"id": 9, "body": old, "user": {"login": "rzvdaniel-bot"}, "author_association": "COLLABORATOR"}]
+        c.install_runs.insert(0, {"head_sha": AFTER_SHA, "display_title": "Release install check 0.2.200 full", "status": "in_progress", "html_url": "https://run/full"})
+        self.assertTrue(rs.update_install_check(c, REPO, "rzvdaniel/17", "0.2.200", full_override=("failure", "https://run/full")))
+        new = c.updated_comments[-1][1]
+        self.assertIn("(full check failure)**", new)
+        self.assertNotIn("in progress", new)
+
     def test_waiting_for_usage_limit_shows_reset_time_and_is_not_ready(self):
         c = FakeSummaryClient()
         summary = rs.collect_release_status(c, REPO, "rzvdaniel/17", "0.2.200", verify_outcome="failure", limit_resets="18:50 UTC")

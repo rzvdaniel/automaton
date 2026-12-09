@@ -277,6 +277,7 @@ def collect_release_status(
     verify_outcome: str = "success",
     run_url: str = "",
     limit_resets: str = "",
+    full_override: tuple[str, str] | None = None,
 ) -> dict:
     """Gather verification outcomes for all issues shipped in this release (from commits/PRs since the previous tag)."""
     clean, tag = normalize_version(version)
@@ -354,6 +355,8 @@ def collect_release_status(
             not_spot_checked.append(entry)
 
     install_checks = inspect_install_checks(client, repo, tag_sha, clean)
+    if full_override:
+        install_checks["full"] = full_override
     install_check = install_checks["quick"]
     blockers: list[str] = []
     if limit_resets:
@@ -422,9 +425,9 @@ def refresh_install_check_in_body(body: str, summary: dict) -> str:
     return "\n".join(out) + "\n"
 
 
-def update_install_check(client: SummaryClient, repo: str, board: str, version: str, dry_run: bool = False) -> bool:
+def update_install_check(client: SummaryClient, repo: str, board: str, version: str, dry_run: bool = False, full_override: tuple[str, str] | None = None) -> bool:
     """Refresh the posted summary after a full check finishes; False when no summary was posted yet."""
-    summary = collect_release_status(client, repo, board, version)
+    summary = collect_release_status(client, repo, board, version, full_override=full_override)
     issue = client.find_issue_by_title(repo, f"Release {summary['version']}")
     if not issue:
         return False
@@ -577,6 +580,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--verify-outcome", default="success")
     ap.add_argument("--run-url", default="")
     ap.add_argument("--limit-resets", default="", help="UTC time the Claude usage limit resets, while the verification waits for it")
+    ap.add_argument("--full-check-result", default="", help="Result of the running full check job (success, failure, cancelled)")
+    ap.add_argument("--full-check-url", default="")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--ensure-issue", action="store_true", help="Create/pin the Release X.Y.Z issue without posting a summary comment")
     ap.add_argument("--update-existing", action="store_true", help="Only refresh the install check lines of an already posted summary")
@@ -585,7 +590,9 @@ def main(argv: list[str] | None = None) -> int:
 
     client = SummaryClient(os.environ.get("AGENT_GH", "gh"))
     if args.update_existing:
-        updated = update_install_check(client, args.repo, args.board, args.version, dry_run=args.dry_run)
+        result = args.full_check_result.lower()
+        override = None if not result or result == "skipped" else ("passed" if result == "success" else result, args.full_check_url)
+        updated = update_install_check(client, args.repo, args.board, args.version, dry_run=args.dry_run, full_override=override)
         sys.stdout.write("Summary updated\n" if updated else "No posted summary to update\n")
         return 0
     if args.ensure_issue:
