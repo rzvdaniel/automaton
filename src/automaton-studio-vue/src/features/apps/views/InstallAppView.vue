@@ -5,6 +5,7 @@ import { isAxiosError } from 'axios'
 import Button from 'primevue/button'
 import Checkbox from 'primevue/checkbox'
 import InputText from 'primevue/inputtext'
+import AppFilterBar from '../components/AppFilterBar.vue'
 import { useToast } from 'primevue/usetoast'
 import Select from 'primevue/select'
 import { appsService } from '../services/apps.service'
@@ -42,8 +43,6 @@ const tab = ref<'settings' | 'secrets' | 'access'>('settings')
 const filterText = ref('')
 const show = ref<'all' | 'required' | 'filled'>('all')
 const revealed = reactive<Record<string, boolean>>({})
-/** Tells password managers (1Password, LastPass, Bitwarden) the filter box is not a login form. */
-const noAutofill = { 'data-1p-ignore': 'true', 'data-lpignore': 'true', 'data-bwignore': 'true', 'data-form-type': 'other' }
 
 function setTab(next: 'settings' | 'secrets' | 'access') {
   tab.value = next
@@ -184,6 +183,11 @@ const groups = computed(() => {
   }
   return [...result.entries()].sort(([a], [b]) => (a === 'General' ? -1 : b === 'General' ? 1 : a.localeCompare(b))).map(([title, items]) => ({ title, items }))
 })
+const showPills = computed(() => [
+  { value: 'all', label: `All ${counts.value.all}` },
+  { value: 'required', label: `Required ${counts.value.required}` },
+  { value: 'filled', label: `Filled ${counts.value.filled}` },
+])
 const counts = computed(() => ({
   all: rows.value.length,
   required: rows.value.filter((row) => row.required).length,
@@ -293,14 +297,19 @@ const scheduleSummary = (item: { cron?: string | null; timeZone?: string | null;
                 <button type="button" role="tab" class="tab" :class="{ on: tab === 'secrets' }" :aria-selected="tab === 'secrets'" @click="setTab('secrets')">Secrets<span class="cnt">{{ secretItems.length }}</span></button>
                 <button v-if="hasAccess" type="button" role="tab" class="tab" :class="{ on: tab === 'access' }" :aria-selected="tab === 'access'" @click="setTab('access')">Access<span class="cnt">{{ accessCount }}</span></button>
               </div>
-              <div v-if="tab !== 'access'" class="filters">
-                <InputText v-model="filterText" type="search" autocomplete="off" name="install-app-filter" data-testid="install-filter" :placeholder="tab === 'settings' ? 'Filter settings' : 'Filter secrets'" aria-label="Filter" class="filter-box" v-bind="noAutofill" />
-                <div class="seg" role="group" aria-label="Show">
-                  <button type="button" :class="{ on: show === 'all' }" @click="show = 'all'">All {{ counts.all }}</button>
-                  <button type="button" :class="{ on: show === 'required' }" @click="show = 'required'">Required {{ counts.required }}</button>
-                  <button type="button" :class="{ on: show === 'filled' }" @click="show = 'filled'">Filled {{ counts.filled }}</button>
-                </div>
-              </div>
+              <AppFilterBar
+                v-if="tab !== 'access'"
+                v-model:search="filterText"
+                class="filters"
+                label="Filter"
+                group-label="Show"
+                input-name="install-app-filter"
+                input-test-id="install-filter"
+                :placeholder="tab === 'settings' ? 'Filter settings' : 'Filter secrets'"
+                :pills="showPills"
+                :active="(value) => show === value"
+                @select="show = $event as typeof show"
+              />
             </div>
             <p v-if="tab === 'secrets'" class="help m-0">Stored encrypted and never shown again.</p>
             <div class="list" role="tabpanel">
@@ -344,7 +353,7 @@ const scheduleSummary = (item: { cron?: string | null; timeZone?: string | null;
                         :autocomplete="tab === 'secrets' ? 'off' : undefined"
                         :spellcheck="tab === 'secrets' ? false : undefined"
                         :placeholder="'Empty'"
-                        :class="{ 'is-missing': isEmptyRequired(row), masked: tab === 'secrets' && !revealed[row.name] }"
+                        :class="{ 'value-box': true, 'is-missing': isEmptyRequired(row), masked: tab === 'secrets' && !revealed[row.name] }"
                         :disabled="installing"
                         @update:model-value="(value) => setValue(row, String(value ?? ''))"
                       />
@@ -429,17 +438,14 @@ h2 { margin: 0; font-family: var(--display); font-size: 16px; }
 .tab { padding: 0 0 6px; border: 0; border-bottom: 2px solid transparent; background: none; font-family: var(--display); font-weight: 700; font-size: 16px; color: var(--ink-soft); cursor: pointer; }
 .tab.on { color: var(--ink); border-bottom-color: var(--signal); }
 .cnt { font-family: var(--body); font-size: 12px; font-weight: 600; margin-left: 4px; }
-.filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.filter-box { width: 190px; }
-.seg { display: flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
-.seg button { height: 32px; padding: 0 10px; border: 0; background: transparent; color: var(--ink-soft); font-family: inherit; font-size: 12.5px; white-space: nowrap; cursor: pointer; }
-.seg button.on { background: var(--ink); color: var(--paper); }
+.tools .filters { margin-bottom: 0; }
 .list { flex: 1; min-height: 0; overflow: auto; margin: 0 -18px; padding: 0 18px 4px; }
 .grp { position: sticky; top: 0; z-index: 1; background: var(--paper); font-size: 12px; font-weight: 600; color: var(--ink-soft); padding: 10px 0 6px; border-bottom: 1px solid var(--line); }
 .srow { display: grid; grid-template-columns: 220px minmax(0, 1fr) 220px; gap: 14px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--row-line); }
 .sname { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .value { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .value :deep(input) { width: 100%; min-width: 0; }
+.value :deep(input.value-box) { height: 32px; padding: 0 10px; font-size: 13px; }
 .value :deep(input.masked) { -webkit-text-security: disc; }
 .value :deep(input.is-missing) { border-color: var(--signal); box-shadow: 0 0 0 1px var(--signal); }
 .show { border: 0; background: none; color: var(--signal-ink); font-size: 12.5px; cursor: pointer; }
@@ -465,7 +471,6 @@ h2 { margin: 0; font-family: var(--display); font-size: 16px; }
   .row2 { grid-template-columns: 1fr; }
   .srow { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .help { white-space: normal; }
-  .filter-box { width: 100%; }
-  .filters { width: 100%; }
+  .tools .filters { width: 100%; }
 }
 </style>

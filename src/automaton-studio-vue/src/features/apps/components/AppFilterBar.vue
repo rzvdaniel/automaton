@@ -15,6 +15,8 @@ defineProps<{
   placeholder?: string
   /** Show the label as visible text before the chips, so a row of chips reads on purpose. */
   showLabel?: boolean
+  inputName?: string
+  inputTestId?: string
 }>()
 const search = defineModel<string>('search', { default: '' })
 defineEmits<{ select: [value: string] }>()
@@ -25,7 +27,7 @@ defineEmits<{ select: [value: string] }>()
     <label v-if="placeholder" class="apps-search">
       <span class="sr-only">{{ label }}</span>
       <i class="pi pi-search" aria-hidden="true" />
-      <input v-model="search" type="search" :placeholder="placeholder" :aria-label="label" />
+      <input v-model="search" type="search" autocomplete="off" :name="inputName" :data-testid="inputTestId" :placeholder="placeholder" :aria-label="label" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" data-form-type="other" />
     </label>
     <span v-if="showLabel" class="apps-toolbar__label" aria-hidden="true">{{ label }}</span>
     <div class="apps-pills" role="group" :aria-label="groupLabel ?? label">
