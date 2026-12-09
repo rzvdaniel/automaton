@@ -1,18 +1,11 @@
 # Installed as root by update.sh from the verified release bundle at /usr/local/lib/automaton/docker-compose.website.yml (root:root, mode 644).
-# Used only by /usr/local/bin/automaton-deploy-website. It defines website-green alone, so a release tag cannot
-# change what the deploy runs: the downloaded source is the build context and nothing else.
+# Used only by /usr/local/bin/automaton-deploy-website. It defines website-green alone and only runs an image pulled by the script.
 name: automaton-prod
 
 services:
   website-green:
-    build:
-      context: ${AUTOMATON_PRODUCTION_BUILD_CONTEXT:?build context required}
-      dockerfile: docker/Dockerfile.website
-      args:
-        # Set only on the test server (in /opt/automaton/.env); production leaves them empty.
-        VITE_API_BASE_URL: ${AUTOMATON_WEBSITE_API_URL:-}
-        VITE_PUBLIC_SITE_URL: ${AUTOMATON_WEBSITE_SITE_URL:-}
-    image: automaton-prod-website:${AUTOMATON_PRODUCTION_IMAGE_TAG:?image tag required}
+    image: ${AUTOMATON_WEBSITE_IMAGE:?image required}
+    pull_policy: never
     restart: unless-stopped
     logging:
       driver: json-file

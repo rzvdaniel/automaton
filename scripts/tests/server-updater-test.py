@@ -584,6 +584,7 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
     def installed(self, host):
         return {name: (host / name).stat() for name in (
             'usr/local/bin/automaton-deploy-website', 'usr/local/lib/automaton/docker-compose.website.yml',
+            'usr/local/bin/automaton-build-website', 'usr/local/lib/automaton/docker-compose.website-build.yml',
             'etc/sudoers.d/automaton-deploy-website', 'usr/local/bin/automaton-deploy')}
 
     def test_website_host_installs_the_deploy_step_from_the_verified_bundle(self):
@@ -592,16 +593,19 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         files = {name: stat.st_mode & 0o777 for name, stat in self.installed(host).items()}
         self.assertEqual(files, {'usr/local/bin/automaton-deploy-website': 0o755, 'usr/local/lib/automaton/docker-compose.website.yml': 0o644,
+                                 'usr/local/bin/automaton-build-website': 0o755, 'usr/local/lib/automaton/docker-compose.website-build.yml': 0o644,
                                  'etc/sudoers.d/automaton-deploy-website': 0o440, 'usr/local/bin/automaton-deploy': 0o755})
         for stat in self.installed(host).values():
             self.assertEqual((stat.st_uid, stat.st_gid), (0, 0))
         self.assertEqual((host / 'usr/local/bin/automaton-deploy-website').read_bytes(), (REPO / 'docker/production-host/automaton-deploy-website').read_bytes())
         self.assertEqual((host / 'etc/sudoers.d/automaton-deploy-website').read_text(),
-                         'deployer ALL=(root) NOPASSWD: /usr/local/bin/automaton-deploy-website\n')
+                         'deployer ALL=(root) NOPASSWD: /usr/local/bin/automaton-deploy-website\n'
+                         'deployer ALL=(root) NOPASSWD: /usr/local/bin/automaton-build-website\n')
         forced = (host / 'usr/local/bin/automaton-deploy').read_text()
         self.assertIn(r'^sudo\ /usr/bin/bash\ /opt/automaton-server/update\.sh\ --version\ server-v[0-9]+\.[0-9]+\.[0-9]+$', forced)
-        self.assertIn(r'^sudo\ /usr/local/bin/automaton-deploy-website\ [0-9]+\.[0-9]+\.[0-9]+$', forced)
-        self.assertEqual(sorted(path.name for path in (host / 'usr/local/bin').iterdir()), ['automaton-deploy', 'automaton-deploy-website'])
+        self.assertIn(r'^sudo\ /usr/local/bin/automaton-deploy-website\ [0-9a-f]{40}\ [0-9a-f]{40}\ sha256:[0-9a-f]{64}$', forced)
+        self.assertIn(r'^sudo\ /usr/local/bin/automaton-build-website\ [0-9]+\.[0-9]+\.[0-9]+$', forced)
+        self.assertEqual(sorted(path.name for path in (host / 'usr/local/bin').iterdir()), ['automaton-build-website', 'automaton-deploy', 'automaton-deploy-website'])
         self.assertEqual(sorted(path.name for path in (host / 'etc/sudoers.d').iterdir()), ['automaton-deploy-website'])
 
     def test_forced_command_is_only_rewritten_when_it_exists(self):

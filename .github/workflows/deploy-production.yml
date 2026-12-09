@@ -47,9 +47,19 @@ jobs:
             echo "[Full release report]($url)"
           } >> "$GITHUB_STEP_SUMMARY"
 
+  website-image:
+    name: Build website image
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/website-image.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      version: ${{ inputs.version }}
+
   deploy:
     name: Deploy ${{ inputs.version }}
-    needs: report
+    needs: [report, website-image]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -110,12 +120,13 @@ jobs:
             -o UserKnownHostsFile="$dir/known_hosts" "$PROD_SSH_USER@$PROD_SSH_HOST" \
             "sudo /usr/bin/bash /opt/automaton-server/update.sh --version server-v$VERSION"
 
-      # The website is not part of the server bundle. The root-owned host script resolves the tag to a commit, checks
-      # that it is on main and builds the website from that exact commit with its own compose file. Nothing from the
-      # tag is executed, and /opt/automaton is never touched.
+      # The website is not part of the server bundle. The image was built on GitHub before the approval; the root-owned
+      # host script only pulls it, after checking both commits are on main. /opt/automaton is never touched.
       - name: Update the website
         env:
-          VERSION: ${{ inputs.version }}
+          MAIN_SHA: ${{ needs.website-image.outputs.main_sha }}
+          DOCS_SHA: ${{ needs.website-image.outputs.docs_sha }}
+          IMAGE_DIGEST: ${{ needs.website-image.outputs.digest }}
           PROD_SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
           PROD_SSH_USER: ${{ secrets.PROD_SSH_USER }}
           PROD_SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
@@ -127,10 +138,9 @@ jobs:
           trap 'rm -rf "$dir"' EXIT
           printf '%s\n' "$PROD_SSH_KEY" > "$dir/key"
           printf '%s\n' "$PROD_SSH_KNOWN_HOSTS" > "$dir/known_hosts"
-          # The host downloads the tag's source from GitHub itself; nothing from this runner is executed there.
           ssh -n -i "$dir/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$dir/known_hosts" "$PROD_SSH_USER@$PROD_SSH_HOST" \
-            "sudo /usr/local/bin/automaton-deploy-website $VERSION"
+            "sudo /usr/local/bin/automaton-deploy-website $MAIN_SHA $DOCS_SHA $IMAGE_DIGEST"
 
       - name: Check the public routes
         run: |
