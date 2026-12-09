@@ -13,7 +13,7 @@ import subprocess
 import sys
 
 REPORT_TITLE = re.compile(r"^Report (\d{4}-\d{2}-\d{2})$")
-WATCHED_RUNS = ["Release install check", "Verify release", "Security full scan", "Publish Automaton Server"]
+WATCHED_RUNS = ["Release install check", "Verify release", "Security full scan", "Release"]
 UNREADABLE = "Could not be read this time; check the workflow run."
 
 

@@ -20,7 +20,7 @@ on:
         description: 'Drill: server release to install (default: the newest)'
         required: false
   workflow_run:
-    workflows: ['Publish Automaton Server']
+    workflows: ['Release']
     types: [completed]
 permissions:
   contents: read

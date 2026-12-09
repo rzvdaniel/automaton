@@ -21,7 +21,7 @@ if [[ "$ISSUE_LABEL" == nightly-check ]]; then
     EXPECTED='The nightly `Release install check` (`depth: full`, `mode=all`) passes.'
     DONE='The root cause is fixed and the next nightly run passes.'
 else
-    STEPS='1. `Publish Automaton Server` built candidate images and `candidate-bundle` from `'"$COMMIT_SHA"'`.
+    STEPS='1. `Release` built candidate images and `candidate-bundle` from `'"$COMMIT_SHA"'`.
 2. `Release install check` (`mode=all`) ran upgrade, fresh install, scans, Studio smoke check, and backup/restore on a throwaway Hetzner server.'
     EXPECTED='The candidate `Release install check` (`mode=all`) passes before the release is published.'
     DONE='The root cause is fixed and a release candidate passes `Release install check` (`mode=all`).'

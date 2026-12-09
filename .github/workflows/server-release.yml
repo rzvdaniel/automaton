@@ -1,4 +1,6 @@
-name: Publish Automaton Server
+name: Release
+# Ships the whole release: API, Worker and Studio images, the install bundle, the CLI downloads, and the NuGet publish when the CLI changed.
+# The file name server-release.yml and the server-v* tags are kept on purpose; only this display name changed (#2301).
 on:
   workflow_dispatch:
     inputs:
