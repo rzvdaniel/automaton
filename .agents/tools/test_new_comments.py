@@ -48,5 +48,37 @@ class Kinds(unittest.TestCase):
         self.assertEqual(nc.count(d), 0)
 
 
+class LiveBody(unittest.TestCase):
+    def fake(self, code, out="", err=""):
+        return lambda *a, **k: type("R", (), {"returncode": code, "stdout": out, "stderr": err})()
+
+    def test_reads_current_description_not_event(self):
+        body = nc.live_body(7, self.fake(0, "Comments: fixed\n"))
+        self.assertEqual(nc.check(FOUR, body)[0], 0)
+
+    def test_failed_lookup_raises(self):
+        with self.assertRaises(RuntimeError):
+            nc.live_body(7, self.fake(1, err="boom"))
+
+    def test_main_fails_when_lookup_fails(self):
+        import os
+        old = os.environ.get("PR_NUMBER")
+        os.environ["PR_NUMBER"] = "7"
+        orig = nc.live_body
+        nc.live_body = lambda pr: (_ for _ in ()).throw(RuntimeError("no"))
+        try:
+            self.assertEqual(nc.main(), 1)
+        finally:
+            nc.live_body = orig
+            os.environ.pop("PR_NUMBER") if old is None else os.environ.__setitem__("PR_NUMBER", old)
+
+
+class Workflow(unittest.TestCase):
+    def test_workflow_does_not_read_event_body(self):
+        text = Path(__file__).parents[2].joinpath(".github/workflows/comment-check.yml").read_text()
+        self.assertNotIn("pull_request.body", text)
+        self.assertIn("PR_NUMBER", text)
+
+
 if __name__ == "__main__":
     unittest.main()

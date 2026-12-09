@@ -56,11 +56,24 @@ def check(diff, body):
     return 1, f"{n} comment lines added (limit {LIMIT}). Remove comments that restate the code, or add a line 'Comments: <why>' to the PR description."
 
 
+def live_body(pr, run=subprocess.run):
+    r = run(["gh", "pr", "view", str(pr), "--json", "body", "--jq", ".body"], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"could not read the description of PR {pr}: {(r.stderr or '').strip()}")
+    return r.stdout
+
+
 def main():
     base = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("BASE_SHA", "origin/main")
     head = sys.argv[2] if len(sys.argv) > 2 else os.environ.get("HEAD_SHA", "HEAD")
     diff = subprocess.run(["git", "diff", "-U0", f"{base}...{head}"], capture_output=True, text=True, check=True).stdout
-    code, msg = check(diff, os.environ.get("PR_BODY", ""))
+    pr = os.environ.get("PR_NUMBER")
+    try:
+        body = live_body(pr) if pr else os.environ.get("PR_BODY", "")
+    except RuntimeError as e:
+        print(e)
+        return 1
+    code, msg = check(diff, body)
     print(msg)
     return code
 
