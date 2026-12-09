@@ -1,0 +1,61 @@
+name: PR sweeper
+
+# Keeps open agent PRs moving without anyone watching (#2075): updates branches behind
+# their base, reruns failed checks once per commit, and after a second failure or on a
+# merge conflict comments on the PR and the linked issue and moves the linked card to
+# Inbox. Never merges; review queueing is agent-pr-review.yml's job.
+#
+# Self-hosted on purpose: the Inbox move needs the machine's login (a workflow
+# GITHUB_TOKEN cannot move user-board cards), like install-check-finish.yml. The checkout
+# is always a trusted ref (main on schedule/push, the chosen branch on manual dispatch):
+# this workflow has no pull_request trigger and never checks out PR branches.
+on:
+  schedule:
+    - cron: '53 4 * * *'
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 'Sweep only this PR number (testing; empty sweeps all open agent PRs)'
+        required: false
+        default: ''
+      apply:
+        description: 'Change things (true) or dry-run (false, the default)'
+        required: false
+        default: 'false'
+
+run-name: "PR sweep${{ inputs.pr && format(' #{0}', inputs.pr) || '' }}"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-sweeper
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    runs-on: [self-hosted, agent]
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Sweep open agent PRs
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PR: ${{ inputs.pr }}
+          APPLY: ${{ inputs.apply }}
+        run: |
+          set -euo pipefail
+          args=(--run-url "$RUN_URL")
+          # A targeted dispatch follows up after an update (one run shows update plus
+          # rerun); full sweeps never wait, the triggers follow up soon enough.
+          [[ -n "$PR" ]] && args+=(--pr "$PR" --follow-up-minutes 25)
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" && "$APPLY" != "true" ]]; then
+            echo "dry run (dispatch without apply=true)"
+          else
+            args+=(--apply)
+          fi
+          python3 .agents/tools/pr-sweeper.py "${args[@]}"
