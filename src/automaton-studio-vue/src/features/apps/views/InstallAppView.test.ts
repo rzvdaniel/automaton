@@ -228,6 +228,7 @@ describe('InstallAppView', () => {
     expect(wrapper.find('input[type="password"]').exists()).toBe(false)
     const box = wrapper.get('#secrets-ADMIN_TOKEN')
     expect(box.attributes('autocomplete')).toBe('off')
+    expect(box.attributes('spellcheck')).toBe('false')
     expect(box.classes()).toContain('masked')
     expect((wrapper.get('[data-testid="install-filter"]').element as HTMLInputElement).value).toBe('')
 

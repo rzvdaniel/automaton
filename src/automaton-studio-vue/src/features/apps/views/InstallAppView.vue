@@ -342,6 +342,7 @@ const scheduleSummary = (item: { cron?: string | null; timeZone?: string | null;
                         :id="`${tab}-${row.name}`"
                         :model-value="valueOf(row)"
                         :autocomplete="tab === 'secrets' ? 'off' : undefined"
+                        :spellcheck="tab === 'secrets' ? false : undefined"
                         :placeholder="'Empty'"
                         :class="{ 'is-missing': isEmptyRequired(row), masked: tab === 'secrets' && !revealed[row.name] }"
                         :disabled="installing"
