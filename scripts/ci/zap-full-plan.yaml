@@ -60,12 +60,12 @@ jobs:
       maxDuration: 10
   - type: activeScan
     parameters:
-      context: studio
-      user: ci-admin
+      context: api
       maxScanDurationInMins: 30
   - type: activeScan
     parameters:
-      context: api
+      context: studio
+      user: ci-admin
       maxScanDurationInMins: 30
   - type: export
     parameters:
