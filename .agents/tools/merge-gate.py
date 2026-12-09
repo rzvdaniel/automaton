@@ -37,7 +37,7 @@ CLOSING_NUM = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)"
 PART_OF = re.compile(r"\bpart of\s+#\d+", re.I)
 CLOSING = re.compile(r"\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\s+#\d+", re.I)
 GREEN = {"SUCCESS", "SKIPPED", "NEUTRAL"}
-FULL_SCAN_PATHS = re.compile(r"^(scripts/ci/(release-full-scan|report-full-scan-failure|full-scan-freshness|zap-full-plan|scan-report|scan-allowlist|api-scan-exclude)|\.github/workflows/security-full-scan)")
+FULL_SCAN_PATHS = re.compile(r"^(scripts/ci/(release-full-scan|report-full-scan-failure|full-scan-freshness|zap-full-plan|scan-report|zap-exit|scan-cleanup|release-install-check|scan-allowlist|api-scan-exclude)|\.github/workflows/security-full-scan)")
 # A pull request that deletes more than this many lines of src/ (or removes a project) is high: a revert brings the
 # code back but not what ran in between.
 REMOVAL_LINES = 500

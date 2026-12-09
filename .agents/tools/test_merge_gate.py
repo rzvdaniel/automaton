@@ -127,6 +127,11 @@ class FullScan(unittest.TestCase):
     def rows(self, runs, body=BODY):
         return outcomes(gate.check(dict(pr(self.PATHS, body=body), scan_runs=runs), REAL))
 
+    def test_scan_helper_scripts_need_a_scan_too(self):
+        for path in ("scripts/ci/zap-exit.sh", "scripts/ci/scan-cleanup.sh", "scripts/ci/release-install-check.sh"):
+            rows = outcomes(gate.check(dict(pr([path], body=BODY), scan_runs=[]), REAL))
+            self.assertEqual(rows.get("full-scan"), "FAIL", path)
+
     def test_blocks_without_a_passing_scan_of_the_commit(self):
         self.assertEqual(self.rows([]).get("full-scan"), "FAIL")
         self.assertEqual(self.rows([{"display_title": "Security full scan (scripts " + OLD + ")", "conclusion": "success"}]).get("full-scan"), "FAIL")
