@@ -438,7 +438,8 @@ h2 { margin: 0; font-family: var(--display); font-size: 16px; }
 .tab { padding: 0 0 6px; border: 0; border-bottom: 2px solid transparent; background: none; font-family: var(--display); font-weight: 700; font-size: 16px; color: var(--ink-soft); cursor: pointer; }
 .tab.on { color: var(--ink); border-bottom-color: var(--signal); }
 .cnt { font-family: var(--body); font-size: 12px; font-weight: 600; margin-left: 4px; }
-.tools .filters { margin-bottom: 0; }
+.tools .filters { margin-bottom: 0; width: 100%; flex-wrap: nowrap; }
+.tools .filters :deep(.apps-search) { flex: 0 1 240px; }
 .list { flex: 1; min-height: 0; overflow: auto; margin: 0 -18px; padding: 0 18px 4px; }
 .grp { position: sticky; top: 0; z-index: 1; background: var(--paper); font-size: 12px; font-weight: 600; color: var(--ink-soft); padding: 10px 0 6px; border-bottom: 1px solid var(--line); }
 .srow { display: grid; grid-template-columns: 220px minmax(0, 1fr) 220px; gap: 14px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--row-line); }
@@ -471,6 +472,5 @@ h2 { margin: 0; font-family: var(--display); font-size: 16px; }
   .row2 { grid-template-columns: 1fr; }
   .srow { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .help { white-space: normal; }
-  .tools .filters { width: 100%; }
 }
 </style>
