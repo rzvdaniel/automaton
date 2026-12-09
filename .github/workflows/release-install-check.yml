@@ -1,4 +1,5 @@
 name: Release install check
+run-name: Release install check ${{ inputs.version || 'latest' }} ${{ inputs.depth || 'quick' }}
 # Installs each published server release on a throwaway Hetzner server (separate project "automaton-ci"), checks it by
 # script, installs the previous release and upgrades it, restores a backup of one install onto a fresh install of the
 # same server (rebuilt, so one server per run), then deletes it. Needs the repository secrets
@@ -372,3 +373,24 @@ jobs:
           FAILED_STEP=$(gh run view "${{ github.run_id }}" --repo "$REPO" --json jobs \
             --jq '[.jobs[] | select(.conclusion == "failure") | .steps[] | select(.conclusion == "failure") | .name][0] // "Release install check"' 2>/dev/null || echo "Release install check")
           FAILED_STEP="$FAILED_STEP" bash scripts/ci/report-install-check-failure.sh
+  # Refreshes the posted summary with the full check result (#2310).
+  update-release-summary:
+    needs: [openapi, check]
+    if: always() && inputs.depth == 'full' && inputs.candidate_run_id == '' && needs.openapi.outputs.version != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Refresh the release summary
+        env:
+          VERSION: ${{ needs.openapi.outputs.version }}
+          CHECK_RESULT: ${{ needs.check.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN || github.token }}
+        run: python3 .agents/tools/release-summary.py --version "$VERSION" --update-existing --full-check-result "$CHECK_RESULT" --full-check-url "$RUN_URL"

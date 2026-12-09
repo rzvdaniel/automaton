@@ -79,4 +79,9 @@ bash -n "$two_factor" || fail_test 'two-factor-check.sh must parse'
 code=$(source <(sed -n '/^totp() {/,/^}/p' "$two_factor"); totp GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ)
 [[ "$code" =~ ^[0-9]{6}$ ]] || fail_test 'totp must print six digits'
 
+# 4. A full run names its depth in the run title and refreshes the release summary when it ends (#2310).
+grep -q "^run-name: .*inputs.depth || 'quick'" "$workflow" || fail_test 'the run title must carry the depth'
+grep -q 'release-summary.py --version "\$VERSION" --update-existing' "$workflow" || fail_test 'a full run must refresh the release summary'
+[[ $(sed -n '/^  update-release-summary:/,$p' "$workflow") == *"inputs.depth == 'full'"* ]] || fail_test 'only a full run refreshes the summary'
+
 echo 'install-check-depth-test: ok'

@@ -192,6 +192,47 @@ class ReleaseSummaryTests(unittest.TestCase):
         self.assertFalse(summary2["ready"])
         self.assertIn("install check failure", summary2["ready_reason"])
 
+    def test_summary_shows_quick_and_full_install_check_from_a_later_commit(self):
+        c = FakeSummaryClient()
+        c.install_runs.insert(0, {"head_sha": AFTER_SHA, "display_title": "Release install check 0.2.200 full", "status": "completed", "conclusion": "failure", "html_url": "https://run/full"})
+        summary, _, body = rs.publish_summary(c, REPO, "rzvdaniel/17", "0.2.200")
+        self.assertTrue(summary["ready"])
+        self.assertIn("(full check failure)", body)
+        self.assertIn("- **Install check (quick):** [passed](https://run/ic)", body)
+        self.assertIn("- **Install check (full):** [failure](https://run/full)", body)
+
+    def test_full_check_not_run_and_other_version_ignored(self):
+        c = FakeSummaryClient()
+        c.install_runs.insert(0, {"head_sha": AFTER_SHA, "display_title": "Release install check 0.2.199 full", "status": "completed", "conclusion": "failure", "html_url": "https://run/old"})
+        body = rs.render_summary_comment(rs.collect_release_status(c, REPO, "rzvdaniel/17", "0.2.200"), REPO)
+        self.assertIn("- **Install check (full):** not run", body)
+        self.assertNotIn("full check", body.split("###")[0])
+
+    def test_finished_full_check_updates_the_posted_summary_only_in_its_lines(self):
+        c = FakeSummaryClient()
+        c.existing_release_issue = {"number": 1900, "title": "Release 0.2.200", "state": "OPEN", "url": "u"}
+        _, _, old = rs.publish_summary(c, REPO, "rzvdaniel/17", "0.2.200", run_url="https://run/v")
+        c.existing_comments = [{"id": 9, "body": old, "user": {"login": "rzvdaniel-bot"}, "author_association": "COLLABORATOR"}]
+        c.install_runs.insert(0, {"head_sha": AFTER_SHA, "display_title": "Release install check 0.2.200 full", "status": "completed", "conclusion": "failure", "html_url": "https://run/full"})
+        self.assertTrue(rs.update_install_check(c, REPO, "rzvdaniel/17", "0.2.200"))
+        comment_id, new = c.updated_comments[-1]
+        self.assertEqual(comment_id, 9)
+        self.assertIn("(full check failure)**", new)
+        self.assertIn("[failure](https://run/full)", new)
+        self.assertIn("**Verify run:**", new)
+        self.assertEqual(new.count("Install check ("), 2)
+
+    def test_running_full_check_uses_the_passed_job_result(self):
+        c = FakeSummaryClient()
+        c.existing_release_issue = {"number": 1900, "title": "Release 0.2.200", "state": "OPEN", "url": "u"}
+        _, _, old = rs.publish_summary(c, REPO, "rzvdaniel/17", "0.2.200", run_url="https://run/v")
+        c.existing_comments = [{"id": 9, "body": old, "user": {"login": "rzvdaniel-bot"}, "author_association": "COLLABORATOR"}]
+        c.install_runs.insert(0, {"head_sha": AFTER_SHA, "display_title": "Release install check 0.2.200 full", "status": "in_progress", "html_url": "https://run/full"})
+        self.assertTrue(rs.update_install_check(c, REPO, "rzvdaniel/17", "0.2.200", full_override=("failure", "https://run/full")))
+        new = c.updated_comments[-1][1]
+        self.assertIn("(full check failure)**", new)
+        self.assertNotIn("in progress", new)
+
     def test_waiting_for_usage_limit_shows_reset_time_and_is_not_ready(self):
         c = FakeSummaryClient()
         summary = rs.collect_release_status(c, REPO, "rzvdaniel/17", "0.2.200", verify_outcome="failure", limit_resets="18:50 UTC")
