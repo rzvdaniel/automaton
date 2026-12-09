@@ -15,7 +15,7 @@ on:
         description: 'Release or candidate version, e.g. 0.2.195 (default: the newest server release)'
         required: false
       candidate_run_id:
-        description: 'Run ID of Publish Automaton Server containing candidate-bundle (empty: check a published release)'
+        description: 'Run ID of Release containing candidate-bundle (empty: check a published release)'
         required: false
       candidate_sha:
         description: 'Commit SHA of the candidate release (required when candidate_run_id is set)'
