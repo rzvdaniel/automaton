@@ -153,22 +153,15 @@ jobs:
           export SCAN_STAGE_FILE="$RUNNER_TEMP/scan-stage" API_SPEC="$RUNNER_TEMP/openapi/openapi.json" FAILING_JSON="$RUNNER_TEMP/failing.json"
           echo "- OpenAPI file: $(jq '.paths | length' "$API_SPEC") paths" >> "$GITHUB_STEP_SUMMARY"
           bash scripts/ci/release-install-check.sh fullscan
-      # One issue per new high finding: a finding that already has an issue (open or closed) is not filed again.
+      # Findings go to the private reports repository so a high finding is not public before it is fixed (#2368).
       - name: File an issue for each new finding
         if: always() && !cancelled()
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           OWNER: ${{ github.repository_owner }}
-        run: |
-          set -uo pipefail
-          [[ -s "$RUNNER_TEMP/failing.json" ]] || exit 0
-          jq -c '.[]' "$RUNNER_TEMP/failing.json" | while read -r f; do
-            title="Full scan finding: $(jq -r '"\(.title) on \(.where)"' <<< "$f")"
-            title="${title:0:200}"
-            if gh issue list --state all --search "\"$title\" in:title" --json title --jq '.[].title' | grep -qxF -- "$title"; then echo "Known: $title"; continue; fi
-            gh issue create --title "$title" --assignee "$OWNER" \
-              --body "The weekly signed-in full scan (version $VERSION) found: $(jq -r '"\(.level) \(.title), rule \(.id), at \(.where)"' <<< "$f"). Run: $RUN_URL. Move this card to Inbox on board 17." || true
-          done
+          REPORTS_REPO: ${{ github.repository_owner }}/automaton-reports
+          AGENT_GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
+        run: FAILING_JSON="$RUNNER_TEMP/failing.json" bash scripts/ci/file-full-scan-findings.sh
       - name: Report a scan that could not run
         if: failure() && !cancelled()
         env:
