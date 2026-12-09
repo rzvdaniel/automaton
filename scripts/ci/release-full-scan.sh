@@ -59,6 +59,13 @@ text = text.replace("__DOMAIN_RX__", d.replace(".", "[.]")).replace("__DOMAIN__"
 open(sys.argv[2], "w", encoding="utf-8").write(text)
 PY
 
+# Status codes of the spec's parameterless GET endpoints with the scan's key, before ZAP starts: counts only, never bodies (#2351).
+probe=$(jq -r '.paths | to_entries[] | select(.key | test("[{]") | not) | select(.value.get != null) | .key' "$work/openapi.json" | head -n 40 | while read -r p; do
+    curl -s -o /dev/null -m 15 -w '%{http_code}\n' -H "Authorization: Bearer $key" "https://api.$domain$p" || echo 000
+done | sort | uniq -c | awk '{printf "%s x %s; ", $2, $1}')
+echo "Key probe on the API (status x requests): ${probe:-none}"
+[[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || printf -- '- Key probe on the API (status x requests): %s\n' "${probe:-none}" >> "$GITHUB_STEP_SUMMARY"
+
 rc=0
 [[ -z "${SCAN_STAGE_FILE:-}" ]] || echo not-reported > "$SCAN_STAGE_FILE"
 # The credentials reach ZAP as environment variables, never in the plan file or its log.
