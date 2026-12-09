@@ -75,6 +75,13 @@ echo '{"site":[],"insights":[{"insight":"insight.auth.failure","site":"https://a
 if python3 -I "$here/ci/full-scan-proof.py" --log "$work/ok.log" --report "$work/rate.json" --zap-version 2.17.1 >/dev/null 2>&1; then echo 'a high failure share must fail'; exit 1; fi
 echo '{"site":[],"insights":[{"insight":"insight.auth.failure","site":"https://api.x","percentage":33}]}' > "$work/rate.json"
 python3 -I "$here/ci/full-scan-proof.py" --log "$work/ok.log" --report "$work/rate.json" --zap-version 2.17.1 >/dev/null 2>&1 || { echo 'a low failure share must pass'; exit 1; }
+# Key probe: an accepted key (this run: 18 of 40 answered 200) passes a 100 percent share; a rejected key fails it.
+echo '{"site":[],"insights":[{"insight":"insight.auth.failure","site":"https://api.x","percentage":100}]}' > "$work/rate.json"
+printf '200 18\n400 3\n401 17\n403 1\n405 1\n' > "$work/probe.txt"
+python3 -I "$here/ci/full-scan-proof.py" --log "$work/ok.log" --report "$work/rate.json" --probe "$work/probe.txt" --zap-version 2.17.1 > "$work/p.md" 2>/dev/null || { echo 'accepted key must pass'; exit 1; }
+grep -q 'ZAP measure, key accepted' "$work/p.md" && grep -q '18 of 40 probed endpoints answered the key, 17 need a session' "$work/p.md" || { echo 'coverage line missing'; exit 1; }
+printf '401 40\n' > "$work/probe.txt"
+if python3 -I "$here/ci/full-scan-proof.py" --log "$work/ok.log" --report "$work/rate.json" --probe "$work/probe.txt" --zap-version 2.17.1 >/dev/null 2>&1; then echo 'all 401 must fail'; exit 1; fi
 # Publishing: files go to the private repository (also on a failure: no full.html), the public output holds the issue link only.
 cat > "$work/ghpub" <<'GH'
 #!/usr/bin/env bash

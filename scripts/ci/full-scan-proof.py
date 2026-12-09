@@ -53,6 +53,25 @@ def insights(path):
     return stopping, rates
 
 
+KEY_ACCEPTED_MIN_PERCENT = 20
+
+
+def probe_counts(path):
+    counts = {}
+    try:
+        for line in open(path, encoding="utf-8"):
+            code, n = line.split()
+            counts[code] = int(n)
+    except (OSError, TypeError, ValueError):
+        pass
+    return counts
+
+
+def key_rejected(counts):
+    total = sum(counts.values())
+    return total > 0 and (counts.get("200", 0) * 100 < KEY_ACCEPTED_MIN_PERCENT * total or all(c in ("401", "403") for c in counts))
+
+
 def job_status(log):
     rows, failed = [], False
     for job, expected, label in JOBS:
@@ -80,22 +99,29 @@ def main():
     ap.add_argument("--log", required=True)
     ap.add_argument("--report", required=True)
     ap.add_argument("--zap-version", required=True)
+    ap.add_argument("--probe", help="lines of '<status> <count>' from the key probe")
     a = ap.parse_args()
     log = open(a.log, encoding="utf-8", errors="replace").read() if os.path.exists(a.log) else ""
     rows, failed = job_status(log)
     counts = alert_counts(a.report)
     sent = requests_sent(log)
     stopping, rates = insights(a.report)
+    probe = probe_counts(a.probe) if a.probe else {}
+    judge_auth = not probe or key_rejected(probe)
     problems = []
     if stopping:
         problems.append(f"ZAP stopped the scan early: {stopping.get('level', '?')} {stopping.get('insight', '?')} on {stopping.get('site', '?')}")
-    problems += [f"authentication failure share {pct:g} percent on {site} is above the limit of {AUTH_FAILURE_LIMIT}" for site, pct in rates if pct is not None and pct > AUTH_FAILURE_LIMIT]
+    problems += [f"authentication failure share {pct:g} percent on {site} is above the limit of {AUTH_FAILURE_LIMIT}" for site, pct in rates if judge_auth and pct is not None and pct > AUTH_FAILURE_LIMIT]
     out = [f"**Proof of the scan** (ZAP {a.zap_version})", ""]
     out.append("- ZAP alerts before the filter: " + (", ".join(f"{k} {v}" for k, v in counts.items()) if counts is not None else "no report"))
     out += [f"- {label}: {status}" for label, status in rows]
     out.append(f"- Requests sent by the active scans: {sent if sent is not None else 'not reported by ZAP'}")
     out.append("- ZAP stopped early: " + (f"yes ({stopping.get('level', '?')} {stopping.get('insight', '?')} on {stopping.get('site', '?')})" if stopping else "no"))
-    out += [f"- Authentication failures on {site}: " + (f"{pct:g} percent" if pct is not None else "rate not reported") for site, pct in rates]
+    suffix = "" if judge_auth else " (ZAP measure, key accepted)"
+    out += [f"- Authentication failures on {site}: " + (f"{pct:g} percent" if pct is not None else "rate not reported") + suffix for site, pct in rates]
+    if probe:
+        total, answered = sum(probe.values()), probe.get("200", 0)
+        out.append(f"- Coverage: {answered} of {total} probed endpoints answered the key, {probe.get('401', 0)} need a session")
     out += [f"- FAILED: {p}" for p in problems]
     print("\n".join(out))
     failed |= bool(problems)

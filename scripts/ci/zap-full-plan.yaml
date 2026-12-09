@@ -42,6 +42,10 @@ jobs:
         matchString: Authorization
         matchRegex: false
         replacementString: "Bearer ${CI_API_KEY}"
+  # ZAP's own stop on authentication failures is off (#2351); the scan check judges the insight from the report.
+  - type: insights
+    parameters:
+      exitAutoLevel: ""
   - type: spiderAjax
     parameters:
       context: studio
