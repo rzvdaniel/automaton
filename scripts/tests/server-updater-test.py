@@ -603,7 +603,7 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
                          'deployer ALL=(root) NOPASSWD: /usr/local/bin/automaton-build-website\n')
         forced = (host / 'usr/local/bin/automaton-deploy').read_text()
         self.assertIn(r'^sudo\ /usr/bin/bash\ /opt/automaton-server/update\.sh\ --version\ server-v[0-9]+\.[0-9]+\.[0-9]+$', forced)
-        self.assertIn(r'^sudo\ /usr/local/bin/automaton-deploy-website\ [0-9a-f]{40}\ [0-9a-f]{40}$', forced)
+        self.assertIn(r'^sudo\ /usr/local/bin/automaton-deploy-website\ [0-9a-f]{40}\ [0-9a-f]{40}\ sha256:[0-9a-f]{64}$', forced)
         self.assertIn(r'^sudo\ /usr/local/bin/automaton-build-website\ [0-9]+\.[0-9]+\.[0-9]+$', forced)
         self.assertEqual(sorted(path.name for path in (host / 'usr/local/bin').iterdir()), ['automaton-build-website', 'automaton-deploy', 'automaton-deploy-website'])
         self.assertEqual(sorted(path.name for path in (host / 'etc/sudoers.d').iterdir()), ['automaton-deploy-website'])
