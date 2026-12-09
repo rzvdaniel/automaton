@@ -870,8 +870,8 @@ services:
       RateLimiting__PublicAppControllerExecution__PermitLimit: "1000000"
       RateLimiting__PublicAppFlowExecution__PermitLimit: "1000000"
       RateLimiting__PublicAppStepExecution__PermitLimit: "1000000"
-  RateLimiting__ActionWebhookCall__PermitLimit: "1000000"
-  RateLimiting__PublicMarketplaceAppLaunch__PermitLimit: "1000000"
+      RateLimiting__ActionWebhookCall__PermitLimit: "1000000"
+      RateLimiting__PublicMarketplaceAppLaunch__PermitLimit: "1000000"
 YAML
 docker compose --project-directory /opt/automaton-server --env-file /opt/automaton-server/release.env --env-file /opt/automaton-server/.env -f /opt/automaton-server/compose.yaml -f /root/ci-scan-ratelimit.yaml up -d --no-deps api' \
         || fail "$1: could not raise API rate limits for the CI scan"
