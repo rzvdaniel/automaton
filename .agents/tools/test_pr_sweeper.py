@@ -133,5 +133,44 @@ class Markers(unittest.TestCase):
         self.assertIn("checks", marker)
 
 
+class SweepPr(unittest.TestCase):
+    def sweep(self, comments):
+        reruns = []
+        runs = [{"name": n, "status": "completed", "conclusion": "failure",
+                 "html_url": f"https://github.com/o/r/actions/runs/123/job/{i}"} for i, n in enumerate(["A", "B"])]
+
+        def api(path, *extra):
+            if "comments" in path:
+                return [comments]
+            if "check-runs" in path:
+                return {"check_runs": runs}
+            if "compare" in path:
+                return {"behind_by": 0}
+            return {"mergeable_state": "clean"}
+
+        def gh(*args):
+            if args[:2] == ("run", "rerun"):
+                reruns.append(args[2])
+            return ""
+
+        orig = sweeper.api, sweeper.gh
+        sweeper.api, sweeper.gh = api, gh
+        try:
+            result = sweeper.sweep_pr("o/r", {"number": 1, "headRefName": "agent/1-x", "headRefOid": SHA}, True)
+        finally:
+            sweeper.api, sweeper.gh = orig
+        return result, reruns
+
+    def test_two_failed_jobs_in_one_run_rerun_once(self):
+        result, reruns = self.sweep([])
+        self.assertEqual(result, "")
+        self.assertEqual(reruns, ["123"])
+
+    def test_marker_from_stranger_is_ignored(self):
+        fake = {"body": f"<!-- pr-sweeper: reran {SHA} -->", "user": {"login": "stranger"}}
+        _, reruns = self.sweep([fake])
+        self.assertEqual(reruns, ["123"])
+
+
 if __name__ == "__main__":
     unittest.main()

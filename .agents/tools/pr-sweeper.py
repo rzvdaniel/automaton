@@ -168,7 +168,8 @@ def sweep_pr(repo, pr, apply, run_url="", follow_up_minutes=0):
         compare = api(f"repos/{repo}/compare/{base}...{head}?per_page=1")
         behind = (compare.get("behind_by") or 0) > 0
         runs = api(f"repos/{repo}/commits/{head}/check-runs?filter=latest&per_page=100").get("check_runs", [])
-        bodies = [c.get("body") or "" for page in api(f"repos/{repo}/issues/{number}/comments?per_page=100", "--paginate", "--slurp") or [] for c in page]
+        bodies = [c.get("body") or "" for page in api(f"repos/{repo}/issues/{number}/comments?per_page=100", "--paginate", "--slurp") or [] for c in page
+                  if (c.get("user") or {}).get("login") in TRUSTED_AUTHORS]
     except (RuntimeError, ValueError, AttributeError) as error:
         return f"{tag}: ERROR reading PR state: {error}"
     failed = failed_checks(runs)
@@ -206,14 +207,17 @@ def sweep_pr(repo, pr, apply, run_url="", follow_up_minutes=0):
         return ""
     if action == "rerun":
         errors = []
+        run_names = {}
         for name, run_id in failed:
+            run_names.setdefault(run_id, []).append(name)
+        for run_id, run_checks in run_names.items():
             if not run_id:
-                errors.append(f"{name}: no workflow run to rerun")
+                errors.append(f"{', '.join(run_checks)}: no workflow run to rerun")
                 continue
             try:
                 gh("run", "rerun", run_id, "-R", repo, "--failed")
             except RuntimeError as error:
-                errors.append(f"{name}: {error}")
+                errors.append(f"{', '.join(run_checks)}: {error}")
         names = ", ".join(n for n, _ in failed)
         marker = f"<!-- pr-sweeper: reran {head} -->"
         body = (f"{marker}\nPR sweeper reran the failed checks ({names}) on {short(head)}. "
