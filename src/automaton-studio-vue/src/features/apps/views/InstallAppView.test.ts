@@ -80,7 +80,8 @@ describe('InstallAppView', () => {
 
     await wrapper.findAll('[role="tab"]')[1]!.trigger('click')
     expect(wrapper.find('#settings-GHOST_URL').exists()).toBe(false)
-    expect(wrapper.get('#secrets-SMTP_PASSWORD').attributes('type')).toBe('password')
+    expect(wrapper.get('#secrets-SMTP_PASSWORD').attributes('type')).toBe('text')
+    expect(wrapper.get('#secrets-SMTP_PASSWORD').classes()).toContain('masked')
     await wrapper.get('#secrets-SMTP_PASSWORD').setValue('shh')
     await wrapper.findAll('[role="tab"]')[0]!.trigger('click')
     expect(wrapper.get('[data-testid="install-status"]').text()).toContain('Fill GHOST_URL to install')
@@ -211,6 +212,35 @@ describe('InstallAppView', () => {
     await wrapper.findAll('[role="tab"]')[1]!.trigger('click')
     expect((wrapper.get('[data-testid="install-filter"]').element as HTMLInputElement).value).toBe('')
     expect(wrapper.find('#secrets-SMTP_PASSWORD').exists()).toBe(true)
+  })
+
+  it('masks secrets with CSS, never renders a password input and keeps the filter empty on the Secrets tab', async () => {
+    vi.mocked(appsService.getInstallSource).mockResolvedValue({
+      id: 'src-1', name: 'Vault', creatorDisplayName: 'Me',
+      application: { settings: [{ name: 'DOMAIN' }], secrets: [{ name: 'ADMIN_TOKEN' }] },
+    })
+    vi.mocked(appsService.install).mockResolvedValue({ id: 'new-1' } as never)
+    vi.mocked(appsService.deployStoredSource).mockResolvedValue({ operationId: 'op', status: 'Pending' })
+    const wrapper = mount(InstallAppView, { global: { plugins: [PrimeVue], stubs: { RouterLink: true } } })
+    await flushPromises()
+    await wrapper.findAll('[role="tab"]')[1]!.trigger('click')
+
+    expect(wrapper.find('input[type="password"]').exists()).toBe(false)
+    const box = wrapper.get('#secrets-ADMIN_TOKEN')
+    expect(box.attributes('autocomplete')).toBe('off')
+    expect(box.classes()).toContain('masked')
+    expect((wrapper.get('[data-testid="install-filter"]').element as HTMLInputElement).value).toBe('')
+
+    await box.setValue('s3cr3t')
+    await wrapper.get('button[aria-label="Show ADMIN_TOKEN"]').trigger('click')
+    expect(wrapper.get('#secrets-ADMIN_TOKEN').classes()).not.toContain('masked')
+    expect(wrapper.find('input[type="password"]').exists()).toBe(false)
+
+    await wrapper.get('button[aria-label="Hide ADMIN_TOKEN"]').trigger('click')
+    expect(wrapper.get('#secrets-ADMIN_TOKEN').classes()).toContain('masked')
+    await wrapper.findAll('button').find((b) => b.text().startsWith('Install'))!.trigger('click')
+    await flushPromises()
+    expect(appsService.setSecret).toHaveBeenCalledWith('new-1', 'ADMIN_TOKEN', 's3cr3t')
   })
 
   it('says what the filter hid and brings every row back when it is cleared', async () => {
