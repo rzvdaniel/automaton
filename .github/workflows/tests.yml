@@ -231,6 +231,21 @@ jobs:
       - run: npm ci
       - run: npm test
 
+  website-image-build:
+    # #2341: the website image is otherwise first built during a production deploy. Build only, never pushes.
+    name: Website image builds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile.website
+          platforms: linux/amd64
+          push: false
+
   dotnet-packages:
     name: Vulnerable .NET packages
     runs-on: ubuntu-24.04
