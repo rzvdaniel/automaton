@@ -60,6 +60,8 @@ if pr == "12":
     print("PASS  ci: green\nWAIT  review: none\nWAIT  security: none\nMERGE GATE: FAIL"); sys.exit(1)
 if pr == "31":  # held and missing reviews: no fix round, reviews run, never merged
     print("PASS  ci: green\nFAIL  hold: on hold: #5: waiting for the owner\nWAIT  review: none\nWAIT  security: none\nMERGE GATE: FAIL"); sys.exit(1)
+if pr == "32":  # conflicts with main: no fix round, never merged, the row reaches the comment
+    print("PASS  ci: green\nFAIL  mergeable: the pull request conflicts with main (GitHub reports CONFLICTING)\nMERGE GATE: FAIL"); sys.exit(1)
 if pr == "13":  # CI stays red whatever the fix round does
     print("FAIL  ci: not green: unit-tests\nMERGE GATE: FAIL"); sys.exit(1)
 if pr == "21" and not has("fixed21"):  # red CI until the fix round ran, then only the reviews are missing
@@ -212,6 +214,11 @@ run FAKE_OPEN=11 GATE_OK=11 FAKE_MERGED= FAKE_CLOSED= FAKE_MERGE_FAIL=1 FAKE_MER
 grep -q 'PR #11 passes the gate but was not merged: it has conflicts with main' "$t/comments" || fail "6: conflict reason: $(cat "$t/comments")"
 run FAKE_OPEN=11 GATE_OK=11 FAKE_MERGED= FAKE_CLOSED= FAKE_MERGE_FAIL=1
 grep -q 'PR #11 passes the gate but was not merged\.' "$t/comments" || fail "6: reason: $(cat "$t/comments")"
+# 6a. A gate that fails on the mergeable row: no fix round, Inbox comment carries the row.
+run FAKE_OPEN=32 FAKE_MERGED= FAKE_CLOSED=
+! grep -q fix-pr "$t/started" 2>/dev/null || fail "6a: fix round for a conflict"
+grep -q 'FAIL  mergeable: the pull request conflicts with main' "$t/comments" || fail "6a: comment: $(cat "$t/comments" 2>/dev/null)"
+grep -q '^move o/r 5 Inbox' "$t/board" || fail "6a: card not Inbox"
 # 5c. A failed branch check: no fix round, Inbox.
 run FAKE_OPEN=13 FAKE_MERGED= FAKE_CLOSED= FAKE_CHECK=failed
 ! grep -q fix-pr "$t/started" 2>/dev/null || fail "5c: fix round after a failed check"
