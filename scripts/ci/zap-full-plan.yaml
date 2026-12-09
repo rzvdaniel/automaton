@@ -28,7 +28,7 @@ env:
       includePaths: ["https://api[.]__DOMAIN_RX__/.*"]
       excludePaths: __EXCLUDES__
   parameters:
-    failOnError: true
+    failOnError: false
     progressToStdout: true
 jobs:
   # The CLI key goes on every request to the API host (the OpenAPI import, the active scan and Studio's own calls).

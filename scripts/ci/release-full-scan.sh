@@ -20,7 +20,7 @@ domain="${1:?Usage: release-full-scan.sh --api-spec F --api-key-file F --passwor
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$here/zap-exit.sh"
 zap_image="${ZAP_IMAGE:-ghcr.io/zaproxy/zaproxy:stable}"
-work=$(mktemp -d); chmod 777 "$work"
+work=$(mktemp -d); chmod 777 "$work"; mkdir "$work/home"; chmod 777 "$work/home"
 trap 'rm -rf "$work"' EXIT
 key=$(tr -d '\r\n' < "$key_file"); password=$(tr -d '\r\n' < "$password_file")
 [[ "$key" == ak_* ]] || { echo "::error::The API key file does not hold an API key"; exit 1; }
@@ -60,10 +60,10 @@ PY
 rc=0
 [[ -z "${SCAN_STAGE_FILE:-}" ]] || echo not-reported > "$SCAN_STAGE_FILE"
 # The credentials reach ZAP as environment variables, never in the plan file or its log.
-docker run --rm -v "$work:/zap/wrk:rw" -e CI_ADMIN_EMAIL="$email" -e CI_ADMIN_PASSWORD="$password" -e CI_API_KEY="$key" \
+docker run --rm -v "$work:/zap/wrk:rw" -v "$work/home:/home/zap/.ZAP:rw" -e CI_ADMIN_EMAIL="$email" -e CI_ADMIN_PASSWORD="$password" -e CI_API_KEY="$key" \
     "$zap_image" zap.sh -cmd -autorun /zap/wrk/plan.yaml >"$work/zap.log" 2>&1 || rc=$?
 sed -i -e "s/$key/***/g" -e "s/$password/***/g" "$work/zap.log" 2>/dev/null || true
-[[ -s "$work/full.json" && -s "$work/sites.yaml" ]] || { sed -n '/Automation plan failures/,$p' "$work/zap.log" | cut -c1-400 | head -n 20; tail -n 30 "$work/zap.log" | cut -c1-400; echo "::error::The ZAP plan produced no report (exit $rc)"; exit 1; }
+[[ -s "$work/full.json" && -s "$work/sites.yaml" ]] || { sed -n '/Automation plan failures/,$p' "$work/zap.log" | cut -c1-400 | head -n 20; tail -n 30 "$work/zap.log" | cut -c1-400; echo "--- ZAP own log"; tail -n 40 "$work/home/zap.log" 2>/dev/null | cut -c1-400; echo "::error::The ZAP plan produced no report (exit $rc)"; exit 1; }
 case "$(zap_exit_class "$rc")" in
     clean) ;;
     warnings) echo "The ZAP plan finished with warnings (exit $rc); reading the report" ;;
