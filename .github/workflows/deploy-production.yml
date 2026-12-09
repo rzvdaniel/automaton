@@ -123,6 +123,7 @@ jobs:
       # The website is not part of the server bundle. The image was built on GitHub before the approval; the root-owned
       # host script only pulls it, after checking both commits are on main. /opt/automaton is never touched.
       - name: Update the website
+        id: website
         env:
           MAIN_SHA: ${{ needs.website-image.outputs.main_sha }}
           DOCS_SHA: ${{ needs.website-image.outputs.docs_sha }}
@@ -138,9 +139,11 @@ jobs:
           trap 'rm -rf "$dir"' EXIT
           printf '%s\n' "$PROD_SSH_KEY" > "$dir/key"
           printf '%s\n' "$PROD_SSH_KNOWN_HOSTS" > "$dir/known_hosts"
-          ssh -n -i "$dir/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile="$dir/known_hosts" "$PROD_SSH_USER@$PROD_SSH_HOST" \
-            "sudo /usr/local/bin/automaton-deploy-website $MAIN_SHA $DOCS_SHA $IMAGE_DIGEST"
+          WEBSITE_RESULT_FILE="$RUNNER_TEMP/website-result" bash scripts/ci/deploy-website-over-ssh.sh "$dir"
+          if [[ "$(cat "$RUNNER_TEMP/website-result" 2>/dev/null)" == wrapper-older ]]; then
+            echo "website_updated=false" >> "$GITHUB_OUTPUT"
+            echo "The host wrapper is older than this workflow; the website was not updated." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Check the public routes
         run: |
@@ -165,8 +168,10 @@ jobs:
           GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
           VERSION: ${{ inputs.version }}
           OUTCOME: ${{ job.status }}
+          WEBSITE_UPDATED: ${{ steps.website.outputs.website_updated }}
         run: |
           case "$OUTCOME" in success) result=success ;; cancelled) result=cancelled ;; *) result=failure ;; esac
+          [[ "$result" == success && "$WEBSITE_UPDATED" == false ]] && result=website-pending
           python3 .agents/tools/release-card.py deploy --version "$VERSION" --result "$result" --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
   # Read-only: the passive ZAP baseline from outside, nothing signed in, no nmap. A finding never rolls the deploy back; it

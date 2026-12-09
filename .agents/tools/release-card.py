@@ -4,7 +4,7 @@
 Usage:
   release-card.py start   --version X.Y.Z [--run-url URL]
   release-card.py step    --version X.Y.Z --step published|verification|full-check --result success|failure|cancelled [--run-url URL]
-  release-card.py deploy  --version X.Y.Z --result started|success|failure|cancelled [--run-url URL]
+  release-card.py deploy  --version X.Y.Z --result started|success|website-pending|failure|cancelled [--run-url URL]
 Every command is safe to run twice: the state lives in the card body and a step is rewritten, never appended.
 """
 import argparse
@@ -58,6 +58,8 @@ def target_status(state: dict) -> tuple[str, str]:
         return "Done", "deployed to production"
     if deploy == "deploying":
         return "Releasing", "deploying"
+    if deploy == "website-pending":
+        return "Inbox", "server deployed, website not updated (step: deploy)"
     if deploy in ("failed", "cancelled"):
         return "Inbox", f"deploy {'failed' if deploy == 'failed' else 'was cancelled'} (step: deploy)"
     for key, label in STEPS.items():
@@ -83,7 +85,7 @@ def render_body(state: dict, repo: str) -> str:
         extra = "" if s["state"] in ("pending", "passed") else f" ({s['state']})"
         link = f" ([run]({s['url']}))" if s["url"] else ""
         lines.append(f"- [{box}] {label}{extra}{link}")
-    deploy_labels = {"none": "", "deploying": " (deploying)", "deployed": "", "failed": " (failed)", "cancelled": " (cancelled)"}
+    deploy_labels = {"none": "", "deploying": " (deploying)", "deployed": "", "website-pending": " (server only, website not updated)", "failed": " (failed)", "cancelled": " (cancelled)"}
     link = f" ([run]({state['deploy_url']}))" if state["deploy_url"] else ""
     lines.append(f"- [{'x' if state['deploy'] == 'deployed' else ' '}] Deployed to production{deploy_labels[state['deploy']]}{link}")
     lines += ["", "The latest verification summary is posted below as a comment."]
@@ -188,7 +190,7 @@ def run(client, repo: str, args) -> int:
     if args.command == "step":
         state["steps"][args.step] = {"state": RESULT_STATE[args.result], "url": args.run_url}
     else:
-        state["deploy"] = {"started": "deploying", "success": "deployed", "failure": "failed", "cancelled": "cancelled"}[args.result]
+        state["deploy"] = {"started": "deploying", "success": "deployed", "website-pending": "website-pending", "failure": "failed", "cancelled": "cancelled"}[args.result]
         state["deploy_url"] = args.run_url
     save(client, repo, issue, state)
     return 0
@@ -206,7 +208,7 @@ def main(argv: list[str] | None = None) -> int:
         if name == "step":
             p.add_argument("--step", required=True, choices=list(STEPS))
         if name != "start":
-            p.add_argument("--result", required=True, choices=(["success", "failure", "cancelled"] if name == "step" else ["started", "success", "failure", "cancelled"]))
+            p.add_argument("--result", required=True, choices=(["success", "failure", "cancelled"] if name == "step" else ["started", "success", "website-pending", "failure", "cancelled"]))
     args = ap.parse_args(argv)
     client = CardClient(os.environ.get("AGENT_GH", "gh"), args.board, os.path.join(HERE, "agent-board.sh"))
     return run(client, args.repo, args)

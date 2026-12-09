@@ -123,6 +123,15 @@ class ReleaseCardTests(unittest.TestCase):
             self.assertEqual(c2.column(c2.card("0.2.230")), "Inbox")
             self.assertIn("deploy", c2.issues[c2.card("0.2.230")]["body"].splitlines()[1])
 
+    def test_website_pending_is_not_fully_deployed(self):
+        c = FakeClient()
+        go(c, "start")
+        go(c, "deploy", result="website-pending")
+        n = c.card("0.2.230")
+        self.assertEqual(c.column(n), "Inbox")
+        self.assertIn("website not updated", c.issues[n]["body"])
+        self.assertNotEqual(c.issues[n]["state"], "CLOSED")
+
     def test_newer_release_supersedes_older_undeployed_card(self):
         c = FakeClient()
         go(c, "start", "0.2.229")
@@ -204,7 +213,7 @@ class PickerAndWorkflowTests(unittest.TestCase):
         self.assertIn("--step verification", self.read("verify-release.yml"))
         deploy = self.read("deploy-production.yml")
         self.assertIn("release-card.py deploy", deploy)
-        for result in ("started", "success", "failure", "cancelled"):
+        for result in ("started", "success", "website-pending", "failure", "cancelled"):
             self.assertIn(result, deploy)
 
 

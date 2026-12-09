@@ -27,7 +27,7 @@ for name in ("deploy-website.yml", "deploy-production.yml"):
     assert "workflow_dispatch" in on and not re.search(r"^\s+(push|pull_request|schedule|workflow_run):", on, re.M), f"{name} has an automatic trigger"
     deploy = t.split("\n  deploy:")[1].split("\n  scan:")[0] if name == "deploy-production.yml" else t.split("\n  deploy:")[1]
     assert "environment: production" in deploy, f"{name} deploy job has no approval environment"
-    assert "automaton-deploy-website $MAIN_SHA $DOCS_SHA $IMAGE_DIGEST" in deploy, f"{name} does not use the image path"
+    assert "automaton-deploy-website $MAIN_SHA $DOCS_SHA $IMAGE_DIGEST" in deploy or "deploy-website-over-ssh.sh" in deploy, f"{name} does not use the image path"
     assert "docker build" not in t and "update.sh" not in read("deploy-website.yml")
 image = read("website-image.yml")
 assert "workflow_call" in image and "environment:" not in image and "ssh" not in image
