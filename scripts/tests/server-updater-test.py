@@ -678,6 +678,22 @@ esac
 
 
 class RestoreScriptTests(unittest.TestCase):
+    def test_workflow_command_form_matches_the_forced_command_and_the_wrapper(self):
+        workflow = (REPO / '.github/workflows/deploy-production.yml').read_text()
+        step = (REPO / 'scripts/ci/deploy-website-over-ssh.sh').read_text()
+        self.assertIn('scripts/ci/deploy-website-over-ssh.sh', workflow)
+        command = 'sudo /usr/local/bin/automaton-deploy-website $MAIN_SHA $DOCS_SHA $IMAGE_DIGEST'
+        self.assertIn(command, step)
+        updater = (REPO / 'scripts/update-automaton.sh').read_text()
+        wrapper = (REPO / 'docker/production-host/automaton-deploy-website').read_text()
+        docs = (REPO / 'docs/maintainers/deploy-from-github.md').read_text()
+        pattern = r'^sudo\ /usr/local/bin/automaton-deploy-website\ [0-9a-f]{40}\ [0-9a-f]{40}\ sha256:[0-9a-f]{64}$'
+        self.assertIn(pattern, updater)
+        self.assertIn(pattern, docs)
+        self.assertIn('MAIN_SHA DOCS_SHA sha256:DIGEST', wrapper)
+        self.assertIn('main_sha="${1:-}"', wrapper)
+        self.assertIn('digest="${3:-}"', wrapper)
+
     def test_key_restore_uses_options_busybox_chown_accepts(self):
         # The helper image is the API/Worker image, whose BusyBox chown has no --reference (#1452).
         text = (REPO / 'docker/install/restore.sh').read_text()

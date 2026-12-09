@@ -55,4 +55,24 @@ if bash "$tmp/wrapper" 0.2.170 2>/dev/null; then echo "version accepted"; exit 1
 if bash "$tmp/wrapper" ${main^^} $docs $dig 2>/dev/null; then echo "uppercase sha accepted"; exit 1; fi
 ! grep -q '^docker' "$FAKE_LOG"
 grep -q 'build' "$repo/docker/production-host/docker-compose.website.yml" && { echo "compose file builds"; exit 1; }
+
+step="$repo/scripts/ci/deploy-website-over-ssh.sh"
+bash -n "$step"
+mkdir -p "$tmp/keys"
+cat > "$tmp/bin/ssh" <<'FAKE'
+#!/usr/bin/env bash
+echo "ssh ${*: -1}" >> "$FAKE_LOG"
+echo "${FAKE_SSH_OUT:-ok}"; exit "${FAKE_SSH_STATUS:-0}"
+FAKE
+chmod +x "$tmp/bin/ssh"
+export MAIN_SHA=$main DOCS_SHA=$docs IMAGE_DIGEST=$dig PROD_SSH_USER=u PROD_SSH_HOST=h WEBSITE_RESULT_FILE="$tmp/result"
+: > "$FAKE_LOG"
+PATH="$tmp/bin:$PATH" bash "$step" "$tmp/keys"
+grep -qx "ssh sudo /usr/local/bin/automaton-deploy-website $main $docs $dig" "$FAKE_LOG"
+grep -qx updated "$tmp/result"
+out="$(FAKE_SSH_OUT=refused FAKE_SSH_STATUS=1 PATH="$tmp/bin:$PATH" bash "$step" "$tmp/keys")"
+grep -q 'host wrapper is older than this workflow; the website was not updated' <<< "$out"
+grep -qx wrapper-older "$tmp/result"
+if FAKE_SSH_OUT="refused: not on main" FAKE_SSH_STATUS=1 PATH="$tmp/bin:$PATH" bash "$step" "$tmp/keys" >/dev/null; then echo "real wrapper refusal treated as old wrapper"; exit 1; fi
+if FAKE_SSH_OUT="boom" FAKE_SSH_STATUS=1 PATH="$tmp/bin:$PATH" bash "$step" "$tmp/keys" >/dev/null; then echo "failure swallowed"; exit 1; fi
 echo PASS
