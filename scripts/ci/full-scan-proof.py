@@ -20,6 +20,39 @@ def alert_counts(path):
     return counts
 
 
+AUTH_FAILURE_LIMIT = int(os.environ.get("ZAP_AUTH_FAILURE_LIMIT_PERCENT", "90"))
+
+
+def percent(node):
+    for key in ("percentage", "percent", "statistic", "value", "rate"):
+        try:
+            return float(node[key])
+        except (KeyError, TypeError, ValueError):
+            pass
+    return None
+
+
+def insights(path):
+    """Returns (stopping insight, auth failure rates by site) from ZAP's JSON report; both empty when absent."""
+    try:
+        data = json.load(open(path, encoding="utf-8"))
+    except (OSError, ValueError):
+        return None, []
+    stopping = data.get("stoppingInsight") if isinstance(data, dict) else None
+    rates, stack = [], [data]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            if any(isinstance(v, str) and v == "insight.auth.failure" for v in node.values()) and node is not stopping:
+                rates.append((node.get("site", "?"), percent(node)))
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    if isinstance(stopping, dict) and stopping.get("insight") == "insight.auth.failure":
+        rates.append((stopping.get("site", "?"), percent(stopping)))
+    return stopping, rates
+
+
 def job_status(log):
     rows, failed = [], False
     for job, expected, label in JOBS:
@@ -52,16 +85,27 @@ def main():
     rows, failed = job_status(log)
     counts = alert_counts(a.report)
     sent = requests_sent(log)
+    stopping, rates = insights(a.report)
+    problems = []
+    if stopping:
+        problems.append(f"ZAP stopped the scan early: {stopping.get('level', '?')} {stopping.get('insight', '?')} on {stopping.get('site', '?')}")
+    problems += [f"authentication failure share {pct:g} percent on {site} is above the limit of {AUTH_FAILURE_LIMIT}" for site, pct in rates if pct is not None and pct > AUTH_FAILURE_LIMIT]
     out = [f"**Proof of the scan** (ZAP {a.zap_version})", ""]
     out.append("- ZAP alerts before the filter: " + (", ".join(f"{k} {v}" for k, v in counts.items()) if counts is not None else "no report"))
     out += [f"- {label}: {status}" for label, status in rows]
     out.append(f"- Requests sent by the active scans: {sent if sent is not None else 'not reported by ZAP'}")
+    out.append("- ZAP stopped early: " + (f"yes ({stopping.get('level', '?')} {stopping.get('insight', '?')} on {stopping.get('site', '?')})" if stopping else "no"))
+    out += [f"- Authentication failures on {site}: " + (f"{pct:g} percent" if pct is not None else "rate not reported") for site, pct in rates]
+    out += [f"- FAILED: {p}" for p in problems]
     print("\n".join(out))
+    failed |= bool(problems)
     if counts is None:
         failed = True
     for label, status in rows:
         if status != "ok":
             print(f"::error::ZAP job '{label}': {status}", file=sys.stderr)
+    for p in problems:
+        print(f"::error::{p}", file=sys.stderr)
     return 1 if failed else 0
 
 

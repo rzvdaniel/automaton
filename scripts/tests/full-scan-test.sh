@@ -57,6 +57,24 @@ if python3 -I "$here/ci/full-scan-proof.py" --log "$work/bad.log" --report "$wor
 grep -q "Active scans" "$work/bad.err" || { echo 'failed job must be named'; exit 1; }
 echo 'Job openapi error: bad spec' >> "$work/ok.log"
 if python3 -I "$here/ci/full-scan-proof.py" --log "$work/ok.log" --report "$work/full.json" --zap-version 2.17.1 >/dev/null 2>&1; then echo 'job error must fail'; exit 1; fi
+# ZAP stopped early on an authentication failure (shape of the real run's full.json): the scan fails and says why.
+cat > "$work/ok.log" <<'LOG'
+Job spiderAjax started
+Job spiderAjax finished
+Job openapi started
+Job openapi finished
+Job activeScan started
+Job activeScan finished, 120 requests
+Job activeScan started
+Job activeScan finished, 80 requests
+LOG
+echo '{"site":[],"stoppingInsight":{"level":"HIGH","insight":"insight.auth.failure","site":"https://api.ci.automatontest.fyi","statistic":100}}' > "$work/stop.json"
+if python3 -I "$here/ci/full-scan-proof.py" --log "$work/ok.log" --report "$work/stop.json" --zap-version 2.17.1 > "$work/stop.md" 2> "$work/stop.err"; then echo 'a stopped scan must fail'; exit 1; fi
+grep -q 'stopped early: yes (HIGH insight.auth.failure' "$work/stop.md" && grep -q '100 percent' "$work/stop.md" && grep -q 'stopped the scan early' "$work/stop.err" || { echo 'stopping insight not shown'; exit 1; }
+echo '{"site":[],"insights":[{"insight":"insight.auth.failure","site":"https://api.x","percentage":95}]}' > "$work/rate.json"
+if python3 -I "$here/ci/full-scan-proof.py" --log "$work/ok.log" --report "$work/rate.json" --zap-version 2.17.1 >/dev/null 2>&1; then echo 'a high failure share must fail'; exit 1; fi
+echo '{"site":[],"insights":[{"insight":"insight.auth.failure","site":"https://api.x","percentage":33}]}' > "$work/rate.json"
+python3 -I "$here/ci/full-scan-proof.py" --log "$work/ok.log" --report "$work/rate.json" --zap-version 2.17.1 >/dev/null 2>&1 || { echo 'a low failure share must pass'; exit 1; }
 # Publishing: files go to the private repository (also on a failure: no full.html), the public output holds the issue link only.
 cat > "$work/ghpub" <<'GH'
 #!/usr/bin/env bash
