@@ -63,7 +63,7 @@ rc=0
 docker run --rm -v "$work:/zap/wrk:rw" -v "$work/home:/home/zap/.ZAP:rw" -e CI_ADMIN_EMAIL="$email" -e CI_ADMIN_PASSWORD="$password" -e CI_API_KEY="$key" \
     "$zap_image" zap.sh -cmd -autorun /zap/wrk/plan.yaml >"$work/zap.log" 2>&1 || rc=$?
 sed -i -e "s/$key/***/g" -e "s/$password/***/g" "$work/zap.log" 2>/dev/null || true
-[[ -s "$work/full.json" && -s "$work/sites.yaml" ]] || { sed -n '/Automation plan failures/,$p' "$work/zap.log" | cut -c1-400 | head -n 20; tail -n 30 "$work/zap.log" | cut -c1-400; echo "--- ZAP own log"; ls -la "$work/home" "$work" | cut -c1-200; for f in "$work"/home/*.log; do [[ -f "$f" ]] && tail -n 40 "$f" | cut -c1-400; done; echo "::error::The ZAP plan produced no report (exit $rc)"; exit 1; }
+[[ -s "$work/full.json" && -s "$work/sites.yaml" ]] || { sed -n '/Automation plan failures/,$p' "$work/zap.log" | cut -c1-400 | head -n 20; tail -n 30 "$work/zap.log" | cut -c1-400; echo "--- ZAP own log"; ls -la "$work/home" "$work" | cut -c1-200; for f in "$work"/home/*.log; do [[ -f "$f" ]] && grep -v "Failed to read message" "$f" | tail -n 60 | cut -c1-400; done; echo "::error::The ZAP plan produced no report (exit $rc)"; exit 1; }
 case "$(zap_exit_class "$rc")" in
     clean) ;;
     warnings) echo "The ZAP plan finished with warnings (exit $rc); reading the report" ;;
