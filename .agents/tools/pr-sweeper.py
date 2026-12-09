@@ -168,7 +168,7 @@ def sweep_pr(repo, pr, apply, run_url="", follow_up_minutes=0):
         compare = api(f"repos/{repo}/compare/{base}...{head}?per_page=1")
         behind = (compare.get("behind_by") or 0) > 0
         runs = api(f"repos/{repo}/commits/{head}/check-runs?filter=latest&per_page=100").get("check_runs", [])
-        bodies = [c.get("body") or "" for c in api(f"repos/{repo}/issues/{number}/comments?per_page=100")]
+        bodies = [c.get("body") or "" for page in api(f"repos/{repo}/issues/{number}/comments?per_page=100", "--paginate", "--slurp") or [] for c in page]
     except (RuntimeError, ValueError, AttributeError) as error:
         return f"{tag}: ERROR reading PR state: {error}"
     failed = failed_checks(runs)
@@ -265,7 +265,7 @@ def sweep_pr(repo, pr, apply, run_url="", follow_up_minutes=0):
 def list_open_prs(repo):
     return json.loads(gh("pr", "list", "-R", repo, "--state", "open", "--limit", "100",
                           "--json", "number,title,body,author,headRefName,headRefOid,baseRefName,"
-                                    "isCrossRepository,isDraft") or "[]")
+                                    "isCrossRepository") or "[]")
 
 
 def main(argv=None):
