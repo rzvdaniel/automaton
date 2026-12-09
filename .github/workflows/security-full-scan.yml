@@ -144,6 +144,10 @@ jobs:
           name: openapi
           path: ${{ runner.temp }}/openapi
       - name: Install the release and run the full scan
+        env:
+          AGENT_GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
+          REPORTS_REPO: ${{ github.repository_owner }}/automaton-reports
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           echo "### Security full scan: $VERSION" >> "$GITHUB_STEP_SUMMARY"
           export SCAN_STAGE_FILE="$RUNNER_TEMP/scan-stage" API_SPEC="$RUNNER_TEMP/openapi/openapi.json" FAILING_JSON="$RUNNER_TEMP/failing.json"
