@@ -1,10 +1,3 @@
 # Accepted findings of the external scan (scripts/ci/release-scan.sh). One per line:
 #   <ZAP plugin id or port/tcp> <exact path, /path?param, host, or *> <reason>
 # A line without a reason is an error. Remove a line when the finding is fixed.
-# 40018 SQL Injection (#2367): no SQL is built from request input. src has no FromSqlRaw/ExecuteSqlRaw/SqlQueryRaw outside tests; the only runtime raw SQL is ActionScheduleProcessor.LockAccountAdmissionAsync, parameterized through ExecuteSqlInterpolatedAsync with a Guid. Replayed on the test server: the original, AND 1=1 and AND 1=2 requests answer the same status and body (400 validation, 404 for the cancel path), so the scanner's difference was not caused by the payload.
-40018 /api/Apps/id+AND+1%3D1+--+?«id» replayed DELETE: 400 validation body for original, AND 1=1 and AND 1=2; EF Core LINQ only (#2361)
-40018 /api/Apps/id/upload-background?file replayed upload: 400 validation body for original and both payloads; EF Core LINQ only (#2362)
-40018 /api/ClientLogs?Timestamp replayed POST: 400 validation body for original and both payloads; logs through ILogger, no SQL (#2363)
-40018 /api/apps/appId%27+AND+%271%27%3D%271%27+--+/action-executions/executionId/cancel?«appId» replayed POST: 404 for original and both payloads; EF Core LINQ only (#2364)
-40018 /api/Apps/id?summary replayed PUT: 400 validation body for original and both payloads; EF Core LINQ only (#2365)
-40018 /api/admin/installation/smtp?emailAccount admin-only PUT; settings stored through EF Core LINQ, no SQL built from input; not replayed against the test server because a valid body would change its mail settings

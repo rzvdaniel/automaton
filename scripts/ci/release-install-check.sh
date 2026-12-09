@@ -845,6 +845,44 @@ else
     checks "fresh install of $first" ""
 fi
 
+raise_scan_rate_limits() {
+    # $1 names the scan in the failure message.
+    # Raise API rate limits on this throwaway CI server during the active ZAP scan so 429 window boundaries
+    # do not cause non-deterministic boolean SQLi (40018) false positives (#1916). Real servers keep default limits.
+    remote 'cat > /root/ci-scan-ratelimit.yaml <<YAML
+services:
+  api:
+environment:
+  RateLimiting__GlobalAnonymous__PermitLimit: "1000000"
+  RateLimiting__RunnerApi__PermitLimit: "1000000"
+  RateLimiting__GlobalAuthenticated__PermitLimit: "1000000"
+  RateLimiting__AppStaticAssets__PermitLimit: "1000000"
+  RateLimiting__AuthLogin__PermitLimit: "1000000"
+  RateLimiting__AuthRegistration__PermitLimit: "1000000"
+  RateLimiting__AuthForgotPassword__PermitLimit: "1000000"
+  RateLimiting__AuthResendConfirmation__PermitLimit: "1000000"
+  RateLimiting__AuthResetPassword__PermitLimit: "1000000"
+  RateLimiting__AuthRefreshToken__PermitLimit: "1000000"
+  RateLimiting__ApiKeyValidation__PermitLimit: "1000000"
+  RateLimiting__ApiKeyFailures__PermitLimit: "1000000"
+  RateLimiting__InvitationAccept__PermitLimit: "1000000"
+  RateLimiting__CliApproval__PermitLimit: "1000000"
+  RateLimiting__PublicAppControllerExecution__PermitLimit: "1000000"
+  RateLimiting__PublicAppFlowExecution__PermitLimit: "1000000"
+  RateLimiting__PublicAppStepExecution__PermitLimit: "1000000"
+  RateLimiting__ActionWebhookCall__PermitLimit: "1000000"
+  RateLimiting__PublicMarketplaceAppLaunch__PermitLimit: "1000000"
+YAML
+docker compose --project-directory /opt/automaton-server --env-file /opt/automaton-server/release.env --env-file /opt/automaton-server/.env -f /opt/automaton-server/compose.yaml -f /root/ci-scan-ratelimit.yaml up -d --no-deps api' \
+        || fail "$1: could not raise API rate limits for the CI scan"
+    wait_healthy
+}
+
+restore_scan_rate_limits() {
+    remote 'rm -f /root/ci-scan-ratelimit.yaml && docker compose --project-directory /opt/automaton-server --env-file /opt/automaton-server/release.env --env-file /opt/automaton-server/.env -f /opt/automaton-server/compose.yaml up -d --no-deps api' || true
+    wait_healthy
+}
+
 scan() { # scan LABEL [api]: "api" adds the signed-in scan of the whole API (fresh installs only)
     step_selected scan || return 0
     depth_is_full || return 0
@@ -864,35 +902,7 @@ scan() { # scan LABEL [api]: "api" adds the signed-in scan of the whole API (fre
             || fail "$1: could not create the CLI key for the API scan"
         remote 'cat /root/ci-scan-key' > "$work/scan-key" || fail "$1: could not read the CLI key for the API scan"
         api_args=(--api-spec "$API_SPEC" --api-key-file "$work/scan-key")
-        # Raise API rate limits on this throwaway CI server during the active ZAP scan so 429 window boundaries
-        # do not cause non-deterministic boolean SQLi (40018) false positives (#1916). Real servers keep default limits.
-        remote 'cat > /root/ci-scan-ratelimit.yaml <<YAML
-services:
-  api:
-    environment:
-      RateLimiting__GlobalAnonymous__PermitLimit: "1000000"
-      RateLimiting__RunnerApi__PermitLimit: "1000000"
-      RateLimiting__GlobalAuthenticated__PermitLimit: "1000000"
-      RateLimiting__AppStaticAssets__PermitLimit: "1000000"
-      RateLimiting__AuthLogin__PermitLimit: "1000000"
-      RateLimiting__AuthRegistration__PermitLimit: "1000000"
-      RateLimiting__AuthForgotPassword__PermitLimit: "1000000"
-      RateLimiting__AuthResendConfirmation__PermitLimit: "1000000"
-      RateLimiting__AuthResetPassword__PermitLimit: "1000000"
-      RateLimiting__AuthRefreshToken__PermitLimit: "1000000"
-      RateLimiting__ApiKeyValidation__PermitLimit: "1000000"
-      RateLimiting__ApiKeyFailures__PermitLimit: "1000000"
-      RateLimiting__InvitationAccept__PermitLimit: "1000000"
-      RateLimiting__CliApproval__PermitLimit: "1000000"
-      RateLimiting__PublicAppControllerExecution__PermitLimit: "1000000"
-      RateLimiting__PublicAppFlowExecution__PermitLimit: "1000000"
-      RateLimiting__PublicAppStepExecution__PermitLimit: "1000000"
-      RateLimiting__ActionWebhookCall__PermitLimit: "1000000"
-      RateLimiting__PublicMarketplaceAppLaunch__PermitLimit: "1000000"
-YAML
-docker compose --project-directory /opt/automaton-server --env-file /opt/automaton-server/release.env --env-file /opt/automaton-server/.env -f /opt/automaton-server/compose.yaml -f /root/ci-scan-ratelimit.yaml up -d --no-deps api' \
-            || fail "$1: could not raise API rate limits for the CI scan"
-        wait_healthy
+        raise_scan_rate_limits "$1"
         raised_limits=1
     fi
     local scan_rc=0
@@ -900,8 +910,7 @@ docker compose --project-directory /opt/automaton-server --env-file /opt/automat
     # ZAP 10062 (PII Disclosure) matches digit runs in generated ids and fired on a different endpoint each run (#2014); warn-only, with the matched evidence printed, until the evidence is confirmed.
     bash "$(dirname "${BASH_SOURCE[0]}")/release-scan.sh" --warn-rule 40018 --warn-rule 10062 "${api_args[@]}" "$domain" "$ip" "$app_url" || scan_rc=$?
     if [[ "$raised_limits" == 1 ]]; then
-        remote 'rm -f /root/ci-scan-ratelimit.yaml && docker compose --project-directory /opt/automaton-server --env-file /opt/automaton-server/release.env --env-file /opt/automaton-server/.env -f /opt/automaton-server/compose.yaml up -d --no-deps api' || true
-        wait_healthy
+        restore_scan_rate_limits
     fi
     [[ "$scan_rc" == 0 ]] || fail "The external scan found problems (see the summary above)"
     summary "- $1: scan passed"
@@ -1362,8 +1371,13 @@ if [[ "$mode" == fullscan ]]; then
         || fail 'Full scan: could not create the CLI key'
     remote 'cat /root/ci-scan-key' > "$work/scan-key" || fail 'Full scan: could not read the CLI key'
     remote 'cat /root/ci-password' > "$work/admin-password" || fail 'Full scan: could not read the administrator password'
+    # Same raised limits as the quick scan: 429 answers inside a rate-limit window cause boolean-based 40018 false positives (#1916, #2367). Real servers keep default limits.
+    raise_scan_rate_limits 'Full scan'
+    full_rc=0
     FAILING_JSON="${FAILING_JSON:-}" bash "$(dirname "${BASH_SOURCE[0]}")/release-full-scan.sh" --api-spec "$API_SPEC" \
-        --api-key-file "$work/scan-key" --password-file "$work/admin-password" "$domain" "$email" || fail 'The full scan found problems (see the summary above)'
+        --api-key-file "$work/scan-key" --password-file "$work/admin-password" "$domain" "$email" || full_rc=$?
+    restore_scan_rate_limits
+    [[ "$full_rc" == 0 ]] || fail 'The full scan found problems (see the summary above)'
     summary '- full scan: passed'
     exit 0
 fi
