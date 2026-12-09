@@ -220,18 +220,9 @@ def label_predates(client: SummaryClient, repo: str, number: int, label: str, me
     return bool(times and merged_at and max(times) < merged_at)
 
 
-def inspect_install_check(client: SummaryClient, repo: str, tag_sha: str | None) -> tuple[str, str] | None:
-    """Return ('passed'|'failed'|'in progress', url) for release-install-check.yml on tag_sha if present."""
-    if not tag_sha:
-        return None
-    runs = (client.api(f"repos/{repo}/actions/workflows/release-install-check.yml/runs?per_page=30") or {}).get("workflow_runs", [])
-    matching = [r for r in runs if r.get("head_sha") == tag_sha]
-    if not matching:
-        return None
-    run = matching[0]
+def install_check_state(run: dict) -> tuple[str, str] | None:
     url = run.get("html_url") or ""
-    status = (run.get("status") or "").lower()
-    if status != "completed":
+    if (run.get("status") or "").lower() != "completed":
         return ("in progress", url)
     conclusion = (run.get("conclusion") or "").lower()
     if conclusion == "success":
@@ -239,6 +230,26 @@ def inspect_install_check(client: SummaryClient, repo: str, tag_sha: str | None)
     if conclusion == "skipped":
         return None
     return (conclusion or "failed", url)
+
+
+def inspect_install_checks(client: SummaryClient, repo: str, tag_sha: str | None, version: str = "") -> dict[str, tuple[str, str] | None]:
+    """Newest quick and full release-install-check.yml run of the release; None for a depth that has not run.
+
+    Run titles read "Release install check <version|latest> <depth>"; older runs have no depth and count as quick.
+    A full run belongs to the release by version, so one dispatched from a later commit than the tag still shows.
+    """
+    result: dict[str, tuple[str, str] | None] = {"quick": None, "full": None}
+    runs = (client.api(f"repos/{repo}/actions/workflows/release-install-check.yml/runs?per_page=50") or {}).get("workflow_runs", [])
+    for depth in ("quick", "full"):
+        for run in runs:
+            words = (run.get("display_title") or run.get("name") or "").split()
+            run_depth = "full" if words[-1:] == ["full"] else "quick"
+            same_version = bool(version) and len(words) >= 2 and words[-2] == version
+            if run_depth == depth and (tag_sha and run.get("head_sha") == tag_sha or same_version):
+                result[depth] = install_check_state(run)
+                if result[depth]:
+                    break
+    return result
 
 
 def find_previous_release_tag(client: SummaryClient, repo: str, target_tag: str) -> str | None:
@@ -342,7 +353,8 @@ def collect_release_status(
         else:
             not_spot_checked.append(entry)
 
-    install_check = inspect_install_check(client, repo, tag_sha)
+    install_checks = inspect_install_checks(client, repo, tag_sha, clean)
+    install_check = install_checks["quick"]
     blockers: list[str] = []
     if limit_resets:
         blockers.append(f"verification waiting for the usage limit, resets {limit_resets}")
@@ -368,6 +380,7 @@ def collect_release_status(
         "not_spot_checked": not_spot_checked,
         "skipped": [],
         "install_check": install_check,
+        "full_install_check": install_checks["full"],
         "verify_outcome": verify_outcome,
         "run_url": run_url,
     }
@@ -379,6 +392,55 @@ def format_issue_line(entry: dict, include_reason: bool = False) -> str:
     return f"- [#{entry['number']}]({entry['url']}) {entry['title']}{reason}{proof}"
 
 
+def full_check_suffix(summary: dict) -> str:
+    full = summary.get("full_install_check")
+    return f" (full check {full[0]})" if full and full[0] not in ("passed", "in progress") else ""
+
+
+def install_check_lines(summary: dict) -> list[str]:
+    lines = []
+    for label, key in (("Install check (quick)", "install_check"), ("Install check (full)", "full_install_check")):
+        ic_status, ic_url = summary.get(key) or ("not run", "")
+        ic_text = f"[{ic_status}]({ic_url})" if ic_url else ic_status
+        lines.append(f"- **{label}:** {ic_text}")
+    return lines
+
+
+def refresh_install_check_in_body(body: str, summary: dict) -> str:
+    """Rewrite only the install check lines and the full-check note of a posted summary, keeping the rest."""
+    out: list[str] = []
+    inserted = False
+    for line in body.splitlines():
+        if line.startswith("- **Install check"):
+            if not inserted:
+                out += install_check_lines(summary)
+                inserted = True
+            continue
+        if line.startswith("**ready to deploy: yes"):
+            line = re.sub(r" \(full check [^)]*\)", "", line.rstrip("*")) + full_check_suffix(summary) + "**"
+        out.append(line)
+    return "\n".join(out) + "\n"
+
+
+def update_install_check(client: SummaryClient, repo: str, board: str, version: str, dry_run: bool = False) -> bool:
+    """Refresh the posted summary after a full check finishes; False when no summary was posted yet."""
+    summary = collect_release_status(client, repo, board, version)
+    issue = client.find_issue_by_title(repo, f"Release {summary['version']}")
+    if not issue:
+        return False
+    marker = f"{MARKER_PREFIX} {summary['version']} -->"
+    existing = next(
+        (c for c in client.list_comments(repo, issue["number"])
+         if (c.get("body") or "").startswith(marker) and _is_trusted_author((c.get("user") or {}).get("login"), c.get("author_association"))),
+        None,
+    )
+    if not existing:
+        return False
+    if not dry_run:
+        client.update_comment(repo, existing["id"], refresh_install_check_in_body(existing["body"], summary))
+    return True
+
+
 def render_summary_comment(summary: dict, repo: str) -> str:
     """Render the Markdown summary comment posted on the pinned Release X.Y.Z issue."""
     ver = summary["version"]
@@ -388,6 +450,7 @@ def render_summary_comment(summary: dict, repo: str) -> str:
         unverified = sorted({e["number"] for e in summary["failed"] + summary["verified_partial"]})
         if unverified:
             deploy_line += f" (not verified: {', '.join('#' + str(n) for n in unverified)})"
+        deploy_line += full_check_suffix(summary)
     else:
         deploy_line = f"ready to deploy: no ({summary['ready_reason']})"
     lines = [
@@ -420,10 +483,7 @@ def render_summary_comment(summary: dict, repo: str) -> str:
         "",
         f"- **Release:** [`{summary['tag']}`](https://github.com/{repo}/releases/tag/{summary['tag']})",
     ]
-    if summary["install_check"]:
-        ic_status, ic_url = summary["install_check"]
-        ic_text = f"[{ic_status}]({ic_url})" if ic_url else ic_status
-        lines.append(f"- **Install check:** {ic_text}")
+    lines += install_check_lines(summary)
     if summary["run_url"]:
         lines.append(f"- **Verify run:** [{summary['verify_outcome']}]({summary['run_url']})")
     return "\n".join(lines) + "\n"
@@ -519,10 +579,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--limit-resets", default="", help="UTC time the Claude usage limit resets, while the verification waits for it")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--ensure-issue", action="store_true", help="Create/pin the Release X.Y.Z issue without posting a summary comment")
+    ap.add_argument("--update-existing", action="store_true", help="Only refresh the install check lines of an already posted summary")
     ap.add_argument("--summary-file", default=os.environ.get("GITHUB_STEP_SUMMARY", ""))
     args = ap.parse_args(argv)
 
     client = SummaryClient(os.environ.get("AGENT_GH", "gh"))
+    if args.update_existing:
+        updated = update_install_check(client, args.repo, args.board, args.version, dry_run=args.dry_run)
+        sys.stdout.write("Summary updated\n" if updated else "No posted summary to update\n")
+        return 0
     if args.ensure_issue:
         clean, _ = normalize_version(args.version)
         issue = ensure_pinned_release_issue(client, args.repo, clean, dry_run=args.dry_run)
