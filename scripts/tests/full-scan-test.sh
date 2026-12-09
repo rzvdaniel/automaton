@@ -25,4 +25,12 @@ LAST=$(date -u -d @$((NOW - 11 * 86400)) +%FT%TZ) bash "$here/ci/full-scan-fresh
 [[ $(count 'issue create') == 1 ]] || { echo 'old success must file one issue'; exit 1; }
 LAST='' bash "$here/ci/full-scan-freshness.sh" >/dev/null
 [[ $(count 'issue create') == 1 && $(count 'issue comment 7') == 1 ]] || { echo 'no success must comment, not file again'; exit 1; }
+# ZAP's files in the work directory cannot be removed by the runner: the cleanup falls back to the image, and its status stays 0 (#2306).
+. "$here/ci/scan-cleanup.sh"
+mkdir "$work/bin" "$work/stuck"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$work/bin/rm"; printf '#!/usr/bin/env bash\necho "$*" >> "$STUB_LOG.docker"\nexit 1\n' > "$work/bin/docker"
+chmod +x "$work/bin/rm" "$work/bin/docker"
+: > "$STUB_LOG.docker"
+PATH="$work/bin:$PATH" scan_cleanup "$work/stuck" img || { echo 'cleanup must never fail'; exit 1; }
+grep -q -- '--user 0' "$STUB_LOG.docker" || { echo 'cleanup must fall back to the image'; exit 1; }
 echo 'full-scan-test: ok'

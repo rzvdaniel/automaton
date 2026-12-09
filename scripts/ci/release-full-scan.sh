@@ -19,9 +19,10 @@ domain="${1:?Usage: release-full-scan.sh --api-spec F --api-key-file F --passwor
 [[ -s "$api_spec" && -s "$key_file" && -s "$password_file" ]] || { echo "::error::The OpenAPI file, API key file and password file are required"; exit 2; }
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$here/zap-exit.sh"
+. "$here/scan-cleanup.sh"
 zap_image="${ZAP_IMAGE:-ghcr.io/zaproxy/zaproxy:stable}"
 work=$(mktemp -d); chmod 777 "$work"; mkdir "$work/home"; chmod 777 "$work/home"
-trap 'rm -rf "$work"' EXIT
+trap 'scan_cleanup "$work" "$zap_image"' EXIT
 key=$(tr -d '\r\n' < "$key_file"); password=$(tr -d '\r\n' < "$password_file")
 [[ "$key" == ak_* ]] || { echo "::error::The API key file does not hold an API key"; exit 1; }
 echo "::add-mask::$key"; echo "::add-mask::$password"
