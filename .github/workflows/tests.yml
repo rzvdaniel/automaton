@@ -154,6 +154,7 @@ jobs:
       - run: python3 .agents/tools/test_issue_check.py
       - run: python3 .agents/tools/test_release_summary.py
       - run: python3 .agents/tools/test_release_card.py
+      - run: python3 scripts/tests/server-release-no-full-check-test.py
       - run: python3 .agents/tools/test_daily_report.py
       - run: python3 .agents/tools/test_pr_sweeper.py
       - run: bash .agents/tools/test-agent-board.sh

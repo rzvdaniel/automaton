@@ -26,6 +26,8 @@ STEPS = {
     "verification": "Test server verification",
     "full-check": "Full check",
 }
+# A release runs one check (the quick one); the full check is the nightly one, which ticks this step for its version.
+PENDING_NOTE = {"full-check": "waiting for the nightly check"}
 RESULT_STATE = {"success": "passed", "failure": "failed", "cancelled": "cancelled"}
 BOARD_ITEM_URL = "https://github.com/{repo}/issues/{number}"
 RELEASE_TITLE = re.compile(r"^Release (\d+\.\d+\.\d+)$")
@@ -82,7 +84,7 @@ def render_body(state: dict, repo: str) -> str:
     for key, label in STEPS.items():
         s = state["steps"][key]
         box = "x" if s["state"] == "passed" else " "
-        extra = "" if s["state"] in ("pending", "passed") else f" ({s['state']})"
+        extra = f" ({PENDING_NOTE[key]})" if s["state"] == "pending" and key in PENDING_NOTE else "" if s["state"] in ("pending", "passed") else f" ({s['state']})"
         link = f" ([run]({s['url']}))" if s["url"] else ""
         lines.append(f"- [{box}] {label}{extra}{link}")
     deploy_labels = {"none": "", "deploying": " (deploying)", "deployed": "", "website-pending": " (server only, website not updated)", "failed": " (failed)", "cancelled": " (cancelled)"}
