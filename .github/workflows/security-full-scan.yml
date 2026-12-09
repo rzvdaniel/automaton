@@ -1,4 +1,5 @@
 name: Security full scan
+run-name: Security full scan (scripts ${{ inputs.scripts_ref || 'default branch' }})
 # Weekly signed-in full ZAP scan of the newest server release on a throwaway Hetzner server (project "automaton-ci"): the
 # AJAX spider crawls Studio signed in as the install's administrator, the API comes from the release's OpenAPI file, and ZAP's
 # active scan attacks both. Active scans create junk data, so never run this against the shared test server or production.
@@ -15,6 +16,9 @@ on:
       server_types:
         description: 'Server types to try in order'
         default: 'cx23 cpx12'
+      scripts_ref:
+        description: 'Full commit sha whose scan scripts to run (default: the default branch); the merge gate wants a passing run naming the PR head'
+        required: false
       locations:
         description: 'Locations to try in order'
         default: 'nbg1 fsn1 hel1'
@@ -114,8 +118,15 @@ jobs:
       # The default branch, never the commit under test: the scripts are the trusted part.
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ inputs.scripts_ref || github.event.repository.default_branch }}
+          fetch-depth: 0
           persist-credentials: false
+      # The secrets below run whatever scripts were checked out: only a commit on a branch of this repository may be named
+      # (never a fork's pull request ref), so the owner can see the branch before the scan runs it.
+      - name: Require a same-repository commit
+        if: inputs.scripts_ref != ''
+        run: |
+          [[ -n "$(git branch -r --contains HEAD)" ]] || { echo "::error::scripts_ref must be a commit on a branch of this repository."; exit 1; }
       # One CI server at a time, in start order, shared with the install check (#1896).
       - name: Wait for earlier runs
         run: scripts/ci/wait-for-turn.sh
@@ -135,7 +146,7 @@ jobs:
       - name: Install the release and run the full scan
         run: |
           echo "### Security full scan: $VERSION" >> "$GITHUB_STEP_SUMMARY"
-          export API_SPEC="$RUNNER_TEMP/openapi/openapi.json" FAILING_JSON="$RUNNER_TEMP/failing.json"
+          export SCAN_STAGE_FILE="$RUNNER_TEMP/scan-stage" API_SPEC="$RUNNER_TEMP/openapi/openapi.json" FAILING_JSON="$RUNNER_TEMP/failing.json"
           echo "- OpenAPI file: $(jq '.paths | length' "$API_SPEC") paths" >> "$GITHUB_STEP_SUMMARY"
           bash scripts/ci/release-install-check.sh fullscan
       # One issue per new high finding: a finding that already has an issue (open or closed) is not filed again.
@@ -162,7 +173,7 @@ jobs:
           OWNER: ${{ github.repository_owner }}
         run: |
           [[ -s "$RUNNER_TEMP/failing.json" ]] && exit 0
-          bash scripts/ci/report-full-scan-failure.sh || true
+          STAGE=$(cat "$RUNNER_TEMP/scan-stage" 2>/dev/null || echo not-started) bash scripts/ci/report-full-scan-failure.sh || true
       # The script deletes what it creates; this also covers a cancelled run.
       - name: Delete leftover servers of this run
         if: always()

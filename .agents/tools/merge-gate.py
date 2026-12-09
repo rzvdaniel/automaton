@@ -37,6 +37,7 @@ CLOSING_NUM = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)"
 PART_OF = re.compile(r"\bpart of\s+#\d+", re.I)
 CLOSING = re.compile(r"\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\s+#\d+", re.I)
 GREEN = {"SUCCESS", "SKIPPED", "NEUTRAL"}
+FULL_SCAN_PATHS = re.compile(r"^(scripts/ci/(release-full-scan|report-full-scan-failure|full-scan-freshness|zap-full-plan|scan-report|zap-exit|scan-cleanup|release-install-check|scan-allowlist|api-scan-exclude)|\.github/workflows/security-full-scan)")
 # A pull request that deletes more than this many lines of src/ (or removes a project) is high: a revert brings the
 # code back but not what ran in between.
 REMOVAL_LINES = 500
@@ -334,6 +335,18 @@ def hold_reason(comments: list[dict]) -> str:
     return " ".join(pick.split())[:300]
 
 
+def full_scan_row(pr: dict, body: str) -> tuple[str, str, str] | None:
+    """A change to the full scan needs a passing real scan of this commit, and cannot close its issue without one (#2306)."""
+    if not any(FULL_SCAN_PATHS.search(path) for path in pr["paths"]):
+        return None
+    head = pr["headRefOid"]
+    if not any(head in run.get("display_title", "") and run.get("conclusion") == "success" for run in pr.get("scan_runs", [])):
+        return "FAIL", "full-scan", f"the scan changed; run Security full scan with scripts_ref set to the full commit sha and pass it on {head[:8]} first"
+    if CLOSING.search(body):
+        return "FAIL", "full-scan", "a scan change says Part of #N; close the issue after a Security full scan on main shows the findings"
+    return "PASS", "full-scan", f"Security full scan passed on {head[:8]}"
+
+
 def check(pr: dict, patterns: list[str], security: list[str] = (), skip_ci: bool = False) -> tuple[str, list[tuple[str, str, str]]]:
     """Return the tier and (result, name, detail) rows; result is PASS, FAIL, WAIT (a review record is still missing) or WARN."""
     rows = []
@@ -409,6 +422,10 @@ def check(pr: dict, patterns: list[str], security: list[str] = (), skip_ci: bool
     proof = proof_row(pr, body)
     if proof:
         rows.append(proof)
+
+    scan = full_scan_row(pr, body)
+    if scan:
+        rows.append(scan)
 
     done_when = done_when_row(pr, body)
     if done_when:
@@ -511,6 +528,13 @@ def main() -> int:
         name, old, status, deletions = row.split("\t")
         pr["files"].append({"path": name, "status": status, "deletions": int(deletions)})
         pr["paths"] += [name] + ([old] if old else [])
+    pr["scan_runs"] = []
+    # Only a scan change needs the runs; a repository without the workflow (automaton-apps) answers 404.
+    if any(FULL_SCAN_PATHS.search(path) for path in pr["paths"]):
+        try:
+            pr["scan_runs"] = json.loads(gh("api", f"repos/{slug}/actions/workflows/security-full-scan.yml/runs?status=success&per_page=50")).get("workflow_runs", [])
+        except subprocess.CalledProcessError:
+            pass
     pr["holds"] = []
 
     def note_hold(ref: str, number, labels) -> None:

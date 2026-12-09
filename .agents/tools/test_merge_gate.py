@@ -120,6 +120,33 @@ class HardToUndo(unittest.TestCase):
         self.assertEqual(gate.check(dict(pr(["src/Automaton.Old/Old.csproj"]), files=gone), REAL)[0], "high")
 
 
+class FullScan(unittest.TestCase):
+    PATHS = ["scripts/ci/release-full-scan.sh"]
+    PASSED = [{"display_title": "Security full scan (scripts " + HEAD + ")", "conclusion": "success"}]
+
+    def rows(self, runs, body=BODY):
+        return outcomes(gate.check(dict(pr(self.PATHS, body=body), scan_runs=runs), REAL))
+
+    def test_scan_helper_scripts_need_a_scan_too(self):
+        for path in ("scripts/ci/zap-exit.sh", "scripts/ci/scan-cleanup.sh", "scripts/ci/release-install-check.sh"):
+            rows = outcomes(gate.check(dict(pr([path], body=BODY), scan_runs=[]), REAL))
+            self.assertEqual(rows.get("full-scan"), "FAIL", path)
+
+    def test_blocks_without_a_passing_scan_of_the_commit(self):
+        self.assertEqual(self.rows([]).get("full-scan"), "FAIL")
+        self.assertEqual(self.rows([{"display_title": "Security full scan (scripts " + OLD + ")", "conclusion": "success"}]).get("full-scan"), "FAIL")
+        self.assertEqual(self.rows([{"display_title": "Security full scan (scripts " + HEAD + ")", "conclusion": "failure"}]).get("full-scan"), "FAIL")
+
+    def test_allows_with_a_passing_scan(self):
+        self.assertNotIn("full-scan", self.rows(self.PASSED))
+
+    def test_cannot_close_its_issue(self):
+        self.assertEqual(self.rows(self.PASSED, BODY.replace("Part of #1", "Closes #1")).get("full-scan"), "FAIL")
+
+    def test_other_changes_need_no_scan(self):
+        self.assertNotIn("full-scan", outcomes(gate.check(pr(["docs/a.md"]), REAL)))
+
+
 def outcomes(result):
     return {name: outcome for outcome, name, _ in result[1] if outcome in ("FAIL", "WAIT")}
 

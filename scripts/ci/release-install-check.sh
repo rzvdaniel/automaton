@@ -579,6 +579,12 @@ log=$(jail_log)
 # The installer sets the jails up on a best-effort basis; run it again (and show why it failed) before giving up.
 [ -n "$log" ] || { echo 'fail2ban jails missing; running fail2ban.sh again' >&2; bash /opt/automaton-server/fail2ban.sh --install-dir /opt/automaton-server >&2 || true; log=$(jail_log); }
 [ -n "$log" ] || { echo 'no Traefik access log in /etc/fail2ban/jail.d/automaton.conf (are the Automaton jails installed?)' >&2; exit 1; }
+# fail2ban.sh restarts the service; its server answers a moment later.
+f2b_deadline=$(( $(date +%s) + ${FAIL2BAN_PING_SECONDS:-60} ))
+until fail2ban-client ping >/dev/null 2>&1; do
+    [ "$(date +%s)" -lt "$f2b_deadline" ] || { echo "fail2ban server did not answer ping within ${FAIL2BAN_PING_SECONDS:-60}s" >&2; exit 1; }
+    sleep 1
+done
 logged_ip=$(grep -F "/$probe" "$log" 2>/dev/null | tail -n 1 | grep -o '"ClientHost":"[^"]*' | cut -d'"' -f4 || true)
 ips=$(python3 -c '
 import ipaddress, sys
