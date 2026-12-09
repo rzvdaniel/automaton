@@ -20,7 +20,8 @@ domain="${1:?Usage: release-full-scan.sh --api-spec F --api-key-file F --passwor
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$here/zap-exit.sh"
 . "$here/scan-cleanup.sh"
-zap_image="${ZAP_IMAGE:-ghcr.io/zaproxy/zaproxy:stable}"
+zap_version=2.17.1
+zap_image="${ZAP_IMAGE:-ghcr.io/zaproxy/zaproxy:$zap_version}"
 work=$(mktemp -d); chmod 777 "$work"; mkdir "$work/home"; chmod 777 "$work/home"
 trap 'scan_cleanup "$work" "$zap_image"' EXIT
 key=$(tr -d '\r\n' < "$key_file"); password=$(tr -d '\r\n' < "$password_file")
@@ -64,6 +65,15 @@ rc=0
 docker run --rm -v "$work:/zap/wrk:rw" -v "$work/home:/home/zap/.ZAP:rw" -e CI_ADMIN_EMAIL="$email" -e CI_ADMIN_PASSWORD="$password" -e CI_API_KEY="$key" \
     "$zap_image" zap.sh -cmd -autorun /zap/wrk/plan.yaml >"$work/zap.log" 2>&1 || rc=$?
 sed -i -e "s/$key/***/g" -e "s/$password/***/g" "$work/zap.log" 2>/dev/null || true
+proof_rc=0
+python3 -I "$here/full-scan-proof.py" --log "$work/zap.log" --report "$work/full.json" --zap-version "${zap_image##*:}" > "$work/proof.md" 2>"$work/proof.err" || proof_rc=$?
+cat "$work/proof.err" >&2
+cat "$work/proof.md"
+[[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || cat "$work/proof.md" >> "$GITHUB_STEP_SUMMARY"
+# The report stays private: only the counts above and the issue link below reach the run.
+publish_url=$(bash "$here/publish-full-scan-report.sh" "$work" "${VERSION:-unknown}" "$work/proof.md") || { echo "::error::The report was not stored in the private reports repository"; exit 1; }
+echo "Report: private reports repository, summary issue $publish_url"
+[[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || printf -- '- Full report (private, owner only): %s\n' "$publish_url" >> "$GITHUB_STEP_SUMMARY"
 [[ -s "$work/full.json" && -s "$work/sites.yaml" ]] || { sed -n '/Automation plan failures/,$p' "$work/zap.log" | cut -c1-400 | head -n 20; tail -n 30 "$work/zap.log" | cut -c1-400; echo "--- ZAP own log"; ls -la "$work/home" "$work" | cut -c1-200; for f in "$work"/home/*.log; do [[ -f "$f" ]] && grep -E " (ERROR|FATAL) |Exception|utomation|Shutdown|terminat" "$f" | grep -v "Failed to read message" | head -n 40 | cut -c1-400; done; echo "::error::The ZAP plan produced no report (exit $rc)"; exit 1; }
 case "$(zap_exit_class "$rc")" in
     clean) ;;
@@ -85,5 +95,8 @@ echo "$note"
 }
 [[ "${#signed_in[@]}" -gt 0 ]] || { echo "::error::The crawl found no Studio page behind the sign-in: the scan was not signed in"; exit 1; }
 
+scan_rc=0
 python3 -I "$here/scan-report.py" --allowlist "$here/scan-allowlist.txt" --zap "api-full=$work/full.json" \
-    ${FAILING_JSON:+--failing-json "$FAILING_JSON"} ${GITHUB_STEP_SUMMARY:+--summary "$GITHUB_STEP_SUMMARY"}
+    ${FAILING_JSON:+--failing-json "$FAILING_JSON"} ${GITHUB_STEP_SUMMARY:+--summary "$GITHUB_STEP_SUMMARY"} || scan_rc=$?
+[[ "$proof_rc" -eq 0 ]] || { echo "::error::A ZAP job did not run or ended on an error (see the proof block)"; exit 1; }
+exit "$scan_rc"
