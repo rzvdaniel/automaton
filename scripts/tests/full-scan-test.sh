@@ -96,7 +96,7 @@ out=$(GH_BIN="$work/ghpub" REPORTS_REPO=o/private AGENT_GH_TOKEN=tok NOW_DATE=20
 [[ "$out" == *issues/1 ]] || { echo 'publish must print the issue link'; exit 1; }
 grep -q 'contents/scans/2026-12-09-0.2.1/full.json' "$STUB_LOG.pub" && grep -q 'zap.log' "$STUB_LOG.pub" && grep -q -- '--title Scan 2026-12-09' "$STUB_LOG.pub" || { echo 'report files and issue missing'; exit 1; }
 [[ "$(echo "$out")" != *tok* ]] || { echo 'token leaked'; exit 1; }
-echo 'full-scan-test: ok' 
+true
 # Findings are filed in the private reports repository, known there (open or closed) is not filed again, no board card (#2368).
 cat > "$work/ghfile" <<'GH'
 #!/usr/bin/env bash
@@ -111,3 +111,36 @@ GH_BIN="$work/ghfile" FAILING_JSON="$work/failing.json" REPORTS_REPO=o/automaton
 ! grep -qi 'board 17\|Inbox' "$STUB_LOG.file" || { echo 'body must not hold a card instruction'; exit 1; }
 ! grep '^issue' "$STUB_LOG.file" | grep -qv -- '-R o/automaton-reports' || { echo 'every issue command names the reports repository'; exit 1; }
 grep -q 'file-full-scan-findings.sh' "$here/../.github/workflows/security-full-scan.yml" && grep -q 'REPORTS_REPO: .*automaton-reports' "$here/../.github/workflows/security-full-scan.yml" || { echo 'workflow must file into the reports repository'; exit 1; }
+# summary.json (#2360): result, reason and counts for pass, authentication share, stopped plan and a missing job; no alert detail.
+sum() { python3 -I "$here/ci/full-scan-proof.py" --summary "$work/s.json" --server-version 0.2.1 --zap-version 2.17.1 "$@" >/dev/null 2>&1 || true; }
+echo '{"site":[{"alerts":[{"riskcode":"2","name":"SECRETNAME","uri":"https://secret.example/x","evidence":"EVID"}]}]}' > "$work/m.json"
+sum --log "$work/ok.log" --report "$work/m.json"
+jq -e '.result == "pass" and .alerts.medium == 1 and .jobs.active_scans == "ok" and .server_version == "0.2.1" and .schema_version == 1' "$work/s.json" >/dev/null || { echo 'pass summary wrong'; exit 1; }
+! grep -q 'SECRETNAME\|secret.example\|EVID' "$work/s.json" || { echo 'summary must not hold alert details'; exit 1; }
+echo '{"site":[],"insights":[{"insight":"insight.auth.failure","site":"https://api.x","percentage":95}]}' > "$work/rate.json"
+sum --log "$work/ok.log" --report "$work/rate.json"
+jq -e '.result == "fail" and (.reason | test("authentication failure share")) and .auth_failure_share["https://api.x"] == 95' "$work/s.json" >/dev/null || { echo 'auth share summary wrong'; exit 1; }
+sum --log "$work/ok.log" --report "$work/stop.json"
+jq -e '.result == "fail" and .stopped_early == true' "$work/s.json" >/dev/null || { echo 'stopped summary wrong'; exit 1; }
+printf '200 18\n401 17\n403 1\n400 4\n' > "$work/probe.txt"
+sum --log "$work/bad.log" --report "$work/m.json" --probe "$work/probe.txt"
+jq -e '.result == "fail" and .jobs.active_scans == "not run" and (.reason | test("Active scans")) and .key_probe == {answered: 18, probed: 40, refused: 18}' "$work/s.json" >/dev/null || { echo 'missing job summary wrong'; exit 1; }
+# Publishing stores summary.json in the folder and as scans/latest.json, equal to the newest summary.
+cat > "$work/ghsum" <<'GH'
+#!/usr/bin/env bash
+echo "$*" >> "$STUB_LOG.sum"
+if [[ "$1 $2" == "api -X" ]]; then cp "$6" "$STUB_LOG.body.$(basename "$4")"; echo "https://example/private/$4"; exit 0; fi
+[[ "$1" == api ]] && exit 1
+echo https://example/private/issues/2
+GH
+chmod +x "$work/ghsum"; : > "$STUB_LOG.sum"
+cp "$work/s.json" "$work/rep/summary.json"
+GH_BIN="$work/ghsum" REPORTS_REPO=o/private AGENT_GH_TOKEN=tok NOW_DATE=2026-12-09 bash "$here/ci/publish-full-scan-report.sh" "$work/rep" 0.2.1 "$work/proof.md" >/dev/null
+grep -q 'contents/scans/2026-12-09-0.2.1/summary.json' "$STUB_LOG.sum" && grep -q 'contents/scans/latest.json' "$STUB_LOG.sum" || { echo 'summary and latest.json not stored'; exit 1; }
+[[ "$(jq -S . < <(jq -r .content "$STUB_LOG.body.latest.json" | base64 -d))" == "$(jq -S . < <(jq -r .content "$STUB_LOG.body.summary.json" | base64 -d))" ]] || { echo 'latest.json must equal the summary'; exit 1; }
+jq -r .content "$STUB_LOG.body.summary.json" | base64 -d | jq -e '.report_folder == "scans/2026-12-09-0.2.1"' >/dev/null || { echo 'report_folder missing'; exit 1; }
+# A run that could not scan writes a did_not_run record with the stage.
+: > "$STUB_LOG.sum"; : > "$STUB_LOG"; rm -f "$STUB_LOG.created"
+GH_BIN="$work/ghsum" REPORTS_REPO=o/private AGENT_GH_TOKEN=tok NOW_DATE=2026-12-09 REPO=o/r RUN_URL=u VERSION=0.2.1 STAGE=not-started bash "$here/ci/report-full-scan-failure.sh" >/dev/null
+jq -r .content "$STUB_LOG.body.latest.json" | base64 -d | jq -e '.result == "did_not_run" and .stage == "not-started"' >/dev/null || { echo 'did_not_run record missing'; exit 1; }
+echo 'full-scan-test: ok'
