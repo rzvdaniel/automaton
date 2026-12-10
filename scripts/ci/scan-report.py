@@ -4,9 +4,10 @@
   scan-report.py --allowlist FILE [--zap NAME=report.json ...] [--nmap nmap.gnmap] [--warn-rule ID ...] [--summary out.md]
 
 Exit 1 when a finding is not allowlisted and is high, a missing security header, or an unexpected open port.
-Allowlist lines: `<zap plugin id | port/tcp> <exact path, /path?param, host, or *> <reason>`; blank lines and `#` lines are ignored,
+Allowlist lines: `<zap plugin id | port/tcp> <exact path, /path?param, /prefix/* pattern, host, or *> <reason>`; blank lines and `#` lines are ignored,
 and a line without a reason is an error.
 """
+from fnmatch import fnmatchcase
 import argparse
 import json
 import re
@@ -39,7 +40,10 @@ def allowed(rules, key, where, param=""):
         if u == "*":
             return True
         if u.startswith("/"):
-            if "?" in u:
+            if "*" in u:
+                if fnmatchcase(where_path, u):
+                    return True
+            elif "?" in u:
                 pat_path, pat_param = u.split("?", 1)
                 if where_path == pat_path and param == pat_param:
                     return True
