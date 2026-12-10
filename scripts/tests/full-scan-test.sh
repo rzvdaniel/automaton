@@ -82,7 +82,7 @@ python3 -I "$here/ci/full-scan-proof.py" --log "$work/ok.log" --report "$work/ra
 grep -q 'ZAP measure, key accepted' "$work/p.md" && grep -q '18 of 40 probed endpoints answered the key, 17 need a session' "$work/p.md" || { echo 'coverage line missing'; exit 1; }
 printf '401 40\n' > "$work/probe.txt"
 if python3 -I "$here/ci/full-scan-proof.py" --log "$work/ok.log" --report "$work/rate.json" --probe "$work/probe.txt" --zap-version 2.17.1 >/dev/null 2>&1; then echo 'all 401 must fail'; exit 1; fi
-# Publishing: files go to the private repository (also on a failure: no full.html), the public output holds the issue link only.
+# Publishing: files go to the private repository (Markdown full.md, never full.html), the public output holds the issue link only.
 cat > "$work/ghpub" <<'GH'
 #!/usr/bin/env bash
 echo "$*" >> "$STUB_LOG.pub"
@@ -91,11 +91,13 @@ echo "$*" >> "$STUB_LOG.pub"
 [[ "$1 $2" == "issue create" ]] && { echo https://example/private/issues/1; exit 0; }
 GH
 chmod +x "$work/ghpub"; : > "$STUB_LOG.pub"
-mkdir "$work/rep"; echo '{}' > "$work/rep/full.json"; echo log > "$work/rep/zap.log"
+mkdir "$work/rep"; echo '{}' > "$work/rep/full.json"; echo log > "$work/rep/zap.log"; printf '# Report\n' > "$work/rep/full.md"; echo "<html>" > "$work/rep/full.html"
 out=$(GH_BIN="$work/ghpub" REPORTS_REPO=o/private AGENT_GH_TOKEN=tok NOW_DATE=2026-12-09 bash "$here/ci/publish-full-scan-report.sh" "$work/rep" 0.2.1 "$work/proof.md")
 [[ "$out" == *issues/1 ]] || { echo 'publish must print the issue link'; exit 1; }
 grep -q 'contents/scans/2026-12-09-0.2.1/full.json' "$STUB_LOG.pub" && grep -q 'zap.log' "$STUB_LOG.pub" && grep -q -- '--title Scan 2026-12-09' "$STUB_LOG.pub" || { echo 'report files and issue missing'; exit 1; }
 [[ "$(echo "$out")" != *tok* ]] || { echo 'token leaked'; exit 1; }
+grep -q 'scans/2026-12-09-0.2.1/full.md' "$STUB_LOG.pub" && ! grep -q 'full.html' "$STUB_LOG.pub" || { echo 'full.md must be published and full.html not'; exit 1; }
+grep -q 'template: traditional-md' "$here/ci/zap-full-plan.yaml" && grep -q 'reportFile: full.md' "$here/ci/zap-full-plan.yaml" || { echo 'plan must write full.md'; exit 1; }
 true
 # Findings are filed in the private reports repository, known there (open or closed) is not filed again, no board card (#2368).
 cat > "$work/ghfile" <<'GH'
