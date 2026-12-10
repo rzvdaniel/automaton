@@ -2,7 +2,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import PrimeVue from 'primevue/config'
+import { readFileSync } from 'node:fs'
 import InstallAppView from './InstallAppView.vue'
+import AppFilterBar from '../components/AppFilterBar.vue'
 import { appsService } from '../services/apps.service'
 import { actionSchedulesService } from '../services/action-schedules.service'
 import { adminAppsService } from '@/features/admin/services/adminAppsService'
@@ -242,6 +244,37 @@ describe('InstallAppView', () => {
     await wrapper.findAll('button').find((b) => b.text().startsWith('Install'))!.trigger('click')
     await flushPromises()
     expect(appsService.setSecret).toHaveBeenCalledWith('new-1', 'ADMIN_TOKEN', 's3cr3t')
+  })
+
+  it('uses the shared filter bar with chips and counts, and compact value boxes beside a full-size name box', async () => {
+    vi.mocked(appsService.getInstallSource).mockResolvedValue({
+      id: 'src-1', name: 'Ghost',
+      application: {
+        settings: [{ name: 'GHOST_URL', required: true }, { name: 'SMTP_HOST' }],
+        secrets: [{ name: 'SMTP_PASSWORD', optional: true }],
+      },
+    })
+    const wrapper = mount(InstallAppView, { global: { plugins: [PrimeVue], stubs: { RouterLink: true } } })
+    await flushPromises()
+
+    expect(wrapper.findComponent(AppFilterBar).exists()).toBe(true)
+    expect(wrapper.get('[data-testid="install-filter"]').attributes('placeholder')).toBe('Filter settings')
+    expect(wrapper.find('.apps-search .pi-search').exists()).toBe(true)
+    const chips = () => wrapper.findAll('.apps-pill').map((chip) => chip.text())
+    expect(chips()).toEqual(['All 2', 'Required 1', 'Filled 0'])
+    await wrapper.findAll('.apps-pill')[1]!.trigger('click')
+    expect(wrapper.findAll('.value-box')).toHaveLength(1)
+    expect(wrapper.findAll('.apps-pill')[1]!.attributes('aria-pressed')).toBe('true')
+
+    expect(wrapper.get('#install-name').classes()).not.toContain('value-box')
+    const style = readFileSync('src/features/apps/views/InstallAppView.vue', 'utf8')
+    expect(style).toMatch(/input\.value-box\) \{[^}]*height: 32px[^}]*font-size: 13px/)
+
+    await wrapper.findAll('[role="tab"]')[1]!.trigger('click')
+    await wrapper.findAll('.apps-pill')[0]!.trigger('click')
+    expect(wrapper.get('[data-testid="install-filter"]').attributes('placeholder')).toBe('Filter secrets')
+    expect(wrapper.findAll('.apps-pill').map((chip) => chip.text())).toEqual(['All 1', 'Required 0', 'Filled 0'])
+    expect(wrapper.get('#secrets-SMTP_PASSWORD').classes()).toContain('value-box')
   })
 
   it('says what the filter hid and brings every row back when it is cleared', async () => {
