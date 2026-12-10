@@ -105,4 +105,14 @@ describe('CatalogSources', () => {
     expect(removeCatalogSource).toHaveBeenCalledWith('abc')
     expect(wrapper.emitted('changed')).toHaveLength(1)
   })
+
+  it('uses the shared info popup for field help', async () => {
+    const wrapper = mountSources()
+    await flushPromises()
+    expect(wrapper.findAllComponents({ name: 'InfoButton' })).toHaveLength(4)
+    await wrapper.get('[data-testid="info-button"]').trigger('click')
+    await flushPromises()
+    expect(document.body.textContent).toContain('catalog.json from its root')
+    wrapper.unmount()
+  })
 })
