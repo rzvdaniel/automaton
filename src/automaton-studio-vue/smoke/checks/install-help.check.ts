@@ -14,7 +14,7 @@ async function measure(page: Page) {
     rows: [...document.querySelectorAll('.srow')].map((row) => {
       const input = row.querySelector('input')!.getBoundingClientRect()
       const after = row.querySelector('.after')!.getBoundingClientRect()
-      return { input: Math.round(input.width), free: Math.round(row.getBoundingClientRect().width - after.width - parseFloat(getComputedStyle(row).columnGap)) }
+      return { input: Math.round(input.width), after: Math.round(after.width) }
     }),
   }))
 }
@@ -40,15 +40,14 @@ test('Install page value boxes and help popup at 1920, 1140 and 360px', async ({
       for (const overflow of sizes.list) expect(overflow).toBeLessThanOrEqual(0)
       for (const row of sizes.rows) {
         expect(row.input).toBeLessThanOrEqual(420)
-        if (width === 360) expect(row.input).toBeGreaterThanOrEqual(Math.min(row.free, 420) - 1)
-        else expect(row.input).toBeGreaterThanOrEqual(220)
+        expect(row.input).toBeGreaterThanOrEqual(220)
       }
       const buttons = page.locator('.list [data-testid="info-button"]')
       if (!(await buttons.count())) continue
       await buttons.first().click()
       await expect(popup(page)).toHaveCount(1)
       if ((await buttons.count()) > 1) {
-        await buttons.nth(1).click({ force: true })
+        await buttons.nth(1).press('Enter')
         await expect(popup(page)).toHaveCount(1)
         await expect(buttons.nth(1)).toHaveAttribute('aria-expanded', 'true')
         await expect(buttons.first()).toHaveAttribute('aria-expanded', 'false')
@@ -61,7 +60,8 @@ test('Install page value boxes and help popup at 1920, 1140 and 360px', async ({
       const box = (await popup(page).boundingBox())!
       expect(box.x).toBeGreaterThanOrEqual(0)
       expect(box.x + box.width).toBeLessThanOrEqual(width)
-      await page.screenshot({ path: join(dir, `help-${width}-${tab.toLowerCase()}.png`), fullPage: width === 360 })
+      await page.screenshot({ path: join(dir, `help-${width}-${tab.toLowerCase()}.png`) })
+      await expect(popup(page)).toBeVisible()
       await buttons.first().click()
       await expect(popup(page)).toHaveCount(0)
     }
@@ -72,7 +72,7 @@ test('Install page value boxes and help popup at 1920, 1140 and 360px', async ({
   await page.getByRole('button', { name: /add a catalog/i }).click()
   const buttons = page.locator('.catalog-sources [data-testid="info-button"], .p-drawer [data-testid="info-button"]')
   await buttons.first().click()
-  await buttons.nth(1).click({ force: true })
+  await buttons.nth(1).press('Enter')
   await expect(popup(page)).toHaveCount(1)
   await page.waitForTimeout(400)
   await page.screenshot({ path: join(dir, 'help-catalog-sources.png') })

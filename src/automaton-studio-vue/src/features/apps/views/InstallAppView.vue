@@ -363,9 +363,9 @@ const scheduleSummary = (item: { cron?: string | null; timeZone?: string | null;
                     </div>
                     <span class="after">
                       <button v-if="tab === 'secrets'" type="button" class="show" :aria-label="`${revealed[row.name] ? 'Hide' : 'Show'} ${row.name}`" @click="revealed[row.name] = !revealed[row.name]">{{ revealed[row.name] ? 'Hide' : 'Show' }}</button>
-                      <span v-if="row.note" class="help note">{{ row.note }}</span>
                       <InfoButton :title="row.name" :text="row.description" :label="`About ${row.name}`" @open="infoPopover?.toggle($event)" />
                     </span>
+                    <span v-if="row.note" class="help note">{{ row.note }}</span>
                   </div>
                 </template>
               </template>
@@ -448,7 +448,7 @@ h2 { margin: 0; font-family: var(--display); font-size: 16px; }
 .tools .filters :deep(.apps-search) { flex: 0 1 240px; }
 .list { container: install-list / inline-size; flex: 1; min-height: 0; overflow: auto; margin: 0 -18px; padding: 0 18px 4px; }
 .grp { position: sticky; top: 0; z-index: 1; background: var(--paper); font-size: 12px; font-weight: 600; color: var(--ink-soft); padding: 10px 0 6px; border-bottom: 1px solid var(--line); }
-.srow { display: grid; grid-template-columns: 220px minmax(220px, 420px) auto; gap: 14px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--row-line); }
+.srow { display: grid; grid-template-columns: 220px minmax(220px, 420px) auto minmax(0, 1fr); gap: 14px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--row-line); }
 .sname { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .after { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .value { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -479,7 +479,9 @@ h2 { margin: 0; font-family: var(--display); font-size: 16px; }
   .row2 { grid-template-columns: 1fr; }
 }
 @container install-list (max-width: 620px) {
-  .srow { grid-template-columns: minmax(0, 420px) auto; row-gap: 4px; }
-  .sname { grid-column: 1 / -1; }
+  .srow { grid-template-columns: minmax(0, 420px) auto; gap: 4px 8px; }
+  .after { gap: 8px; }
+  .after .show { padding: 0; }
+  .sname, .note { grid-column: 1 / -1; }
 }
 </style>
