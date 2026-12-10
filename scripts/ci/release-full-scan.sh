@@ -71,13 +71,14 @@ if [[ -s "$work/probe.txt" ]] && ! awk '$1 != 401 && $1 != 403 {found=1} END {ex
 fi
 
 rc=0
+scan_started=$(date +%s)
 [[ -z "${SCAN_STAGE_FILE:-}" ]] || echo not-reported > "$SCAN_STAGE_FILE"
 # The credentials reach ZAP as environment variables, never in the plan file or its log.
 docker run --rm -v "$work:/zap/wrk:rw" -v "$work/home:/home/zap/.ZAP:rw" -e CI_ADMIN_EMAIL="$email" -e CI_ADMIN_PASSWORD="$password" -e CI_API_KEY="$key" \
     "$zap_image" zap.sh -cmd -autorun /zap/wrk/plan.yaml >"$work/zap.log" 2>&1 || rc=$?
 sed -i -e "s/$key/***/g" -e "s/$password/***/g" "$work/zap.log" 2>/dev/null || true
 proof_rc=0
-python3 -I "$here/full-scan-proof.py" --log "$work/zap.log" --report "$work/full.json" --probe "$work/probe.txt" --zap-version "${zap_image##*:}" > "$work/proof.md" 2>"$work/proof.err" || proof_rc=$?
+SCAN_STARTED_EPOCH="$scan_started" python3 -I "$here/full-scan-proof.py" --summary "$work/summary.json" --server-version "${VERSION:-unknown}" --log "$work/zap.log" --report "$work/full.json" --probe "$work/probe.txt" --zap-version "${zap_image##*:}" > "$work/proof.md" 2>"$work/proof.err" || proof_rc=$?
 cat "$work/proof.err" >&2
 cat "$work/proof.md"
 [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || cat "$work/proof.md" >> "$GITHUB_STEP_SUMMARY"
