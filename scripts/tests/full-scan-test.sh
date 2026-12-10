@@ -47,12 +47,16 @@ Job activeScan started
 Job activeScan finished, 120 requests
 Job activeScan started
 Job activeScan finished, 80 requests
+Job activeScan started
+Job activeScan finished, 0 requests
 LOG
 echo '{"site":[{"alerts":[{"riskcode":"3","name":"SECRETNAME"},{"riskcode":"1"},{"riskcode":"0"}]}]}' > "$work/full.json"
 python3 -I "$here/ci/full-scan-proof.py" --log "$work/ok.log" --report "$work/full.json" --zap-version 2.17.1 > "$work/proof.md"
 grep -q 'High 1, Medium 0, Low 1' "$work/proof.md" && grep -q 'ZAP 2.17.1' "$work/proof.md" && grep -q 'equests sent by the active scans: 200' "$work/proof.md" || { echo 'proof block wrong'; exit 1; }
 ! grep -q SECRETNAME "$work/proof.md" || { echo 'proof block must not hold alert details'; exit 1; }
 grep -v 'activeScan' "$work/ok.log" > "$work/bad.log"
+head -n 4 "$work/ok.log" > "$work/two.log"; printf 'Job activeScan started\nJob activeScan finished, 120 requests\nJob activeScan started\nJob activeScan finished, 80 requests\n' >> "$work/two.log"
+if python3 -I "$here/ci/full-scan-proof.py" --log "$work/two.log" --report "$work/full.json" --zap-version 2.17.1 >/dev/null 2>&1; then echo 'two active scans must fail'; exit 1; fi
 if python3 -I "$here/ci/full-scan-proof.py" --log "$work/bad.log" --report "$work/full.json" --zap-version 2.17.1 > "$work/bad.md" 2> "$work/bad.err"; then echo 'missing active scans must fail'; exit 1; fi
 grep -q "Active scans" "$work/bad.err" || { echo 'failed job must be named'; exit 1; }
 echo 'Job openapi error: bad spec' >> "$work/ok.log"
@@ -67,6 +71,8 @@ Job activeScan started
 Job activeScan finished, 120 requests
 Job activeScan started
 Job activeScan finished, 80 requests
+Job activeScan started
+Job activeScan finished, 0 requests
 LOG
 echo '{"site":[],"stoppingInsight":{"level":"HIGH","insight":"insight.auth.failure","site":"https://api.ci.automatontest.fyi","statistic":100}}' > "$work/stop.json"
 if python3 -I "$here/ci/full-scan-proof.py" --log "$work/ok.log" --report "$work/stop.json" --zap-version 2.17.1 > "$work/stop.md" 2> "$work/stop.err"; then echo 'a stopped scan must fail'; exit 1; fi
@@ -158,6 +164,5 @@ grep -q 'canary finding' "$work/c.err" && grep -q "$chost" "$work/c.err" || { ec
 printf '# a\n' > "$work/allow.txt"
 python3 -I "$here/ci/scan-report.py" --allowlist "$work/allow.txt" --zap "api-full=$work/canary-yes.json" --skip-site "$chost" --failing-json "$work/cf.json" >/dev/null || { echo 'canary finding must not fail the report'; exit 1; }
 [[ ! -s "$work/cf.json" || $(jq length "$work/cf.json") == 0 ]] || { echo 'canary finding must not open an issue'; exit 1; }
-# The canary is not in the install bundle, the release images or the server release workflow.
 if grep -rIl -e "$canary_name" -e scan-canary "$here/../docker" "$here/../.github/workflows/server-release.yml" "$here/../src" --include='Dockerfile*' --include='*.yml' --include='*.yaml' --include='*.sh' --include='*.py' 2>/dev/null | grep .; then echo 'canary must not be in the bundle, images or release workflow'; exit 1; fi
 echo 'full-scan-test: ok'
