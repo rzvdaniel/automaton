@@ -13,7 +13,7 @@ target="scans/$date_utc-$version"
 if "$GH" api "repos/$repo/contents/$target/full.json" >/dev/null 2>&1; then target="$target-${GITHUB_RUN_ID:-$$}"; fi
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 links=""
-for f in full.json full.html zap.log; do
+for f in full.json full.md zap.log; do
     [[ -s "$dir/$f" ]] || continue
     base64 -w0 "$dir/$f" > "$tmp/b64"
     jq -n --arg m "Full scan $date_utc $version: $f" --rawfile c "$tmp/b64" '{message: $m, content: ($c | rtrimstr("\n"))}' > "$tmp/body.json"

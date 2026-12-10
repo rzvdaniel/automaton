@@ -83,6 +83,6 @@ jobs:
       reportFile: full.json
   - type: report
     parameters:
-      template: traditional-html
+      template: traditional-md
       reportDir: /zap/wrk
-      reportFile: full.html
+      reportFile: full.md
