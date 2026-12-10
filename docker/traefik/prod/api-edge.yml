@@ -79,7 +79,7 @@ http:
         stsIncludeSubdomains: true
         contentTypeNosniff: true
         frameDeny: true
-        contentSecurityPolicy: "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self' https://*.__WEBSITE_DOMAIN__ wss://*.__WEBSITE_DOMAIN__ https://*.__APPS_DOMAIN__; frame-src https://*.__WEBSITE_DOMAIN__ https://*.__APPS_DOMAIN__ https://__APPS_DOMAIN__; object-src 'none'; base-uri 'self'; form-action 'self' https:; frame-ancestors 'none'"
+        contentSecurityPolicy: "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self' https://*.__WEBSITE_DOMAIN__ wss://*.__WEBSITE_DOMAIN__ https://*.__APPS_DOMAIN__; frame-src https://*.__WEBSITE_DOMAIN__ https://*.__APPS_DOMAIN__ https://__APPS_DOMAIN__; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 
     website-security-headers:
       headers:
