@@ -98,4 +98,12 @@ grep -q "App Blog runs on another machine (Runner box-2)" "$work/remote/warnings
 fake_compose() { return 0; }
 remote_apps "$work/remote" > /dev/null
 [[ ! -s "$work/remote/remote-apps.tsv" ]] || fail 'a server with only local apps listed a remote app'
+fake_compose() { printf '%s\n' "${@: -1}" > "$work/remote/query.sql"; printf '%s\t%s\t%s\n' 11111111-2222-3333-4444-555555555555 Blog box-2; }
+remote_apps "$work/remote" > /dev/null
+grep -q "NOT IN (.*'local-install'" "$work/remote/query.sql" || fail 'a local Runner was not excluded'
+(docker() { :; }; remote_apps "$work/remote" > /dev/null)
+[[ $(cut -f2 "$work/remote/remote-apps.tsv") == Blog ]] || fail 'a host without a Runner volume listed no remote app'
+grep -q 'NOT IN' "$work/remote/query.sql" && fail 'a host without a Runner volume excluded a Runner'
+(docker() { return 1; }; remote_apps "$work/remote" > /dev/null)
+[[ ! -s "$work/remote/remote-apps.tsv" ]] || fail 'apps were listed although Docker could not be asked'
 echo PASS

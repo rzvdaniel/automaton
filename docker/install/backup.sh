@@ -474,17 +474,18 @@ PY
 
 # remote-apps:begin
 # Apps whose Runner is on another machine: their data is not in this backup. A Runner is local when a
-# workspace volume of its installation exists on this host. Writes remote-apps.tsv (app id, app name, Runner name)
+# workspace volume of its installation exists on this host, so with none here every Runner is elsewhere. Writes remote-apps.tsv (app id, app name, Runner name)
 # and one warning per app. Never fails the backup.
 remote_apps() {
-    local working="$1" id ids='' app name runner
+    local working="$1" volumes id ids='' elsewhere='' app name runner
     : > "$working/remote-apps.tsv"
+    volumes=$(docker volume ls --filter label=automaton.resource=machine-workspace-volume --format '{{.Label "automaton.installation-id"}}') || return 0
     while read -r id; do
         [[ "$id" =~ ^[A-Za-z0-9._-]+$ ]] && ids+="${ids:+,}'$id'"
-    done < <(docker volume ls --filter label=automaton.resource=machine-workspace-volume --format '{{.Label "automaton.installation-id"}}')
-    [[ -n "$ids" ]] || return 0
+    done <<< "$volumes"
+    [[ -z "$ids" ]] || elsewhere=" AND r.\"InstallationId\" NOT IN ($ids)"
     "${compose[@]}" exec -T postgres psql -U automaton -d automaton -At -F $'\t' -c \
-        "SELECT DISTINCT w.\"Id\", w.\"Name\", r.\"Name\" FROM \"AppDeploymentTargets\" t JOIN \"WebApps\" w ON w.\"Id\" = t.\"WebAppId\" JOIN \"Runners\" r ON r.\"Id\" = t.\"ExecutionRunnerId\" WHERE r.\"InstallationId\" IS NOT NULL AND r.\"InstallationId\" NOT IN ($ids) ORDER BY 2" \
+        "SELECT DISTINCT w.\"Id\", w.\"Name\", r.\"Name\" FROM \"AppDeploymentTargets\" t JOIN \"WebApps\" w ON w.\"Id\" = t.\"WebAppId\" JOIN \"Runners\" r ON r.\"Id\" = t.\"ExecutionRunnerId\" WHERE r.\"InstallationId\" <> ''$elsewhere ORDER BY 2" \
         < /dev/null 2> /dev/null | tr -d '\r' > "$working/remote-apps.tsv" || { : > "$working/remote-apps.tsv"; return 0; }
     while IFS=$'\t' read -r app name runner; do
         [[ "$app" =~ $app_guid ]] || continue

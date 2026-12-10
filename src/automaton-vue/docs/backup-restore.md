@@ -117,6 +117,8 @@ Backing up those places is not done; move the data into the app's data folder.
 
 When an app runs on a Runner on another machine, its data is not in the backup. Each backup lists these apps: the backup command prints `App <name> runs on another machine`, Studio's **Backups** page lists them under "Not backed up: runs on another machine", and the app's **Backups** tab says the same. Nothing is shown when every app runs on the server's own host. Protect those apps' data on their own machine.
 
+A provider's server backup may skip attached volumes (Hetzner's does), so Docker data kept on such a volume is not in it.
+
 ## Proof that the latest backup restores
 
 `automaton-restore-check.timer` runs `restore-check.sh` weekly, once right after the first backup, and when a `restore-check.json` request file arrives in the backup request folder. It restores the newest `database.dump` into a throwaway PostgreSQL with no network, compares table and row counts with the `table-counts.txt` recorded in the backup (growth of the live database never counts; a backup made before that file existed only has its tables checked and says "row counts not compared"), reads every app-data archive to the end, and checks `SHA256SUMS` and that no app's data shrank by more than half. If the backup key is on the server it also decrypts the newest `.tar.age` and checks that file; otherwise the status says "encrypted file not tested". The throwaway database and its volume are removed on every exit path, and the live database and apps are never touched.
