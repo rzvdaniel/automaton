@@ -26,6 +26,7 @@ const offsiteApp = computed(() => apps.value.find((app) => app.id === offsiteApp
 const requesting = ref(false)
 
 const uncoveredPattern = /^App (.+?) keeps files in (.+), which the backup does not cover\.$/
+const remoteWarningPattern = /^App .+ runs on another machine \(Runner .+\), so the backup does not cover its data\.$/
 const parsedWarnings = computed(() => (status.value?.warnings ?? []).map((line) => {
   const match = uncoveredPattern.exec(line)
   if (!match) return { line, app: '', path: '' }
@@ -35,7 +36,7 @@ const uncovered = computed(() => {
   const seen = new Set<string>()
   return parsedWarnings.value.filter((item) => item.app && !seen.has(item.line) && !!seen.add(item.line))
 })
-const otherWarnings = computed(() => parsedWarnings.value.filter((item) => !item.app).map((item) => item.line))
+const otherWarnings = computed(() => parsedWarnings.value.filter((item) => !item.app && !remoteWarningPattern.test(item.line)).map((item) => item.line))
 
 const staleHours = 36
 const stale = computed(() => {
@@ -155,6 +156,11 @@ function formatSize(bytes: number) {
           <Message v-if="uncovered.length" severity="warn" :closable="false" data-test="problem-uncovered">
             <div class="font-semibold">The backup does not cover some app files</div>
             <div v-for="item in uncovered" :key="item.line" class="studio-muted">{{ item.app }}: <code v-if="item.path">{{ item.path }}</code><template v-else>files inside its container</template></div>
+          </Message>
+          <Message v-if="status.remoteApps?.length" severity="warn" :closable="false" data-test="problem-remote">
+            <div class="font-semibold">Not backed up: runs on another machine</div>
+            <div v-for="app in status.remoteApps" :key="app.id" class="studio-muted" data-test="remote-app">{{ app.name }} (Runner {{ app.runner }})</div>
+            <a href="https://automaton.monster/docs/backup-restore" target="_blank" rel="noopener">How to protect these apps</a>
           </Message>
           <Message v-for="warning in otherWarnings" :key="warning" severity="warn" :closable="false" data-test="problem-warning">{{ warning }}</Message>
 

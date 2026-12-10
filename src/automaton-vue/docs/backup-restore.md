@@ -111,7 +111,13 @@ Each backup also checks for lost coverage and writes warnings (a `warnings` list
 - an app that was in the previous backup is missing, or its data shrank by more than half;
 - the database dump shrank by more than half.
 
-Backing up those places is not done; move the data into the app's data folder. Runners on other machines are not checked.
+Backing up those places is not done; move the data into the app's data folder.
+
+### Apps on other machines
+
+When an app runs on a Runner on another machine, its data is not in the backup. Each backup lists these apps: the backup command prints `App <name> runs on another machine`, Studio's **Backups** page lists them under "Not backed up: runs on another machine", and the app's **Backups** tab says the same. Nothing is shown when every app runs on the server's own host. Protect those apps' data on their own machine.
+
+A provider's server backup may skip attached volumes (Hetzner's does), so Docker data kept on such a volume is not in it.
 
 ## Proof that the latest backup restores
 

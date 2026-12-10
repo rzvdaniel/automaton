@@ -216,6 +216,19 @@ describe('BackupsPanel', () => {
     expect(wrapper.get('[data-test=problem-warning]').text()).toContain('database dump shrank')
   })
 
+  it('lists apps on other machines, and nothing when there are none', async () => {
+    const base = { available: true, lastAttemptAt: null, lastSuccessAt: null, lastError: null, keep: 7, directory: null, backupNowCommand: 'x', backupRecipient: null, backupKeyCommand: null, backups: [] }
+    vi.mocked(installService.getBackups).mockResolvedValue({ ...base, warnings: ['App Blog runs on another machine (Runner box-2), so the backup does not cover its data.'], remoteApps: [{ id: 'a1', name: 'Blog', runner: 'box-2' }] })
+    const wrapper = mountPanel()
+    await flushPromises()
+    expect(wrapper.get('[data-test=problem-remote]').text()).toContain('Blog (Runner box-2)')
+    expect(wrapper.findAll('[data-test=problem-warning]')).toHaveLength(0)
+    vi.mocked(installService.getBackups).mockResolvedValue({ ...base, remoteApps: [] })
+    const empty = mountPanel()
+    await flushPromises()
+    expect(empty.find('[data-test=problem-remote]').exists()).toBe(false)
+  })
+
   it('shows the key card with copy boxes for each command', async () => {
     vi.mocked(appsService.getApps).mockResolvedValueOnce([])
     vi.mocked(installService.getBackups).mockResolvedValueOnce({

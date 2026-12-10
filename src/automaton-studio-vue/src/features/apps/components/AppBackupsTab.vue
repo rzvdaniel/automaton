@@ -35,6 +35,7 @@ const holding = computed(() => (status.value?.backups ?? [])
   .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()))
 const latest = computed(() => holding.value[0] ?? null)
 const warnings = computed(() => (latest.value?.warnings ?? []).filter((warning) => warning.includes(props.appId)))
+const remote = computed(() => status.value?.remoteApps?.find((entry) => entry.id === props.appId) ?? null)
 const canRestore = computed(() => !!status.value?.triggerAvailable)
 const confirmed = computed(() => typed.value.trim() === props.appName)
 
@@ -97,8 +98,12 @@ async function watchRestore(backupName: string) {
     <Message v-if="loadError" severity="error" :closable="false">{{ loadError }}</Message>
     <p v-else-if="!status" class="muted">Loading…</p>
     <template v-else>
-      <p v-if="!holding.length" class="muted" data-testid="no-data">This app has no data to back up.</p>
-      <template v-else>
+      <Message v-if="remote" severity="warn" :closable="false" data-testid="remote-app">
+        Not backed up: this app runs on another machine (Runner {{ remote.runner }}).
+        <a href="https://automaton.monster/docs/backup-restore" target="_blank" rel="noopener">Backup docs</a>
+      </Message>
+      <p v-if="!holding.length && !remote" class="muted" data-testid="no-data">This app has no data to back up.</p>
+      <template v-else-if="holding.length">
         <div class="tiles">
           <div class="tile" data-testid="tile-last">
             <span class="muted">Last backed up</span>
