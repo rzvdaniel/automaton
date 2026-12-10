@@ -239,6 +239,7 @@ locations="${LOCATIONS:-nbg1 fsn1 hel1}"
 run_id="${RUN_ID:-local-$$}"
 label='automaton-ci=true'
 names=(api studio store apps '*.apps')
+[[ "$mode" != fullscan ]] || names+=(canary)
 
 # report_download FILE VERSION: tell Head Counter about one release download of ours (automaton#1802), so GitHub's public
 # count minus ours is other people's. Silent when HEAD_COUNTER_URL or HEAD_COUNTER_TOKEN is unset; never fails the run.
@@ -1358,6 +1359,8 @@ if [[ "$mode" == fullscan ]]; then
     step 'Signed-in full scan'
     [[ -n "${API_SPEC:-}" ]] || fail 'fullscan needs API_SPEC (the release openapi.json)'
     allowlist_runner fullscan
+    . "$(dirname "${BASH_SOURCE[0]}")/scan-canary.sh"
+    canary_start_script | remote 'bash -s' || fail 'Full scan: could not start the canary'
     remote "export PATH=\"\$HOME/.local/bin:\$PATH\"; rm -f /root/ci-scan-key; automaton keys create --name ci-full-scan-$run_id --email '$email' --out /root/ci-scan-key < /root/ci-password >/dev/null" \
         || fail 'Full scan: could not create the CLI key'
     remote 'cat /root/ci-scan-key' > "$work/scan-key" || fail 'Full scan: could not read the CLI key'

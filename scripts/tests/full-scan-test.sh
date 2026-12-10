@@ -145,4 +145,19 @@ jq -r .content "$STUB_LOG.body.summary.json" | base64 -d | jq -e '.report_folder
 : > "$STUB_LOG.sum"; : > "$STUB_LOG"; rm -f "$STUB_LOG.created"
 GH_BIN="$work/ghsum" REPORTS_REPO=o/private AGENT_GH_TOKEN=tok NOW_DATE=2026-12-09 REPO=o/r RUN_URL=u VERSION=0.2.1 STAGE=not-started bash "$here/ci/report-full-scan-failure.sh" >/dev/null
 jq -r .content "$STUB_LOG.body.latest.json" | base64 -d | jq -e '.result == "did_not_run" and .stage == "not-started"' >/dev/null || { echo 'did_not_run record missing'; exit 1; }
+# Canary (#2348): the planted weakness must be in the report; it is not counted and never filed.
+. "$here/ci/scan-canary.sh"
+chost=$(canary_host x.test)
+cjson() { echo "{\"site\":[{\"@name\":\"http://$chost:$canary_port\",\"alerts\":[$1]},{\"@name\":\"https://api.x.test\",\"alerts\":[{\"riskcode\":\"1\",\"pluginid\":\"1\"}]}]}"; }
+cjson "{\"riskcode\":\"3\",\"pluginid\":\"$canary_rule_id\",\"alert\":\"CanaryXss\"}" > "$work/canary-yes.json"
+cjson '{"riskcode":"1","pluginid":"10037"}' > "$work/canary-no.json"
+python3 -I "$here/ci/full-scan-proof.py" --log "$work/ok.log" --report "$work/canary-yes.json" --zap-version 2.17.1 --canary-host "$chost" --canary-rule "$canary_rule_id" > "$work/c.md" 2>/dev/null || { echo 'report with the canary finding must pass'; exit 1; }
+grep -q 'High 0, Medium 0, Low 1' "$work/c.md" && grep -q 'Canary finding (rule 40012): found' "$work/c.md" || { echo 'canary must be shown and not counted'; exit 1; }
+if python3 -I "$here/ci/full-scan-proof.py" --log "$work/ok.log" --report "$work/canary-no.json" --zap-version 2.17.1 --canary-host "$chost" --canary-rule "$canary_rule_id" > "$work/c.md" 2> "$work/c.err"; then echo 'report without the canary finding must fail'; exit 1; fi
+grep -q 'canary finding' "$work/c.err" && grep -q "$chost" "$work/c.err" || { echo 'missing canary must be named'; exit 1; }
+printf '# a\n' > "$work/allow.txt"
+python3 -I "$here/ci/scan-report.py" --allowlist "$work/allow.txt" --zap "api-full=$work/canary-yes.json" --skip-site "$chost" --failing-json "$work/cf.json" >/dev/null || { echo 'canary finding must not fail the report'; exit 1; }
+[[ ! -s "$work/cf.json" || $(jq length "$work/cf.json") == 0 ]] || { echo 'canary finding must not open an issue'; exit 1; }
+# The canary is not in the install bundle, the release images or the server release workflow.
+if grep -rIl -e "$canary_name" -e scan-canary "$here/../docker" "$here/../.github/workflows/server-release.yml" "$here/../src" --include='Dockerfile*' --include='*.yml' --include='*.yaml' --include='*.sh' --include='*.py' 2>/dev/null | grep .; then echo 'canary must not be in the bundle, images or release workflow'; exit 1; fi
 echo 'full-scan-test: ok'
