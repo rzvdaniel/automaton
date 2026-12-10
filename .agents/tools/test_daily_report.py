@@ -159,6 +159,12 @@ class T(unittest.TestCase):
         self.assertIn(dr.UNREADABLE, body)
         self.assertIn("cards, pull requests", body)
 
+    def test_verdict_not_all_good_when_runs_unreadable(self):
+        f, body = self.report(broken=("run list", "project item-list"))
+        first = body.split("\n")[0]
+        self.assertNotIn("all good", first)
+        self.assertNotIn("nothing waits", first)
+
     def test_window_starts_at_last_report(self):
         prev = [{"title": "Report 2026-12-05", "createdAt": "2026-12-05T06:00:03Z", "number": 3, "state": "OPEN"}]
         f, body = self.report(reports=prev)

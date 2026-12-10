@@ -230,10 +230,10 @@ def build(gh, repo, board, now, since, owner):
     prs = part("pull requests", lambda: old_prs(gh, repo, now), [])
     version = part("version", lambda: deployed_version(gh, repo), None)
 
-    state = "all good on main and production" if not open_main else f"{open_main} problem{'s' * (open_main > 1)} on main or production"
+    state = "could not check runs on main and production" if "runs" in unreadable else "all good on main and production" if not open_main else f"{open_main} problem{'s' * (open_main > 1)} on main or production"
     if version:
         state += f" ({version})"
-    waiting = f"{len(cards)} card{'s' * (len(cards) != 1)} wait{'s' * (len(cards) == 1)} for you" if cards else "nothing waits for you"
+    waiting = f"{len(cards)} card{'s' * (len(cards) != 1)} wait{'s' * (len(cards) == 1)} for you" if cards else "could not check the cards" if "cards" in unreadable else "nothing waits for you"
     out = [f"@{owner} {now:%a} {now.day} {now:%b}: {state}. {waiting}.", ""]
     if cards or ready or older:
         out += ["## Needs you", ""] + cards + ready + ([older] if older else []) + [""]
