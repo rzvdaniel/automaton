@@ -141,7 +141,7 @@ const tabs = computed(() => appTabs({
 }))
 /** The tab shown: a link to a tab this app or person does not have shows Overview. */
 const shownView = computed<AppViewKey>(() => tabs.value.some((tab) => tab.key === activeView.value) ? activeView.value : 'overview')
-const { askDelete } = useDeleteApp(() => app.value!)
+const { deleting, askDelete } = useDeleteApp(() => app.value!)
 /** Pause stops the app, so it asks first and says what is kept; an administrator pausing someone else's app may leave a reason. */
 const pauseDialog = ref(false)
 const pauseReason = ref('')
@@ -150,20 +150,22 @@ const pauseExplanation = computed(() => app.value?.actionsOnly
   ? 'Pause turns its schedules off; its data, secrets, settings and address are kept.'
   : 'Pause stops the app and its schedules; its data, secrets, settings and address are kept.')
 /** What the app is doing right now after a menu click, shown by its name at once. */
-const transition = ref('')
+const workLabel = ref('')
+const liveDeploying = computed(() => liveTarget.value?.status === 'Deploying')
+const transition = computed(() => deleting.value ? 'deleting…' : workLabel.value || (liveDeploying.value ? 'deploying…' : ''))
 async function restartNow(id: string) {
-  transition.value = 'restarting…'
+  workLabel.value = 'restarting…'
   try {
     await restartApp(id, toast)
     await editorStore.refreshApp(appId.value)
   } finally {
-    transition.value = ''
+    workLabel.value = ''
   }
 }
 /** An update or deploy from Overview: the pill says so until the app answers healthy again (or about five minutes pass). */
-function workStarted(label: string) { transition.value = label }
+function workStarted(label: string) { workLabel.value = label }
 async function workEnded(succeeded: boolean) {
-  if (!succeeded) { transition.value = ''; return }
+  if (!succeeded) { workLabel.value = ''; return }
   try {
     for (let attempt = 0; attempt < 150; attempt++) {
       await Promise.all([editorStore.refreshApp(appId.value), refreshTargets(), refreshExecutions()])
@@ -174,13 +176,13 @@ async function workEnded(succeeded: boolean) {
       await new Promise((resolve) => setTimeout(resolve, 2000))
     }
   } finally {
-    transition.value = ''
+    workLabel.value = ''
   }
 }
 async function setPaused(pause: boolean) {
   if (!app.value) return
   pauseBusy.value = true
-  transition.value = pause ? 'pausing…' : 'resuming…'
+  workLabel.value = pause ? 'pausing…' : 'resuming…'
   if (!pause) toast.add({ severity: 'info', summary: 'Resuming', detail: APP_START_PROGRESS, life: 6000 })
   try {
     const state = await appsService.setPaused(app.value.id, pause, pause ? pauseReason.value.trim() || undefined : undefined)
@@ -192,7 +194,7 @@ async function setPaused(pause: boolean) {
     toast.add({ severity: 'error', summary: 'Error', detail: appActionErrorMessage(err, err instanceof Error ? err.message : 'Could not change the app'), life: 12000 })
   } finally {
     pauseBusy.value = false
-    transition.value = ''
+    workLabel.value = ''
   }
 }
 /** Owners and administrators can pause; only people who can change the app can restart or delete it. */
@@ -216,6 +218,16 @@ const isPublicApp = computed(() => sharing.value?.audience === 'internet')
 const publicHost = computed(() => (app.value?.publicUrl ? new URL(getPublishedAppUrl(app.value.publicUrl)).host : ''))
 const kind = computed(() => (app.value ? appKindOf(app.value) : 'web'))
 const liveTarget = computed(() => getLiveTarget(deploymentTargets.value))
+let deployPoll: ReturnType<typeof setInterval> | null = null
+watch(liveDeploying, (active) => {
+  if (active && !deployPoll) {
+    deployPoll = setInterval(() => void Promise.all([editorStore.refreshApp(appId.value), refreshTargets()]).catch(() => undefined), 3000)
+  }
+  if (!active && deployPoll) {
+    clearInterval(deployPoll)
+    deployPoll = null
+  }
+})
 const lastRun = computed(() => [...executions.value].sort((a, b) => b.createdAtUtc.localeCompare(a.createdAtUtc))[0] ?? null)
 // Approving in the Admin tab changes what waits, so Overview and the pill read it again when it is shown.
 watch(shownView, (view) => { if (view === 'overview') void loadApprovalWaits() })
@@ -305,6 +317,7 @@ onUnmounted(() => {
   window.removeEventListener('message', handleApplicationMessage)
   document.querySelector('.app-main')?.classList.remove('app-main--fullscreen')
   if (poll) clearInterval(poll)
+  if (deployPoll) clearInterval(deployPoll)
   void backendRuntimeLogClient.unsubscribe(appId.value)
   unsubscribeBackendRuntimeLogs?.()
   editorStore.reset()
@@ -487,14 +500,14 @@ async function handleSharingChanged() {
           </div>
           <div class="head-actions">
             <PinToHomeButton :app-id="app.id" :app-name="app.name" />
-            <Button v-if="kind !== 'tool' && app.canUpdate !== false" label="Share" icon="pi pi-share-alt" severity="secondary" outlined data-testid="share-app" @click="showShareDialog = true" />
+            <Button v-if="kind !== 'tool' && app.canUpdate !== false" :disabled="deleting" label="Share" icon="pi pi-share-alt" severity="secondary" outlined data-testid="share-app" @click="showShareDialog = true" />
             <template v-if="kind === 'tool'">
               <Button
                 v-if="app.canUpdate !== false"
                 label="Run now"
                 icon="pi pi-play"
                 :loading="starting"
-                :disabled="actions.length === 0"
+                :disabled="actions.length === 0 || deleting"
                 :title="actions.length === 0 ? 'No action is available. Deploy the app and bring its Runner online.' : undefined"
                 data-testid="run-now"
                 @click="toggleRunMenu"
@@ -503,10 +516,10 @@ async function handleSharingChanged() {
             </template>
             <template v-else-if="kind === 'api'">
               <Button v-if="apiReferenceUrl" as="a" :href="apiReferenceUrl" target="_blank" rel="noopener noreferrer" label="API reference" severity="secondary" outlined />
-              <Button label="Copy address" icon="pi pi-copy" :disabled="!address" data-testid="copy-address" @click="copyAddress" />
+              <Button label="Copy address" icon="pi pi-copy" :disabled="!address || deleting" data-testid="copy-address" @click="copyAddress" />
             </template>
-            <Button v-else-if="openAppUrl" label="Open app" icon="pi pi-external-link" class="open-app" data-testid="open-app" @click="openApp" />
-            <Button icon="pi pi-ellipsis-h" severity="secondary" outlined aria-label="More actions" aria-haspopup="true" data-testid="more-actions" @click="moreMenu?.toggle($event)" />
+            <Button v-else-if="openAppUrl" label="Open app" icon="pi pi-external-link" class="open-app" :disabled="deleting" data-testid="open-app" @click="openApp" />
+            <Button icon="pi pi-ellipsis-h" severity="secondary" outlined aria-label="More actions" aria-haspopup="true" :disabled="deleting" data-testid="more-actions" @click="moreMenu?.toggle($event)" />
             <Menu ref="moreMenu" :model="moreItems" popup class="more-menu">
               <template #item="{ item, props: itemProps }">
                 <a v-if="!item.separator" v-bind="itemProps.action" :style="item.class ? { color: 'var(--danger, #b42318)' } : undefined" :data-testid="`more-${String(item.text).toLowerCase().replace(/[^a-z]/g, '')}`">

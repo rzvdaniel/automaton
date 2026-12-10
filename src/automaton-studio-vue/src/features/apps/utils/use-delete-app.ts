@@ -6,6 +6,8 @@ import { useAppsStore } from '../stores/apps.store'
 import { useAuthStore } from '@/features/auth/stores/auth.store'
 import type { App } from '../types/apps.types'
 
+const deleting = ref(false)
+
 const isAdmin = () => (useAuthStore().user?.roles ?? []).some((role) => role === 'Admin' || role === 'SysAdmin')
 
 /** Asks, then deletes the app and goes back to the list; shared by the header menu and the Danger zone. */
@@ -14,8 +16,6 @@ export function useDeleteApp(app: () => App) {
   const toast = useToast()
   const confirm = useConfirm()
   const appsStore = useAppsStore()
-  const deleting = ref(false)
-
   function askDelete() {
     const current = app()
     confirm.require({
