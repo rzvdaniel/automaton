@@ -6,10 +6,7 @@ namespace Automaton.Api.Services;
 
 public sealed record BackupAlertObservation(string Event, string Subject, bool? Failed, string? Reason);
 
-/// <summary>
-/// Emails the system administrators once when a backup or a restore check goes from fine to failed and once when it
-/// recovers. The last sent state per event lives in the settings table so a restart does not repeat a message.
-/// </summary>
+/// <summary>Emails the system administrators once on a backup or restore-check failure and once on recovery; last state is kept in settings.</summary>
 public sealed class BackupAlertService(ApplicationDbContext db, SmtpSettingsService smtp, IConfiguration configuration, ConfigurationService server,
     ILogger<BackupAlertService> logger)
 {
