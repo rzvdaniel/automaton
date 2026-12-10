@@ -6,6 +6,11 @@ on:
   schedule:
     - cron: "0 6 * * *"
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Print the report in this run's log instead of writing the issue (a test run only)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -25,4 +30,5 @@ jobs:
       - name: Write the report
         env:
           GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
-        run: python3 .agents/tools/daily-report.py
+          DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: python3 .agents/tools/daily-report.py $DRY_RUN
