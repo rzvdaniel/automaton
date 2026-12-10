@@ -5,6 +5,8 @@ import { isAxiosError } from 'axios'
 import Button from 'primevue/button'
 import Checkbox from 'primevue/checkbox'
 import InputText from 'primevue/inputtext'
+import InfoButton from '../components/InfoButton.vue'
+import InfoPopover from '../components/InfoPopover.vue'
 import AppFilterBar from '../components/AppFilterBar.vue'
 import { useToast } from 'primevue/usetoast'
 import Select from 'primevue/select'
@@ -148,6 +150,7 @@ const docsAboutLabel = computed(() => {
   return source.value?.readme?.trim() ? 'README on GitHub ↗' : 'Repository on GitHub ↗'
 })
 
+const infoPopover = ref<InstanceType<typeof InfoPopover> | null>(null)
 interface Row { name: string; description?: string | null; required: boolean; note?: string }
 const rows = computed<Row[]>(() => {
   if (tab.value === 'settings') return settingItems.value.map((item) => ({ name: item.name, description: item.description, required: settingRequired(item) }))
@@ -357,9 +360,12 @@ const scheduleSummary = (item: { cron?: string | null; timeZone?: string | null;
                         :disabled="installing"
                         @update:model-value="(value) => setValue(row, String(value ?? ''))"
                       />
-                      <button v-if="tab === 'secrets'" type="button" class="show" :aria-label="`${revealed[row.name] ? 'Hide' : 'Show'} ${row.name}`" @click="revealed[row.name] = !revealed[row.name]">{{ revealed[row.name] ? 'Hide' : 'Show' }}</button>
                     </div>
-                    <span class="help" :title="row.description ?? row.note ?? undefined">{{ row.description ?? row.note }}</span>
+                    <span class="after">
+                      <button v-if="tab === 'secrets'" type="button" class="show" :aria-label="`${revealed[row.name] ? 'Hide' : 'Show'} ${row.name}`" @click="revealed[row.name] = !revealed[row.name]">{{ revealed[row.name] ? 'Hide' : 'Show' }}</button>
+                      <InfoButton :title="row.name" :text="row.description" :label="`About ${row.name}`" @open="infoPopover?.toggle($event)" />
+                    </span>
+                    <span v-if="row.note" class="help note">{{ row.note }}</span>
                   </div>
                 </template>
               </template>
@@ -399,6 +405,7 @@ const scheduleSummary = (item: { cron?: string | null; timeZone?: string | null;
         </aside>
       </div>
     </template>
+    <InfoPopover ref="infoPopover" />
   </div>
 </template>
 
@@ -429,8 +436,7 @@ h2 { margin: 0; font-family: var(--display); font-size: 16px; }
 .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .lbl { font-weight: 600; font-size: 13px; }
-.help { font-size: 12px; color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.help.block { white-space: normal; }
+.help { font-size: 12px; color: var(--ink-soft); overflow-wrap: anywhere; min-width: 0; }
 .mono, code { font-family: var(--mono); font-size: 12.5px; }
 .pill { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--panel); color: var(--signal-ink); border: 1px solid var(--signal); white-space: nowrap; }
 .tools { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
@@ -440,10 +446,11 @@ h2 { margin: 0; font-family: var(--display); font-size: 16px; }
 .cnt { font-family: var(--body); font-size: 12px; font-weight: 600; margin-left: 4px; }
 .tools .filters { margin-bottom: 0; width: 100%; flex-wrap: nowrap; }
 .tools .filters :deep(.apps-search) { flex: 0 1 240px; }
-.list { flex: 1; min-height: 0; overflow: auto; margin: 0 -18px; padding: 0 18px 4px; }
+.list { container: install-list / inline-size; flex: 1; min-height: 0; overflow: auto; margin: 0 -18px; padding: 0 18px 4px; }
 .grp { position: sticky; top: 0; z-index: 1; background: var(--paper); font-size: 12px; font-weight: 600; color: var(--ink-soft); padding: 10px 0 6px; border-bottom: 1px solid var(--line); }
-.srow { display: grid; grid-template-columns: 220px minmax(0, 1fr) 220px; gap: 14px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--row-line); }
+.srow { display: grid; grid-template-columns: 220px minmax(220px, 420px) auto minmax(0, 1fr); gap: 14px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--row-line); }
 .sname { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.after { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .value { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .value :deep(input) { width: 100%; min-width: 0; }
 .value :deep(input.value-box) { height: 32px; padding: 0 10px; font-size: 13px; }
@@ -470,7 +477,11 @@ h2 { margin: 0; font-family: var(--display); font-size: 16px; }
   .install-list-card { padding-bottom: 12px; }
   .list { overflow: visible; }
   .row2 { grid-template-columns: 1fr; }
-  .srow { grid-template-columns: minmax(0, 1fr); gap: 4px; }
-  .help { white-space: normal; }
+}
+@container install-list (max-width: 620px) {
+  .srow { grid-template-columns: minmax(0, 420px) auto; gap: 4px 8px; }
+  .after { gap: 8px; }
+  .after .show { padding: 0; }
+  .sname, .note { grid-column: 1 / -1; }
 }
 </style>

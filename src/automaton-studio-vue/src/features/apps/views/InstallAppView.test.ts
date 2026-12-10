@@ -374,4 +374,15 @@ describe('InstallAppView', () => {
     expect(plain.find('[data-testid="install-docs-header"]').exists()).toBe(false)
     expect(plain.find('[data-testid="install-docs-about"]').exists()).toBe(false)
   })
+
+  it('puts field help behind an info button only when the field has help', async () => {
+    vi.mocked(appsService.getInstallSource).mockResolvedValue({
+      id: 'src-1', name: 'Vault',
+      application: { settings: [{ name: 'DOMAIN', description: 'The full HTTPS address of this app.' }, { name: 'PLAIN' }] },
+    })
+    const wrapper = mount(InstallAppView, { global: { plugins: [PrimeVue], stubs: { RouterLink: true } } })
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid="info-button"]')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="info-button"]').attributes('aria-label')).toBe('About DOMAIN')
+  })
 })
