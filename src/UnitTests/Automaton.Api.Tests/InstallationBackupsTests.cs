@@ -30,6 +30,22 @@ public sealed class InstallationBackupsTests
     }
 
     [Test]
+    public async Task ListsAppsOnOtherMachinesAndDropsMalformedEntries()
+    {
+        using var directory = new AppAuthorizationTestData.TemporaryDirectory();
+        var path = Path.Combine(directory.Path, "backup.json");
+        await File.WriteAllTextAsync(path, """
+            {"remoteApps":[{"id":"11111111-2222-3333-4444-555555555555","name":"Blog","runner":"box-2"},{"id":"not-a-guid","name":"Bad","runner":"x"}],"backups":[]}
+            """);
+        var status = await InstallationBackups.ReadAsync(Configuration(directory.Path), CancellationToken.None);
+        Assert.That(status.RemoteApps, Is.EqualTo(new[] { new RemoteBackupApp("11111111-2222-3333-4444-555555555555", "Blog", "box-2") }));
+
+        await File.WriteAllTextAsync(path, """{"backups":[]}""");
+        status = await InstallationBackups.ReadAsync(Configuration(directory.Path), CancellationToken.None);
+        Assert.That(status.RemoteApps, Is.Empty);
+    }
+
+    [Test]
     public async Task PassesOnBackupWarningsAndReportsAnEmptyListWithoutAny()
     {
         using var directory = new AppAuthorizationTestData.TemporaryDirectory();

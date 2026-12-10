@@ -6,6 +6,8 @@ namespace Automaton.Api.Services;
 public sealed record InstallationBackup(string Name, DateTimeOffset CreatedAt, long SizeBytes, string RestoreCommand,
     long? ArchiveSizeBytes, string? ArchiveSha256, IReadOnlyList<InstallationBackupApp>? Apps = null, IReadOnlyList<string>? Warnings = null);
 
+public sealed record RemoteBackupApp(string Id, string Name, string Runner);
+
 public sealed record InstallationBackupApp(string Id, string Kind, long SizeBytes);
 
 public sealed record AppRestoreStatus(string State, string? Backup, string? App, DateTimeOffset? StartedAt, DateTimeOffset? FinishedAt, string? Error);
@@ -30,6 +32,7 @@ public sealed record InstallationBackupStatus(
     AppRestoreStatus? AppRestore = null)
 {
     public IReadOnlyList<string> Warnings { get; init; } = [];
+    public IReadOnlyList<RemoteBackupApp> RemoteApps { get; init; } = [];
 }
 
 public enum InstallationBackupRequestResult { Accepted, InProgress, TriggerMissing, TriggerBlocked }
@@ -204,7 +207,7 @@ public static partial class InstallationBackups
                         .Select(app => new InstallationBackupApp(app.Id!, app.Kind ?? "web", app.SizeBytes)).ToList(),
                     CleanWarnings(backup.Warnings)))
                 .ToList();
-            return new(true, file.LastAttemptAt, file.LastSuccessAt, file.LastError, file.Keep, file.Directory, backupNow, file.BackupRecipient, file.BackupKeyCommand, backups, file.NextRunAt, NightlyTime: file.NightlyTime, BackupKeyRemoveCommand: file.BackupKeyRemoveCommand) { Warnings = CleanWarnings(file.Warnings) };
+            return new(true, file.LastAttemptAt, file.LastSuccessAt, file.LastError, file.Keep, file.Directory, backupNow, file.BackupRecipient, file.BackupKeyCommand, backups, file.NextRunAt, NightlyTime: file.NightlyTime, BackupKeyRemoveCommand: file.BackupKeyRemoveCommand) { Warnings = CleanWarnings(file.Warnings), RemoteApps = CleanRemoteApps(file.RemoteApps) };
         }
         catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
         {
@@ -214,6 +217,10 @@ public static partial class InstallationBackups
 
     private static List<string> CleanWarnings(List<string>? warnings)
         => (warnings ?? []).Where(warning => !string.IsNullOrWhiteSpace(warning)).ToList();
+
+    private static List<RemoteBackupApp> CleanRemoteApps(List<StatusRemoteApp>? apps)
+        => (apps ?? []).Where(app => Guid.TryParse(app.Id, out _) && !string.IsNullOrWhiteSpace(app.Name))
+            .Select(app => new RemoteBackupApp(app.Id!, app.Name!, app.Runner ?? string.Empty)).ToList();
 
     public static string? GetArchivePath(IConfiguration configuration, InstallationBackupStatus status, string name)
     {
@@ -261,6 +268,7 @@ public static partial class InstallationBackups
         public string? BackupKeyCommand { get; init; }
         public string? BackupKeyRemoveCommand { get; init; }
         public List<string>? Warnings { get; init; }
+        public List<StatusRemoteApp>? RemoteApps { get; init; }
         public List<StatusBackup>? Backups { get; init; }
     }
 
@@ -273,6 +281,13 @@ public static partial class InstallationBackups
         public string? ArchiveSha256 { get; init; }
         public List<string>? Warnings { get; init; }
         public List<StatusApp>? Apps { get; init; }
+    }
+
+    private sealed class StatusRemoteApp
+    {
+        public string? Id { get; init; }
+        public string? Name { get; init; }
+        public string? Runner { get; init; }
     }
 
     private sealed class StatusApp

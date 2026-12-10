@@ -54,6 +54,17 @@ describe('AppBackupsTab', () => {
     expect(wrapper.find('[data-testid=restore-open]').exists()).toBe(false)
   })
 
+  it('says an app on another machine is not backed up, and says nothing for an app on this server', async () => {
+    getBackups.mockResolvedValue(status({ remoteApps: [{ id: 'a1', name: 'Blog', runner: 'second-box' }] }))
+    const remoteWrapper = mountIt()
+    await flushPromises()
+    expect(remoteWrapper.get('[data-testid=remote-app]').text()).toContain('second-box')
+    getBackups.mockResolvedValue(status({ remoteApps: [{ id: 'other', name: 'Notes', runner: 'second-box' }] }))
+    const localWrapper = mountIt()
+    await flushPromises()
+    expect(localWrapper.find('[data-testid=remote-app]').exists()).toBe(false)
+  })
+
   it('hides Restore when the server cannot restore from Studio', async () => {
     getBackups.mockResolvedValue(status({ triggerAvailable: false }))
     const wrapper = mountIt()

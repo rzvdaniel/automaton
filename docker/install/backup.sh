@@ -154,7 +154,15 @@ if os.path.isdir(root):
             warnings = [line.strip() for line in open(os.path.join(path, 'warnings.txt')) if line.strip()]
         except OSError:
             warnings = []
-        backups.append({'name': name, 'warnings': warnings, 'createdAt': created.isoformat().replace('+00:00', 'Z'), 'sizeBytes': size, 'apps': sorted(apps.values(), key=lambda a: a['id']),
+        remote_apps = []
+        try:
+            for line in open(os.path.join(path, 'remote-apps.tsv')):
+                fields = line.rstrip('\n').split('\t')
+                if len(fields) == 3:
+                    remote_apps.append({'id': fields[0], 'name': fields[1], 'runner': fields[2]})
+        except OSError:
+            pass
+        backups.append({'name': name, 'remoteApps': remote_apps, 'warnings': warnings, 'createdAt': created.isoformat().replace('+00:00', 'Z'), 'sizeBytes': size, 'apps': sorted(apps.values(), key=lambda a: a['id']),
                         'archiveSizeBytes': archive_size, 'archiveSha256': archive_hash, 'archiveMtimeNs': archive_mtime_ns})
 now = datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
 status = {
@@ -170,6 +178,7 @@ status = {
     'backupKeyRemoveCommand': 'sudo rm -f ' + shlex.quote(identity_file) + ' ' + shlex.quote(os.path.join(handover_dir, 'backup-key')) if os.path.isfile(identity_file) else None,
     'restoreCheck': previous.get('restoreCheck'),
     'warnings': backups[0]['warnings'] if backups else [],
+    'remoteApps': backups[0]['remoteApps'] if backups else [],
     'backups': backups,
 }
 fd, temporary = tempfile.mkstemp(dir=os.path.dirname(target))
@@ -463,6 +472,28 @@ PY
 }
 # warnings:end
 
+# remote-apps:begin
+# Apps whose Runner is on another machine: their data is not in this backup. A Runner is local when a
+# workspace volume of its installation exists on this host. Writes remote-apps.tsv (app id, app name, Runner name)
+# and one warning per app. Never fails the backup.
+remote_apps() {
+    local working="$1" id ids='' app name runner
+    : > "$working/remote-apps.tsv"
+    while read -r id; do
+        [[ "$id" =~ ^[A-Za-z0-9._-]+$ ]] && ids+="${ids:+,}'$id'"
+    done < <(docker volume ls --filter label=automaton.resource=machine-workspace-volume --format '{{.Label "automaton.installation-id"}}')
+    [[ -n "$ids" ]] || return 0
+    "${compose[@]}" exec -T postgres psql -U automaton -d automaton -At -F $'\t' -c \
+        "SELECT DISTINCT w.\"Id\", w.\"Name\", r.\"Name\" FROM \"AppDeploymentTargets\" t JOIN \"WebApps\" w ON w.\"Id\" = t.\"WebAppId\" JOIN \"Runners\" r ON r.\"Id\" = t.\"ExecutionRunnerId\" WHERE r.\"InstallationId\" IS NOT NULL AND r.\"InstallationId\" NOT IN ($ids) ORDER BY 2" \
+        < /dev/null 2> /dev/null | tr -d '\r' > "$working/remote-apps.tsv" || { : > "$working/remote-apps.tsv"; return 0; }
+    while IFS=$'\t' read -r app name runner; do
+        [[ "$app" =~ $app_guid ]] || continue
+        echo "App $name runs on another machine (Runner $runner), so the backup does not cover its data." | tee -a "$working/warnings.txt"
+    done < "$working/remote-apps.tsv"
+    return 0
+}
+# remote-apps:end
+
 stopped_or_running_worker() {
     # A Worker hidden by a compose profile is unknown to compose, but its container still holds the keys.
     docker ps -aq --filter "label=com.docker.compose.project=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$1")" --filter label=com.docker.compose.service=worker | head -n1
@@ -496,6 +527,7 @@ take_backup() {
     local previous
     previous=$(list_backups | head -n1)
     backup_warnings "$working" "$helper" "$server_project" "${previous:+$backup_root/$previous}"
+    remote_apps "$working"
     cp "$install_dir/version" "$working/version" 2>/dev/null || true
     [[ -z "$safety" ]] || : > "$working/safety"
     (cd "$working" && sha256sum database.dump table-counts.txt api-keys.tar.gz worker-keys.tar.gz $(find app-data -type f | sort) > SHA256SUMS && sha256sum -c --quiet SHA256SUMS)

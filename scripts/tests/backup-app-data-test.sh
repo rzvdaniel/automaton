@@ -14,7 +14,7 @@ other_app=66666666-7777-8888-9999-aaaaaaaaaaaa
 helper=alpine
 cleanup() {
     docker rm -f "$tag-web" "$tag-compose" >/dev/null 2>&1 || true
-    docker volume rm -f "$web_volume" "$compose_volume" "$other_volume" "$tag-renamed-workspace" >/dev/null 2>&1 || true
+    docker volume rm -f "$web_volume" "$compose_volume" "$other_volume" "$tag-renamed-workspace" "$tag-remote-ws" >/dev/null 2>&1 || true
     rm -rf -- "$work"
 }
 trap cleanup EXIT
@@ -86,4 +86,16 @@ mkdir -p "$work/empty/app-data" "$work/bad/app-data"
 restore_app_data '' "$helper" "$work/empty" || fail 'a full restore of a backup without apps failed'
 printf 'web\t%s\t/etc\t.\t1.tar.gz\n' "$app" > "$work/bad/app-data/manifest.tsv"
 restore_app_data '' "$helper" "$work/bad" >/dev/null 2>&1 && fail 'a manifest with a host path was accepted'
+# Apps on a Runner of another machine are listed and named in the warnings; apps on a local Runner are not.
+source <(sed -n '/^# remote-apps:begin/,/^# remote-apps:end/p' "$repo/docker/install/backup.sh")
+mkdir "$work/remote"
+docker volume create --label automaton.resource=machine-workspace-volume --label automaton.installation-id=local-install "$tag-remote-ws" >/dev/null
+compose=(fake_compose)
+fake_compose() { printf '%s\t%s\t%s\n' 11111111-2222-3333-4444-555555555555 Blog box-2; }
+remote_apps "$work/remote" > "$work/remote/out.txt"
+grep -q "App Blog runs on another machine (Runner box-2)" "$work/remote/warnings.txt" || fail 'a remote app was not named in the warnings'
+[[ $(cut -f2 "$work/remote/remote-apps.tsv") == Blog ]] || fail 'a remote app was not listed'
+fake_compose() { return 0; }
+remote_apps "$work/remote" > /dev/null
+[[ ! -s "$work/remote/remote-apps.tsv" ]] || fail 'a server with only local apps listed a remote app'
 echo PASS
