@@ -55,6 +55,7 @@ Create a to-do item for each step and tick them off.
    for the PR: the commands and what came back, for a bug the test that failed before and passes now, for a UI change a
    screenshot of this branch running locally. "Done" without output is a claim, not evidence.
    **Before you push**, run the checks CI runs that a plain build skips (#1736), picked from the changed paths:
+   - Whole set (#2343): `bash scripts/ci/pre-pr-check.sh --body <PR description file>` runs the Migration script tests (read from `tests.yml`) for `docker/`, `scripts/` or workflow changes, the Runner/Api tests when you touch them, and the gate's proof row on the draft; it fails on any failure.
    - C# (`src/**/*.cs`): `dotnet build Automaton.All.sln -c Debug --no-incremental -v minimal` (CA1502 complexity 15 and
      other analyzer errors fail Tests and the CLI binary builds), then
      `dotnet test src/UnitTests/Automaton.<Project>.Tests -p:WarningsAsErrors=nullable%3BNU1902%3BNU1903%3BNU1904`
