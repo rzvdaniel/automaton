@@ -20,6 +20,7 @@ domain="${1:?Usage: release-full-scan.sh --api-spec F --api-key-file F --passwor
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$here/zap-exit.sh"
 . "$here/scan-cleanup.sh"
+. "$here/scan-canary.sh"
 zap_version=2.17.1
 zap_image="${ZAP_IMAGE:-ghcr.io/zaproxy/zaproxy:$zap_version}"
 work=$(mktemp -d); chmod 777 "$work"; mkdir "$work/home"; chmod 777 "$work/home"
@@ -51,10 +52,13 @@ json.dump(d, open(sys.argv[1], "w", encoding="utf-8"))
 PY
 endpoints=$(jq '[.paths[] | keys[] | select(. == ("get","post","put","patch","delete","head","options"))] | length' "$work/openapi.json")
 [[ "$endpoints" -gt 1 ]] || { echo "::error::The OpenAPI file lists $endpoints endpoints to scan; expected the whole API"; exit 1; }
-DOMAIN="$domain" EXCLUDES="$patterns" python3 -I - "$here/zap-full-plan.yaml" "$work/plan.yaml" <<'PY'
+DOMAIN="$domain" EXCLUDES="$patterns" CANARY_URL="$(canary_url "$domain")" python3 -I - "$here/zap-full-plan.yaml" "$work/plan.yaml" <<'PY'
 import os, sys
 text = open(sys.argv[1], encoding="utf-8").read()
 d = os.environ["DOMAIN"]
+canary = os.environ["CANARY_URL"]
+origin = canary.split("/", 3)[0] + "//" + canary.split("/", 3)[2]
+text = text.replace("__CANARY_URL__", canary).replace("__CANARY_ORIGIN_RX__", origin.replace(".", "[.]")).replace("__CANARY_ORIGIN__", origin)
 text = text.replace("__DOMAIN_RX__", d.replace(".", "[.]")).replace("__DOMAIN__", d).replace("__EXCLUDES__", os.environ["EXCLUDES"].replace("\n", " "))
 open(sys.argv[2], "w", encoding="utf-8").write(text)
 PY
@@ -78,7 +82,7 @@ docker run --rm -v "$work:/zap/wrk:rw" -v "$work/home:/home/zap/.ZAP:rw" -e CI_A
     "$zap_image" zap.sh -cmd -autorun /zap/wrk/plan.yaml >"$work/zap.log" 2>&1 || rc=$?
 sed -i -e "s/$key/***/g" -e "s/$password/***/g" "$work/zap.log" 2>/dev/null || true
 proof_rc=0
-SCAN_STARTED_EPOCH="$scan_started" python3 -I "$here/full-scan-proof.py" --summary "$work/summary.json" --server-version "${VERSION:-unknown}" --log "$work/zap.log" --report "$work/full.json" --probe "$work/probe.txt" --zap-version "${zap_image##*:}" > "$work/proof.md" 2>"$work/proof.err" || proof_rc=$?
+SCAN_STARTED_EPOCH="$scan_started" python3 -I "$here/full-scan-proof.py" --summary "$work/summary.json" --server-version "${VERSION:-unknown}" --log "$work/zap.log" --report "$work/full.json" --probe "$work/probe.txt" --zap-version "${zap_image##*:}" --canary-host "$(canary_host "$domain")" --canary-rule "$canary_rule_id" > "$work/proof.md" 2>"$work/proof.err" || proof_rc=$?
 cat "$work/proof.err" >&2
 cat "$work/proof.md"
 [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || cat "$work/proof.md" >> "$GITHUB_STEP_SUMMARY"
@@ -108,7 +112,7 @@ echo "$note"
 [[ "${#signed_in[@]}" -gt 0 ]] || { echo "::error::The crawl found no Studio page behind the sign-in: the scan was not signed in"; exit 1; }
 
 scan_rc=0
-python3 -I "$here/scan-report.py" --allowlist "$here/scan-allowlist.txt" --zap "api-full=$work/full.json" \
+python3 -I "$here/scan-report.py" --allowlist "$here/scan-allowlist.txt" --zap "api-full=$work/full.json" --skip-site "$(canary_host "$domain")" \
     ${FAILING_JSON:+--failing-json "$FAILING_JSON"} ${GITHUB_STEP_SUMMARY:+--summary "$GITHUB_STEP_SUMMARY"} || scan_rc=$?
 [[ "$proof_rc" -eq 0 ]] || { echo "::error::A ZAP job did not run or ended on an error (see the proof block)"; exit 1; }
 exit "$scan_rc"

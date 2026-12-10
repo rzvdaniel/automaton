@@ -9,13 +9,27 @@ JOBS = [("spiderAjax", 1, "Studio spider"), ("openapi", 1, "OpenAPI import"), ("
 LEVELS = {3: "High", 2: "Medium", 1: "Low", 0: "Informational"}
 
 
-def alert_counts(path):
+def is_canary(site, host):
+    return bool(host) and host in site.get("@host", site.get("@name", ""))
+
+
+def canary_found(path, host, rule):
+    try:
+        data = json.load(open(path, encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return any(str(alert.get("pluginid")) == rule for site in data.get("site", []) if is_canary(site, host) for alert in site.get("alerts", []))
+
+
+def alert_counts(path, canary_host=None):
     counts = dict.fromkeys(LEVELS.values(), 0)
     try:
         data = json.load(open(path, encoding="utf-8"))
     except (OSError, ValueError):
         return None
     for site in data.get("site", []):
+        if is_canary(site, canary_host):
+            continue
         for alert in site.get("alerts", []):
             counts[LEVELS.get(int(alert.get("riskcode", 0)), "Informational")] += 1
     return counts
@@ -130,11 +144,13 @@ def main():
     ap.add_argument("--zap-version", required=True)
     ap.add_argument("--summary", help="write the machine-readable summary here")
     ap.add_argument("--server-version", default="unknown")
+    ap.add_argument("--canary-host", help="host of the planted weakness; its alerts are not counted")
+    ap.add_argument("--canary-rule", help="ZAP plugin id the scan must report on the canary")
     ap.add_argument("--probe", help="lines of '<status> <count>' from the key probe")
     a = ap.parse_args()
     log = open(a.log, encoding="utf-8", errors="replace").read() if os.path.exists(a.log) else ""
     rows, failed = job_status(log)
-    counts = alert_counts(a.report)
+    counts = alert_counts(a.report, a.canary_host)
     sent = requests_sent(log)
     stopping, rates = insights(a.report)
     probe = probe_counts(a.probe) if a.probe else {}
@@ -143,10 +159,15 @@ def main():
     if stopping:
         problems.append(f"ZAP stopped the scan early: {stopping.get('level', '?')} {stopping.get('insight', '?')} on {stopping.get('site', '?')}")
     problems += [f"authentication failure share {pct:g} percent on {site} is above the limit of {AUTH_FAILURE_LIMIT}" for site, pct in rates if judge_auth and pct is not None and pct > AUTH_FAILURE_LIMIT]
+    canary = canary_found(a.report, a.canary_host, a.canary_rule) if a.canary_host and a.canary_rule else None
+    if canary is False:
+        problems.append(f"the canary finding (ZAP rule {a.canary_rule} on {a.canary_host}) was not reported: the scan cannot be trusted to find a bug")
     out = [f"**Proof of the scan** (ZAP {a.zap_version})", ""]
     out.append("- ZAP alerts before the filter: " + (", ".join(f"{k} {v}" for k, v in counts.items()) if counts is not None else "no report"))
     out += [f"- {label}: {status}" for label, status in rows]
     out.append(f"- Requests sent by the active scans: {sent if sent is not None else 'not reported by ZAP'}")
+    if canary is not None:
+        out.append(f"- Canary finding (rule {a.canary_rule}): " + ("found" if canary else "NOT found"))
     out.append("- ZAP stopped early: " + (f"yes ({stopping.get('level', '?')} {stopping.get('insight', '?')} on {stopping.get('site', '?')})" if stopping else "no"))
     suffix = "" if judge_auth else " (ZAP measure, key accepted)"
     out += [f"- Authentication failures on {site}: " + (f"{pct:g} percent" if pct is not None else "rate not reported") + suffix for site, pct in rates]

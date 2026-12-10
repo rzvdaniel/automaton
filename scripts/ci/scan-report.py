@@ -54,10 +54,12 @@ def allowed(rules, key, where, param=""):
     return False
 
 
-def zap_findings(name, path, warn_rules=()):
+def zap_findings(name, path, warn_rules=(), skip_site=None):
     findings = []
     data = json.load(open(path, encoding="utf-8"))
     for site in data.get("site", []):
+        if skip_site and skip_site in site.get("@host", site.get("@name", "")):
+            continue
         for a in site.get("alerts", []):
             risk = int(a.get("riskcode", 0))
             pid = str(a.get("pluginid"))
@@ -97,6 +99,7 @@ def main():
     p.add_argument("--zap", action="append", default=[])
     p.add_argument("--nmap")
     p.add_argument("--warn-rule", action="append", default=[], help="ZAP plugin id to report as a warning instead of failing")
+    p.add_argument("--skip-site", help="host whose alerts are not findings (the scan's canary)")
     p.add_argument("--summary")
     p.add_argument("--failing-json", help="write the failing findings (not allowlisted) as a JSON list of {level, id, where, title, source}")
     a = p.parse_args()
@@ -105,7 +108,7 @@ def main():
     findings = []
     for z in a.zap:
         name, path = z.split("=", 1)
-        findings += zap_findings(name, path, warn_rules)
+        findings += zap_findings(name, path, warn_rules, a.skip_site)
     if a.nmap:
         findings += nmap_findings(a.nmap)
     out = ["### External scan", ""]
