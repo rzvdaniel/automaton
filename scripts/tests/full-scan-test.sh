@@ -164,5 +164,6 @@ grep -q 'canary finding' "$work/c.err" && grep -q "$chost" "$work/c.err" || { ec
 printf '# a\n' > "$work/allow.txt"
 python3 -I "$here/ci/scan-report.py" --allowlist "$work/allow.txt" --zap "api-full=$work/canary-yes.json" --skip-site "$chost" --failing-json "$work/cf.json" >/dev/null || { echo 'canary finding must not fail the report'; exit 1; }
 [[ ! -s "$work/cf.json" || $(jq length "$work/cf.json") == 0 ]] || { echo 'canary finding must not open an issue'; exit 1; }
-if grep -rIl -e "$canary_name" -e scan-canary "$here/../docker" "$here/../.github/workflows/server-release.yml" "$here/../src" --include='Dockerfile*' --include='*.yml' --include='*.yaml' --include='*.sh' --include='*.py' 2>/dev/null | grep .; then echo 'canary must not be in the bundle, images or release workflow'; exit 1; fi
+for p in docker .github/workflows/server-release.yml src; do [[ -e "$here/../$p" ]] || { echo "searched path $p is missing"; exit 1; }; done
+if grep -rIl -e "$canary_name" -e scan-canary "$here/../docker" "$here/../.github/workflows/server-release.yml" "$here/../src" --include='Dockerfile*' --include='*.yml' --include='*.yaml' --include='*.sh' --include='*.py' | grep .; then echo 'canary must not be in the bundle, images or release workflow'; exit 1; fi
 echo 'full-scan-test: ok'

@@ -165,7 +165,7 @@ def main():
     out = [f"**Proof of the scan** (ZAP {a.zap_version})", ""]
     out.append("- ZAP alerts before the filter: " + (", ".join(f"{k} {v}" for k, v in counts.items()) if counts is not None else "no report"))
     out += [f"- {label}: {status}" for label, status in rows]
-    out.append(f"- Requests sent by the active scans: {sent if sent is not None else 'not reported by ZAP'}")
+    out.append(f"- Requests sent by the active scans{' (canary included)' if a.canary_host else ''}: {sent if sent is not None else 'not reported by ZAP'}")
     if canary is not None:
         out.append(f"- Canary finding (rule {a.canary_rule}): " + ("found" if canary else "NOT found"))
     out.append("- ZAP stopped early: " + (f"yes ({stopping.get('level', '?')} {stopping.get('insight', '?')} on {stopping.get('site', '?')})" if stopping else "no"))

@@ -1,11 +1,11 @@
 # Accepted findings of the external scan (scripts/ci/release-scan.sh). One per line:
-#   <ZAP plugin id or port/tcp> <exact path, /path?param, /prefix/* pattern, host, or *> <reason>
+#   <ZAP plugin id or port/tcp> <[host label:]/path (* is one path segment), /path?param, host, or *> <reason>
 # A line without a reason is an error. Remove a line when the finding is fixed.
 # 10055 (CSP checks) is by design on two groups of pages; a 10055 alert on any other path still shows.
 # Studio root: the policy in docker/install/configure.py allows img-src https:, style-src 'unsafe-inline' and form-action https: on purpose (hardening is separate work).
-10055 / Studio policy set in docker/install/configure.py (img-src https:, style-src 'unsafe-inline', form-action 'self' https:); by design
+10055 studio:/ Studio policy set in docker/install/configure.py (img-src https:, style-src 'unsafe-inline', form-action 'self' https:); by design
 # API app and store pages carry only the policy an app or the API sets itself; Traefik app-security-headers in docker/install/configure.py (security_headers_config) sets only HSTS and nosniff so apps keep their own policies.
-10055 /a/* App page policy is set by the app itself; app-security-headers in docker/install/configure.py (security_headers_config) adds only HSTS and nosniff; by design
-10055 /api/public/store/front Store page policy is set by the API; app-security-headers in docker/install/configure.py (security_headers_config) adds only HSTS and nosniff; by design
-10055 /runtime-tunnel/* App policy passes through the tunnel unchanged; app-security-headers in docker/install/configure.py (security_headers_config) adds only HSTS and nosniff; by design
-10055 /*/media/* App media policy is set by the app itself; app-security-headers in docker/install/configure.py (security_headers_config) adds only HSTS and nosniff; by design
+10055 api:/a/* App page policy is set by the app itself; app-security-headers in docker/install/configure.py (security_headers_config) adds only HSTS and nosniff; by design
+10055 api:/api/public/store/front Store page policy is set by the API; app-security-headers in docker/install/configure.py (security_headers_config) adds only HSTS and nosniff; by design
+10055 api:/runtime-tunnel/apps/*/targets/*/* App policy passes through the tunnel unchanged; app-security-headers in docker/install/configure.py (security_headers_config) adds only HSTS and nosniff; by design
+10055 api:/*/media/* App media policy is set by the app itself; app-security-headers in docker/install/configure.py (security_headers_config) adds only HSTS and nosniff; by design
