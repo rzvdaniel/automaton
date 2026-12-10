@@ -5,7 +5,7 @@ Prints counts only (never alert details) as markdown; exits 1 when a job did not
 --summary also writes the machine-readable summary (#2360): counts and statuses only, no alert title, URL or evidence."""
 import argparse, json, os, re, sys, time
 
-JOBS = [("spiderAjax", 1, "Studio spider"), ("openapi", 1, "OpenAPI import"), ("activeScan", 2, "Active scans (API and Studio)")]
+JOBS = [("spiderAjax", 1, "Studio spider"), ("openapi", 1, "OpenAPI import"), ("activeScan", 3, "Active scans (API, Studio and canary)")]
 LEVELS = {3: "High", 2: "Medium", 1: "Low", 0: "Informational"}
 
 
