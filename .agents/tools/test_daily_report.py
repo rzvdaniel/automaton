@@ -13,6 +13,10 @@ class Fake:
         self.reports = reports if reports is not None else []
         self.broken = broken
         self.empty = empty
+        main = {"headBranch": "main", "event": "schedule"}
+        self.fails = [{"url": "ru%d" % n, "createdAt": "2026-12-09T0%d:00:00Z" % n, "databaseId": 10 + n, **main} for n in (1, 2)]
+        self.passes = [{"url": "ok", "createdAt": "2026-12-09T05:00:00Z", "databaseId": 30, **main}]
+        self.deploys = []
         self.calls = []
         self.created = []
         self.closed = []
@@ -40,11 +44,15 @@ class Fake:
                 {"tagName": "server-v0.2.228", "isDraft": False, "isPrerelease": False, "name": "x", "publishedAt": "2026-12-08T10:00:00Z"},
                 {"tagName": "server-v0.2.227", "isDraft": False, "isPrerelease": False, "name": "x", "publishedAt": "2026-12-01T10:00:00Z"}])
         if args[:2] == ["run", "list"]:
-            if "deploy-production.yml" in key and "--status" in args:
-                return json.dumps([{"databaseId": 1}])
-            if self.empty:
+            if "deploy-production.yml" in key:
+                if "--status" in args:
+                    return json.dumps([{"databaseId": 1}])
+                return json.dumps(self.deploys)
+            if self.empty or "--workflow Security full scan" not in key:
                 return "[]"
-            return json.dumps([{"url": "ru%d" % n, "displayTitle": "fail1", "conclusion": "success", "status": "completed", "createdAt": "2026-12-09T0%d:00:00Z" % n, "databaseId": 10 + n} for n in (1, 2)])
+            if "--status success" in key:
+                return json.dumps(self.passes)
+            return json.dumps(self.fails)
         if args[:2] == ["issue", "view"]:
             n = args[2]
             if n == "7":
@@ -81,62 +89,91 @@ class Fake:
 
 
 class T(unittest.TestCase):
-    def report(self, **kw):
+    def report(self, setup=None, **kw):
         f = Fake(**kw)
+        if setup:
+            setup(f)
         self.assertEqual(dr.run(f, "o/r", "o/automaton-reports", "o/17", "owner", NOW), "created")
         return f, f.created[0]
 
-    def test_all_sections_in_order(self):
+    def test_verdict_line_first(self):
         f, body = self.report()
-        pos = [body.index(f"## {n}.") for n in range(1, 6)]
-        self.assertEqual(pos, sorted(pos))
-        for s in ("@owner", "0.2.228", "Ready to deploy", "Moved to Inbox", "#9 old", "fail1"):
-            self.assertIn(s, body)
-        self.assertNotIn("0.2.227)", body.split("## 2.")[0])
-        self.assertNotIn("#10 new", body)
-        needs = body.split("## 2.")[0]
-        self.assertIn("FreshCard", needs)
-        self.assertIn("SentBack", needs)
-        self.assertIn("1 other cards in", needs)
-        self.assertNotIn("STRANGER-TEXT", body)
-        self.assertNotIn(SECRET_TITLE, needs)
+        self.assertEqual(body.split("\n")[0], "@owner Wed 9 Dec: all good on main and production (0.2.227). 2 cards wait for you.")
+
+    def test_verdict_says_what_is_broken(self):
+        f, body = self.report(lambda f: setattr(f, "passes", []))
+        self.assertIn("1 problem on main or production", body.split("\n")[0])
+        self.assertIn("No run has passed since.", body)
+
+    def test_needs_you_plain_reasons_and_older_count(self):
+        f, body = self.report()
+        needs = body.split("## Needs you")[1].split("## ")[0]
+        self.assertIn("SentBack](u7): Moved to Inbox, it needs the owner: because victim", needs)
         self.assertNotIn("@victim", body)
         self.assertNotIn("evil.example", body)
+        self.assertIn("FreshCard", needs)
+        self.assertIn("Also 1 older cards in", needs)
+        self.assertIn("Release [0.2.228]", needs)
+        self.assertNotIn("STRANGER-TEXT", body)
+        self.assertNotIn(SECRET_TITLE, needs)
 
-    def test_failed_runs_show_job_step_error_grouped(self):
+    def test_reason_is_one_whole_sentence_never_cut(self):
+        self.assertEqual(dr.reason_sentence("It failed review. Second sentence."), "It failed review.")
+        self.assertEqual(dr.reason_sentence("x" * 300), "")
+
+    def test_failure_with_later_passing_run(self):
         f, body = self.report()
-        section = body.split("## 3.")[1].split("## 4.")[0]
-        self.assertIn("scan, step 'run the full scan' failed: could not allowlist this runner", section)
-        self.assertIn("(2 runs, latest)", section)
-        self.assertIn("(ru2)", section)
+        problems = body.split("## Problems")[1].split("## ")[0]
+        self.assertIn("scan, step 'run the full scan' failed: could not allowlist this runner bob (2 runs). A later run passed.", problems)
+        self.assertIn("[Latest failed run](ru2)", problems)
         self.assertNotIn("@bob", body)
         self.assertNotIn("x.example", body)
 
+    def test_branch_runs_grouped_apart_from_main(self):
+        def setup(f):
+            f.fails = [{"url": "b%d" % n, "createdAt": "2026-12-09T0%d:00:00Z" % n, "databaseId": 20 + n,
+                        "headBranch": "agent/1", "event": "workflow_dispatch"} for n in (1, 2, 3)]
+        f, body = self.report(setup)
+        self.assertIn("Security full scan on branches: 3 failed, a later one passed.", body)
+        self.assertIn("all good on main", body.split("\n")[0])
+        self.assertNotIn("step 'run the full scan'", body)
+
     def test_unreadable_failed_run_says_so(self):
         f, body = self.report(unreadable_annotations="view")
-        self.assertIn(dr.UNREADABLE, body.split("## 3.")[1].split("## 4.")[0])
-        self.assertNotIn("bump", body)
+        self.assertIn(dr.UNREADABLE, body.split("## Problems")[1])
 
-    def test_empty_sections_say_so(self):
+    def test_issue_list_is_collapsed(self):
+        f, body = self.report()
+        self.assertIn("Activity: 1 issues opened, 1 closed.", body)
+        details = body.split("<details>")[1].split("</details>")[0]
+        self.assertIn("Opened: [#7 T](iu)", details)
+
+    def test_empty_sections_left_out(self):
         f, body = self.report(empty=True)
-        self.assertEqual(body.count("Nothing in this section."), 5)
+        for h in ("## Needs you", "## Problems", "## Shipped", "<details>", "Nothing in this section"):
+            self.assertNotIn(h, body)
+        self.assertIn("nothing waits for you", body)
 
     def test_unreadable_is_not_none(self):
         f, body = self.report(broken=("project item-list", "pr list"))
-        self.assertIn(dr.UNREADABLE, body.split("## 1.")[1].split("## 2.")[0])
-        self.assertIn(dr.UNREADABLE, body.split("## 5.")[1])
-        self.assertNotIn(dr.UNREADABLE, body.split("## 2.")[1].split("## 3.")[0])
+        self.assertIn(dr.UNREADABLE, body)
+        self.assertIn("cards, pull requests", body)
+
+    def test_verdict_not_all_good_when_runs_unreadable(self):
+        f, body = self.report(broken=("run list", "project item-list"))
+        first = body.split("\n")[0]
+        self.assertNotIn("all good", first)
+        self.assertNotIn("nothing waits", first)
 
     def test_window_starts_at_last_report(self):
         prev = [{"title": "Report 2026-12-05", "createdAt": "2026-12-05T06:00:03Z", "number": 3, "state": "OPEN"}]
         f, body = self.report(reports=prev)
-        self.assertIn("2026-12-05T06:00:03Z to", body)
         self.assertTrue(any("created:>=2026-12-05T06:00:03Z" in " ".join(c) for c in f.calls))
         self.assertEqual(f.closed, ["3"])
 
     def test_first_report_covers_one_day(self):
         f, body = self.report()
-        self.assertIn("2026-12-08T06:00:00Z to", body)
+        self.assertTrue(any("created:>=2026-12-08T06:00:00Z" in " ".join(c) for c in f.calls))
 
     def test_second_run_same_day_adds_nothing(self):
         prev = [{"title": "Report 2026-12-09", "createdAt": "2026-12-09T06:00:03Z", "number": 4, "state": "OPEN"}]

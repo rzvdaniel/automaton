@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Daily owner report (#2324): one issue per day in the private reports repository, written from GitHub data, no AI.
 
-Usage: daily-report.py [--repo OWNER/REPO] [--reports-repo OWNER/REPO] [--board OWNER/NUMBER] [--owner LOGIN]
+Usage: daily-report.py [--repo OWNER/REPO] [--reports-repo OWNER/REPO] [--board OWNER/NUMBER] [--owner LOGIN] [--dry-run]
 Needs GH_TOKEN (the bot's). Prints only a one-line result: the report text goes to the issue and nowhere else (the run
 logs of this repository are public).
 """
@@ -68,20 +68,28 @@ def clean(text, limit=160):
     return " ".join(text.split())[:limit]
 
 
+def reason_sentence(text):
+    text = clean(text, limit=1000)
+    m = re.match(r"(.+?[.!?])(\s|$)", text)
+    sentence = m.group(1) if m else text
+    return sentence if len(sentence) <= 160 and "\n" not in sentence else ""
+
+
 def inbox_card(gh, repo, number, since):
     issue = js(gh, ["issue", "view", str(number), "-R", repo, "--json", "createdAt,comments"])
     trusted = [c for c in issue.get("comments") or []
                if (c.get("author") or {}).get("login") in TRUSTED and c.get("createdAt", "") >= since]
     if trusted:
-        return clean(trusted[-1]["body"])
+        return reason_sentence(trusted[-1]["body"])
     return "" if issue["createdAt"] >= since else None
 
 
 def need_you(gh, repo, board, since):
+    """Returns (cards that moved to Inbox in the window, other-card line, ready-to-deploy lines)."""
     owner, num = board.split("/")
     items = js(gh, ["project", "item-list", num, "--owner", owner, "--format", "json", "-L", "200"])["items"]
     inbox = [i["content"] for i in items if i.get("status") == "Inbox" and i.get("content", {}).get("type") == "Issue"]
-    lines, others = [], 0
+    cards, others = [], 0
     for c in inbox:
         try:
             reason = inbox_card(gh, repo, c["number"], since)
@@ -90,17 +98,16 @@ def need_you(gh, repo, board, since):
         if reason is None:
             others += 1
             continue
-        lines.append(f"- Inbox: {link(c['url'], '#%s %s' % (c['number'], c['title']))}" + (f": {reason}" if reason else ""))
+        cards.append(f"- {link(c['url'], '#%s %s' % (c['number'], clean(c['title'], 80)))}" + (f": {reason}" if reason else ""))
     rels = js(gh, ["release", "list", "-R", repo, "--limit", "30", "--json", "tagName,isDraft,isPrerelease,name"])
     versions = sorted({r["tagName"][len("server-v"):] for r in rels
                        if r["tagName"].startswith("server-v") and not r["isDraft"]
                        and re.fullmatch(r"\d+\.\d+\.\d+", r["tagName"][len("server-v"):])}, key=version_key)
     deployed = deployed_version(gh, repo)
-    for v in [v for v in versions if deployed is None or version_key(v) > version_key(deployed)]:
-        lines.append(f"- Ready to deploy, not deployed: {link(f'https://github.com/{repo}/releases/tag/server-v{v}', v)}")
-    if others:
-        lines.append(f"- {others} other cards in {link(BOARD_URL.format(owner=owner, num=num), 'Inbox')}")
-    return lines
+    ready = [f"- Release {link(f'https://github.com/{repo}/releases/tag/server-v{v}', v)} is ready to deploy"
+             for v in versions if deployed is None or version_key(v) > version_key(deployed)]
+    older = f"Also {others} older cards in {link(BOARD_URL.format(owner=owner, num=num), 'Inbox')}." if others else ""
+    return cards, older, ready
 
 
 def deployed_version(gh, repo):
@@ -116,16 +123,13 @@ def deployed_version(gh, repo):
     raise Unreadable()
 
 
-def releases(gh, repo, since):
+def shipped(gh, repo, since):
     lines = []
     rels = js(gh, ["release", "list", "-R", repo, "--limit", "30", "--json", "tagName,publishedAt,isDraft"])
     for r in rels:
         if not r["isDraft"] and r["tagName"].startswith("server-v") and r["publishedAt"] >= since:
-            lines.append(f"- Published: {link(f'https://github.com/{repo}/releases/tag/' + r['tagName'], r['tagName'][len('server-v'):])}")
-    runs = js(gh, ["run", "list", "-R", repo, "--workflow", "deploy-production.yml", "--created", f">={since}",
-                   "--limit", "20", "--json", "url,conclusion,status,createdAt"])
-    for r in runs:
-        lines.append(f"- Production deploy: {link(r['url'], r['conclusion'] or r['status'])}")
+            v = r["tagName"][len("server-v"):]
+            lines.append(f"- Release {link(f'https://github.com/{repo}/releases/tag/' + r['tagName'], v)}")
     return lines
 
 
@@ -143,33 +147,63 @@ def failure_reason(gh, repo, run_id):
     raise Unreadable()
 
 
-def failed_runs(gh, repo, since):
-    groups = {}
+RUN_FIELDS = "url,createdAt,databaseId,headBranch,event"
+
+
+def on_main(run):
+    return run.get("event") == "schedule" or run.get("headBranch") == "main"
+
+
+def runs_of(gh, repo, wf, status, since):
+    return js(gh, ["run", "list", "-R", repo, "--workflow", wf, "--status", status, "--created", f">={since}",
+                   "--limit", "20", "--json", RUN_FIELDS]) or []
+
+
+def problems(gh, repo, since):
+    """Returns (main lines, branch lines, count of main problems not followed by a passing run)."""
+    main_lines, branch_lines, open_main = [], [], 0
     for wf in WATCHED_RUNS:
-        runs = js(gh, ["run", "list", "-R", repo, "--workflow", wf, "--status", "failure", "--created", f">={since}",
-                       "--limit", "20", "--json", "url,displayTitle,createdAt,databaseId"])
-        for r in sorted(runs, key=lambda r: r["createdAt"]):
+        failed = sorted(runs_of(gh, repo, wf, "failure", since), key=lambda r: r["createdAt"])
+        passed = [r["createdAt"] for r in runs_of(gh, repo, wf, "success", since)]
+        groups = {}
+        for r in failed:
+            if not on_main(r):
+                continue
             try:
-                key = (wf, *failure_reason(gh, repo, r["databaseId"]))
+                key = failure_reason(gh, repo, r["databaseId"])
             except (Unreadable, KeyError, TypeError):
-                key = (wf, None, None, None)
+                key = (None, None, None)
             groups.setdefault(key, []).append(r)
-    lines = []
-    for (wf, job, step, error), runs in groups.items():
-        latest = runs[-1]
-        what = UNREADABLE if job is None else clean(f"{job}, step '{step}'") + (f" failed: {error}" if error else " failed")
-        count = f" ({len(runs)} runs, latest)" if len(runs) > 1 else ""
-        lines.append(f"- {wf}: {what}{count} {link(latest['url'], latest['displayTitle'])}")
-    return lines
+        for (job, step, error), runs in groups.items():
+            latest = runs[-1]
+            what = UNREADABLE if job is None else clean(f"{job}, step '{step}'") + (f" failed: {error}" if error else " failed")
+            count = f" ({len(runs)} runs)" if len(runs) > 1 else ""
+            fixed = any(t > latest["createdAt"] for t in passed)
+            open_main += not fixed
+            lines = "A later run passed." if fixed else "No run has passed since."
+            main_lines.append(f"- {wf}: {what}{count}. {lines} {link(latest['url'], 'Latest failed run')}")
+        branch = [r for r in failed if not on_main(r)]
+        if branch:
+            fixed = any(t > branch[-1]["createdAt"] for t in passed)
+            tail = "a later one passed" if fixed else "none passed since"
+            branch_lines.append(f"- {wf} on branches: {len(branch)} failed, {tail}. {link(branch[-1]['url'], 'Latest failed run')}")
+    deploys = js(gh, ["run", "list", "-R", repo, "--workflow", "deploy-production.yml", "--created", f">={since}",
+                      "--limit", "20", "--json", "url,conclusion,createdAt"]) or []
+    bad = [d for d in sorted(deploys, key=lambda d: d["createdAt"]) if d.get("conclusion") == "failure"]
+    if bad:
+        fixed = any(d.get("conclusion") == "success" and d["createdAt"] > bad[-1]["createdAt"] for d in deploys)
+        open_main += not fixed
+        main_lines.append(f"- Production deploy failed ({len(bad)} runs). {'A later run passed.' if fixed else 'No run has passed since.'} "
+                          f"{link(bad[-1]['url'], 'Latest failed run')}")
+    return main_lines, branch_lines, open_main
 
 
 def issues_changed(gh, repo, since):
-    lines = []
-    for field, verb in (("created", "Opened"), ("closed", "Closed")):
-        found = js(gh, ["issue", "list", "-R", repo, "--state", "all", "--search", f"{field}:>={since}",
-                        "--limit", "100", "--json", "number,title,url"])
-        lines += [f"- {verb}: {link(i['url'], '#%d %s' % (i['number'], i['title']))}" for i in found]
-    return lines
+    out = {}
+    for field in ("created", "closed"):
+        out[field] = js(gh, ["issue", "list", "-R", repo, "--state", "all", "--search", f"{field}:>={since}",
+                             "--limit", "100", "--json", "number,title,url"])
+    return out
 
 
 def old_prs(gh, repo, now):
@@ -180,32 +214,57 @@ def old_prs(gh, repo, now):
 
 
 def build(gh, repo, board, now, since, owner):
-    sections = [("Needs you", lambda: need_you(gh, repo, board, since)),
-                ("Releases and deploys", lambda: releases(gh, repo, since)),
-                ("Failed runs", lambda: failed_runs(gh, repo, since)),
-                ("Issues opened and closed", lambda: issues_changed(gh, repo, since)),
-                ("Open pull requests older than a day", lambda: old_prs(gh, repo, now))]
-    out = [f"@{owner} Report {now:%Y-%m-%d}, covering {since} to {stamp(now)}.", ""]
-    for n, (title, fn) in enumerate(sections, 1):
-        out += [f"## {n}. {title}", ""]
+    unreadable = []
+
+    def part(name, fn, default):
         try:
-            lines = fn()
-            out += lines or ["Nothing in this section."]
+            return fn()
         except (Unreadable, KeyError, TypeError, IndexError):
-            out.append(UNREADABLE)
-        out.append("")
+            unreadable.append(name)
+            return default
+
+    cards, older, ready = part("cards", lambda: need_you(gh, repo, board, since), ([], "", []))
+    main_lines, branch_lines, open_main = part("runs", lambda: problems(gh, repo, since), ([], [], 0))
+    ships = part("releases", lambda: shipped(gh, repo, since), [])
+    changed = part("issues", lambda: issues_changed(gh, repo, since), None)
+    prs = part("pull requests", lambda: old_prs(gh, repo, now), [])
+    version = part("version", lambda: deployed_version(gh, repo), None)
+
+    state = "could not check runs on main and production" if "runs" in unreadable else "all good on main and production" if not open_main else f"{open_main} problem{'s' * (open_main > 1)} on main or production"
+    if version:
+        state += f" ({version})"
+    waiting = f"{len(cards)} card{'s' * (len(cards) != 1)} wait{'s' * (len(cards) == 1)} for you" if cards else "could not check the cards" if "cards" in unreadable else "nothing waits for you"
+    out = [f"@{owner} {now:%a} {now.day} {now:%b}: {state}. {waiting}.", ""]
+    if cards or ready or older:
+        out += ["## Needs you", ""] + cards + ready + ([older] if older else []) + [""]
+    if main_lines or branch_lines:
+        out += ["## Problems", ""] + main_lines + branch_lines + [""]
+    if ships:
+        out += ["## Shipped", ""] + ships + [""]
+    if prs:
+        out += ["## Open pull requests older than a day", ""] + prs + [""]
+    if changed is not None and (changed["created"] or changed["closed"]):
+        o, c = changed["created"], changed["closed"]
+        out += [f"Activity: {len(o)} issues opened, {len(c)} closed.", "", "<details><summary>List</summary>", ""]
+        out += [f"- Opened: {link(i['url'], '#%d %s' % (i['number'], i['title']))}" for i in o]
+        out += [f"- Closed: {link(i['url'], '#%d %s' % (i['number'], i['title']))}" for i in c]
+        out += ["", "</details>", ""]
+    if unreadable:
+        out += ["## Could not be read", "", f"{UNREADABLE} ({', '.join(unreadable)})", ""]
     return "\n".join(out)
 
 
-def run(gh, repo, reports_repo, board, owner, now):
+def run(gh, repo, reports_repo, board, owner, now, dry_run=False):
     title = f"Report {now:%Y-%m-%d}"
     reports = last_report(gh, reports_repo)
-    if any(r["title"] == title for r in reports):
+    if not dry_run and any(r["title"] == title for r in reports):
         return "exists"
     since = stamp(now - dt.timedelta(days=1))
     if reports:
         since = max(reports, key=lambda r: r["createdAt"])["createdAt"]
     body = build(gh, repo, board, now, since, owner)
+    if dry_run:
+        return body
     gh(["issue", "create", "-R", reports_repo, "--title", title, "--body-file", "-"], stdin=body)
     for r in reports:
         if r["state"] == "OPEN":
@@ -219,9 +278,13 @@ def main(argv):
     ap.add_argument("--reports-repo", default="rzvdaniel/automaton-reports")
     ap.add_argument("--board", default="rzvdaniel/17")
     ap.add_argument("--owner", default="rzvdaniel")
+    ap.add_argument("--dry-run", action="store_true", help="print the report instead of creating the issue")
     a = ap.parse_args(argv)
     try:
-        result = run(cli_gh, a.repo, a.reports_repo, a.board, a.owner, dt.datetime.now(dt.timezone.utc))
+        result = run(cli_gh, a.repo, a.reports_repo, a.board, a.owner, dt.datetime.now(dt.timezone.utc), a.dry_run)
+        if a.dry_run:
+            print(result)
+            return 0
     except Unreadable:
         print("The report could not be written: the reports repository was not readable or writable.")
         return 1
