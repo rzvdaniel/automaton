@@ -37,5 +37,6 @@ for table in UserTwoFactors TwoFactorRecoveryCodes; do
     grep -qF "delete from \"$table\" where \"UserId\" in (select \"Id\" from \"AspNetUsers\" where \"Email\" = 'admin@example.test');" <<< "$sql" || { echo "FAIL: $table rows of that account are not removed" >&2; exit 1; }
 done
 grep -qF "\"PasswordHash\" = 'AAAAhash='" <<< "$sql" || { echo 'FAIL: the password hash is not set' >&2; exit 1; }
+[[ "$sql" == '\set ON_ERROR_STOP on'* ]] || { echo 'FAIL: a failing statement would be ignored' >&2; exit 1; }
 
 echo 'restore-usable: sign-in and Runner each pass, and each failure fails'

@@ -221,11 +221,11 @@ usable_tool="$(dirname "${BASH_SOURCE[0]}")/restore-usable.sh"
 scp "${ssh_opts[@]}" "$usable_tool" "root@$ip:/root/" >/dev/null
 restored_email=$(psql_remote <<< 'select u."Email" from "AspNetUsers" u order by exists(select 1 from "AspNetUserRoles" r where r."UserId" = u."Id") desc, u."Email" limit 1;' | tr -d '[:space:]')
 [[ "$restored_email" =~ ^[^@\'\"]+@[^@\'\"]+$ ]] || fail 'The restored database has no usable user account'
-psql_remote <<< "update \"AspNetUsers\" set \"PasswordHash\" = '$drill_hash', \"LockoutEnd\" = null, \"AccessFailedCount\" = 0, \"TwoFactorEnabled\" = false where \"Email\" = '$restored_email';" >/dev/null || fail 'Could not prepare the restored account for the sign-in check'
+bash "$usable_tool" prepare-sql "$restored_email" "$drill_hash" | psql_remote >/dev/null || fail 'Could not prepare the restored account for the sign-in check'
 printf '%s' "$drill_password" | remote 'install -m 0600 /dev/stdin /root/drill-password'
 remote "export PATH=\"\$HOME/.local/bin:\$PATH\"; command -v automaton >/dev/null || curl -fsSL https://github.com/rzvdaniel/automaton/releases/download/$tag/install.sh | AUTOMATON_VERSION=$tag sh" >/dev/null 2>&1 || fail 'Could not install the CLI on the restored server'
 remote "bash /root/restore-usable.sh sign-in https://api.$domain '$restored_email' /root/drill-password" || fail 'Restored server: sign-in with a restored account failed'
 remote 'rm -f /root/drill-password'
-ok 'signed in with an account from the restored database (its password hash replaced by a known one)'
+ok 'signed in with an account from the restored database (its password hash replaced by a known one, its second factor removed)'
 remote 'bash /root/restore-usable.sh runner drill-restored' || fail 'Restored server: a Runner did not connect'
 ok 'a Runner enrolled on the restored server and connected'
