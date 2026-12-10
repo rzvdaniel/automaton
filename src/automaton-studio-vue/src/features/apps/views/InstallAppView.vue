@@ -6,6 +6,7 @@ import Button from 'primevue/button'
 import Checkbox from 'primevue/checkbox'
 import InputText from 'primevue/inputtext'
 import InfoButton from '../components/InfoButton.vue'
+import InfoPopover from '../components/InfoPopover.vue'
 import AppFilterBar from '../components/AppFilterBar.vue'
 import { useToast } from 'primevue/usetoast'
 import Select from 'primevue/select'
@@ -149,6 +150,7 @@ const docsAboutLabel = computed(() => {
   return source.value?.readme?.trim() ? 'README on GitHub ↗' : 'Repository on GitHub ↗'
 })
 
+const infoPopover = ref<InstanceType<typeof InfoPopover> | null>(null)
 interface Row { name: string; description?: string | null; required: boolean; note?: string }
 const rows = computed<Row[]>(() => {
   if (tab.value === 'settings') return settingItems.value.map((item) => ({ name: item.name, description: item.description, required: settingRequired(item) }))
@@ -358,11 +360,11 @@ const scheduleSummary = (item: { cron?: string | null; timeZone?: string | null;
                         :disabled="installing"
                         @update:model-value="(value) => setValue(row, String(value ?? ''))"
                       />
-                      <button v-if="tab === 'secrets'" type="button" class="show" :aria-label="`${revealed[row.name] ? 'Hide' : 'Show'} ${row.name}`" @click="revealed[row.name] = !revealed[row.name]">{{ revealed[row.name] ? 'Hide' : 'Show' }}</button>
                     </div>
                     <span class="after">
+                      <button v-if="tab === 'secrets'" type="button" class="show" :aria-label="`${revealed[row.name] ? 'Hide' : 'Show'} ${row.name}`" @click="revealed[row.name] = !revealed[row.name]">{{ revealed[row.name] ? 'Hide' : 'Show' }}</button>
                       <span v-if="row.note" class="help note">{{ row.note }}</span>
-                      <InfoButton :title="row.name" :text="row.description" :label="`About ${row.name}`" />
+                      <InfoButton :title="row.name" :text="row.description" :label="`About ${row.name}`" @open="infoPopover?.toggle($event)" />
                     </span>
                   </div>
                 </template>
@@ -403,6 +405,7 @@ const scheduleSummary = (item: { cron?: string | null; timeZone?: string | null;
         </aside>
       </div>
     </template>
+    <InfoPopover ref="infoPopover" />
   </div>
 </template>
 

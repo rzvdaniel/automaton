@@ -8,6 +8,7 @@ import Password from 'primevue/password'
 import Tag from 'primevue/tag'
 import ToggleSwitch from 'primevue/toggleswitch'
 import InfoButton from './InfoButton.vue'
+import InfoPopover from './InfoPopover.vue'
 import { appsService } from '../services/apps.service'
 import type { CatalogSource } from '../types/apps.types'
 
@@ -22,6 +23,7 @@ const error = ref<string | null>(null)
 const busy = ref(false)
 const success = ref<string | null>(null)
 
+const infoPopover = ref<InstanceType<typeof InfoPopover> | null>(null)
 const docsUrl = 'https://automaton.monster/docs/build-an-app'
 const repoHelp = 'Use the address of the GitHub repository (https://github.com/owner/name, or just owner/name). The server reads catalog.json from its root before saving the source and tells you why if it cannot. Create a catalog with "automaton catalog init".'
 const branchHelp = 'Only fill this in when the catalog.json you want lives on a branch other than main. It is the name of a Git branch, not the word "catalog".'
@@ -116,24 +118,24 @@ async function remove(source: CatalogSource) {
     </ul>
     <form class="flex flex-column gap-3" @submit.prevent="add">
       <div class="source-field">
-        <div class="flex align-items-center gap-1"><label for="source-repo" class="field-label">Repository address</label><InfoButton :text="repoHelp" title="Repository address" label="More about the repository address" /></div>
+        <div class="flex align-items-center gap-1"><label for="source-repo" class="field-label">Repository address</label><InfoButton :text="repoHelp" title="Repository address" label="More about the repository address" @open="infoPopover?.toggle($event)" /></div>
         <InputText id="source-repo" v-model="repo" placeholder="https://github.com/acme/apps" aria-describedby="source-repo-help" />
         <small id="source-repo-help" class="text-color-secondary">The GitHub repository that holds the catalog, for example https://github.com/acme/apps. It needs a catalog.json at its root (see the <a :href="docsUrl" target="_blank" rel="noopener">apps-repository format</a>).</small>
       </div>
       <div class="flex gap-3 flex-wrap">
         <div class="source-field flex-1">
-          <div class="flex align-items-center gap-1"><label for="source-branch" class="field-label">Branch (optional)</label><InfoButton :text="branchHelp" title="Branch" label="More about the branch" /></div>
+          <div class="flex align-items-center gap-1"><label for="source-branch" class="field-label">Branch (optional)</label><InfoButton :text="branchHelp" title="Branch" label="More about the branch" @open="infoPopover?.toggle($event)" /></div>
           <InputText id="source-branch" v-model="branch" placeholder="main" aria-describedby="source-branch-help" />
           <small id="source-branch-help" class="text-color-secondary">The branch that holds catalog.json. Leave empty to use the main branch.</small>
         </div>
         <div class="source-field flex-1">
-          <div class="flex align-items-center gap-1"><label for="source-name" class="field-label">Name (optional)</label><InfoButton :text="nameHelp" title="Name" label="More about the name" /></div>
+          <div class="flex align-items-center gap-1"><label for="source-name" class="field-label">Name (optional)</label><InfoButton :text="nameHelp" title="Name" label="More about the name" @open="infoPopover?.toggle($event)" /></div>
           <InputText id="source-name" v-model="name" placeholder="Acme apps" aria-describedby="source-name-help" />
           <small id="source-name-help" class="text-color-secondary">How the source is shown in the Catalog tab. Leave empty to use the repository name.</small>
         </div>
       </div>
       <div class="source-field">
-        <div class="flex align-items-center gap-1"><label for="source-token" class="field-label">Read token (private repositories only)</label><InfoButton :text="tokenHelp" title="Read token" label="More about the read token" /></div>
+        <div class="flex align-items-center gap-1"><label for="source-token" class="field-label">Read token (private repositories only)</label><InfoButton :text="tokenHelp" title="Read token" label="More about the read token" @open="infoPopover?.toggle($event)" /></div>
         <Password v-model="token" :feedback="false" toggle-mask autocomplete="new-password" input-id="source-token" input-class="catalog-token" :input-props="{ 'aria-describedby': 'source-token-help' }" />
         <small id="source-token-help" class="text-color-secondary">
           Leave empty for a public repository. For a private one create a fine-grained token limited to that repository with read-only Contents access
@@ -147,6 +149,7 @@ async function remove(source: CatalogSource) {
         <a class="ml-auto" :href="docsUrl" target="_blank" rel="noopener">How do I make my own catalog?</a>
       </div>
     </form>
+    <InfoPopover ref="infoPopover" />
     <Message v-if="success" severity="success" role="status" :closable="false">{{ success }}</Message>
     <Message v-if="error" severity="error" :closable="false">{{ error }}</Message>
   </section>
