@@ -113,7 +113,7 @@ def security_headers_config(domain):
     csp = ("default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; "
            "img-src 'self' data: blob: https:; font-src 'self' data:; worker-src 'self' blob:; "
            f"connect-src 'self' {sources}; frame-src https://*.{domain}; "
-           "object-src 'none'; base-uri 'self'; form-action 'self' https:; frame-ancestors 'none'")
+           "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
     return {'http': {'middlewares': {
         'security-headers': {'headers': dict(HSTS, contentTypeNosniff=True, frameDeny=True,
                                              contentSecurityPolicy=csp)},
