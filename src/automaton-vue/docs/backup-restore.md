@@ -155,3 +155,5 @@ Expected: `{"status":"ok"}` from `/health`, and `automaton installation-status` 
 
 - **Studio shows a Backups error.** The last backup failed or is over 36 hours old. Check `sudo journalctl -u automaton-backup.service`.
 - **Restore refuses.** Pick a name from `--list`; it must match a folder in `backups/nightly`.
+
+**Email when a backup fails.** When a backup or a restore check goes from fine to failed, each system administrator with an email address gets one email naming the server and a short reason, with a link to the **Backups** page; when it works again they get one more. A backup that keeps failing does not send a message each night. The server's email settings are used; with none set up, nothing is sent. The **Email when a backup fails** switch on the **Backups** page turns the emails off (`GET` and `PUT /api/Install/backups/alerts`, `{"enabled": false}`); it is on by default.
