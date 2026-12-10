@@ -14,7 +14,7 @@ test('Apps on another machine are named as not backed up, apps on this server ar
   const mode = remoteAppId ? 'remote' : 'one-runner'
 
   await goTo(page, '/backups')
-  await expect(page.getByTestId('tab-overview').or(page.locator('[data-test=tab-overview]'))).toBeVisible({ timeout: 20_000 })
+  await expect(page.locator('[data-test=tab-overview]')).toBeVisible({ timeout: 20_000 })
   const card = page.locator('[data-test=problem-remote]')
   if (remoteAppId) {
     await expect(card).toContainText('Not backed up: runs on another machine')
