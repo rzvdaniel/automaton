@@ -46,6 +46,15 @@ class InstallService {
     await apiClient.put('/api/install/backups/restore-check', { enabled, schedule })
   }
 
+  async getBackupAlerts(): Promise<boolean> {
+    const { data } = await apiClient.get<{ enabled: boolean }>('/api/install/backups/alerts')
+    return data.enabled
+  }
+
+  async setBackupAlerts(enabled: boolean): Promise<void> {
+    await apiClient.put('/api/install/backups/alerts', { enabled })
+  }
+
   async runRestoreCheck(): Promise<void> {
     await apiClient.post('/api/install/backups/restore-check/run')
   }

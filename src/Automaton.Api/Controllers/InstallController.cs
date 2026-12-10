@@ -18,6 +18,8 @@ namespace Automaton.Api.Controllers;
 
 public sealed record InstallAppRestoreBody(string? Backup);
 
+public sealed record BackupAlertsBody(bool Enabled);
+
 public sealed record BackupKeyBody(string? Key);
 
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
@@ -71,6 +73,19 @@ public class InstallController(InstallService installService, IConfiguration con
         }
         else if (!HasSetupAccess()) return StatusCode(403, new { message = "Enter the setup token from your server." });
         return Ok(await InstallationReadiness.CheckAsync(db, configuration, smtpSettings, token));
+    }
+
+    [HttpGet("backups/alerts")]
+    [Authorize(Policy = "DeveloperApiAccess", Roles = UserRole.SystemAdministrator)]
+    public async Task<IActionResult> GetBackupAlerts([FromServices] BackupAlertService alerts, CancellationToken token)
+        => Ok(new { enabled = await alerts.IsEnabledAsync(token) });
+
+    [HttpPut("backups/alerts")]
+    [Authorize(Policy = "DeveloperApiAccess", Roles = UserRole.SystemAdministrator)]
+    public async Task<IActionResult> SetBackupAlerts([FromBody] BackupAlertsBody body, [FromServices] BackupAlertService alerts, CancellationToken token)
+    {
+        await alerts.SetEnabledAsync(body.Enabled, token);
+        return Ok(new { enabled = body.Enabled });
     }
 
     [HttpGet("backups")]
