@@ -59,6 +59,17 @@ text = text.replace("__DOMAIN_RX__", d.replace(".", "[.]")).replace("__DOMAIN__"
 open(sys.argv[2], "w", encoding="utf-8").write(text)
 PY
 
+# Status codes of the spec's parameterless GET endpoints with the scan's key, before ZAP starts: counts only, never bodies (#2351).
+jq -r 'limit(40; .paths | to_entries[] | select(.key | test("[{]") | not) | select(.value.get != null) | .key)' "$work/openapi.json" | while read -r p; do
+    curl -s -o /dev/null -m 15 -w '%{http_code}\n' -H "Authorization: Bearer $key" "https://api.$domain$p"
+done | sort | uniq -c | awk '{print $2, $1}' > "$work/probe.txt"
+probe=$(awk '{printf "%s x %s; ", $1, $2}' "$work/probe.txt")
+echo "Key probe on the API (status x requests): ${probe:-none}"
+[[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || printf -- '- Key probe on the API (status x requests): %s\n' "${probe:-none}" >> "$GITHUB_STEP_SUMMARY"
+if [[ -s "$work/probe.txt" ]] && ! awk '$1 != 401 && $1 != 403 {found=1} END {exit !found}' "$work/probe.txt"; then
+    echo "::error::The scan's API key is rejected: every probed endpoint answered 401 or 403"; exit 1
+fi
+
 rc=0
 [[ -z "${SCAN_STAGE_FILE:-}" ]] || echo not-reported > "$SCAN_STAGE_FILE"
 # The credentials reach ZAP as environment variables, never in the plan file or its log.
@@ -66,7 +77,7 @@ docker run --rm -v "$work:/zap/wrk:rw" -v "$work/home:/home/zap/.ZAP:rw" -e CI_A
     "$zap_image" zap.sh -cmd -autorun /zap/wrk/plan.yaml >"$work/zap.log" 2>&1 || rc=$?
 sed -i -e "s/$key/***/g" -e "s/$password/***/g" "$work/zap.log" 2>/dev/null || true
 proof_rc=0
-python3 -I "$here/full-scan-proof.py" --log "$work/zap.log" --report "$work/full.json" --zap-version "${zap_image##*:}" > "$work/proof.md" 2>"$work/proof.err" || proof_rc=$?
+python3 -I "$here/full-scan-proof.py" --log "$work/zap.log" --report "$work/full.json" --probe "$work/probe.txt" --zap-version "${zap_image##*:}" > "$work/proof.md" 2>"$work/proof.err" || proof_rc=$?
 cat "$work/proof.err" >&2
 cat "$work/proof.md"
 [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || cat "$work/proof.md" >> "$GITHUB_STEP_SUMMARY"

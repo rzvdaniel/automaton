@@ -394,3 +394,13 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN || github.token }}
         run: python3 .agents/tools/release-summary.py --version "$VERSION" --update-existing --full-check-result "$CHECK_RESULT" --full-check-url "$RUN_URL"
+      - name: Tick the full check on the release card
+        continue-on-error: true
+        env:
+          VERSION: ${{ needs.openapi.outputs.version }}
+          CHECK_RESULT: ${{ needs.check.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN || github.token }}
+        run: |
+          case "$CHECK_RESULT" in success|cancelled) result=$CHECK_RESULT ;; *) result=failure ;; esac
+          python3 .agents/tools/release-card.py step --version "$VERSION" --step full-check --result "$result" --run-url "$RUN_URL"

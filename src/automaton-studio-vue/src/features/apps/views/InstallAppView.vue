@@ -341,10 +341,10 @@ const scheduleSummary = (item: { cron?: string | null; timeZone?: string | null;
                       <InputText
                         :id="`${tab}-${row.name}`"
                         :model-value="valueOf(row)"
-                        :type="tab === 'secrets' && !revealed[row.name] ? 'password' : 'text'"
                         :autocomplete="tab === 'secrets' ? 'off' : undefined"
+                        :spellcheck="tab === 'secrets' ? false : undefined"
                         :placeholder="'Empty'"
-                        :class="{ 'is-missing': isEmptyRequired(row) }"
+                        :class="{ 'is-missing': isEmptyRequired(row), masked: tab === 'secrets' && !revealed[row.name] }"
                         :disabled="installing"
                         @update:model-value="(value) => setValue(row, String(value ?? ''))"
                       />
@@ -440,6 +440,7 @@ h2 { margin: 0; font-family: var(--display); font-size: 16px; }
 .sname { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .value { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .value :deep(input) { width: 100%; min-width: 0; }
+.value :deep(input.masked) { -webkit-text-security: disc; }
 .value :deep(input.is-missing) { border-color: var(--signal); box-shadow: 0 0 0 1px var(--signal); }
 .show { border: 0; background: none; color: var(--signal-ink); font-size: 12.5px; cursor: pointer; }
 .check { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; }

@@ -207,14 +207,29 @@ class PickerAndWorkflowTests(unittest.TestCase):
 
     def test_workflows_call_the_card_step(self):
         release = self.read("server-release.yml")
-        for needle in ("release-card.py start", "--step published", "--step full-check"):
+        for needle in ("release-card.py start", "--step published"):
             self.assertIn(needle, release)
-        self.assertRegex(release, r"-f depth=full")
         self.assertIn("--step verification", self.read("verify-release.yml"))
         deploy = self.read("deploy-production.yml")
         self.assertIn("release-card.py deploy", deploy)
         for result in ("started", "success", "website-pending", "failure", "cancelled"):
             self.assertIn(result, deploy)
+
+    def test_full_check_waits_for_the_nightly_then_shows_its_result(self):
+        c = FakeClient()
+        go(c, "start")
+        body = c.issues[c.card("0.2.230")]["body"]
+        self.assertIn("- [ ] Full check (waiting for the nightly check)", body)
+        go(c, "step", step="full-check", result="success", run_url="https://r/nightly")
+        body = c.issues[c.card("0.2.230")]["body"]
+        self.assertIn("- [x] Full check ([run](https://r/nightly))", body)
+        self.assertNotIn("waiting for the nightly", body)
+
+    def test_release_workflow_starts_no_full_check(self):
+        release = self.read("server-release.yml")
+        self.assertNotIn("depth=full", release)
+        self.assertNotIn("full-check", release)
+        self.assertIn("--step full-check", self.read("release-install-check.yml"))
 
 
 if __name__ == "__main__":

@@ -75,6 +75,13 @@ echo '{"site":[],"insights":[{"insight":"insight.auth.failure","site":"https://a
 if python3 -I "$here/ci/full-scan-proof.py" --log "$work/ok.log" --report "$work/rate.json" --zap-version 2.17.1 >/dev/null 2>&1; then echo 'a high failure share must fail'; exit 1; fi
 echo '{"site":[],"insights":[{"insight":"insight.auth.failure","site":"https://api.x","percentage":33}]}' > "$work/rate.json"
 python3 -I "$here/ci/full-scan-proof.py" --log "$work/ok.log" --report "$work/rate.json" --zap-version 2.17.1 >/dev/null 2>&1 || { echo 'a low failure share must pass'; exit 1; }
+# Key probe: an accepted key (this run: 18 of 40 answered 200) passes a 100 percent share; a rejected key fails it.
+echo '{"site":[],"insights":[{"insight":"insight.auth.failure","site":"https://api.x","percentage":100}]}' > "$work/rate.json"
+printf '200 18\n400 3\n401 17\n403 1\n405 1\n' > "$work/probe.txt"
+python3 -I "$here/ci/full-scan-proof.py" --log "$work/ok.log" --report "$work/rate.json" --probe "$work/probe.txt" --zap-version 2.17.1 > "$work/p.md" 2>/dev/null || { echo 'accepted key must pass'; exit 1; }
+grep -q 'ZAP measure, key accepted' "$work/p.md" && grep -q '18 of 40 probed endpoints answered the key, 17 need a session' "$work/p.md" || { echo 'coverage line missing'; exit 1; }
+printf '401 40\n' > "$work/probe.txt"
+if python3 -I "$here/ci/full-scan-proof.py" --log "$work/ok.log" --report "$work/rate.json" --probe "$work/probe.txt" --zap-version 2.17.1 >/dev/null 2>&1; then echo 'all 401 must fail'; exit 1; fi
 # Publishing: files go to the private repository (also on a failure: no full.html), the public output holds the issue link only.
 cat > "$work/ghpub" <<'GH'
 #!/usr/bin/env bash
@@ -90,3 +97,17 @@ out=$(GH_BIN="$work/ghpub" REPORTS_REPO=o/private AGENT_GH_TOKEN=tok NOW_DATE=20
 grep -q 'contents/scans/2026-12-09-0.2.1/full.json' "$STUB_LOG.pub" && grep -q 'zap.log' "$STUB_LOG.pub" && grep -q -- '--title Scan 2026-12-09' "$STUB_LOG.pub" || { echo 'report files and issue missing'; exit 1; }
 [[ "$(echo "$out")" != *tok* ]] || { echo 'token leaked'; exit 1; }
 echo 'full-scan-test: ok' 
+# Findings are filed in the private reports repository, known there (open or closed) is not filed again, no board card (#2368).
+cat > "$work/ghfile" <<'GH'
+#!/usr/bin/env bash
+echo "$*" >> "$STUB_LOG.file"
+if [[ "$1 $2" == "issue list" ]]; then [[ "$*" == *"-R o/automaton-reports"* ]] && echo "Full scan finding: Known on https://x/a"; exit 0; fi
+exit 0
+GH
+chmod +x "$work/ghfile"; : > "$STUB_LOG.file"
+echo '[{"level":"High","title":"Known","id":"1","where":"https://x/a"},{"level":"High","title":"New","id":"2","where":"https://x/b"}]' > "$work/failing.json"
+GH_BIN="$work/ghfile" FAILING_JSON="$work/failing.json" REPORTS_REPO=o/automaton-reports AGENT_GH_TOKEN=t RUN_URL=u VERSION=1 OWNER=o bash "$here/ci/file-full-scan-findings.sh" >/dev/null
+[[ $(grep -c '^issue create' "$STUB_LOG.file") == 1 ]] && grep -q '^issue create -R o/automaton-reports --title Full scan finding: New' "$STUB_LOG.file" || { echo 'only the new finding is filed, in the reports repository'; exit 1; }
+! grep -qi 'board 17\|Inbox' "$STUB_LOG.file" || { echo 'body must not hold a card instruction'; exit 1; }
+! grep '^issue' "$STUB_LOG.file" | grep -qv -- '-R o/automaton-reports' || { echo 'every issue command names the reports repository'; exit 1; }
+grep -q 'file-full-scan-findings.sh' "$here/../.github/workflows/security-full-scan.yml" && grep -q 'REPORTS_REPO: .*automaton-reports' "$here/../.github/workflows/security-full-scan.yml" || { echo 'workflow must file into the reports repository'; exit 1; }
