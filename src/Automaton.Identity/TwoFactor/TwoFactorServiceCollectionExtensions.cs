@@ -15,6 +15,7 @@ public static class TwoFactorServiceCollectionExtensions
         services.AddScoped<SecondFactorVerifier>();
         services.AddScoped<TwoFactorEnrolment>();
         services.AddScoped<TwoFactorReset>();
+        services.AddScoped<TwoFactorSecretCheck>();
         return services;
     }
 }

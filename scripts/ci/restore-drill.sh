@@ -221,6 +221,8 @@ usable_tool="$(dirname "${BASH_SOURCE[0]}")/restore-usable.sh"
 scp "${ssh_opts[@]}" "$usable_tool" "root@$ip:/root/" >/dev/null
 restored_email=$(psql_remote <<< 'select u."Email" from "AspNetUsers" u order by exists(select 1 from "AspNetUserRoles" r where r."UserId" = u."Id") desc, u."Email" limit 1;' | tr -d '[:space:]')
 [[ "$restored_email" =~ ^[^@\'\"]+@[^@\'\"]+$ ]] || fail 'The restored database has no usable user account'
+secrets_said=$(remote 'bash /root/restore-usable.sh two-factor-secrets') || { printf '%s\n' "$secrets_said"; fail 'Restored server: enrolled two-factor secrets cannot be read'; }
+ok "$secrets_said"
 bash "$usable_tool" prepare-sql "$restored_email" "$drill_hash" | psql_remote >/dev/null || fail 'Could not prepare the restored account for the sign-in check'
 printf '%s' "$drill_password" | remote 'install -m 0600 /dev/stdin /root/drill-password'
 remote "export PATH=\"\$HOME/.local/bin:\$PATH\"; command -v automaton >/dev/null || curl -fsSL https://github.com/rzvdaniel/automaton/releases/download/$tag/install.sh | AUTOMATON_VERSION=$tag sh" >/dev/null 2>&1 || fail 'Could not install the CLI on the restored server'
