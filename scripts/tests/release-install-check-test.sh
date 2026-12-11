@@ -98,6 +98,9 @@ echo 'release-install-check-test: safety backup ok'
 source <(sed -n '/^# restore-depth:begin/,/^# restore-depth:end/p' "$repo/scripts/ci/release-install-check.sh")
 ( depth_is_full() { false; }; mode=all; ! with_restore ) || { echo 'quick run must skip restore'; exit 1; }
 ( depth_is_full() { true; }; mode=all; with_restore ) || { echo 'full run must restore'; exit 1; }
+body=$(sed -n '/^check_runner_backup() {/,/^}/p' "$repo/scripts/ci/release-install-check.sh")
+[[ "$body" == *'step_selected restorecheck || return 0'* && "$body" != *with_restore* ]] || { echo 'the Runner backup step must run at quick depth'; exit 1; }
+[[ "$body" == *'Runner backup step took'* ]] || { echo 'the Runner backup summary must show the duration'; exit 1; }
 ( depth_is_full() { false; }; mode=restore; with_restore ) || { echo 'mode restore must restore'; exit 1; }
 ( depth_is_full() { false; }; mode=all; RESTORE_WRONG_KEY=1; with_restore ) || { echo 'a wrong-key run must restore'; exit 1; }
 echo 'release-install-check-test: restore depth ok'

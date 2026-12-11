@@ -93,7 +93,7 @@ depth_is_full() { [[ "$DEPTH" == full ]]; }
 # Backup and restore run in the nightly full check (#2090) and whenever mode restore is asked for.
 with_restore() { [[ "$mode" == restore || "${RESTORE_WRONG_KEY:-}" == 1 ]] || depth_is_full; }
 # restore-depth:end
-SKIPPED_BY_DEPTH='the ZAP baseline and signed-in API scans, the destructive checks and the backup restore'
+SKIPPED_BY_DEPTH='the ZAP baseline and signed-in API scans, the destructive checks and the server backup restore'
 
 normalize_target() {
     local t="${1,,}"
@@ -1011,7 +1011,8 @@ REMOTE
     summary '- restore check: the first backup is proven in backup.json'
 }
 check_runner_backup() {
-    step_selected restorecheck && with_restore || return 0
+    step_selected restorecheck || return 0
+    local started=$SECONDS
     step 'Runner backup and restore of one app through the installed Runner'
     local app_id token body
     app_id=$(remote 'export PATH="$HOME/.local/bin:$PATH"; automaton apps --json' | jq -r '[.apps[] | select((.name // .Name) | startswith("CI Hello"))][0] | (.id // .Id) // empty')
@@ -1045,6 +1046,7 @@ REMOTE
     jq -e 'length >= 1 and all(.[]; .outcome == "succeeded" and .appsRestored >= 1)' <<< "$body" >/dev/null \
         || fail "Runner restore drill: a Runner did not prove its backup restores: $(jq -c '[.[] | {runnerName, outcome, appsRestored, error}]' <<< "$body")"
     summary "- restore drill: $(jq -r '[.[] | "\(.runnerName) restored \(.appsRestored) of \(.appsInRepository) apps"] | join(", ")' <<< "$body")"
+    summary "- Runner backup step took $(format_duration $(( SECONDS - started )))"
 }
 check_two_factor() {
     step_selected twofactor && depth_is_full || return 0
