@@ -89,6 +89,22 @@ public sealed class ServerBackupTests
     }
 
     [Test]
+    public async Task ARemovedRunnersRepositoryIsListedAndRestoresIntoTheReplacementsApps()
+    {
+        var (_, settings, fake, _, db) = SetUp();
+        fake.Response = new HostRestoreResult("safe", "snap", 2);
+        var oldId = Guid.NewGuid();
+        await settings.SaveResultAsync(new RunnerBackupResult(oldId, "old-machine", DateTime.UtcNow, DateTime.UtcNow, "ok", "here", 2, 1, 1, []), default);
+        var appId = AddApp(db);
+        var removed = await settings.GetRemovedRepositoriesAsync(default);
+        var results = await Restorer(db, settings, fake).RestoreReplacementAsync(db.Runners.Single().Id, oldId, default);
+        var request = (HostRestoreRequest)fake.Payload!;
+        Assert.That(removed.Select(item => item.RunnerName), Is.EqualTo(new[] { "old-machine" }));
+        Assert.That(results.Single(), Is.EqualTo(new ReplacementAppRestore(appId, true, null)));
+        Assert.That(request.SourceRunnerId, Is.EqualTo(oldId));
+    }
+
+    [Test]
     public async Task RestoreRefusesAnAppWithoutARunnerAndStorageForARunnerNotAllowedToHoldIt()
     {
         var (_, settings, fake, _, db) = SetUp(administratorOwned: false);

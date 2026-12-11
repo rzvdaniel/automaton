@@ -52,6 +52,17 @@ public sealed class AdminBackupStorageController(BackupStorageSettings settings,
             : Conflict(new { message = "A backup is already running." });
     }
 
+    [HttpGet("removed-runners")]
+    public async Task<IActionResult> RemovedRunners(CancellationToken token) => Ok(await settings.GetRemovedRepositoriesAsync(token));
+
+    [HttpPost("runners/{runnerId:guid}/restore-from/{fromRunnerId:guid}")]
+    public async Task<IActionResult> RestoreReplacement(Guid runnerId, Guid fromRunnerId, CancellationToken token)
+    {
+        await Audit(AuditEventTypes.AppDataRestoreStarted, AuditActions.Started, "The apps of a replacement Runner were restored from another Runner's off-site backups",
+            new { RunnerId = runnerId, FromRunnerId = fromRunnerId }, token);
+        return Ok(await restorer.RestoreReplacementAsync(runnerId, fromRunnerId, token));
+    }
+
     public sealed record RestoreAppBody(Guid? RunnerId, string? Source, Guid? FromRunnerId);
 
     [HttpPost("apps/{appId:guid}/restore")]
