@@ -88,7 +88,6 @@ both = hit("40018", "PUT", "/api/Apps/id"); both["instances"].append({**both["in
 assert run([both], ok, shipped, name="api-full")[0] == 1
 print("ok")
 
-# A SQL injection hit is repeated before it fails (#2442): one that does not repeat is a warning, one that repeats fails.
 for cmd, fails in (("false", False), ("true", True)):
     hit = {"pluginid": "40018", "alert": "SQL Injection", "riskcode": "3", "instances": [{"uri": "https://x/api/q?a=1", "param": "a", "attack": "1' OR '1'='1", "method": "GET"}]}
     rc, out = run([hit], ok, name="api-spec", extra=("--recheck", cmd))
@@ -103,4 +102,11 @@ assert rep.repeats(send, "https://x/q?a=1", "GET", "a", "1 OR 1=1")
 flaky = iter([(200, ""), (500, "")] + [(200, "")] * 9)
 assert not rep.repeats(lambda *a: next(flaky), "https://x/q?a=1", "GET", "a", "1 OR 1=1")
 assert not rep.repeats(lambda *a: (500, ""), "https://x/q?a=1", "GET", "a", "x")
+seen = []
+def post(url, m, f):
+    seen.append((m, f))
+    return (500, "") if f and "OR" in f["a"] else (200, "")
+assert rep.repeats(post, "https://x/api/q", "PUT", "a", "1 OR 1=1") and seen[0] == ("PUT", {"a": "1"})
+assert rep.repeats(lambda *a: (404, ""), "https://x/api/q", "PUT", "a", "1 OR 1=1")
+assert rep.repeats(lambda *a: (500, ""), "https://x/api/q", "PUT", "", "1 OR 1=1")
 print("scan report tests passed")

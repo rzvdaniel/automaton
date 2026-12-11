@@ -31,7 +31,7 @@ key=$(tr -d '\r\n' < "$key_file"); password=$(tr -d '\r\n' < "$password_file")
 echo "::add-mask::$key"; echo "::add-mask::$password"
 
 if [[ -n "$short" ]]; then
-    # Short mode (#2442): only the planted weakness is attacked; the run passes when ZAP reports it.
+    # Short mode (#2442): attacks only the canary.
     DOMAIN="$domain" CANARY_URL="$(canary_url "$domain")" python3 -I - "$here/zap-short-plan.yaml" "$work/plan.yaml" <<'PY'
 import os, sys
 text = open(sys.argv[1], encoding="utf-8").read()
