@@ -1,5 +1,5 @@
 name: Security full scan
-run-name: Security full scan (scripts ${{ inputs.scripts_ref || 'default branch' }})
+run-name: Security ${{ inputs.mode == 'short' && 'short' || 'full' }} scan (scripts ${{ inputs.scripts_ref || 'default branch' }})
 # Weekly signed-in full ZAP scan of the newest server release on a throwaway Hetzner server (project "automaton-ci"): the
 # AJAX spider crawls Studio signed in as the install's administrator, the API comes from the release's OpenAPI file, and ZAP's
 # active scan attacks both. Active scans create junk data, so never run this against the shared test server or production.
@@ -19,6 +19,11 @@ on:
       scripts_ref:
         description: 'Full commit sha whose scan scripts to run (default: the default branch); the merge gate wants a passing run naming the PR head'
         required: false
+      mode:
+        description: 'full (default) attacks everything; short installs, signs in and attacks only the planted weakness (proof for a change to the scan scripts, #2442)'
+        default: 'full'
+        type: choice
+        options: [full, short]
       locations:
         description: 'Locations to try in order'
         default: 'nbg1 fsn1 hel1'
@@ -73,6 +78,7 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - name: Generate openapi.json
+        if: inputs.mode != 'short'
         run: |
           set -euo pipefail
           dotnet build release-src/src/Automaton.Api/Automaton.Api.csproj -c Release -v minimal -o "$RUNNER_TEMP/api-build"
@@ -88,6 +94,7 @@ jobs:
           done
           jq -e '.paths | length > 1' "$RUNNER_TEMP/openapi.json" >/dev/null
       - uses: actions/upload-artifact@v4
+        if: inputs.mode != 'short'
         with:
           name: openapi
           path: ${{ runner.temp }}/openapi.json
@@ -114,6 +121,7 @@ jobs:
       LOCATIONS: ${{ inputs.locations || 'nbg1 fsn1 hel1' }}
       RUN_ID: ${{ github.run_id }}
       VERSION: ${{ needs.openapi.outputs.version }}
+      SCAN_MODE: ${{ inputs.mode }}
     steps:
       # The default branch, never the commit under test: the scripts are the trusted part.
       - uses: actions/checkout@v4
@@ -140,6 +148,7 @@ jobs:
           sudo tar -xzf hcloud.tgz -C /usr/local/bin hcloud
           hcloud version
       - uses: actions/download-artifact@v4
+        if: inputs.mode != 'short'
         with:
           name: openapi
           path: ${{ runner.temp }}/openapi
@@ -151,7 +160,7 @@ jobs:
         run: |
           echo "### Security full scan: $VERSION" >> "$GITHUB_STEP_SUMMARY"
           export SCAN_STAGE_FILE="$RUNNER_TEMP/scan-stage" API_SPEC="$RUNNER_TEMP/openapi/openapi.json" FAILING_JSON="$RUNNER_TEMP/failing.json"
-          echo "- OpenAPI file: $(jq '.paths | length' "$API_SPEC") paths" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "${SCAN_MODE:-full}" == short ]]; then export SCAN_SHORT=1; else echo "- OpenAPI file: $(jq '.paths | length' "$API_SPEC") paths" >> "$GITHUB_STEP_SUMMARY"; fi
           bash scripts/ci/release-install-check.sh fullscan
       # Findings go to the private reports repository so a high finding is not public before it is fixed (#2368).
       - name: File an issue for each new finding

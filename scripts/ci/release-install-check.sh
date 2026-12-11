@@ -1394,7 +1394,7 @@ REMOTE
 fi
 if [[ "$mode" == fullscan ]]; then
     step 'Signed-in full scan'
-    [[ -n "${API_SPEC:-}" ]] || fail 'fullscan needs API_SPEC (the release openapi.json)'
+    [[ -n "${API_SPEC:-}" || -n "${SCAN_SHORT:-}" ]] || fail 'fullscan needs API_SPEC (the release openapi.json)'
     allowlist_runner fullscan
     . "$(dirname "${BASH_SOURCE[0]}")/scan-canary.sh"
     canary_start_script | remote 'bash -s' || fail 'Full scan: could not start the canary'
@@ -1402,7 +1402,7 @@ if [[ "$mode" == fullscan ]]; then
         || fail 'Full scan: could not create the CLI key'
     remote 'cat /root/ci-scan-key' > "$work/scan-key" || fail 'Full scan: could not read the CLI key'
     remote 'cat /root/ci-password' > "$work/admin-password" || fail 'Full scan: could not read the administrator password'
-    FAILING_JSON="${FAILING_JSON:-}" bash "$(dirname "${BASH_SOURCE[0]}")/release-full-scan.sh" --api-spec "$API_SPEC" \
+    FAILING_JSON="${FAILING_JSON:-}" bash "$(dirname "${BASH_SOURCE[0]}")/release-full-scan.sh" ${SCAN_SHORT:+--short} --api-spec "${API_SPEC:-}" \
         --api-key-file "$work/scan-key" --password-file "$work/admin-password" "$domain" "$email" || fail 'The full scan found problems (see the summary above)'
     summary '- full scan: passed'
     exit 0

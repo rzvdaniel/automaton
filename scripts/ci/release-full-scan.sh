@@ -6,9 +6,10 @@
 # Fails on high findings, missing security headers and stack traces (scan-report.py, scan-allowlist.txt are shared with the
 # release scan), and when the crawl found no Studio page that needs a signed-in user. Failing findings go to $FAILING_JSON.
 set -euo pipefail
-api_spec=''; key_file=''; password_file=''
+api_spec=''; key_file=''; password_file=''; short=''
 while [[ "${1:-}" == --* ]]; do
     case "$1" in
+        --short) short=1; shift ;;
         --api-spec) api_spec="${2:?}"; shift 2 ;;
         --api-key-file) key_file="${2:?}"; shift 2 ;;
         --password-file) password_file="${2:?}"; shift 2 ;;
@@ -16,7 +17,7 @@ while [[ "${1:-}" == --* ]]; do
     esac
 done
 domain="${1:?Usage: release-full-scan.sh --api-spec F --api-key-file F --password-file F DOMAIN ADMIN_EMAIL}"; email="${2:?}"
-[[ -s "$api_spec" && -s "$key_file" && -s "$password_file" ]] || { echo "::error::The OpenAPI file, API key file and password file are required"; exit 2; }
+[[ -n "$short" || -s "$api_spec" ]] && [[ -s "$key_file" && -s "$password_file" ]] || { echo "::error::The OpenAPI file, API key file and password file are required"; exit 2; }
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$here/zap-exit.sh"
 . "$here/scan-cleanup.sh"
@@ -28,6 +29,25 @@ trap 'scan_cleanup "$work" "$zap_image"' EXIT
 key=$(tr -d '\r\n' < "$key_file"); password=$(tr -d '\r\n' < "$password_file")
 [[ "$key" == ak_* ]] || { echo "::error::The API key file does not hold an API key"; exit 1; }
 echo "::add-mask::$key"; echo "::add-mask::$password"
+
+if [[ -n "$short" ]]; then
+    # Short mode (#2442): only the planted weakness is attacked; the run passes when ZAP reports it.
+    DOMAIN="$domain" CANARY_URL="$(canary_url "$domain")" python3 -I - "$here/zap-short-plan.yaml" "$work/plan.yaml" <<'PY'
+import os, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+canary = os.environ["CANARY_URL"]
+origin = canary.split("/", 3)[0] + "//" + canary.split("/", 3)[2]
+text = text.replace("__CANARY_URL__", canary).replace("__CANARY_ORIGIN_RX__", origin.replace(".", "[.]")).replace("__CANARY_ORIGIN__", origin)
+open(sys.argv[2], "w", encoding="utf-8").write(text)
+PY
+    docker run --rm -v "$work:/zap/wrk:rw" -v "$work/home:/home/zap/.ZAP:rw" "$zap_image" zap.sh -cmd -autorun /zap/wrk/plan.yaml >"$work/zap.log" 2>&1 || true
+    [[ -s "$work/full.json" ]] || { tail -n 30 "$work/zap.log" | cut -c1-400; echo "::error::The short scan produced no report"; exit 1; }
+    jq -e --arg rule "$canary_rule_id" '[.site[]?.alerts[]? | select(.pluginid == $rule)] | length > 0' "$work/full.json" >/dev/null \
+        || { echo "::error::The short scan did not report the canary (ZAP rule $canary_rule_id)"; exit 1; }
+    echo "Short scan: the canary was reported (ZAP rule $canary_rule_id)"
+    [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "- Short scan: the canary was reported (ZAP rule $canary_rule_id)" >> "$GITHUB_STEP_SUMMARY"
+    exit 0
+fi
 
 # Destructive endpoints never reach ZAP: out of the spec and out of every context (ZAP's exclusion alone does not stop the import's first call).
 patterns=$(grep -vE '^[[:space:]]*(#|$)' "$here/api-scan-exclude.txt" | jq -R . | jq -s '. + [".*/logout.*"]')
@@ -112,7 +132,7 @@ echo "$note"
 [[ "${#signed_in[@]}" -gt 0 ]] || { echo "::error::The crawl found no Studio page behind the sign-in: the scan was not signed in"; exit 1; }
 
 scan_rc=0
-python3 -I "$here/scan-report.py" --allowlist "$here/scan-allowlist.txt" --zap "api-full=$work/full.json" --skip-site "$(canary_host "$domain")" \
+CI_API_KEY="$key" python3 -I "$here/scan-report.py" --recheck "python3 -I $here/sqli-repeat.py" --allowlist "$here/scan-allowlist.txt" --zap "api-full=$work/full.json" --skip-site "$(canary_host "$domain")" \
     ${FAILING_JSON:+--failing-json "$FAILING_JSON"} ${GITHUB_STEP_SUMMARY:+--summary "$GITHUB_STEP_SUMMARY"} || scan_rc=$?
 [[ "$proof_rc" -eq 0 ]] || { echo "::error::A ZAP job did not run or ended on an error (see the proof block)"; exit 1; }
 exit "$scan_rc"

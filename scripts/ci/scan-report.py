@@ -10,6 +10,7 @@ and a line without a reason is an error. In a path, `*` is any one segment and `
 import argparse
 import json
 import re
+import subprocess
 import sys
 from collections import Counter
 from urllib.parse import urlsplit
@@ -66,6 +67,15 @@ def allowed(rules, key, where, param="", method=""):
     return False
 
 
+ATTACKS = {}
+REPEAT_RULES = {"40018"}  # SQL injection: a hit that does not repeat is reported, not failing (#2442)
+
+
+def repeated(recheck, pid, where, param, method):
+    attack, evidence = ATTACKS.get((pid, where, param, method), ("", ""))
+    return subprocess.run([*recheck, where, method or "GET", param, attack, evidence], check=False).returncode == 0
+
+
 def zap_findings(name, path, skip_site=None):
     findings = []
     data = json.load(open(path, encoding="utf-8"))
@@ -81,6 +91,7 @@ def zap_findings(name, path, skip_site=None):
             instances = [(i.get("uri", ""), i.get("param", ""), i.get("evidence", ""), i.get("method", "")) for i in a.get("instances", [])] or [(site.get("@name", name), "", "", "")]
             level = "high" if risk >= 3 else "fail" if pid in HEADER_RULES or api_fail else "medium"
             for uri, param, ev, method in instances:
+                ATTACKS[(pid, uri, param, method)] = (next((i.get("attack", "") for i in a.get("instances", []) if i.get("uri") == uri and i.get("param") == param), ""), ev)
                 findings.append((level, pid, uri, param, a.get("alert", pid) + _evidence(ev), name, method))
     return findings
 
@@ -111,6 +122,7 @@ def main():
     p.add_argument("--zap", action="append", default=[])
     p.add_argument("--nmap")
     p.add_argument("--warn-rule", action="append", default=[], help="ZAP plugin id to report as a warning instead of failing")
+    p.add_argument("--recheck", help="command that repeats a SQL injection request (exit 0 = it repeats); a hit that does not repeat is a warning")
     p.add_argument("--skip-site", help="host whose alerts are not findings (the scan's canary)")
     p.add_argument("--summary")
     p.add_argument("--failing-json", help="write the failing findings (not allowlisted) as a JSON list of {level, id, where, title, source}")
@@ -141,6 +153,9 @@ def main():
             continue
         if pid in warn_rules and level in ("high", "fail"):
             level = "warning"
+        elif a.recheck and pid in REPEAT_RULES and level in ("high", "fail") and not repeated(a.recheck.split(), pid, where, param, method):
+            level = "warning"
+            title += " (did not repeat)"
         out.append(f"- **{level}**: {title} [{pid}] on {where} ({src})")
         if level in ("high", "fail"):
             failing += 1
