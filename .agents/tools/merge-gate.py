@@ -37,7 +37,7 @@ CLOSING_NUM = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)"
 PART_OF = re.compile(r"\bpart of\s+#\d+", re.I)
 CLOSING = re.compile(r"\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\s+#\d+", re.I)
 GREEN = {"SUCCESS", "SKIPPED", "NEUTRAL"}
-FULL_SCAN_PATHS = re.compile(r"^(scripts/ci/(release-full-scan|report-full-scan-failure|full-scan-freshness|zap-full-plan|scan-report|zap-exit|scan-cleanup|release-install-check|scan-allowlist|api-scan-exclude)|\.github/workflows/security-full-scan)")
+FULL_SCAN_PATHS = re.compile(r"^(scripts/ci/(release-full-scan|report-full-scan-failure|full-scan-freshness|zap-full-plan|scan-report|zap-exit|scan-cleanup|release-install-check|scan-allowlist|api-scan-exclude|sqli-repeat|zap-short-plan)|\.github/workflows/security-full-scan)")
 # A pull request that deletes more than this many lines of src/ (or removes a project) is high: a revert brings the
 # code back but not what ran in between.
 REMOVAL_LINES = 500
@@ -336,15 +336,15 @@ def hold_reason(comments: list[dict]) -> str:
 
 
 def full_scan_row(pr: dict, body: str) -> tuple[str, str, str] | None:
-    """A change to the full scan needs a passing real scan of this commit, and cannot close its issue without one (#2306)."""
+    """A change to the full scan needs a passing scan of this commit, full or short (#2442), and cannot close its issue without one (#2306)."""
     if not any(FULL_SCAN_PATHS.search(path) for path in pr["paths"]):
         return None
     head = pr["headRefOid"]
     if not any(head in run.get("display_title", "") and run.get("conclusion") == "success" for run in pr.get("scan_runs", [])):
-        return "FAIL", "full-scan", f"the scan changed; run Security full scan with scripts_ref set to the full commit sha and pass it on {head[:8]} first"
+        return "FAIL", "full-scan", f"the scan changed; run Security full scan (mode short is enough) with scripts_ref set to the full commit sha and pass it on {head[:8]} first"
     if CLOSING.search(body):
         return "FAIL", "full-scan", "a scan change says Part of #N; close the issue after a Security full scan on main shows the findings"
-    return "PASS", "full-scan", f"Security full scan passed on {head[:8]}"
+    return "PASS", "full-scan", f"Security scan passed on {head[:8]}"
 
 
 def check(pr: dict, patterns: list[str], security: list[str] = (), skip_ci: bool = False) -> tuple[str, list[tuple[str, str, str]]]:

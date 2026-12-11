@@ -87,3 +87,26 @@ rc, out = run([many], ok, shipped, name="api-full"); assert rc == 1 and "**high*
 both = hit("40018", "PUT", "/api/Apps/id"); both["instances"].append({**both["instances"][0], "method": "DELETE"})
 assert run([both], ok, shipped, name="api-full")[0] == 1
 print("ok")
+
+for cmd, fails in (("false", False), ("true", True)):
+    hit = {"pluginid": "40018", "alert": "SQL Injection", "riskcode": "3", "instances": [{"uri": "https://x/api/q?a=1", "param": "a", "attack": "1' OR '1'='1", "method": "GET"}]}
+    rc, out = run([hit], ok, name="api-spec", extra=("--recheck", cmd))
+    assert (rc == 1) == fails, out
+    assert ("**warning**" in out and "did not repeat" in out) == (not fails), out
+sys.path.insert(0, os.path.join(here, "..", "ci"))
+import importlib
+rep = importlib.import_module("sqli-repeat")
+rep.SLOW_SECONDS = 99
+send = lambda url, m, f: (500, "") if "OR" in url else (200, "")
+assert rep.repeats(send, "https://x/q?a=1", "GET", "a", "1 OR 1=1")
+flaky = iter([(200, ""), (500, "")] + [(200, "")] * 9)
+assert not rep.repeats(lambda *a: next(flaky), "https://x/q?a=1", "GET", "a", "1 OR 1=1")
+assert not rep.repeats(lambda *a: (500, ""), "https://x/q?a=1", "GET", "a", "x")
+seen = []
+def post(url, m, f):
+    seen.append((m, f))
+    return (500, "") if f and "OR" in f["a"] else (200, "")
+assert rep.repeats(post, "https://x/api/q", "PUT", "a", "1 OR 1=1") and seen[0] == ("PUT", {"a": "1"})
+assert rep.repeats(lambda *a: (404, ""), "https://x/api/q", "PUT", "a", "1 OR 1=1")
+assert rep.repeats(lambda *a: (500, ""), "https://x/api/q", "PUT", "", "1 OR 1=1")
+print("scan report tests passed")

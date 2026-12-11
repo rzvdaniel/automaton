@@ -140,6 +140,17 @@ class FullScan(unittest.TestCase):
     def test_allows_with_a_passing_scan(self):
         self.assertNotIn("full-scan", self.rows(self.PASSED))
 
+    def test_a_passing_short_run_on_the_head_is_enough(self):
+        self.assertNotIn("full-scan", self.rows([{"display_title": "Security short scan (scripts " + HEAD + ")", "conclusion": "success"}]))
+
+    def test_a_missing_or_failed_short_run_blocks(self):
+        for conclusion, sha in (("failure", HEAD), ("success", OLD), ("cancelled", HEAD)):
+            self.assertEqual(self.rows([{"display_title": "Security short scan (scripts " + sha + ")", "conclusion": conclusion}]).get("full-scan"), "FAIL")
+
+    def test_short_scan_files_need_a_scan(self):
+        for path in ("scripts/ci/sqli-repeat.py", "scripts/ci/zap-short-plan.yaml"):
+            self.assertEqual(outcomes(gate.check(dict(pr([path], body=BODY), scan_runs=[]), REAL)).get("full-scan"), "FAIL", path)
+
     def test_cannot_close_its_issue(self):
         self.assertEqual(self.rows(self.PASSED, BODY.replace("Part of #1", "Closes #1")).get("full-scan"), "FAIL")
 

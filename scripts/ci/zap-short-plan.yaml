@@ -1,0 +1,29 @@
+# ZAP plan of the short mode of the full scan (#2442): only the canary, the planted weakness (scripts/ci/scan-canary.sh).
+env:
+  contexts:
+    - name: canary
+      urls: ["__CANARY_ORIGIN__/"]
+      includePaths: ["__CANARY_ORIGIN_RX__/.*"]
+  parameters:
+    failOnError: false
+    progressToStdout: true
+jobs:
+  - type: requestor
+    parameters:
+      user: ""
+    requests:
+      - url: "__CANARY_URL__"
+        method: GET
+        responseCode: 200
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 2
+  - type: activeScan
+    parameters:
+      context: canary
+      maxScanDurationInMins: 10
+  - type: report
+    parameters:
+      template: traditional-json
+      reportDir: /zap/wrk
+      reportFile: full.json
