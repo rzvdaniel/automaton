@@ -165,8 +165,13 @@ FINDING_PREFIX = "Full scan finding:"
 
 def scan_findings(gh, reports_repo):
     issues = js(gh, ["issue", "list", "-R", reports_repo, "--state", "all", "--search", f'"{FINDING_PREFIX}" in:title',
-                     "--limit", "100", "--json", "title,state,body"]) or []
+                     "--limit", "100", "--json", "title,state,body,comments"]) or []
     return [i for i in issues if i["title"].startswith(FINDING_PREFIX)]
+
+
+def mentions(finding):
+    """The issue body and every comment: the filing script comments the run on a finding it already knows."""
+    return "\n".join([finding.get("body") or ""] + [c.get("body") or "" for c in finding.get("comments") or []])
 
 
 def open_findings_link(reports_repo):
@@ -194,7 +199,7 @@ def problems(gh, repo, since, reports_repo):
             groups.setdefault(key, []).append(r)
         for (job, step, error), runs in groups.items():
             latest = runs[-1]
-            cited = [f for f in findings if any(r["url"] in (f.get("body") or "") for r in runs)]
+            cited = [f for f in findings if any(r["url"] in mentions(f) for r in runs)]
             if wf == SCAN and cited:
                 still = sum(f["state"] == "OPEN" for f in cited)
                 open_main += still > 0

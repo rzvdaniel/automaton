@@ -152,6 +152,12 @@ class T(unittest.TestCase):
         self.assertNotIn("x1", body)
         self.assertIn("1 problem on main", body.split("\n")[0])
 
+    def test_refound_open_finding_is_tied_to_failed_run_by_comment(self):
+        f, body = self.report(lambda f: setattr(f, "findings", [{**self.finding("OPEN", run="old-run"), "comments": [{"body": "Found again. Run: ru2"}]}]))
+        problems = body.split("## Problems")[1].split("## ")[0]
+        self.assertIn("Security full scan reported 1 finding, 1 still open.", problems)
+        self.assertNotIn("step 'run the full scan'", problems)
+
     def test_findings_all_closed_are_not_a_problem(self):
         f, body = self.report(lambda f: setattr(f, "findings", [self.finding("CLOSED")]))
         self.assertIn("reported 1 finding, 0 still open.", body)
