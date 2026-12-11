@@ -4,13 +4,14 @@
   scan-report.py --allowlist FILE [--zap NAME=report.json ...] [--nmap nmap.gnmap] [--warn-rule ID ...] [--summary out.md]
 
 Exit 1 when a finding is not allowlisted and is high, a missing security header, or an unexpected open port.
-Allowlist lines: `<zap plugin id | port/tcp> <[host label:]/path (* is one path segment), /path?param, host, or *> <reason>`; blank lines and `#` lines are ignored,
-and a line without a reason is an error.
+Allowlist lines: `<zap plugin id[:METHOD] | port/tcp> <[host label:]/path[?param], host, or *> <reason>`; blank lines and `#` lines are ignored,
+and a line without a reason is an error. In a path, `*` is any one segment and `{id}` is the literal `id` ZAP sends, alone or with a payload appended.
 """
 import argparse
 import json
 import re
 import sys
+from collections import Counter
 from urllib.parse import urlsplit
 
 HEADER_RULES = {"10038", "10020", "10035", "10021", "10037"}  # CSP, clickjacking, HSTS, nosniff, server version leak
@@ -31,36 +32,41 @@ def load_allowlist(path):
     return rules
 
 
+def segment_matches(want, got):
+    if want == "{id}":
+        return re.fullmatch(r"id([+%].*)?", got) is not None
+    return want == got or (want == "*" and bool(got))
+
+
 def path_matches(pattern, path):
     want, got = pattern.split("/"), path.split("/")
-    return len(want) == len(got) and all(w == g or (w == "*" and g) for w, g in zip(want, got))
+    return len(want) == len(got) and all(map(segment_matches, want, got))
 
 
-def allowed(rules, key, where, param=""):
-    where_path = urlsplit(where).path if "://" in where else where
-    label = (urlsplit(where).hostname or "").split(".")[0] if "://" in where else ""
-    for k, u in rules:
-        if k != key:
-            continue
-        if u == "*":
-            return True
-        host, colon, path = u.partition(":/")
-        if colon and not host.startswith("/"):
-            if host == label and path_matches("/" + path, where_path):
-                return True
-        elif u.startswith("/"):
-            if "?" in u:
-                pat_path, pat_param = u.split("?", 1)
-                if where_path == pat_path and param == pat_param:
-                    return True
-            elif path_matches(u, where_path):
-                return True
-        elif u == where:
+def where_matches(pattern, where, param):
+    parts = urlsplit(where) if "://" in where else None
+    host, colon, path = pattern.partition(":/")
+    if colon and not host.startswith("/"):
+        if not parts or host != (parts.hostname or "").split(".")[0]:
+            return False
+        pattern = "/" + path
+    if not pattern.startswith("/"):
+        return pattern in ("*", where)
+    pattern, has_param, want_param = pattern.partition("?")
+    if has_param and param != want_param:
+        return False
+    return path_matches(pattern, parts.path if parts else where)
+
+
+def allowed(rules, key, where, param="", method=""):
+    for rule, pattern in rules:
+        rule_key, has_method, rule_method = rule.partition(":")
+        if rule_key == key and (not has_method or rule_method == method) and where_matches(pattern, where, param):
             return True
     return False
 
 
-def zap_findings(name, path, warn_rules=(), skip_site=None):
+def zap_findings(name, path, skip_site=None):
     findings = []
     data = json.load(open(path, encoding="utf-8"))
     for site in data.get("site", []):
@@ -72,10 +78,10 @@ def zap_findings(name, path, warn_rules=(), skip_site=None):
             api_fail = name.startswith("api-") and pid in API_FAIL_RULES
             if risk < 2 and pid not in HEADER_RULES and not api_fail:
                 continue
-            instances = [(i.get("uri", ""), i.get("param", ""), i.get("evidence", "")) for i in a.get("instances", [])] or [(site.get("@name", name), "", "")]
+            instances = [(i.get("uri", ""), i.get("param", ""), i.get("evidence", ""), i.get("method", "")) for i in a.get("instances", [])] or [(site.get("@name", name), "", "", "")]
             level = "high" if risk >= 3 else "fail" if pid in HEADER_RULES or api_fail else "medium"
-            for uri, param, ev in (instances if pid in warn_rules else instances[:5]):
-                findings.append((level, pid, uri, param, a.get("alert", pid) + _evidence(ev), name))
+            for uri, param, ev, method in instances:
+                findings.append((level, pid, uri, param, a.get("alert", pid) + _evidence(ev), name, method))
     return findings
 
 
@@ -95,7 +101,7 @@ def nmap_findings(path):
         for m in re.finditer(r"(\d+)/open/tcp//([^/]*)", line):
             port = int(m.group(1))
             if port not in EXPECTED_PORTS:
-                findings.append(("high", f"{port}/tcp", "host", "", f"Unexpected open port {port} ({m.group(2) or 'unknown'})", "nmap"))
+                findings.append(("high", f"{port}/tcp", "host", "", f"Unexpected open port {port} ({m.group(2) or 'unknown'})", "nmap", ""))
     return findings
 
 
@@ -114,19 +120,24 @@ def main():
     findings = []
     for z in a.zap:
         name, path = z.split("=", 1)
-        findings += zap_findings(name, path, warn_rules, a.skip_site)
+        findings += zap_findings(name, path, a.skip_site)
     if a.nmap:
         findings += nmap_findings(a.nmap)
     out = ["### External scan", ""]
     failing = 0
     failed = []
     seen = set()
-    for level, pid, where, param, title, src in findings:
-        if (pid, where, param) in seen:
+    listed = Counter()
+    for level, pid, where, param, title, src, method in findings:
+        if (pid, where, param, method) in seen:
             continue
-        seen.add((pid, where, param))
-        if allowed(rules, pid, where, param):
+        seen.add((pid, where, param, method))
+        if allowed(rules, pid, where, param, method):
             out.append(f"- allowed: {title} on {where} ({src})")
+            continue
+        listed[(src, pid, level)] += 1
+        # Capped only after the allowlist, so accepted instances cannot push a new one out of the report.
+        if pid not in warn_rules and listed[(src, pid, level)] > 5:
             continue
         if pid in warn_rules and level in ("high", "fail"):
             level = "warning"

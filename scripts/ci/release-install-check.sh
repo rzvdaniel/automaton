@@ -846,11 +846,28 @@ else
     checks "fresh install of $first" ""
 fi
 
-raise_scan_rate_limits() {
-    # $1 names the scan in the failure message.
-    # Raise API rate limits on this throwaway CI server during the active ZAP scan so 429 window boundaries
-    # do not cause non-deterministic boolean SQLi (40018) false positives (#1916). Real servers keep default limits.
-    remote 'cat > /root/ci-scan-ratelimit.yaml <<YAML
+scan() { # scan LABEL [api]: "api" adds the signed-in scan of the whole API (fresh installs only)
+    step_selected scan || return 0
+    depth_is_full || return 0
+    allowlist_runner "$1"
+    step "External scan ($1)"
+    if [[ -n "$zap_pull_pid" ]]; then
+        wait "$zap_pull_pid" 2>/dev/null || true
+        zap_pull_pid=''
+    fi
+    app_url=$(remote 'cat /root/ci-app-url' 2>/dev/null || true)
+    [[ -n "$app_url" ]] || app_url="https://apps.$domain/"
+    local api_args=()
+    local raised_limits=0
+    if [[ "${2:-}" == api && -n "${API_SPEC:-}" ]]; then
+        # Signed in: a developer CLI key created on this server (the password is on the server only), used as the Authorization header.
+        remote "export PATH=\"\$HOME/.local/bin:\$PATH\"; rm -f /root/ci-scan-key; automaton keys create --name ci-scan-$run_id --email '$email' --out /root/ci-scan-key < /root/ci-password >/dev/null" \
+            || fail "$1: could not create the CLI key for the API scan"
+        remote 'cat /root/ci-scan-key' > "$work/scan-key" || fail "$1: could not read the CLI key for the API scan"
+        api_args=(--api-spec "$API_SPEC" --api-key-file "$work/scan-key")
+        # Raise API rate limits on this throwaway CI server during the active ZAP scan so 429 window boundaries
+        # do not cause non-deterministic boolean SQLi (40018) false positives (#1916). Real servers keep default limits.
+        remote 'cat > /root/ci-scan-ratelimit.yaml <<YAML
 services:
   api:
     environment:
@@ -875,35 +892,8 @@ services:
       RateLimiting__PublicMarketplaceAppLaunch__PermitLimit: "1000000"
 YAML
 docker compose --project-directory /opt/automaton-server --env-file /opt/automaton-server/release.env --env-file /opt/automaton-server/.env -f /opt/automaton-server/compose.yaml -f /root/ci-scan-ratelimit.yaml up -d --no-deps api' \
-        || fail "$1: could not raise API rate limits for the CI scan"
-    wait_healthy
-}
-
-restore_scan_rate_limits() {
-    remote 'rm -f /root/ci-scan-ratelimit.yaml && docker compose --project-directory /opt/automaton-server --env-file /opt/automaton-server/release.env --env-file /opt/automaton-server/.env -f /opt/automaton-server/compose.yaml up -d --no-deps api' || true
-    wait_healthy
-}
-
-scan() { # scan LABEL [api]: "api" adds the signed-in scan of the whole API (fresh installs only)
-    step_selected scan || return 0
-    depth_is_full || return 0
-    allowlist_runner "$1"
-    step "External scan ($1)"
-    if [[ -n "$zap_pull_pid" ]]; then
-        wait "$zap_pull_pid" 2>/dev/null || true
-        zap_pull_pid=''
-    fi
-    app_url=$(remote 'cat /root/ci-app-url' 2>/dev/null || true)
-    [[ -n "$app_url" ]] || app_url="https://apps.$domain/"
-    local api_args=()
-    local raised_limits=0
-    if [[ "${2:-}" == api && -n "${API_SPEC:-}" ]]; then
-        # Signed in: a developer CLI key created on this server (the password is on the server only), used as the Authorization header.
-        remote "export PATH=\"\$HOME/.local/bin:\$PATH\"; rm -f /root/ci-scan-key; automaton keys create --name ci-scan-$run_id --email '$email' --out /root/ci-scan-key < /root/ci-password >/dev/null" \
-            || fail "$1: could not create the CLI key for the API scan"
-        remote 'cat /root/ci-scan-key' > "$work/scan-key" || fail "$1: could not read the CLI key for the API scan"
-        api_args=(--api-spec "$API_SPEC" --api-key-file "$work/scan-key")
-        raise_scan_rate_limits "$1"
+            || fail "$1: could not raise API rate limits for the CI scan"
+        wait_healthy
         raised_limits=1
     fi
     local scan_rc=0
@@ -911,7 +901,8 @@ scan() { # scan LABEL [api]: "api" adds the signed-in scan of the whole API (fre
     # ZAP 10062 (PII Disclosure) matches digit runs in generated ids and fired on a different endpoint each run (#2014); warn-only, with the matched evidence printed, until the evidence is confirmed.
     bash "$(dirname "${BASH_SOURCE[0]}")/release-scan.sh" --warn-rule 40018 --warn-rule 10062 "${api_args[@]}" "$domain" "$ip" "$app_url" || scan_rc=$?
     if [[ "$raised_limits" == 1 ]]; then
-        restore_scan_rate_limits
+        remote 'rm -f /root/ci-scan-ratelimit.yaml && docker compose --project-directory /opt/automaton-server --env-file /opt/automaton-server/release.env --env-file /opt/automaton-server/.env -f /opt/automaton-server/compose.yaml up -d --no-deps api' || true
+        wait_healthy
     fi
     [[ "$scan_rc" == 0 ]] || fail "The external scan found problems (see the summary above)"
     summary "- $1: scan passed"
@@ -1374,13 +1365,8 @@ if [[ "$mode" == fullscan ]]; then
         || fail 'Full scan: could not create the CLI key'
     remote 'cat /root/ci-scan-key' > "$work/scan-key" || fail 'Full scan: could not read the CLI key'
     remote 'cat /root/ci-password' > "$work/admin-password" || fail 'Full scan: could not read the administrator password'
-    # Same raised limits as the quick scan: 429 answers inside a rate-limit window cause boolean-based 40018 false positives (#1916, #2367). Real servers keep default limits.
-    raise_scan_rate_limits 'Full scan'
-    full_rc=0
     FAILING_JSON="${FAILING_JSON:-}" bash "$(dirname "${BASH_SOURCE[0]}")/release-full-scan.sh" --api-spec "$API_SPEC" \
-        --api-key-file "$work/scan-key" --password-file "$work/admin-password" "$domain" "$email" || full_rc=$?
-    restore_scan_rate_limits
-    [[ "$full_rc" == 0 ]] || fail 'The full scan found problems (see the summary above)'
+        --api-key-file "$work/scan-key" --password-file "$work/admin-password" "$domain" "$email" || fail 'The full scan found problems (see the summary above)'
     summary '- full scan: passed'
     exit 0
 fi
