@@ -20,7 +20,7 @@ SSH access with sudo on the server for the `sudo` commands below; they run on th
 
 The installer turns on a nightly backup that starts within the hour after 03:00 UTC and keeps the newest 7 in `/opt/automaton-server/backups/nightly`. Each holds a PostgreSQL dump and the keys that decrypt it. The **Backups** page in Studio shows the last backup, the next one, the off-site copy and the backup key on its Overview tab, with every machine below (machines with problems first; open one to see its apps; "off-site" shows only for a copy that reached the current storage) and a warning while no off-site storage is set. Its History tab lists the latest 14 backups with their restore commands, and its Storage tab sets the nightly time, how many backups are kept and the off-site storage. It also has a **Back up now** button for administrators (CLI: `automaton server backup`, and `automaton server backup-status` for the next scheduled run; right after a backup it can show the old time for about 25 s).
 
-The number kept (at least 3, default 7) and the nightly time (UTC, default 03:00) are saved in `/etc/automaton/backup-settings` (`keep=14` and `time=01:00` lines) and survive updates. A system administrator can change them from Backup Warden, which asks the server through a request file that the root unit `automaton-backup-settings.path` validates and applies; on the server, edit the file and run `sudo bash /opt/automaton-server/backup.sh --install-timer`. Lowering the number removes the older backups at the next backup. Safety backups (taken before a restore, marked by a `safety` file in the folder) do not count toward this number; only the newest 3 are kept.
+The number kept (at least 3, default 7) and the nightly time (UTC, default 03:00) are saved in `/etc/automaton/backup-settings` (`keep=14` and `time=01:00` lines) and survive updates. A system administrator can change them on the Backups page's Storage tab, which asks the server through a request file that the root unit `automaton-backup-settings.path` validates and applies; on the server, edit the file and run `sudo bash /opt/automaton-server/backup.sh --install-timer`. Lowering the number removes the older backups at the next backup. Safety backups (taken before a restore, marked by a `safety` file in the folder) do not count toward this number; only the newest 3 are kept.
 
 Each backup folder holds `database.dump` (custom-format `pg_dump`), the API and Worker Data Protection keys, an `app-data` folder with one archive per app (see below), the server version and checksums, plus an encrypted `.tar.age` archive. Archives are encrypted to the public key in `/etc/automaton/backup-recipient`. Studio shows the matching private key to the first system administrator after they sign in, and the server deletes its copy once they paste it back and it matches (until then it stays in `/etc/automaton/secrets/backup-key` and Studio warns): save it in a password manager at once, an archive cannot be restored without it, and someone who breaks into the server cannot decrypt your off-site copies. Studio's **Backups** page says whether the key is kept off the server. Administrators can also start a backup from Studio or the CLI; the API never runs it as root (a systemd path unit `automaton-backup-request.path` runs it).
 
@@ -30,7 +30,7 @@ Each backup folder holds `database.dump` (custom-format `pg_dump`), the API and 
 
 ## App data in the backup
 
-The backup includes the data of every app on the server's own host, in the same encrypted archive (so Backup Warden carries it off-site unchanged):
+The backup includes the data of every app on the server's own host, in the same encrypted archive (so the off-site copy carries it unchanged):
 
 | Kind of app | What is backed up |
 |---|---|
@@ -55,7 +55,7 @@ sudo systemctl list-timers automaton-backup.timer    # next scheduled run
 
 These backups live on the same server. Also turn on your hosting provider's backups and copy `/opt/automaton-server/backups/nightly` and `/etc/automaton` to encrypted storage elsewhere.
 
-The **Backup Warden** app is available in **Apps → Catalog**. Install and configure it with your own storage destination if you want automated encrypted copies. Keep its backup key separately so a clean server can decrypt an archive.
+Off-site copies are made by the server itself: enter your storage once on the Backups page's Storage tab (see below). The Backup Warden app is retired and no longer in the catalog. If you used it, enter the same bucket and keys on the Storage tab, check that new copies appear in the bucket, then remove the app from its Settings > Danger Zone. Copies it already made stay in your bucket until you delete them; they are encrypted with your backup key, so keep that key. Keep the backup key separately so a clean server can decrypt an archive.
 
 ## Restore
 
@@ -81,7 +81,7 @@ The app id is the one in Studio's URL for the app; for a Compose app use its pro
 
 In Studio, a system administrator opens the app, goes to **Backups** and sees when its data was last backed up, the next backup and the backups that hold it. **Restore…** on one of them asks you to type the app's name, takes a safety backup first and shows the result; it uses the same root unit as below. The server's Backups page links there. A deleted app has no page, so restore it with the command above after redeploying it.
 
-An app that holds the approved `backups:restore` permission (Backup Warden asks for it) can do the same for a system administrator: it offers the apps in the chosen backup, and after the administrator types the app's name it asks the server to run `restore.sh --app` through the root unit `automaton-backup-restore.path` (installed by `backup.sh --install-timer`, which updates run). A safety backup comes first, and the result is shown as it runs. Only a system administrator can start it, only for a backup still on the server, and it cannot restore the database or the whole server.
+An app that holds the approved `backups:restore` permission (an app must ask for it) can do the same for a system administrator: it offers the apps in the chosen backup, and after the administrator types the app's name it asks the server to run `restore.sh --app` through the root unit `automaton-backup-restore.path` (installed by `backup.sh --install-timer`, which updates run). A safety backup comes first, and the result is shown as it runs. Only a system administrator can start it, only for a backup still on the server, and it cannot restore the database or the whole server.
 
 On a new server the Runner's workspace volume has a different name. If the host has exactly one Runner workspace volume, web app data is restored into it and the command says so; with none, install the Runner first, and the app is skipped.
 

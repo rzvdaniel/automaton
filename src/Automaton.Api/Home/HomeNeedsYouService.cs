@@ -87,28 +87,6 @@ public class HomeNeedsYouService(
             "Open", $"/apps/{installed[0].InstalledAppId}", true, installed[0].InstalledAppId);
     }
 
-    /// <summary>
-    /// Backups record only a local folder, never a destination, so "backups never left this server" is judged by the
-    /// Offsite Backup app: offered while the official catalog has it and the administrator has not installed it.
-    /// </summary>
-    internal static HomeCard? OffsiteBackupCard(IEnumerable<CatalogEntryDto> apps)
-    {
-        var app = apps.FirstOrDefault(item => item.Id == OffsiteBackupAppId && item.SourceId == CatalogSourceStore.OfficialId);
-        return app is null || app.InstalledAppId is not null || app.RequiresNewerServer ? null
-            : new(HomeCardKeys.OffsiteBackup, HomeCardKeys.OffsiteBackup, "warn", "Your backups only live on this server",
-                $"If the server is lost, so are its backups. {app.Name} copies them to another place.", $"Install {app.Name}", InstallFormPath(app), true, null, app.Id);
-    }
-
-    /// <summary>The install form the Catalog card opens for this app, so a card can skip the list.</summary>
-    internal static string InstallFormPath(CatalogEntryDto app)
-    {
-        var query = $"repo={Uri.EscapeDataString(app.Repo)}";
-        if (!string.IsNullOrEmpty(app.Folder)) query += $"&folder={Uri.EscapeDataString(app.Folder)}";
-        return $"/apps/install-source?{query}&commit={Uri.EscapeDataString(app.Commit)}";
-    }
-
-    internal const string OffsiteBackupAppId = "offsite-backup";
-
     /// <summary>One optional card per recommended official-catalog app the administrator has not installed.</summary>
     private async Task<List<HomeCard>> CatalogCardsAsync(Guid userId, CancellationToken token)
     {
@@ -118,7 +96,6 @@ public class HomeNeedsYouService(
                 new CatalogQuery { Source = CatalogSourceStore.OfficialId, PageSize = CatalogQuery.MaximumPageSize });
             if (response.Unavailable) return [];
             var cards = RecommendedCards(response.Apps);
-            if (OffsiteBackupCard(response.Apps) is { } offsite) cards.Insert(0, offsite);
             var installedAt = await db.Settings.AsNoTracking().Where(setting => setting.Key == EssentialCatalogBootstrapService.CompletionKey)
                 .Select(setting => (DateTime?)setting.UpdatedAt).FirstOrDefaultAsync(token);
             if (InstalledForYouCard(response.Apps, installedAt) is { } note) cards.Insert(0, note);

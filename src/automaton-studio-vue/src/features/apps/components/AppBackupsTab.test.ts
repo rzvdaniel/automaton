@@ -4,8 +4,8 @@ import { flushPromises, mount } from '@vue/test-utils'
 
 const getBackups = vi.fn()
 const restoreApp = vi.fn()
-vi.mock('@/features/install/services/install.service', () => ({ installService: { getBackups: (...a: unknown[]) => getBackups(...a), restoreApp: (...a: unknown[]) => restoreApp(...a) } }))
-vi.mock('../services/apps.service', () => ({ appsService: { getCatalog: vi.fn().mockResolvedValue({ apps: [] }) } }))
+const getBackupStorage = vi.fn().mockResolvedValue({ configured: false })
+vi.mock('@/features/install/services/install.service', () => ({ installService: { getBackups: (...a: unknown[]) => getBackups(...a), restoreApp: (...a: unknown[]) => restoreApp(...a), getBackupStorage: () => getBackupStorage() } }))
 
 import AppBackupsTab from './AppBackupsTab.vue'
 

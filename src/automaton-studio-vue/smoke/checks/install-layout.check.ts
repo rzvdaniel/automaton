@@ -8,7 +8,7 @@ const dir = process.env.AUTOMATON_SMOKE_DIR || 'smoke-results'
 test('Install page filter bar and value boxes match the rest of Studio', async ({ browser }) => {
   const page = await signIn(browser, 'ADMIN')
   await goTo(page, '/apps/catalog')
-  const link = page.getByRole('link', { name: 'Install Backup Warden' })
+  const link = page.getByRole('link', { name: /^Install / }).first()
   await link.waitFor({ timeout: 20_000 })
   await link.click()
   await page.waitForURL(/\/apps\/install/, { timeout: 20_000 })
