@@ -57,3 +57,12 @@ public sealed record HostExecRequest(string Script, string? Stdin, int TimeoutSe
 
 /// <summary>What the script did: its exit code (-1 when it was stopped at the timeout) and its output with every input line that looks like a secret replaced by <c>***</c>.</summary>
 public sealed record HostExecResult(int ExitCode, bool TimedOut, string Output, string Error, DateTime StartedUtc, DateTime EndedUtc);
+
+/// <summary>Where a machine's backup goes. Sent with each backup job and never written to the Runner's disk.</summary>
+public sealed record BackupStorageAccess(string Endpoint, string Bucket, string Region, string AccessKey, string SecretKey);
+
+/// <summary>Asks a Machine Management Runner to back up its own apps to its restic repository (<paramref name="Storage"/> null means local only).</summary>
+public sealed record HostBackupRequest(Guid RunnerId, string RepositoryPassword, BackupStorageAccess? Storage, int Keep);
+
+/// <summary>What one machine's backup did: apps backed up, bytes added, seconds taken and per-app errors.</summary>
+public sealed record HostBackupResult(int Apps, long BytesAdded, int Seconds, IReadOnlyList<string> Errors);

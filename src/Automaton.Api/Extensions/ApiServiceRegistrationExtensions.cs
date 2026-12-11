@@ -374,6 +374,11 @@ internal static class ApiMessagingRegistration
         services.AddSupervisedHostedService<HostExecSweepService>();
         services.AddScoped<ServerMaintenanceHistory>();
         services.AddSupervisedHostedService<ServerMaintenanceHistoryRecorder>();
+        services.AddScoped<Automaton.Api.ServerBackup.BackupStorageSettings>();
+        services.AddScoped<Automaton.Api.ServerBackup.ServerBackupRunner>();
+        services.AddSingleton<Automaton.Api.ServerBackup.IBackupObjectStore, Automaton.Api.ServerBackup.S3ObjectStore>();
+        services.AddHttpClient(Automaton.Api.ServerBackup.S3ObjectStore.ClientName, client => client.Timeout = TimeSpan.FromHours(2));
+        services.AddSupervisedHostedService<Automaton.Api.ServerBackup.ServerBackupWatcher>();
         services.AddScoped<Automaton.Api.ServerCleanup.ServerCleanupService>();
         services.AddScoped<Automaton.Api.ServerCleanup.RunnerMaintenanceService>();
         services.AddScoped<Automaton.Api.ServerCleanup.HostExecService>();
