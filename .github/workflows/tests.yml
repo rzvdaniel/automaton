@@ -113,6 +113,8 @@ jobs:
       - run: bash scripts/tests/full-scan-test.sh
       - run: bash scripts/tests/pull-and-scan-retry-test.sh
       - run: bash scripts/tests/audit-compare-test.sh
+      - run: bash -n scripts/ci/pre-pr-check.sh
+      - run: bash scripts/tests/pre-pr-check-test.sh
       - run: |
           sudo apt-get install -y python3-cryptography
           sudo python3 scripts/tests/server-updater-test.py
