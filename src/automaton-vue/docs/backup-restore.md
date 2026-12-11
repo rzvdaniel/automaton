@@ -41,6 +41,10 @@ Consistency: while an app's data is copied its running containers are paused (fr
 
 Not included: data an app keeps outside the server, Runners on other machines (protect `/opt/automaton/self-hosted-runners/<installation-id>` and the labeled volumes there yourself), `/etc/automaton`, and the server's own volumes other than the database (the keys are included separately). Keep copies off the machine they protect and test a restore on an isolated replacement. Backups taken before this was added contain no app data.
 
+## Backup storage on the server
+
+An administrator sets the object storage (R2, S3 or Hetzner Object Storage: https endpoint, bucket, region, access key, secret key and how many backups to keep) once with `PUT /api/admin/installation/backup-storage`. The secret key and the repository password the server generates for each Runner are stored encrypted in the server database, so the server backup carries them, and no response or log shows them. After each host backup (the nightly one or Back up now) the server asks every online Runner to back up its apps with that storage and its own password, records each Runner's result (`GET /api/admin/installation/backup-storage/results`), and sends the server's own encrypted archive to the same bucket under `server/`, keeping the newest ones. There is no bucket lock yet: a key that can write can also delete, so someone who takes over a machine could delete its off-site backups. Runners back up with the next Runner release; until then their result says so.
+
 ## Take or list a backup
 
 ```bash
