@@ -1010,6 +1010,37 @@ echo "The restore check state is '$state'" >&2; exit 1
 REMOTE
     summary '- restore check: the first backup is proven in backup.json'
 }
+check_runner_backup() {
+    step_selected restorecheck && with_restore || return 0
+    step 'Runner backup and restore of one app through the installed Runner'
+    local app_id token body
+    app_id=$(remote 'export PATH="$HOME/.local/bin:$PATH"; automaton apps --json' | jq -r '[.apps[] | select((.name // .Name) | startswith("CI Hello"))][0] | (.id // .Id) // empty')
+    [[ -n "$app_id" ]] || fail 'Runner backup: the CI Hello app is not on this install'
+    token=$(curl -fsS -X POST "https://api.$domain/api/Account/LoginUser" -H 'Content-Type: application/json' \
+        -d "$(jq -n --arg e "$email" --arg p "$password" '{email:$e,password:$p}')" | jq -r '.accessToken // .AccessToken // empty')
+    [[ -n "$token" ]] || fail 'Runner backup: could not sign in as the administrator'
+    helper_run() { # helper_run SHELL: runs SHELL as root inside the Runner's workspace volume on the server
+        remote "bash -s" <<REMOTE
+set -euo pipefail
+helper=\$(docker inspect --format '{{.Config.Image}}' \$(docker ps -aq --filter label=com.docker.compose.service=api | head -1))
+volume=\$(docker volume ls -q --filter label=automaton.resource=machine-workspace-volume | head -1)
+test -n "\$volume"
+docker run --rm --user 0:0 --entrypoint sh -v "\$volume:/v" "\$helper" -c '$1'
+REMOTE
+    }
+    helper_run "mkdir -p /v/workspace/data/$app_id && echo runner-backup-$run_id > /v/workspace/data/$app_id/ci-backup-marker" \
+        || fail 'Runner backup: could not write the app data marker'
+    body=$(curl -fsS -X POST "https://api.$domain/api/admin/installation/backup-storage/run" -H "Authorization: Bearer $token") \
+        || fail 'Runner backup: the backup run was refused'
+    jq -e '[.runners[] | select(.apps >= 1 and (.errors | length) == 0)] | length >= 1' <<< "$body" >/dev/null \
+        || fail "Runner backup: no Runner backed up an app without errors: $(jq -c '[.runners[] | {outcome, apps, errors}]' <<< "$body")"
+    helper_run "rm /v/workspace/data/$app_id/ci-backup-marker" || fail 'Runner backup: could not remove the marker'
+    curl -fsS -X POST "https://api.$domain/api/admin/installation/backup-storage/apps/$app_id/restore" -H "Authorization: Bearer $token" \
+        -H 'Content-Type: application/json' -d '{"source":"local"}' >/dev/null || fail 'Runner backup: the restore of the app was refused or failed'
+    helper_run "grep -qx runner-backup-$run_id /v/workspace/data/$app_id/ci-backup-marker" \
+        || fail 'Runner backup: the restored app data does not hold the file that was backed up'
+    summary '- Runner backup and restore: one app file was backed up and restored through the installed Runner'
+}
 check_two_factor() {
     step_selected twofactor && depth_is_full || return 0
     step 'Two-factor sign-in and recovery'
@@ -1295,6 +1326,7 @@ REMOTE
         check_email_delivery
         check_schedule_and_secret
         check_restore_check
+        check_runner_backup
         check_two_factor
         if depth_is_full; then
         allowlist_runner destructive   # the scans may be skipped (--only), the ban check needs the runner exempt
@@ -1375,6 +1407,7 @@ if [[ "$mode" == fresh || "$mode" == upgrade ]]; then
     check_email_delivery
     check_schedule_and_secret
     check_restore_check
+    [[ "$mode" == fresh ]] && check_runner_backup
 fi
 summary "- $mode: passed"
 echo "All checks passed ($mode)"

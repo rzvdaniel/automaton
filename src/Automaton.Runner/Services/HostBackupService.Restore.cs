@@ -14,6 +14,7 @@ internal sealed partial class HostBackupService
         var started = Stopwatch.StartNew();
         var localRepository = Path.Combine(workspace.WorkspaceRoot, "backups", "restic");
         Directory.CreateDirectory(localRepository);
+        await FindWorkspaceVolumeAsync(token);
         var app = (await FindAppsAsync(token)).FirstOrDefault(item => item.AppId == request.AppId)
             ?? throw new InvalidOperationException("This machine holds no data for that app. Deploy the app here first.");
         if (app.DataFolder is null)
