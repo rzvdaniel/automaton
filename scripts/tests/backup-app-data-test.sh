@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Restoring an app-data backup made before restic (backup.sh no longer writes them) with restore.sh against real Docker volumes (needs a Docker daemon;
+# Restoring an old-layout app-data backup with restore.sh against real Docker volumes (needs a Docker daemon;
 # runs as any user in the docker group). Creates volumes named e2e-test-*, never touches other volumes, removes its own.
 #   scripts/tests/backup-app-data-test.sh
 set -euo pipefail
@@ -41,7 +41,6 @@ docker run --rm -v "$compose_volume:/v" "$helper" sh -c 'echo compose-file > /v/
 docker run -d --name "$tag-web" --label "com.automaton.app-id=$app" "$helper" sleep 600 >/dev/null
 docker run -d --name "$tag-compose" --label "com.docker.compose.project=$tag" "$helper" sleep 600 >/dev/null
 
-# A backup in the old layout, built by hand: backup.sh no longer creates app-data archives.
 mkdir -p "$work/backup/app-data"
 manifest="$work/backup/app-data/manifest.tsv"
 n=0
@@ -86,6 +85,7 @@ restore_app_data '' "$helper" "$work/empty" || fail 'a full restore of a backup 
 printf 'web\t%s\t/etc\t.\t1.tar.gz\n' "$app" > "$work/bad/app-data/manifest.tsv"
 restore_app_data '' "$helper" "$work/bad" >/dev/null 2>&1 && fail 'a manifest with a host path was accepted'
 # Apps on a Runner of another machine are listed and named in the warnings; apps on a local Runner are not.
+app_guid='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 source <(sed -n '/^# remote-apps:begin/,/^# remote-apps:end/p' "$repo/docker/install/backup.sh")
 mkdir "$work/remote"
 docker volume create --label automaton.resource=machine-workspace-volume --label automaton.installation-id=local-install "$tag-remote-ws" >/dev/null

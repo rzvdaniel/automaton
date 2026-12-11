@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# backup_warnings: a database dump that shrank by more than half is reported; a steady one is not.
 #   scripts/tests/backup-warnings-test.sh
 set -euo pipefail
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
