@@ -165,7 +165,8 @@ public sealed class DeploymentTargetService(ConfigService config)
         string runnerReference,
         string? environmentName = null,
         CancellationToken cancellationToken = default,
-        bool cleanupRuntime = false)
+        bool cleanupRuntime = false,
+        bool abandonOfflineRuntime = false)
     {
         var (client, appId, _) = CreateClient(directory, environmentName);
         using (client)
@@ -173,7 +174,7 @@ public sealed class DeploymentTargetService(ConfigService config)
             var runner = await ResolveRunnerForAppAsync(
                 client, appId, runnerReference, cancellationToken);
             await client.AssignDeploymentTargetRunnerAsync(
-                appId, target.Id, runner, cleanupRuntime, ct: cancellationToken);
+                appId, target.Id, runner, cleanupRuntime, ct: cancellationToken, abandonOfflineRuntime: abandonOfflineRuntime);
         }
         return await ResolveAsync(directory, target.Slug, environmentName, cancellationToken);
     }
@@ -183,13 +184,14 @@ public sealed class DeploymentTargetService(ConfigService config)
         DeploymentTargetInfo target,
         string? environmentName = null,
         CancellationToken cancellationToken = default,
-        bool cleanupRuntime = false)
+        bool cleanupRuntime = false,
+        bool abandonOfflineRuntime = false)
     {
         var (client, appId, _) = CreateClient(directory, environmentName);
         using (client)
         {
             await client.AssignDeploymentTargetRunnerAsync(
-                appId, target.Id, null, cleanupRuntime, ct: cancellationToken);
+                appId, target.Id, null, cleanupRuntime, ct: cancellationToken, abandonOfflineRuntime: abandonOfflineRuntime);
         }
         return await ResolveAsync(directory, target.Slug, environmentName, cancellationToken);
     }

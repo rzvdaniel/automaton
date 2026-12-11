@@ -157,6 +157,51 @@ public class AppDeploymentTargetManagementServiceTests
     }
 
     [Test]
+    public async Task AssignRunner_AbandoningLostRunnerSkipsCleanup()
+    {
+        await using var fixture = await TestFixtureContext.CreateAsync();
+        var lostRunner = fixture.AddRunner(online: false);
+        var newRunner = fixture.AddRunner(online: true);
+        var target = await fixture.Db.AppDeploymentTargets
+            .SingleAsync(candidate => candidate.WebAppId == fixture.App.Id && candidate.IsDefault);
+        target.ExecutionRunnerId = lostRunner.Id;
+        target.GenericRuntimeDeployed = true;
+        target.Status = DeploymentTargetStatus.Running;
+        await fixture.Db.SaveChangesAsync();
+
+        await fixture.Service.AssignRunnerAsync(
+            fixture.App.Id, target.Id,
+            new AssignAppDeploymentTargetRunnerRequest { RunnerId = newRunner.Id, AbandonOfflineRuntime = true },
+            fixture.UserId);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(target.ExecutionRunnerId, Is.EqualTo(newRunner.Id));
+            Assert.That(target.GenericRuntimeDeployed, Is.False);
+            Assert.That(target.Status, Is.EqualTo(DeploymentTargetStatus.NotDeployed));
+        });
+    }
+
+    [Test]
+    public async Task AssignRunner_AbandoningOnlineRunnerIsRefused()
+    {
+        await using var fixture = await TestFixtureContext.CreateAsync();
+        var oldRunner = fixture.AddRunner(online: true);
+        var newRunner = fixture.AddRunner(online: true);
+        var target = await fixture.Db.AppDeploymentTargets
+            .SingleAsync(candidate => candidate.WebAppId == fixture.App.Id && candidate.IsDefault);
+        target.ExecutionRunnerId = oldRunner.Id;
+        target.GenericRuntimeDeployed = true;
+        target.Status = DeploymentTargetStatus.Running;
+        await fixture.Db.SaveChangesAsync();
+
+        Assert.ThrowsAsync<AppDeploymentTargetConflictException>(async () => await fixture.Service.AssignRunnerAsync(
+            fixture.App.Id, target.Id,
+            new AssignAppDeploymentTargetRunnerRequest { RunnerId = newRunner.Id, AbandonOfflineRuntime = true },
+            fixture.UserId));
+    }
+
+    [Test]
     public async Task CleanupFailure_IsRecordedAndCanBeRetried()
     {
         await using var fixture = await TestFixtureContext.CreateAsync();
