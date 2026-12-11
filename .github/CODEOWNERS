@@ -26,6 +26,42 @@
 /src/Automaton.Api/Services/AppSecretService.cs                @rzvdaniel
 /src/Automaton.Api/Services/ExecutionSecretGrantService.cs     @rzvdaniel
 /src/Automaton.Api/Services/DataProtectionSecretProtector.cs   @rzvdaniel
+# Backup storage, backup keys and restore: they hold storage access keys and repository passwords
+/src/Automaton.Api/ServerBackup/                               @rzvdaniel
+/src/Automaton.Api/Controllers/BackupRunController.cs          @rzvdaniel
+/src/Automaton.Api/Controllers/BackupAppRestoreController.cs   @rzvdaniel
+/src/Automaton.Api/Controllers/BackupSettingsController.cs     @rzvdaniel
+/src/Automaton.Api/Controllers/Admin/AdminBackupStorageController.cs @rzvdaniel
+/src/Automaton.Api/Services/BackupKeyProof.cs                  @rzvdaniel
+/src/Automaton.Api/Services/BackupKeyHandover.cs               @rzvdaniel
+/src/Automaton.Api/Services/BackupAlertService.cs              @rzvdaniel
+/src/Automaton.Api/Services/InstallationBackups.cs             @rzvdaniel
+/docker/install/backup.sh                                      @rzvdaniel
+/docker/install/restore.sh                                     @rzvdaniel
+/docker/install/restore-check.sh                               @rzvdaniel
+# Stored secrets, password reset and secret grants
+/src/Automaton.Api/Application/Commands/ForgotUserPasswordCommand.cs @rzvdaniel
+/src/Automaton.Api/Application/Commands/Handlers/ForgotUserPasswordHandler.cs @rzvdaniel
+/src/Automaton.Api/Application/Commands/Handlers/ResetUserPasswordCommandHandler.cs @rzvdaniel
+/src/Automaton.Api/Application/Commands/ResetUserPasswordCommand.cs @rzvdaniel
+/src/Automaton.Api/Application/Commands/UpdateUserPasswordCommand.cs @rzvdaniel
+/src/Automaton.Api/Config/UserPasswordConfig.cs                 @rzvdaniel
+/src/Automaton.Api/Controllers/AccountPasswordRecoveryController.cs @rzvdaniel
+/src/Automaton.Api/Models/SecretDeliveryModels.cs               @rzvdaniel
+/src/Automaton.Api/Services/Interfaces/IExecutionSecretGrantService.cs @rzvdaniel
+/src/Automaton.Api/Services/Interfaces/ISecretProtector.cs      @rzvdaniel
+/src/Automaton.Api/Services/Interfaces/ISecretStore.cs          @rzvdaniel
+/src/Automaton.Api/Services/OneTimePasswordLink.cs              @rzvdaniel
+/src/Automaton.Api/Services/ProjectCredentialResourceService.cs @rzvdaniel
+/src/Automaton.Api/Services/SecretAuditLog.cs                   @rzvdaniel
+/src/Automaton.Api/Services/SecretGrantCleanupService.cs        @rzvdaniel
+/src/Automaton.Api/Services/SecretStore.cs                      @rzvdaniel
+/src/Automaton.Api/Services/SecretValueSanitizer.cs             @rzvdaniel
+/src/Automaton.Api/Services/TwoFactor/PasswordSignInService.cs  @rzvdaniel
+/src/Automaton.Api/Services/TwoFactor/TwoFactorSecretProtector.cs @rzvdaniel
+/src/Automaton.Infrastructure/Entities/ExecutionSecretGrant.cs  @rzvdaniel
+/src/Automaton.Infrastructure/Entities/SecretDefinition.cs      @rzvdaniel
+/src/Automaton.Infrastructure/Entities/SecretVersion.cs         @rzvdaniel
 # Hard to undo: a revert does not remove the schema, and Runners that already upgraded keep the behavior
 /src/Automaton.Infrastructure/Migrations/                      @rzvdaniel
 /src/Automaton.Runner/                                         @rzvdaniel

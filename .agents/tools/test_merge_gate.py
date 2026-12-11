@@ -1,4 +1,4 @@
-import importlib.util, json, os, tempfile, unittest
+import importlib.util, json, os, re, subprocess, tempfile, unittest
 from unittest import mock
 
 spec = importlib.util.spec_from_file_location("gate", os.path.join(os.path.dirname(__file__), "merge-gate.py"))
@@ -478,6 +478,38 @@ class Record(unittest.TestCase):
             self.assertEqual((sent["event"], sent["commit_id"]), (event, HEAD))
             self.assertTrue(sent["body"].startswith(f"automaton-review: security {HEAD} {verdict}\n"))
         self.assertIn("`a b:1`", self.post("changes")["body"])
+
+
+SECRET_NAME = re.compile(r"secret|password|credential|backup|accesskey|restic", re.I)
+NOT_SECRET_HANDLING = {
+    "src/Automaton.Api/Extensions/HostTwoFactorSecretCheck.cs",
+    "src/Automaton.Api/Services/AppSecretRestartScheduler.cs",
+    "src/Automaton.Api/Services/InvalidCredentialsException.cs",
+    "src/Automaton.Cli/Commands/SecretsCommand.cs",
+    "src/Automaton.Cli/Services/SecretStatusCheck.cs",
+    "src/Automaton.Infrastructure/Models/SecretDeliveryConstants.cs",
+}
+
+
+class SecretHandlingIsHigh(unittest.TestCase):
+    def test_backup_pull_request_2424_is_high_and_needs_the_security_record(self):
+        paths = ["src/Automaton.Api/Controllers/Admin/AdminBackupStorageController.cs", "src/Automaton.Api/ServerBackup/BackupStorageSettings.cs",
+                 "src/Automaton.Api/ServerBackup/S3ObjectStore.cs", "src/Automaton.Api/ServerBackup/ServerBackupRunner.cs",
+                 "src/Automaton.Api/ServerBackup/ServerBackupWatcher.cs", "src/automaton-vue/docs/backup-restore.md"]
+        self.assertEqual(gate.check(pr(paths, [review("main", tier="high")]), REAL)[0], "high")
+        self.assertIn("security", " ".join(failed(gate.check(pr(paths, [review("main", tier="high")]), REAL))))
+
+    def test_backup_scripts_are_high(self):
+        for path in ("docker/install/backup.sh", "docker/install/restore.sh", "src/Automaton.Runner/Services/HostBackupService.cs"):
+            self.assertEqual(gate.path_tier([path], REAL), "high", path)
+
+    def test_every_secret_handling_file_matches_a_high_tier_path(self):
+        root = os.path.join(os.path.dirname(__file__), "..", "..")
+        tracked = subprocess.check_output(["git", "ls-files", "src", "docker"], cwd=root, text=True).splitlines()
+        uncovered = [f for f in tracked
+                     if f.endswith((".cs", ".sh")) and SECRET_NAME.search(os.path.basename(f)) and "/UnitTests/" not in f
+                     and f not in NOT_SECRET_HANDLING and gate.path_tier([f], REAL) != "high"]
+        self.assertEqual(uncovered, [], "add these to the high tier of .github/CODEOWNERS")
 
 
 if __name__ == "__main__":
