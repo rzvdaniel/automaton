@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Before the PR opens: run the checks CI would run for the changed paths, and the merge gate's proof row on the PR draft.
 # Usage: scripts/ci/pre-pr-check.sh [--base <ref>] [--body <pr-body-file>] [--changed <file-of-paths>]
-# Env: PRE_PR_WORKFLOW overrides .github/workflows/tests.yml (tests only).
 set -uo pipefail
 
 root=$(git rev-parse --show-toplevel)

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# #2343: the pre-PR script runs the tests.yml 'scripts' steps for scripts/docker/workflow changes and refuses a draft without proof.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 script=$root/scripts/ci/pre-pr-check.sh
