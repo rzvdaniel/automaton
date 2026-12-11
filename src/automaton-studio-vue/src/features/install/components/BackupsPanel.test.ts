@@ -24,7 +24,7 @@ describe('BackupsPanel', () => {
       { id: 'a1', name: 'Nightly copy to S3' }, { id: 'a2', name: 'Notes' },
     ] as never)
     vi.mocked(installService.getBackupStorage).mockResolvedValue({ configured: true, bucket: 'my-backups', endpoint: 'https://x', region: 'auto', accessKeySet: true, secretKeySet: true, keep: 7 })
-    vi.mocked(installService.getBackupResults).mockResolvedValue({ runners: [], server: null })
+    vi.mocked(installService.getBackupResults).mockResolvedValue({ runners: [], server: null, unreported: [] })
     vi.mocked(installService.getBackups).mockResolvedValueOnce({
       available: true, lastAttemptAt: new Date().toISOString(), lastSuccessAt: new Date().toISOString(), lastError: null,
       keep: 7, directory: null, backupNowCommand: 'sudo bash backup.sh', backupRecipient: null, backupKeyCommand: '', backups: [],
@@ -45,7 +45,7 @@ describe('BackupsPanel', () => {
     vi.mocked(installService.getBackupResults).mockResolvedValue({ runners: [
       { runnerId: 'r1', runnerName: 'main', startedAtUtc: new Date().toISOString(), finishedAtUtc: new Date().toISOString(), outcome: 'succeeded', where: 'this machine only', apps: 1, bytesAdded: 2048, seconds: 3, errors: [], offSite: false },
       { runnerId: 'r2', runnerName: 'second', startedAtUtc: new Date().toISOString(), finishedAtUtc: new Date().toISOString(), outcome: 'failed', where: 'this machine only', apps: 1, bytesAdded: 0, seconds: 1, errors: ['offline'], offSite: false },
-    ], server: null })
+    ], server: null, unreported: [] })
     vi.mocked(appsService.getApps).mockResolvedValueOnce([])
     vi.mocked(installService.getBackups).mockResolvedValueOnce({
       available: true, lastAttemptAt: null, lastSuccessAt: null, lastError: null,
@@ -83,13 +83,13 @@ describe('BackupsPanel', () => {
   }
 
   it('says all up to date only when every machine and the server backup are off-site', async () => {
-    const { wrapper, tile } = await mountWithStorage({ runners: [run('main', true)], server: archive('succeeded', true) })
+    const { wrapper, tile } = await mountWithStorage({ runners: [run('main', true)], unreported: [], server: archive('succeeded', true) })
     expect(tile).toContain('All up to date')
     expect(wrapper.get('[data-test=machine-row]').text()).toContain('Local + off-site')
   })
 
   it('does not claim an off-site copy for a Runner that may not receive the storage', async () => {
-    const { wrapper, tile } = await mountWithStorage({ runners: [run('main', true), run('other', false, notAllowed)], server: archive('succeeded', true) })
+    const { wrapper, tile } = await mountWithStorage({ runners: [run('main', true), run('other', false, notAllowed)], unreported: [], server: archive('succeeded', true) })
     expect(tile).toContain('1 of 2 machines up to date')
     const row = wrapper.findAll('[data-test=machine-row]').find((item) => item.text().includes('other'))!
     expect(row.text()).toContain('On this machine only')
@@ -97,13 +97,20 @@ describe('BackupsPanel', () => {
   })
 
   it('does not claim all up to date when the server backup upload failed', async () => {
-    const { wrapper, tile } = await mountWithStorage({ runners: [run('main', true)], server: archive('failed', false) })
+    const { wrapper, tile } = await mountWithStorage({ runners: [run('main', true)], unreported: [], server: archive('failed', false) })
     expect(tile).not.toContain('All up to date')
     expect(wrapper.get('[data-test=problem-server-copy]').text()).toContain('Access denied')
   })
 
+  it('lists an existing machine without a result as not backed up', async () => {
+    const { wrapper, tile } = await mountWithStorage({ runners: [run('main', true)], unreported: [{ runnerId: 'n', runnerName: 'new-box' }], server: archive('succeeded', true) })
+    expect(tile).toContain('1 of 2 machines up to date')
+    expect(wrapper.findAll('[data-test=machine-row]')[0]!.text()).toContain('new-box')
+    expect(wrapper.get('[data-test=problem-machine]').text()).toContain('new-box was not backed up')
+  })
+
   it('does not claim an off-site copy before anything reported', async () => {
-    const { tile } = await mountWithStorage({ runners: [], server: null })
+    const { tile } = await mountWithStorage({ runners: [], server: null, unreported: [] })
     expect(tile).toContain('No copy reported yet')
     expect(tile).not.toContain('All up to date')
   })

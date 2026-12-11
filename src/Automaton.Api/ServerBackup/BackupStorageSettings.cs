@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Automaton.Api.Data;
 using Automaton.Api.Entities;
+using Automaton.Core.Enums;
 using Automaton.Core.Models;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
@@ -18,7 +19,9 @@ public sealed record RunnerBackupResult(Guid RunnerId, string RunnerName, DateTi
 
 public sealed record ServerArchiveResult(DateTime FinishedAtUtc, string Outcome, string? Archive, string? Message, string? Destination = null, bool OffSite = false);
 
-public sealed record BackupResults(IReadOnlyList<RunnerBackupResult> Runners, ServerArchiveResult? Server);
+public sealed record UnreportedMachine(Guid RunnerId, string RunnerName);
+
+public sealed record BackupResults(IReadOnlyList<RunnerBackupResult> Runners, ServerArchiveResult? Server, IReadOnlyList<UnreportedMachine> Unreported);
 
 public sealed class BackupStorageUnreadableException : Exception
 {
@@ -112,6 +115,10 @@ public sealed class BackupStorageSettings(ApplicationDbContext db, IDataProtecti
     public async Task SaveServerResultAsync(ServerArchiveResult result, CancellationToken token)
         => await UpsertAsync(ServerResultKey, JsonSerializer.Serialize(result), "Latest backup result of the server's own archive.", token);
 
+    public IQueryable<Runner> BackedUpMachines() => db.Runners.AsNoTracking()
+        .Where(item => item.ApplicationProfile == RunnerApplicationProfiles.MachineManagement && item.DeletionRequestedAtUtc == null
+            && item.InstallationId != null && item.InstallationId != "");
+
     public static string DestinationOf(BackupStorageAccess access) => access.Endpoint + "/" + access.Bucket;
 
     public async Task<BackupResults> GetResultsAsync(CancellationToken token)
@@ -119,12 +126,16 @@ public sealed class BackupStorageSettings(ApplicationDbContext db, IDataProtecti
         var current = await GetAccessAsync(token) is { } storage ? DestinationOf(storage.Access) : null;
         bool IsThere(string? destination) => current is not null && destination == current;
         var rows = await db.Settings.AsNoTracking().Where(item => item.Key.StartsWith(ResultPrefix)).ToListAsync(token);
-        var runners = rows.Where(row => row.Key != ServerResultKey).Select(row => JsonSerializer.Deserialize<RunnerBackupResult>(row.Value)!)
-            .Select(result => result with { OffSite = IsThere(result.Destination), Destination = null })
+        var machines = await BackedUpMachines().Select(item => new UnreportedMachine(item.Id, item.Name)).ToListAsync(token);
+        var stored = rows.Where(row => row.Key != ServerResultKey).Select(row => JsonSerializer.Deserialize<RunnerBackupResult>(row.Value)!)
+            .ToDictionary(result => result.RunnerId);
+        var runners = machines.Where(machine => stored.ContainsKey(machine.RunnerId))
+            .Select(machine => stored[machine.RunnerId] with { RunnerName = machine.RunnerName, OffSite = IsThere(stored[machine.RunnerId].Destination), Destination = null })
             .OrderBy(result => result.RunnerName).ToList();
+        var unreported = machines.Where(machine => !stored.ContainsKey(machine.RunnerId)).OrderBy(machine => machine.RunnerName).ToList();
         var server = rows.SingleOrDefault(row => row.Key == ServerResultKey);
         var archive = server is null ? null : JsonSerializer.Deserialize<ServerArchiveResult>(server.Value)!;
-        return new(runners, archive is null ? null : archive with { OffSite = IsThere(archive.Destination), Destination = null });
+        return new(runners, archive is null ? null : archive with { OffSite = IsThere(archive.Destination), Destination = null }, unreported);
     }
 
     public async Task<string?> GetLastSeenAttemptAsync(CancellationToken token)

@@ -94,7 +94,7 @@ async function saveStorage() {
         <div class="field"><label for="storage-access">Access key ID</label><input id="storage-access" v-model="accessKey" type="password" autocomplete="off" :placeholder="summary?.accessKeySet ? 'Saved; type to replace' : 'Access key ID'" data-test="storage-access"></div>
         <div class="field"><label for="storage-secret">Secret access key</label><input id="storage-secret" v-model="secretKey" type="password" autocomplete="off" :placeholder="summary?.secretKeySet ? 'Saved; type to replace' : 'Secret access key'" data-test="storage-secret"></div>
       </div>
-      <div><Button :label="summary?.configured ? 'Save changes' : 'Save storage'" class="btn-main" :disabled="busy" data-test="storage-save" @click="saveStorage" /></div>
+      <div><Button :label="summary?.configured ? 'Save changes' : 'Save storage'" class="btn-main" :disabled="busy || !summary" data-test="storage-save" @click="saveStorage" /></div>
       <Message v-if="message" :severity="message.severity" :closable="false" data-test="storage-message">{{ message.text }}</Message>
       <div class="studio-muted">
         All machines share this one storage key. Use a key limited to this one bucket: someone who takes over a machine that backs up off-site could delete the off-site backups of every machine.

@@ -66,6 +66,7 @@ async function loadStorage() {
 }
 
 interface MachineRow { id: string; name: string; sub: string; when: string; size: string; bad: boolean; localOnly: boolean; problem: string; apps: string[] }
+const appsOn = (runnerId: string) => apps.value.filter((app) => app.runner?.id === runnerId).map((app) => app.name)
 const machines = computed<MachineRow[]>(() => {
   const rows = (results.value?.runners ?? []).map((run: RunnerBackupResult) => {
     const old = isOld(run.finishedAtUtc)
@@ -77,10 +78,15 @@ const machines = computed<MachineRow[]>(() => {
       when: bad && old ? `${ago(run.finishedAtUtc)}` : formatDate(run.finishedAtUtc),
       size: bad && run.outcome !== 'succeeded' ? (run.errors[0] ?? 'The backup failed') : `${formatSize(run.bytesAdded)}, took ${run.seconds} s`,
       bad, localOnly: !run.offSite, problem: bad ? 'Not backed up' : copy,
-      apps: apps.value.filter((app) => app.runner?.id === run.runnerId).map((app) => app.name),
+      apps: appsOn(run.runnerId),
     }
   })
-  return rows.sort((a, b) => Number(b.bad) - Number(a.bad))
+  const silent = (results.value?.unreported ?? []).map((machine) => ({
+    id: machine.runnerId, name: machine.runnerName, sub: 'No copy yet', when: 'Never', size: 'No backup has been reported.',
+    bad: true, localOnly: true, problem: 'Not backed up',
+    apps: appsOn(machine.runnerId),
+  }))
+  return [...rows, ...silent].sort((a, b) => Number(b.bad) - Number(a.bad))
 })
 const shownMachines = computed(() => (allMachines.value ? machines.value : machines.value.slice(0, 5)))
 const badMachines = computed(() => machines.value.filter((row) => row.bad))

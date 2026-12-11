@@ -40,9 +40,7 @@ public sealed class ServerBackupRunner(ApplicationDbContext db, BackupStorageSet
     }
 
     private async Task<List<(Guid Id, string Name)>> OnlineMachinesAsync(DateTime now, CancellationToken token)
-        => (await db.Runners.AsNoTracking()
-            .Where(item => item.ApplicationProfile == RunnerApplicationProfiles.MachineManagement && item.DeletionRequestedAtUtc == null
-                && item.InstallationId != null && item.InstallationId != "")
+        => (await settings.BackedUpMachines()
             .Select(item => new { item.Id, item.Name, item.ConnectionId, item.LastHeartbeatAtUtc })
             .ToListAsync(token))
             .Where(item => RunnerPresenceEvaluator.IsOnline(item.ConnectionId, item.LastHeartbeatAtUtc, now))

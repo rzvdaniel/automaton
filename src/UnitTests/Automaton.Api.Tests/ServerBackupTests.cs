@@ -367,6 +367,27 @@ public sealed class ServerBackupTests
         });
     }
 
+    [Test]
+    public async Task ResultsFollowTheMachinesThatExist()
+    {
+        var (runner, settings, _, _, db) = SetUp();
+        var before = await settings.GetResultsAsync(default);
+        await runner.RunAsync(DateTime.UtcNow, default);
+        var reported = await settings.GetResultsAsync(default);
+        db.Runners.Remove(db.Runners.Single());
+        await db.SaveChangesAsync();
+        var removed = await settings.GetResultsAsync(default);
+        Assert.Multiple(() =>
+        {
+            Assert.That(before.Unreported.Single().RunnerName, Is.EqualTo("runner-01"));
+            Assert.That(before.Runners, Is.Empty);
+            Assert.That(reported.Runners, Has.Count.EqualTo(1));
+            Assert.That(reported.Unreported, Is.Empty);
+            Assert.That(removed.Runners, Is.Empty);
+            Assert.That(removed.Unreported, Is.Empty);
+        });
+    }
+
     private sealed class FakeStore : IBackupObjectStore
     {
         public List<string> Keys { get; } = [];

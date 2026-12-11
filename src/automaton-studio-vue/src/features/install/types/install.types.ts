@@ -213,5 +213,6 @@ export interface RunnerBackupResult {
 
 export interface BackupResults {
   runners: RunnerBackupResult[]
+  unreported: { runnerId: string; runnerName: string }[]
   server: { finishedAtUtc: string; outcome: string; archive: string | null; message: string | null; offSite: boolean } | null
 }

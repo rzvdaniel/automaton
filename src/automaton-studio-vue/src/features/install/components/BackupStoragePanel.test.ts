@@ -10,6 +10,13 @@ vi.mock('../services/install.service', () => ({ installService: { getBackupStora
 const empty = { configured: false, endpoint: null, bucket: null, region: null, accessKeySet: false, secretKeySet: false, keep: 14 }
 
 describe('BackupStoragePanel', () => {
+  it('cannot save the storage when the stored settings did not load', async () => {
+    vi.mocked(installService.getBackupStorage).mockRejectedValueOnce(new Error('down'))
+    const wrapper = mount(BackupStoragePanel, { props: { keep: 7, nightlyTime: null, scheduleAvailable: true }, global: { plugins: [PrimeVue] } })
+    await flushPromises()
+    expect(wrapper.get('[data-test=storage-save]').attributes('disabled')).toBeDefined()
+  })
+
   it('offers the documented 03:00 when the server reports no nightly time', async () => {
     vi.mocked(installService.getBackupStorage).mockResolvedValue(empty)
     const wrapper = mount(BackupStoragePanel, { props: { keep: 7, nightlyTime: null, scheduleAvailable: true }, global: { plugins: [PrimeVue] } })
