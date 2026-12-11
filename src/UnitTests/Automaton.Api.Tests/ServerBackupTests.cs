@@ -232,6 +232,26 @@ public sealed class ServerBackupTests
     }
 
     [Test]
+    public async Task SavingWithoutAnAccessKeyKeepsTheStoredOne()
+    {
+        var (_, settings, _, _, _) = SetUp();
+        await settings.SaveAsync(Input with { AccessKey = "", SecretKey = null, Bucket = "other" }, default);
+        var access = (await settings.GetAccessAsync(default))!.Value.Access;
+        Assert.Multiple(() =>
+        {
+            Assert.That(access.AccessKey, Is.EqualTo(AccessKey));
+            Assert.That(access.Bucket, Is.EqualTo("other"));
+        });
+    }
+
+    [Test]
+    public void AFirstSaveNeedsAnAccessKey()
+    {
+        var (_, settings, _, _, _) = SetUp(configured: false);
+        Assert.ThrowsAsync<ArgumentException>(() => settings.SaveAsync(Input with { AccessKey = "" }, default));
+    }
+
+    [Test]
     public async Task EachRunnerGetsItsOwnStableEncryptedPassword()
     {
         var (_, settings, _, _, db) = SetUp();
