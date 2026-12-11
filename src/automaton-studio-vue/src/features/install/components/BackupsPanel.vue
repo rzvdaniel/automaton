@@ -41,6 +41,7 @@ const uncovered = computed(() => {
 const otherWarnings = computed(() => parsedWarnings.value.filter((item) => !item.app && !remoteWarningPattern.test(item.line)).map((item) => item.line))
 
 const staleHours = 36
+const isOld = (iso: string) => Date.now() - new Date(iso).getTime() > staleHours * 3600_000
 const stale = computed(() => {
   const last = status.value?.lastSuccessAt
   return !last || Date.now() - new Date(last).getTime() > staleHours * 3600_000
@@ -59,24 +60,23 @@ async function loadApps() {
 }
 
 async function loadStorage() {
-  try {
-    [storage.value, results.value] = await Promise.all([installService.getBackupStorage(), installService.getBackupResults()])
-  } catch {
-    storage.value = null // not a system administrator, or the settings cannot be read: the tiles say "Not set up"
-    results.value = null
-  }
+  const [settings, reported] = await Promise.allSettled([installService.getBackupStorage(), installService.getBackupResults()])
+  storage.value = settings.status === 'fulfilled' ? settings.value : null
+  results.value = reported.status === 'fulfilled' ? reported.value : null
 }
 
-interface MachineRow { id: string; name: string; sub: string; when: string; size: string; bad: boolean; problem: string; apps: string[] }
+interface MachineRow { id: string; name: string; sub: string; when: string; size: string; bad: boolean; localOnly: boolean; problem: string; apps: string[] }
 const machines = computed<MachineRow[]>(() => {
   const rows = (results.value?.runners ?? []).map((run: RunnerBackupResult) => {
-    const old = Date.now() - new Date(run.finishedAtUtc).getTime() > staleHours * 3600_000
+    const old = isOld(run.finishedAtUtc)
     const bad = run.outcome !== 'succeeded' || old
+    const nothingToCopy = run.apps === 0
+    const copy = run.offSite ? (nothingToCopy ? 'No app data' : 'Local + off-site') : 'On this machine only'
     return {
-      id: run.runnerId, name: run.runnerName, sub: run.where === 'local' ? 'Local copy' : 'Local and off-site',
+      id: run.runnerId, name: run.runnerName, sub: run.offSite && !nothingToCopy ? 'Local and off-site' : 'Local copy',
       when: bad && old ? `${ago(run.finishedAtUtc)}` : formatDate(run.finishedAtUtc),
       size: bad && run.outcome !== 'succeeded' ? (run.errors[0] ?? 'The backup failed') : `${formatSize(run.bytesAdded)}, took ${run.seconds} s`,
-      bad, problem: bad ? 'Not backed up' : (storage.value?.configured ? 'Local + off-site' : 'On this machine only'),
+      bad, localOnly: !run.offSite, problem: bad ? 'Not backed up' : copy,
       apps: apps.value.filter((app) => app.runner?.id === run.runnerId).map((app) => app.name),
     }
   })
@@ -85,6 +85,16 @@ const machines = computed<MachineRow[]>(() => {
 const shownMachines = computed(() => (allMachines.value ? machines.value : machines.value.slice(0, 5)))
 const badMachines = computed(() => machines.value.filter((row) => row.bad))
 const offsiteOn = computed(() => !!storage.value?.configured)
+const serverCopyFailed = computed(() => offsiteOn.value && results.value?.server?.outcome === 'failed')
+const offsiteState = computed(() => {
+  if (!results.value) return 'Copies could not be checked'
+  const server = results.value.server
+  if (!server && !machines.value.length) return 'No copy reported yet'
+  const missing = machines.value.filter((row) => row.bad || row.localOnly).length
+  if (missing) return `${machines.value.length - missing} of ${machines.value.length} machines up to date`
+  if (!server?.offSite || isOld(server.finishedAtUtc)) return 'No current copy of the server backup'
+  return machines.value.length ? 'All up to date' : 'Server backup copied; no machine has reported'
+})
 
 const dateFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
 const formatDate = (iso: string | number) => dateFormat.format(new Date(iso)).replace(' at ', ', ')
@@ -183,6 +193,9 @@ function formatSize(bytes: number) {
             <b>Backups are on the same machine as the apps.</b> If a machine is lost, its backups are lost too.
             <a href="#" data-test="go-storage" @click.prevent="tab = 'storage'">Set up off-site storage</a>
           </Message>
+          <Message v-if="serverCopyFailed" severity="warn" :closable="false" data-test="problem-server-copy">
+            <b>The server backup was not sent off-site.</b> {{ results?.server?.message }}
+          </Message>
           <Message v-for="row in badMachines" :key="row.id" severity="warn" :closable="false" data-test="problem-machine">
             <b>{{ row.name }} was not backed up.</b> {{ row.size }}
           </Message>
@@ -250,10 +263,7 @@ function formatSize(bytes: number) {
                 <div class="studio-muted">Off-site copy</div>
                 <template v-if="offsiteOn">
                   <div class="text-xl font-bold">{{ storage?.bucket }}</div>
-                  <div class="studio-muted">
-                    <template v-if="badMachines.length">{{ machines.length - badMachines.length }} of {{ machines.length }} machines up to date</template>
-                    <template v-else>All up to date</template>
-                  </div>
+                  <div class="studio-muted">{{ offsiteState }}</div>
                 </template>
                 <template v-else>
                   <div class="text-xl font-bold">Not set up</div>
@@ -264,7 +274,7 @@ function formatSize(bytes: number) {
             <div class="col-12 md:col-6 xl:col-3">
               <div class="studio-card h-full" data-test="tile-key">
                 <div class="studio-muted">Backup key</div>
-                <div class="text-xl font-bold">{{ keyOnServer ? 'On this server' : 'Off this server' }}</div>
+                <div class="text-xl font-bold">{{ !status.backupRecipient ? 'Not set up' : keyOnServer ? 'On this server' : 'Off this server' }}</div>
                 <template v-if="status.backupRecipient && !keyOnServer">
                   <BackupKeyPaste action-label="Test my key" :run="installService.testBackupKey" />
                 </template>
@@ -280,7 +290,7 @@ function formatSize(bytes: number) {
                 <button type="button" class="backup-head" :aria-expanded="openMachine === row.id" @click="openMachine = openMachine === row.id ? null : row.id">
                   <span class="machine-name"><b>{{ row.name }}</b><span class="studio-muted">{{ row.sub }}</span></span>
                   <span>{{ row.when }}<span class="studio-muted"> {{ row.size }}</span></span>
-                  <span class="studio-pill" :class="{ 'studio-pill--off': row.bad }">{{ row.problem }}</span>
+                  <span class="studio-pill" :class="{ 'studio-pill--off': row.bad || row.localOnly }">{{ row.problem }}</span>
                   <span class="studio-muted backup-hint">{{ openMachine === row.id ? 'Hide apps' : `${row.apps.length} app${row.apps.length === 1 ? '' : 's'}` }}</span>
                 </button>
                 <div v-if="openMachine === row.id" class="pb-3" data-test="machine-apps">

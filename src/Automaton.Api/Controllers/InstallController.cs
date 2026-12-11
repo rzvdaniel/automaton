@@ -221,6 +221,34 @@ public class InstallController(InstallService installService, IConfiguration con
         };
     }
 
+    // Studio's own path: apps keep using the app-only settings endpoint. A person's sign-in only, since a lower count removes backups.
+    [HttpPut("backups/schedule")]
+    [Authorize(Policy = Automaton.Api.Authentication.InteractiveSessionPolicy.Name, Roles = UserRole.SystemAdministrator)]
+    public async Task<IActionResult> SetBackupSchedule([FromBody] BackupSettingsBody body, CancellationToken token)
+    {
+        if (!InstallationBackups.IsValidSettings(body.Keep, body.Time))
+            return BadRequest(new { message = $"Keep between {InstallationBackups.MinimumKeep} and {InstallationBackups.MaximumKeep} backups and give the nightly time as HH:mm (UTC)." });
+        _ = Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId);
+
+        await auditEventService.WriteAsync(new AuditEventWriteRequest
+        {
+            EventType = AuditEventTypes.ServerBackupRequested,
+            Action = AuditActions.Updated,
+            EntityType = AuditEntityTypes.ServerInstallation,
+            ActorUserId = userId == Guid.Empty ? null : userId,
+            Message = "Backup settings were changed in Studio",
+            Metadata = new { body.Keep, body.Time },
+            FailOnError = true
+        }, token);
+
+        return await InstallationBackups.RequestSettingsAsync(configuration, new BackupSettingsRequest(body.Keep, body.Time!), token) switch
+        {
+            InstallationBackupRequestResult.Accepted => Accepted(new { requested = true }),
+            InstallationBackupRequestResult.InProgress => Conflict(new { message = "A settings change is already waiting to be applied." }),
+            _ => StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "This server cannot change backup settings from Studio yet. Run sudo bash /opt/automaton-server/backup.sh --install-timer once on the server to enable it." })
+        };
+    }
+
     [HttpGet("backups/{name}/archive")]
     [Authorize(Policy = Automaton.Api.Authentication.AppPermissionAuthenticationOptions.BackupsReadPolicy)]
     public async Task<IActionResult> GetBackupArchive(string name, CancellationToken token)

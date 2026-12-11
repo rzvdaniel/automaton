@@ -10,6 +10,13 @@ vi.mock('../services/install.service', () => ({ installService: { getBackupStora
 const empty = { configured: false, endpoint: null, bucket: null, region: null, accessKeySet: false, secretKeySet: false, keep: 14 }
 
 describe('BackupStoragePanel', () => {
+  it('offers the documented 03:00 when the server reports no nightly time', async () => {
+    vi.mocked(installService.getBackupStorage).mockResolvedValue(empty)
+    const wrapper = mount(BackupStoragePanel, { props: { keep: 7, nightlyTime: null, scheduleAvailable: true }, global: { plugins: [PrimeVue] } })
+    await flushPromises()
+    expect((wrapper.get('[data-test=schedule-time]').element as HTMLInputElement).value).toBe('03:00')
+  })
+
   it('saves the storage and the schedule, and names the shared key risk', async () => {
     vi.mocked(installService.getBackupStorage).mockResolvedValue(empty)
     const wrapper = mount(BackupStoragePanel, { props: { keep: 7, nightlyTime: '04:00', scheduleAvailable: true }, global: { plugins: [PrimeVue] } })

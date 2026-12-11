@@ -336,6 +336,37 @@ public sealed class ServerBackupTests
         Assert.That((await settings.GetResultsAsync(default)).Server!.Outcome, Is.EqualTo(BackupOutcomes.Skipped));
     }
 
+    [Test]
+    public async Task OnlyACopyInTheCurrentStorageCountsAsOffSite()
+    {
+        var (runner, settings, _, _, _) = SetUp();
+        WriteArchives("automaton-20261211T010000Z");
+        await runner.RunAsync(DateTime.UtcNow, default);
+        var before = await settings.GetResultsAsync(default);
+        await settings.SaveAsync(Input with { Bucket = "another" }, default);
+        var after = await settings.GetResultsAsync(default);
+        Assert.Multiple(() =>
+        {
+            Assert.That(before.Runners.Single().OffSite && before.Server!.OffSite, Is.True);
+            Assert.That(after.Runners.Single().OffSite || after.Server!.OffSite, Is.False);
+        });
+    }
+
+    [Test]
+    public async Task ARunnerNotAllowedTheStorageOrReportingErrorsHasNoOffSiteCopy()
+    {
+        var (denied, deniedSettings, _, _, _) = SetUp(administratorOwned: false);
+        await denied.RunAsync(DateTime.UtcNow, default);
+        var (failing, failingSettings, fake, _, _) = SetUp();
+        fake.Response = new HostBackupResult(1, 0, 1, ["Sending the backup to storage failed: denied"]);
+        await failing.RunAsync(DateTime.UtcNow, default);
+        Assert.Multiple(async () =>
+        {
+            Assert.That((await deniedSettings.GetResultsAsync(default)).Runners.Single().OffSite, Is.False);
+            Assert.That((await failingSettings.GetResultsAsync(default)).Runners.Single().OffSite, Is.False);
+        });
+    }
+
     private sealed class FakeStore : IBackupObjectStore
     {
         public List<string> Keys { get; } = [];

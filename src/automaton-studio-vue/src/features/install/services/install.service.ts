@@ -42,7 +42,7 @@ class InstallService {
   }
 
   async setBackupSchedule(keep: number, time: string): Promise<void> {
-    await apiClient.put('/api/install/backups/settings', { keep, time })
+    await apiClient.put('/api/install/backups/schedule', { keep, time })
   }
 
   /** Asks the host to take a backup now (system administrators). */

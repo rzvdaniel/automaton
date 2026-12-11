@@ -6,6 +6,7 @@ import BackupsPanel from './BackupsPanel.vue'
 import { installService } from '../services/install.service'
 
 import { appsService } from '@/features/apps/services/apps.service'
+import type { BackupResults } from '../types/install.types'
 
 vi.mock('../services/install.service', () => ({ installService: { getBackups: vi.fn(), startBackup: vi.fn(), getRestoreCheck: vi.fn().mockRejectedValue(new Error('none')), getBackupStorage: vi.fn(), getBackupResults: vi.fn() } }))
 vi.mock('@/features/apps/services/apps.service', () => ({ appsService: { getApps: vi.fn(), getCatalog: vi.fn() } }))
@@ -42,8 +43,8 @@ describe('BackupsPanel', () => {
   it('warns while no storage is set and lists problem machines first', async () => {
     vi.mocked(installService.getBackupStorage).mockResolvedValue({ configured: false, bucket: null, endpoint: null, region: null, accessKeySet: false, secretKeySet: false, keep: 7 })
     vi.mocked(installService.getBackupResults).mockResolvedValue({ runners: [
-      { runnerId: 'r1', runnerName: 'main', startedAtUtc: new Date().toISOString(), finishedAtUtc: new Date().toISOString(), outcome: 'succeeded', where: 'local', apps: 1, bytesAdded: 2048, seconds: 3, errors: [] },
-      { runnerId: 'r2', runnerName: 'second', startedAtUtc: new Date().toISOString(), finishedAtUtc: new Date().toISOString(), outcome: 'failed', where: 'local', apps: 1, bytesAdded: 0, seconds: 1, errors: ['offline'] },
+      { runnerId: 'r1', runnerName: 'main', startedAtUtc: new Date().toISOString(), finishedAtUtc: new Date().toISOString(), outcome: 'succeeded', where: 'this machine only', apps: 1, bytesAdded: 2048, seconds: 3, errors: [], offSite: false },
+      { runnerId: 'r2', runnerName: 'second', startedAtUtc: new Date().toISOString(), finishedAtUtc: new Date().toISOString(), outcome: 'failed', where: 'this machine only', apps: 1, bytesAdded: 0, seconds: 1, errors: ['offline'], offSite: false },
     ], server: null })
     vi.mocked(appsService.getApps).mockResolvedValueOnce([])
     vi.mocked(installService.getBackups).mockResolvedValueOnce({
@@ -59,6 +60,52 @@ describe('BackupsPanel', () => {
     expect(rows).toHaveLength(2)
     expect(rows[0]!.text()).toContain('second')
     expect(wrapper.get('[data-test=problem-machine]').text()).toContain('second was not backed up')
+  })
+
+  const notAllowed = 'this machine only; the storage access is sent only to Runners a system administrator owns or allowed'
+  const now = () => new Date().toISOString()
+  const run = (name: string, offSite: boolean, where = 'this machine and the storage') => ({
+    runnerId: name, runnerName: name, startedAtUtc: now(), finishedAtUtc: now(), outcome: 'succeeded', where, apps: 1, bytesAdded: 2048, seconds: 3, errors: [], offSite,
+  })
+  const archive = (outcome: string, offSite: boolean) => ({ finishedAtUtc: now(), outcome, archive: 'a', message: outcome === 'failed' ? 'Access denied' : null, offSite })
+
+  async function mountWithStorage(results: BackupResults) {
+    vi.mocked(installService.getBackupStorage).mockResolvedValue({ configured: true, bucket: 'my-backups', endpoint: 'https://x', region: 'auto', accessKeySet: true, secretKeySet: true, keep: 14 })
+    vi.mocked(installService.getBackupResults).mockResolvedValue(results)
+    vi.mocked(appsService.getApps).mockResolvedValueOnce([])
+    vi.mocked(installService.getBackups).mockResolvedValueOnce({
+      available: true, lastAttemptAt: now(), lastSuccessAt: now(), lastError: null, keep: 7, directory: null,
+      backupNowCommand: 'x', backupRecipient: null, backupKeyCommand: null, backups: [],
+    })
+    const wrapper = mountPanel()
+    await flushPromises()
+    return { wrapper, tile: wrapper.get('[data-test=tile-offsite]').text() }
+  }
+
+  it('says all up to date only when every machine and the server backup are off-site', async () => {
+    const { wrapper, tile } = await mountWithStorage({ runners: [run('main', true)], server: archive('succeeded', true) })
+    expect(tile).toContain('All up to date')
+    expect(wrapper.get('[data-test=machine-row]').text()).toContain('Local + off-site')
+  })
+
+  it('does not claim an off-site copy for a Runner that may not receive the storage', async () => {
+    const { wrapper, tile } = await mountWithStorage({ runners: [run('main', true), run('other', false, notAllowed)], server: archive('succeeded', true) })
+    expect(tile).toContain('1 of 2 machines up to date')
+    const row = wrapper.findAll('[data-test=machine-row]').find((item) => item.text().includes('other'))!
+    expect(row.text()).toContain('On this machine only')
+    expect(row.text()).not.toContain('off-site')
+  })
+
+  it('does not claim all up to date when the server backup upload failed', async () => {
+    const { wrapper, tile } = await mountWithStorage({ runners: [run('main', true)], server: archive('failed', false) })
+    expect(tile).not.toContain('All up to date')
+    expect(wrapper.get('[data-test=problem-server-copy]').text()).toContain('Access denied')
+  })
+
+  it('does not claim an off-site copy before anything reported', async () => {
+    const { tile } = await mountWithStorage({ runners: [], server: null })
+    expect(tile).toContain('No copy reported yet')
+    expect(tile).not.toContain('All up to date')
   })
 
   it('lists backups with the command to restore each one on the server', async () => {
@@ -143,6 +190,8 @@ describe('BackupsPanel', () => {
     await flushPromises()
 
     expect(wrapper.get('[data-test=tile-offsite]').text()).toContain('Not set up')
+    expect(wrapper.get('[data-test=tile-key]').text()).toContain('Not set up')
+    expect(wrapper.get('[data-test=tile-key]').text()).not.toContain('Off this server')
   })
 
   it('shows the real next backup time and starts a backup from the button', async () => {

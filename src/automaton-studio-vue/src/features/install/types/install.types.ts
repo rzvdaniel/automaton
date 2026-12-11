@@ -208,9 +208,10 @@ export interface RunnerBackupResult {
   bytesAdded: number
   seconds: number
   errors: string[]
+  offSite: boolean
 }
 
 export interface BackupResults {
   runners: RunnerBackupResult[]
-  server: { finishedAtUtc: string; outcome: string; archive: string | null; message: string | null } | null
+  server: { finishedAtUtc: string; outcome: string; archive: string | null; message: string | null; offSite: boolean } | null
 }

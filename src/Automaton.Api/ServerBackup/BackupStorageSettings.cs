@@ -14,9 +14,9 @@ public sealed record BackupStorageInput(string Endpoint, string Bucket, string R
 public sealed record BackupStorageSummary(bool Configured, string? Endpoint, string? Bucket, string? Region, bool AccessKeySet, bool SecretKeySet, int Keep);
 
 public sealed record RunnerBackupResult(Guid RunnerId, string RunnerName, DateTime StartedAtUtc, DateTime FinishedAtUtc, string Outcome,
-    string Where, int Apps, long BytesAdded, int Seconds, IReadOnlyList<string> Errors);
+    string Where, int Apps, long BytesAdded, int Seconds, IReadOnlyList<string> Errors, string? Destination = null, bool OffSite = false);
 
-public sealed record ServerArchiveResult(DateTime FinishedAtUtc, string Outcome, string? Archive, string? Message);
+public sealed record ServerArchiveResult(DateTime FinishedAtUtc, string Outcome, string? Archive, string? Message, string? Destination = null, bool OffSite = false);
 
 public sealed record BackupResults(IReadOnlyList<RunnerBackupResult> Runners, ServerArchiveResult? Server);
 
@@ -112,13 +112,19 @@ public sealed class BackupStorageSettings(ApplicationDbContext db, IDataProtecti
     public async Task SaveServerResultAsync(ServerArchiveResult result, CancellationToken token)
         => await UpsertAsync(ServerResultKey, JsonSerializer.Serialize(result), "Latest backup result of the server's own archive.", token);
 
+    public static string DestinationOf(BackupStorageAccess access) => access.Endpoint + "/" + access.Bucket;
+
     public async Task<BackupResults> GetResultsAsync(CancellationToken token)
     {
+        var current = await GetAccessAsync(token) is { } storage ? DestinationOf(storage.Access) : null;
+        bool IsThere(string? destination) => current is not null && destination == current;
         var rows = await db.Settings.AsNoTracking().Where(item => item.Key.StartsWith(ResultPrefix)).ToListAsync(token);
         var runners = rows.Where(row => row.Key != ServerResultKey).Select(row => JsonSerializer.Deserialize<RunnerBackupResult>(row.Value)!)
+            .Select(result => result with { OffSite = IsThere(result.Destination), Destination = null })
             .OrderBy(result => result.RunnerName).ToList();
         var server = rows.SingleOrDefault(row => row.Key == ServerResultKey);
-        return new(runners, server is null ? null : JsonSerializer.Deserialize<ServerArchiveResult>(server.Value));
+        var archive = server is null ? null : JsonSerializer.Deserialize<ServerArchiveResult>(server.Value)!;
+        return new(runners, archive is null ? null : archive with { OffSite = IsThere(archive.Destination), Destination = null });
     }
 
     public async Task<string?> GetLastSeenAttemptAsync(CancellationToken token)
