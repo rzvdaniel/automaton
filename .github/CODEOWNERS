@@ -36,6 +36,8 @@
 /src/Automaton.Api/Services/BackupKeyHandover.cs               @rzvdaniel
 /src/Automaton.Api/Services/BackupAlertService.cs              @rzvdaniel
 /src/Automaton.Api/Services/InstallationBackups.cs             @rzvdaniel
+/src/Automaton.Api/Services/BackupOffsiteWatch.cs             @rzvdaniel
+/src/Automaton.Api/Services/BackupWebhookService.cs           @rzvdaniel
 /docker/install/backup.sh                                      @rzvdaniel
 /docker/install/restore.sh                                     @rzvdaniel
 /docker/install/restore-check.sh                               @rzvdaniel
