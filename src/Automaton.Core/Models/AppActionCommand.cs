@@ -66,3 +66,9 @@ public sealed record HostBackupRequest(Guid RunnerId, string RepositoryPassword,
 
 /// <summary>What one machine's backup did: apps backed up, bytes added, seconds taken and per-app errors.</summary>
 public sealed record HostBackupResult(int Apps, long BytesAdded, int Seconds, IReadOnlyList<string> Errors);
+
+/// <summary>Asks a Machine Management Runner to restore one app's data from the newest snapshot of a restic repository: its own local one, or (when <paramref name="Storage"/> is set) the repository of <paramref name="SourceRunnerId"/> in the bucket, pulled into the local one first.</summary>
+public sealed record HostRestoreRequest(Guid RunnerId, Guid AppId, string RepositoryPassword, BackupStorageAccess? Storage, Guid SourceRunnerId, string SourcePassword);
+
+/// <summary>What one app restore did: the safety snapshot taken first, the snapshot restored and seconds taken.</summary>
+public sealed record HostRestoreResult(string SafetySnapshot, string Restored, int Seconds);

@@ -101,6 +101,7 @@ public static class AuditEventTypes
     public const string ServerUpdateRequested = "ServerUpdateRequested";
     public const string BackupStorageChanged = "BackupStorageChanged";
     public const string BackupRunStarted = "BackupRunStarted";
+    public const string AppDataRestoreStarted = "AppDataRestoreStarted";
     public const string ServerBackupRequested = "ServerBackupRequested";
     public const string ServerRestartRequested = "ServerRestartRequested";
     public const string ServerOsUpdateRequested = "ServerOsUpdateRequested";

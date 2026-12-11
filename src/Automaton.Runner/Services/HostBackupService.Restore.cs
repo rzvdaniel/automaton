@@ -1,0 +1,93 @@
+using System.Diagnostics;
+using Automaton.Core.Models;
+
+namespace Automaton.Runner.Console.Services;
+
+internal sealed partial class HostBackupService
+{
+    private const int SafetyKeep = 3;
+
+    public async Task<HostRestoreResult> RestoreAsync(HostRestoreRequest request, CancellationToken token)
+    {
+        if (string.IsNullOrWhiteSpace(request.RepositoryPassword) || string.IsNullOrWhiteSpace(request.SourcePassword))
+            throw new InvalidDataException("The repository password is empty.");
+        var started = Stopwatch.StartNew();
+        var localRepository = Path.Combine(workspace.WorkspaceRoot, "backups", "restic");
+        Directory.CreateDirectory(localRepository);
+        var app = (await FindAppsAsync(token)).FirstOrDefault(item => item.AppId == request.AppId)
+            ?? throw new InvalidOperationException("This machine holds no data for that app. Deploy the app here first.");
+        if (app.DataFolder is null)
+        {
+            var folder = Path.Combine(workspace.DataRoot, app.AppId.ToString());
+            Directory.CreateDirectory(folder);
+            app = app with { DataFolder = folder };
+        }
+        var local = new Dictionary<string, string> { ["RESTIC_PASSWORD"] = request.RepositoryPassword };
+        if (request.Storage is { } storage) await PullFromBucketAsync(app, request, storage, localRepository, token);
+        var restored = await LatestSnapshotAsync(app, localRepository, local, token);
+        var safety = await RestoreWhileStoppedAsync(app, localRepository, local, token);
+        return new(safety, restored, (int)started.Elapsed.TotalSeconds);
+    }
+
+    private async Task PullFromBucketAsync(AppSources app, HostRestoreRequest request, BackupStorageAccess storage, string localRepository, CancellationToken token)
+    {
+        var bucket = $"s3:{storage.Endpoint.TrimEnd('/')}/{storage.Bucket}/runner-{request.SourceRunnerId:N}";
+        var environment = new Dictionary<string, string>
+        {
+            ["RESTIC_PASSWORD"] = request.RepositoryPassword,
+            ["RESTIC_FROM_PASSWORD"] = request.SourcePassword,
+            ["AWS_ACCESS_KEY_ID"] = storage.AccessKey,
+            ["AWS_SECRET_ACCESS_KEY"] = storage.SecretKey,
+            ["AWS_DEFAULT_REGION"] = storage.Region
+        };
+        var check = await run(ResticArguments(FromRepository, app, localRepository, environment, ["cat", "config"], withSources: false, local: false, mountLocal: true), environment, token);
+        if (check.ExitCode != 0)
+        {
+            var init = await run(ResticArguments(FromRepository, app, localRepository, environment, ["init", "--copy-chunker-params", "--from-repo", bucket], withSources: false, local: false), environment, token);
+            if (init.ExitCode != 0) throw new InvalidOperationException("Could not create the local repository: " + Tail(init.Error));
+        }
+        var copy = await run(ResticArguments(FromRepository, app, localRepository, environment, ["copy", "--from-repo", bucket, "--tag", Tag(app), "latest"], withSources: false, local: false), environment, token);
+        if (copy.ExitCode != 0) throw new InvalidOperationException("Fetching the backup from storage failed: " + Tail(copy.Error));
+    }
+
+    private async Task<string> LatestSnapshotAsync(AppSources app, string localRepository, IReadOnlyDictionary<string, string> environment, CancellationToken token)
+    {
+        var listed = await run(ResticArguments(localRepository, app, localRepository, environment, ["snapshots", "--json", "--latest", "1", "--tag", Tag(app)], withSources: false, local: true), environment, token);
+        if (listed.ExitCode != 0) throw new InvalidOperationException("Could not read the backups of this app: " + Tail(listed.Error));
+        using var document = System.Text.Json.JsonDocument.Parse(listed.Output.Length == 0 ? "[]" : listed.Output);
+        var newest = document.RootElement.EnumerateArray().Select(item => item.TryGetProperty("short_id", out var id) ? id.GetString() : null).LastOrDefault(id => id is not null);
+        return newest ?? throw new InvalidOperationException("There is no backup of this app on this machine.");
+    }
+
+    private async Task<string> RestoreWhileStoppedAsync(AppSources app, string localRepository, IReadOnlyDictionary<string, string> environment, CancellationToken token)
+    {
+        var stopped = new List<string>();
+        InvalidOperationException? failure = null;
+        var safety = "";
+        try
+        {
+            foreach (var id in await ListContainersAsync(app.AppId, token))
+            {
+                var stop = await run(["stop", id], environment, token);
+                if (stop.ExitCode != 0) throw new InvalidOperationException("Could not stop the app for its restore: " + Tail(stop.Error));
+                stopped.Add(id);
+            }
+            safety = (await SnapshotLocalAsync(app, localRepository, environment, "safety-" + Tag(app), token)).Snapshot;
+            await ForgetAsync(app, localRepository, localRepository, SafetyKeep, environment, token, "safety-" + Tag(app));
+            var includes = Paths(app).SelectMany(path => new[] { "--include", path });
+            var restore = await run(ResticArguments(localRepository, app, localRepository, environment,
+                ["restore", "latest", "--tag", Tag(app), "--target", "/", "--delete", .. includes], withSources: true, local: true, writable: true), environment, token);
+            if (restore.ExitCode != 0) throw new InvalidOperationException("The restore failed; the safety backup of the current data is kept: " + Tail(restore.Error));
+        }
+        catch (InvalidOperationException exception) { failure = exception; }
+        var notResumed = new List<string>();
+        foreach (var id in stopped)
+        {
+            var started = await run(["start", id], environment, CancellationToken.None);
+            if (started.ExitCode != 0) notResumed.Add(Tail(started.Error));
+        }
+        if (notResumed.Count > 0)
+            throw new InvalidOperationException("Could not start the app again after its restore: " + string.Join("; ", notResumed) + (failure is null ? "" : " (" + failure.Message + ")"));
+        return failure is null ? safety : throw failure;
+    }
+}

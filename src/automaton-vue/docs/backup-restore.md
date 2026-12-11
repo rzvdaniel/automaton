@@ -85,6 +85,27 @@ On a new server the Runner's workspace volume has a different name. If the host 
 
 To move to a new server, install the same release there, copy a backup folder into `/opt/automaton-server/backups/nightly/`, restore it, and copy `/etc/automaton` if existing sessions and Runners must keep working.
 
+### Restore one app on its Runner
+
+A system administrator restores one app on the machine it runs on with `POST /api/admin/installation/backup-storage/apps/<app id>/restore` and a body such as `{"source": "local"}` (the default) or `{"source": "storage"}`. Optional `runnerId` picks the Runner when the app runs on several (otherwise its default one) and `fromRunnerId` the Runner whose off-site repository to read (default: the same Runner). The server sends the command to that Runner with the repository passwords; no app data passes through the server, and each call is recorded in the audit log. The Runner:
+
+1. for `storage`, fetches the newest snapshot of the app from the bucket into its local repository (storage access is sent only to Runners a system administrator owns or allowed);
+2. pauses the app;
+3. takes a safety backup of exactly the data the restore overwrites (the app's data folder and labeled volumes), tagged `safety-app-<app id>`, keeping the newest 3;
+4. restores the newest snapshot over it, removing files that were added after the backup, and resumes the app, also when the restore fails (the safety backup stays).
+
+The result names the safety snapshot and the restored one. Other apps are not touched. Backups made before restic (the `app-data` archives of a server backup) still restore with `restore.sh --app` as above.
+
+To bring an app back on a replacement machine, enroll the new Runner, deploy the app on it so its volumes exist, then restore with `{"source": "storage", "fromRunnerId": "<old Runner id>"}`. By hand, on the new machine with the old Runner's repository password (`RESTIC_PASSWORD`), the storage keys (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`) and restic 0.18:
+
+```bash
+export RESTIC_PASSWORD=... AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=...
+restic -r s3:<endpoint>/<bucket>/runner-<old Runner id without dashes> snapshots --tag app-<app id>
+restic -r s3:<endpoint>/<bucket>/runner-<old Runner id without dashes> restore latest --tag app-<app id> --target /restore
+```
+
+Then stop the app, copy `/restore/source/data` into the app's folder under the Runner workspace (`data/<app id>`) and each `/restore/source/volumes/<name>` into the volume of the same name, and start the app. Clear `/restore` afterwards, since it holds the app's data.
+
 ## Restore on a clean second server from an off-site archive
 
 Proven on a fresh server: install the same release (or newer) there, then:

@@ -10,7 +10,7 @@ namespace Automaton.Runner.Console.Services;
 /// after the app resumes. restic runs as a short-lived pinned container that mounts only the app's data (read-only) and the local
 /// repository; storage access and the repository password reach it through its environment only, never an argument or a file.
 /// </summary>
-internal sealed class HostBackupService(RunnerWorkspaceService workspace, HostBackupService.DockerRunner? docker = null, Func<string, long>? freeSpace = null, Func<string, string>? hostPath = null)
+internal sealed partial class HostBackupService(RunnerWorkspaceService workspace, HostBackupService.DockerRunner? docker = null, Func<string, long>? freeSpace = null, Func<string, string>? hostPath = null)
 {
     internal delegate Task<(int ExitCode, string Output, string Error)> DockerRunner(
         IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string> environment, CancellationToken token);
@@ -89,23 +89,26 @@ internal sealed class HostBackupService(RunnerWorkspaceService workspace, HostBa
         if (notResumed.Count > 0)
             throw new InvalidOperationException("Could not resume the app after its backup: " + string.Join("; ", notResumed) + (failure is null ? "" : " (" + failure.Message + ")"));
         if (failure is not null) throw failure;
-        await ForgetAsync(app, localRepository, localRepository, request.Keep, local, token);
+        await ForgetAsync(app, localRepository, localRepository, request.Keep, local, token, Tag(app));
         if (request.Storage is { } storage)
         {
             var bucket = $"s3:{storage.Endpoint.TrimEnd('/')}/{storage.Bucket}/runner-{request.RunnerId:N}";
             await CopyToBucketAsync(app, bucket, localRepository, environment, token);
-            await ForgetAsync(app, bucket, localRepository, request.Keep, environment, token);
+            await ForgetAsync(app, bucket, localRepository, request.Keep, environment, token, Tag(app));
         }
         return added;
     }
 
-    private async Task ForgetAsync(AppSources app, string repository, string localRepository, int keep, IReadOnlyDictionary<string, string> environment, CancellationToken token)
+    private async Task ForgetAsync(AppSources app, string repository, string localRepository, int keep, IReadOnlyDictionary<string, string> environment, CancellationToken token, string tag)
     {
-        var forget = await run(ResticArguments(repository, app, localRepository, environment, ["forget", "--tag", Tag(app), "--group-by", "tags", "--keep-last", keep.ToString(), "--prune"], withSources: false, local: repository == localRepository), environment, token);
+        var forget = await run(ResticArguments(repository, app, localRepository, environment, ["forget", "--tag", tag, "--group-by", "tags", "--keep-last", keep.ToString(), "--prune"], withSources: false, local: repository == localRepository), environment, token);
         if (forget.ExitCode != 0) throw new InvalidOperationException("Cleaning up old backups failed: " + Tail(forget.Error));
     }
 
     private async Task<long> BackUpLocalAsync(AppSources app, string localRepository, IReadOnlyDictionary<string, string> environment, CancellationToken token)
+        => (await SnapshotLocalAsync(app, localRepository, environment, Tag(app), token)).Added;
+
+    private async Task<(long Added, string Snapshot)> SnapshotLocalAsync(AppSources app, string localRepository, IReadOnlyDictionary<string, string> environment, string tag, CancellationToken token)
     {
         var check = await run(ResticArguments(localRepository, app, localRepository, environment, ["cat", "config"], withSources: false, local: true), environment, token);
         if (check.ExitCode != 0)
@@ -113,9 +116,9 @@ internal sealed class HostBackupService(RunnerWorkspaceService workspace, HostBa
             var init = await run(ResticArguments(localRepository, app, localRepository, environment, ["init"], withSources: false, local: true), environment, token);
             if (init.ExitCode != 0) throw new InvalidOperationException("Could not open or create the backup repository: " + Tail(init.Error));
         }
-        var backup = await run(ResticArguments(localRepository, app, localRepository, environment, ["backup", "--json", "--tag", Tag(app), .. Paths(app)], withSources: true, local: true), environment, token);
+        var backup = await run(ResticArguments(localRepository, app, localRepository, environment, ["backup", "--json", "--tag", tag, .. Paths(app)], withSources: true, local: true), environment, token);
         if (backup.ExitCode != 0) throw new InvalidOperationException("The backup failed: " + Tail(backup.Error));
-        return DataAdded(backup.Output);
+        return (DataAdded(backup.Output), SnapshotId(backup.Output));
     }
 
     private async Task CopyToBucketAsync(AppSources app, string bucket, string localRepository, IReadOnlyDictionary<string, string> environment, CancellationToken token)
@@ -135,17 +138,17 @@ internal sealed class HostBackupService(RunnerWorkspaceService workspace, HostBa
         => [.. (app.DataFolder is null ? [] : new[] { SourceData }), .. app.Volumes.Select(name => SourceVolumes + "/" + name)];
 
     private IReadOnlyList<string> ResticArguments(string repository, AppSources app, string localRepository, IReadOnlyDictionary<string, string> environment,
-        IReadOnlyList<string> command, bool withSources, bool local)
+        IReadOnlyList<string> command, bool withSources, bool local, bool writable = false, bool mountLocal = false)
     {
         var arguments = new List<string> { "run", "--rm", "--name", "automaton-backup-" + Guid.NewGuid().ToString("N") };
         if (local) arguments.AddRange(["--network", "none"]);
         foreach (var name in environment.Keys) arguments.AddRange(["-e", name]);
-        var usesLocalRepository = local || command.Contains("--from-repo");
+        var usesLocalRepository = local || mountLocal || command.Contains("--from-repo");
         if (usesLocalRepository) arguments.AddRange(["-v", $"{mapPath(localRepository)}:{FromRepository}"]);
         if (withSources)
         {
-            if (app.DataFolder is not null) arguments.AddRange(["-v", $"{mapPath(app.DataFolder)}:{SourceData}:ro"]);
-            foreach (var name in app.Volumes) arguments.AddRange(["-v", $"{name}:{SourceVolumes}/{name}:ro"]);
+            if (app.DataFolder is not null) arguments.AddRange(["-v", $"{mapPath(app.DataFolder)}:{SourceData}{(writable ? "" : ":ro")}"]);
+            foreach (var name in app.Volumes) arguments.AddRange(["-v", $"{name}:{SourceVolumes}/{name}{(writable ? "" : ":ro")}"]);
         }
         var target = local ? FromRepository : repository;
         arguments.AddRange(["--entrypoint", "restic", ResticImage, "-r", target, .. command]);
@@ -184,7 +187,11 @@ internal sealed class HostBackupService(RunnerWorkspaceService workspace, HostBa
 
     private static bool IsSafeName(string name) => name.Length > 0 && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.');
 
-    internal static long DataAdded(string output)
+    internal static string SnapshotId(string output) => SummaryField(output, "snapshot_id")?.GetString() ?? "";
+
+    internal static long DataAdded(string output) => SummaryField(output, "data_added")?.GetInt64() ?? 0;
+
+    private static JsonElement? SummaryField(string output, string name)
     {
         foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Reverse())
         {
@@ -192,11 +199,11 @@ internal sealed class HostBackupService(RunnerWorkspaceService workspace, HostBa
             {
                 using var document = JsonDocument.Parse(line);
                 if (document.RootElement.TryGetProperty("message_type", out var type) && type.GetString() == "summary"
-                    && document.RootElement.TryGetProperty("data_added", out var bytes)) return bytes.GetInt64();
+                    && document.RootElement.TryGetProperty(name, out var value)) return value.Clone();
             }
             catch (JsonException) { }
         }
-        return 0;
+        return null;
     }
 
     private static string Tail(string text) => text.Length <= 500 ? text.Trim() : text[^500..].Trim();

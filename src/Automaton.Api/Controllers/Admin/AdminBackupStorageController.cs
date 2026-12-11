@@ -12,7 +12,7 @@ namespace Automaton.Api.Controllers.Admin;
 [Route("api/admin/installation/backup-storage")]
 [Authorize(Roles = UserRole.SystemAdministrator)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class AdminBackupStorageController(BackupStorageSettings settings, ServerBackupRunner runner, IAuditEventService audit) : ControllerBase
+public sealed class AdminBackupStorageController(BackupStorageSettings settings, ServerBackupRunner runner, AppRestoreRunner restorer, IAuditEventService audit) : ControllerBase
 {
     [HttpGet]
     public async Task<IActionResult> Get(CancellationToken token)
@@ -50,6 +50,19 @@ public sealed class AdminBackupStorageController(BackupStorageSettings settings,
         return await runner.RunAsync(DateTime.UtcNow, token)
             ? Ok(await settings.GetResultsAsync(token))
             : Conflict(new { message = "A backup is already running." });
+    }
+
+    public sealed record RestoreAppBody(Guid? RunnerId, string? Source, Guid? FromRunnerId);
+
+    [HttpPost("apps/{appId:guid}/restore")]
+    public async Task<IActionResult> RestoreApp(Guid appId, [FromBody] RestoreAppBody body, CancellationToken token)
+    {
+        var source = body.Source?.ToLowerInvariant() switch { "local" or null => AppRestoreSource.Local, "storage" => AppRestoreSource.Storage, _ => (AppRestoreSource?)null };
+        if (source is null) return BadRequest(new { message = "Source must be local or storage." });
+        await Audit(AuditEventTypes.AppDataRestoreStarted, AuditActions.Started, "An app's data restore from a backup was started",
+            new { AppId = appId, body.RunnerId, Source = source.ToString(), body.FromRunnerId }, token);
+        var outcome = await restorer.RestoreAsync(appId, body.RunnerId, source.Value, body.FromRunnerId, token);
+        return outcome.Accepted ? Ok(outcome.Result) : Conflict(new { message = outcome.Error });
     }
 
     private Task Audit(string type, string action, string message, object? metadata, CancellationToken token)

@@ -21,7 +21,7 @@ public sealed class ServerBackupRunner(ApplicationDbContext db, BackupStorageSet
     IBackupObjectStore store, IConfiguration configuration, ILogger<ServerBackupRunner> logger)
 {
         private static readonly TimeSpan RunLimit = TimeSpan.FromHours(2);
-    private static readonly SemaphoreSlim OneAtATime = new(1, 1);
+    internal static readonly SemaphoreSlim OneAtATime = new(1, 1);
 
     /// <summary>Returns false when a run is already going.</summary>
     public async Task<bool> RunAsync(DateTime now, CancellationToken token)
