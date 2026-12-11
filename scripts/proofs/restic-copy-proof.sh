@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Proof for #2428: the bucket snapshot is the local snapshot (restic copy), even when the app's files change in between.
-# Usage: restic-copy-proof.sh [env-file]   (default ~/.config/automaton-test/r2.env; test bucket only)
 set -uo pipefail
 
 IMAGE=docker.io/restic/restic:0.18.1@sha256:39d9072fb5651c80d75c7a811612eb60b4c06b32ffe87c2e9f3c7222e1797e76
