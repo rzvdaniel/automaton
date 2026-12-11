@@ -47,6 +47,7 @@ internal sealed class AppActionCommandExecutor(AppActionExecutionService executi
             "host-exec" => await (hostExec ?? throw new InvalidOperationException("Host commands are unavailable.")).RunAsync(command.Read<HostExecRequest>(), token),
             "host-backup" => await (hostBackup ?? throw new InvalidOperationException("Host backup is unavailable.")).RunAsync(command.Read<HostBackupRequest>(), token),
             "host-restore" => await (hostBackup ?? throw new InvalidOperationException("Host backup is unavailable.")).RestoreAsync(command.Read<HostRestoreRequest>(), token),
+            "host-restore-drill" => await (hostBackup ?? throw new InvalidOperationException("Host backup is unavailable.")).DrillAsync(command.Read<HostDrillRequest>(), token),
             "disk-report" => await (hostCleanup ?? throw new InvalidOperationException("Host cleanup is unavailable."))
                 .DiskReportAsync(token),
             _ => throw new InvalidDataException("Unknown App Action command.")

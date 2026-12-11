@@ -214,4 +214,55 @@ public sealed class HostBackupServiceTests
     public void RestoreRefusesAnAppThisMachineDoesNotHold()
         => Assert.ThrowsAsync<InvalidOperationException>(() => new HostBackupService(new(), (args, env, _) => Task.FromResult(Reply(args)), _ => long.MaxValue, p => p)
             .RestoreAsync(new(Guid.NewGuid(), Guid.NewGuid(), "pw", null, Guid.NewGuid(), "pw"), default));
+
+    private (HostBackupService Service, List<IReadOnlyList<string>> Calls) DrillService(int checkExit, int restoreExit, bool writeFile)
+    {
+        Directory.CreateDirectory(Path.Combine(root, "backups", "restic"));
+        var calls = new List<IReadOnlyList<string>>();
+        var snapshots = $"[{{\"time\":\"2026-01-02T00:00:00Z\",\"tags\":[\"app-{App:D}\"]}},{{\"time\":\"2026-01-01T00:00:00Z\",\"tags\":[\"app-{Guid.NewGuid():D}\"]}}]";
+        var service = new HostBackupService(new(), (args, env, _) =>
+        {
+            calls.Add(args);
+            if (args[0] != "run") return Task.FromResult((0, "", ""));
+            if (args.Contains("check")) return Task.FromResult((checkExit, "", "damaged"));
+            if (args.Contains("snapshots")) return Task.FromResult((0, snapshots, ""));
+            if (args.Contains("restore"))
+            {
+                var mount = args.Single(a => a.EndsWith(":/drill"));
+                if (writeFile) File.WriteAllText(Path.Combine(mount[..mount.LastIndexOf(":/drill")], "f.txt"), "x");
+                return Task.FromResult((restoreExit, "", "restore broke"));
+            }
+            return Task.FromResult((0, "", ""));
+        }, _ => long.MaxValue, p => p);
+        return (service, calls);
+    }
+
+    [Test]
+    public async Task DrillChecksTheRepositoryRestoresTheNewestAppIntoAThrowawayFolderAndRemovesIt()
+    {
+        var (service, calls) = DrillService(0, 0, true);
+        var result = await service.DrillAsync(new(Guid.NewGuid(), "pw"), default);
+        Assert.That(result.AppsInRepository, Is.EqualTo(2));
+        Assert.That(result.AppRestored, Is.EqualTo(App));
+        Assert.That(result.FilesRestored, Is.EqualTo(1));
+        Assert.That(calls.Any(c => c.Contains("--delete")), Is.False);
+        Assert.That(Directory.GetDirectories(Path.Combine(root, "backups"), "drill-*"), Is.Empty);
+    }
+
+    [Test]
+    public void DrillFailsWhenTheRepositoryCheckFails()
+    {
+        var (service, _) = DrillService(1, 0, true);
+        Assert.That(async () => await service.DrillAsync(new(Guid.NewGuid(), "pw"), default), Throws.TypeOf<InvalidOperationException>().With.Message.Contains("check failed"));
+    }
+
+    [Test]
+    public void DrillFailsWhenTheRestoreFailsOrProducesNothing_AndStillRemovesTheFolder()
+    {
+        var (broken, _) = DrillService(0, 1, false);
+        Assert.That(async () => await broken.DrillAsync(new(Guid.NewGuid(), "pw"), default), Throws.TypeOf<InvalidOperationException>());
+        var (empty, _) = DrillService(0, 0, false);
+        Assert.That(async () => await empty.DrillAsync(new(Guid.NewGuid(), "pw"), default), Throws.TypeOf<InvalidOperationException>().With.Message.Contains("no files"));
+        Assert.That(Directory.GetDirectories(Path.Combine(root, "backups"), "drill-*"), Is.Empty);
+    }
 }

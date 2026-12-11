@@ -17,6 +17,7 @@ internal sealed partial class HostBackupService(RunnerWorkspaceService workspace
 
     internal const string ResticImage = "docker.io/restic/restic:0.18.1@sha256:39d9072fb5651c80d75c7a811612eb60b4c06b32ffe87c2e9f3c7222e1797e76";
     internal const string FromRepository = "/repository";
+    internal const string DrillTarget = "/drill";
     internal const string SourceData = "/source/data";
     internal const string SourceVolumes = "/source/volumes";
     internal const long SpareBytes = 1L << 30;
@@ -142,13 +143,14 @@ internal sealed partial class HostBackupService(RunnerWorkspaceService workspace
         => [.. (app.DataFolder is null ? [] : new[] { SourceData }), .. app.Volumes.Select(name => SourceVolumes + "/" + name)];
 
     private IReadOnlyList<string> ResticArguments(string repository, AppSources app, string localRepository, IReadOnlyDictionary<string, string> environment,
-        IReadOnlyList<string> command, bool withSources, bool local, bool writable = false, bool mountLocal = false)
+        IReadOnlyList<string> command, bool withSources, bool local, bool writable = false, bool mountLocal = false, string? scratch = null)
     {
         var arguments = new List<string> { "run", "--rm", "--name", "automaton-backup-" + Guid.NewGuid().ToString("N") };
         if (local) arguments.AddRange(["--network", "none"]);
         foreach (var name in environment.Keys) arguments.AddRange(["-e", name]);
         var usesLocalRepository = local || mountLocal || command.Contains("--from-repo");
         if (usesLocalRepository) arguments.AddRange(PathMount(localRepository, FromRepository, readOnly: false));
+        if (scratch is not null) arguments.AddRange(PathMount(scratch, DrillTarget, readOnly: false));
         if (withSources)
         {
             if (app.DataFolder is not null) arguments.AddRange(PathMount(app.DataFolder, SourceData, readOnly: !writable));

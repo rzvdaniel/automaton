@@ -19,6 +19,8 @@ public sealed record RunnerBackupResult(Guid RunnerId, string RunnerName, DateTi
 
 public sealed record ServerArchiveResult(DateTime FinishedAtUtc, string Outcome, string? Archive, string? Message, string? Destination = null, bool OffSite = false);
 
+public sealed record RestoreDrillResult(Guid RunnerId, string RunnerName, DateTime FinishedAtUtc, string Outcome, int AppsInRepository, int AppsRestored, int FilesRestored, int Seconds, string? Error);
+
 public sealed record UnreportedMachine(Guid RunnerId, string RunnerName);
 
 public sealed record BackupResults(IReadOnlyList<RunnerBackupResult> Runners, ServerArchiveResult? Server, IReadOnlyList<UnreportedMachine> Unreported);
@@ -41,6 +43,7 @@ public sealed class BackupStorageSettings(ApplicationDbContext db, IDataProtecti
     private const string PasswordPrefix = "Backup.RunnerPassword.";
     private const string ResultPrefix = "Backup.Result.";
     private const string ServerResultKey = "Backup.Result.server";
+    private const string DrillPrefix = "Backup.Drill.";
     private const string SeenKey = "Backup.LastSeenAttempt";
     private const string AllowedKey = "Backup.AllowedRunners";
     private const string FolderKey = "Backup.ServerFolder";
@@ -113,6 +116,18 @@ public sealed class BackupStorageSettings(ApplicationDbContext db, IDataProtecti
 
     public async Task SaveResultAsync(RunnerBackupResult result, CancellationToken token)
         => await UpsertAsync(ResultPrefix + result.RunnerId.ToString("N"), JsonSerializer.Serialize(result), "Latest backup result of one Runner.", token);
+
+    public async Task SaveDrillAsync(RestoreDrillResult result, CancellationToken token)
+        => await UpsertAsync(DrillPrefix + result.RunnerId.ToString("N"), JsonSerializer.Serialize(result), "Latest restore drill result of one Runner.", token);
+
+    public async Task<IReadOnlyList<RestoreDrillResult>> GetDrillsAsync(CancellationToken token)
+    {
+        var rows = await db.Settings.AsNoTracking().Where(item => item.Key.StartsWith(DrillPrefix)).ToListAsync(token);
+        var stored = rows.Select(row => JsonSerializer.Deserialize<RestoreDrillResult>(row.Value)!).ToDictionary(item => item.RunnerId);
+        var machines = await BackedUpMachines().Select(item => new UnreportedMachine(item.Id, item.Name)).ToListAsync(token);
+        return machines.Where(machine => stored.ContainsKey(machine.RunnerId)).Select(machine => stored[machine.RunnerId] with { RunnerName = machine.RunnerName })
+            .OrderBy(item => item.RunnerName).ToList();
+    }
 
     public async Task SaveServerResultAsync(ServerArchiveResult result, CancellationToken token)
         => await UpsertAsync(ServerResultKey, JsonSerializer.Serialize(result), "Latest backup result of the server's own archive.", token);

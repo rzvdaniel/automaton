@@ -376,6 +376,7 @@ internal static class ApiMessagingRegistration
         services.AddSupervisedHostedService<ServerMaintenanceHistoryRecorder>();
         services.AddScoped<Automaton.Api.ServerBackup.BackupStorageSettings>();
         services.AddScoped<Automaton.Api.ServerBackup.ServerBackupRunner>();
+        services.AddScoped<Automaton.Api.ServerBackup.RestoreDrillRunner>();
         services.AddScoped<Automaton.Api.ServerBackup.AppRestoreRunner>();
         services.AddSingleton<Automaton.Api.ServerBackup.IBackupObjectStore, Automaton.Api.ServerBackup.S3ObjectStore>();
         services.AddBackupStorageClient();

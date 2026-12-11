@@ -12,7 +12,7 @@ namespace Automaton.Api.Controllers.Admin;
 [Route("api/admin/installation/backup-storage")]
 [Authorize(Roles = UserRole.SystemAdministrator)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class AdminBackupStorageController(BackupStorageSettings settings, ServerBackupRunner runner, AppRestoreRunner restorer, IAuditEventService audit) : ControllerBase
+public sealed class AdminBackupStorageController(BackupStorageSettings settings, ServerBackupRunner runner, AppRestoreRunner restorer, RestoreDrillRunner drills, IAuditEventService audit) : ControllerBase
 {
     [HttpGet]
     public async Task<IActionResult> Get(CancellationToken token)
@@ -50,6 +50,18 @@ public sealed class AdminBackupStorageController(BackupStorageSettings settings,
         return await runner.RunAsync(DateTime.UtcNow, token)
             ? Ok(await settings.GetResultsAsync(token))
             : Conflict(new { message = "A backup is already running." });
+    }
+
+    [HttpGet("drills")]
+    public async Task<IActionResult> Drills(CancellationToken token) => Ok(await settings.GetDrillsAsync(token));
+
+    [HttpPost("drills/run")]
+    public async Task<IActionResult> RunDrills(CancellationToken token)
+    {
+        await Audit(AuditEventTypes.BackupRunStarted, AuditActions.Started, "Restore drills were started by hand", null, token);
+        return await drills.RunAsync(DateTime.UtcNow, TimeSpan.Zero, token)
+            ? Ok(await settings.GetDrillsAsync(token))
+            : Conflict(new { message = "A backup or restore test is already running." });
     }
 
     [HttpGet("removed-runners")]
