@@ -22,7 +22,7 @@ async function measure(page: Page) {
 test('Install page value boxes and help popup at 1920, 1140 and 360px', async ({ browser }) => {
   const page = await signIn(browser, 'ADMIN')
   await goTo(page, '/apps/catalog')
-  const link = page.getByRole('link', { name: /^Install (Vaultwarden|Backup Warden)$/ })
+  const link = page.getByRole('link', { name: /^Install / })
   await link.first().waitFor({ timeout: 20_000 })
   const vault = page.getByRole('link', { name: 'Install Vaultwarden' })
   await ((await vault.count()) ? vault : link).first().click()

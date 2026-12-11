@@ -8,7 +8,7 @@ const dir = process.env.AUTOMATON_SMOKE_DIR || 'smoke-results'
 test('Install page Secrets tab shows secrets with an empty filter and no password input', async ({ browser }) => {
   const page = await signIn(browser, 'ADMIN')
   await goTo(page, '/apps/catalog')
-  const link = page.getByRole('link', { name: 'Install Backup Warden' })
+  const link = page.getByRole('link', { name: /^Install / }).first()
   await link.waitFor({ timeout: 20_000 })
   await link.click()
   await page.waitForURL(/\/apps\/install/, { timeout: 20_000 })

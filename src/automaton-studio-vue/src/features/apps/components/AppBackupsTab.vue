@@ -5,14 +5,12 @@ import Message from 'primevue/message'
 import { RouterLink } from 'vue-router'
 import { installService } from '@/features/install/services/install.service'
 import type { InstallationBackup, InstallationBackupStatus } from '@/features/install/types/install.types'
-import { appsService } from '../services/apps.service'
 
 const props = defineProps<{ appId: string; appName: string }>()
 
-const OFFSITE_CATALOG_ID = 'offsite-backup'
 const status = ref<InstallationBackupStatus | null>(null)
 const loadError = ref<string | null>(null)
-const offsiteInstalled = ref<boolean | null>(null)
+const offsiteConfigured = ref<boolean | null>(null)
 const openBackup = ref<string | null>(null)
 const typed = ref('')
 const restoring = ref(false)
@@ -46,10 +44,9 @@ onMounted(async () => {
     loadError.value = 'Backup status could not be loaded.'
   }
   try {
-    const catalog = await appsService.getCatalog(false, { installed: true, pageSize: 100 })
-    offsiteInstalled.value = catalog.apps.some((entry) => entry.id === OFFSITE_CATALOG_ID && !!entry.installedAppId)
+    offsiteConfigured.value = (await installService.getBackupStorage()).configured
   } catch {
-    offsiteInstalled.value = null
+    offsiteConfigured.value = null
   }
 })
 onBeforeUnmount(() => { gone = true; if (timer) clearTimeout(timer) })
@@ -112,8 +109,8 @@ async function watchRestore(backupName: string) {
           </div>
           <div class="tile" data-testid="tile-offsite">
             <span class="muted">Off-site copy</span>
-            <b>{{ offsiteInstalled ? 'Set up' : offsiteInstalled === false ? 'Not set up' : 'Unknown' }}</b>
-            <RouterLink v-if="offsiteInstalled === false" to="/apps/catalog" class="muted">Install Offsite Backup</RouterLink>
+            <b>{{ offsiteConfigured ? 'Set up' : offsiteConfigured === false ? 'Not set up' : 'Unknown' }}</b>
+            <RouterLink v-if="offsiteConfigured === false" to="/backups" class="muted">Set up backup storage</RouterLink>
           </div>
           <div class="tile" data-testid="tile-next">
             <span class="muted">Next backup</span>
