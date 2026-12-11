@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Round trip for the app-data part of backup.sh and restore.sh against real Docker volumes (needs a Docker daemon;
+# Restoring an old-layout app-data backup with restore.sh against real Docker volumes (needs a Docker daemon;
 # runs as any user in the docker group). Creates volumes named e2e-test-*, never touches other volumes, removes its own.
 #   scripts/tests/backup-app-data-test.sh
 set -euo pipefail
@@ -31,7 +31,6 @@ chmod +x "$work/bin/docker"
 export PATH="$work/bin:$PATH"
 
 extract() { sed -n '/^# app-data:begin/,/^# app-data:end/p' "$1"; }
-source <(extract "$repo/docker/install/backup.sh")
 source <(extract "$repo/docker/install/restore.sh")
 
 docker volume create --label automaton.resource=machine-workspace-volume "$web_volume" >/dev/null
@@ -42,14 +41,13 @@ docker run --rm -v "$compose_volume:/v" "$helper" sh -c 'echo compose-file > /v/
 docker run -d --name "$tag-web" --label "com.automaton.app-id=$app" "$helper" sleep 600 >/dev/null
 docker run -d --name "$tag-compose" --label "com.docker.compose.project=$tag" "$helper" sleep 600 >/dev/null
 
-mkdir "$work/backup"
-backup_app_data "$work/backup" "$helper" automaton-server-test
+mkdir -p "$work/backup/app-data"
 manifest="$work/backup/app-data/manifest.tsv"
-[[ $(wc -l < "$manifest") == 3 ]] || fail "expected 3 archives (2 web apps, 1 compose volume), got: $(cat "$manifest")"
-grep -q "^web.$app." "$manifest" || fail 'web app missing from manifest'
-grep -q "^compose.$tag." "$manifest" || fail 'compose volume missing from manifest'
-grep -q 'not-a-guid' "$manifest" && fail 'a non-app directory was backed up as an app'
-[[ $(docker inspect -f '{{.State.Paused}}' "$tag-web") == false && $(docker inspect -f '{{.State.Paused}}' "$tag-compose") == false ]] || fail 'containers were left paused'
+n=0
+archive() { n=$((n + 1)); docker run --rm --user 0:0 --entrypoint sh -v "$1:/v:ro" "$helper" -c "tar -C /v/$2 -cf - ." | gzip > "$work/backup/app-data/$n.tar.gz"; }
+archive "$web_volume" "workspace/data/$app"; printf 'web\t%s\t%s\tworkspace/data/%s\t%s.tar.gz\n' "$app" "$web_volume" "$app" "$n" >> "$manifest"
+archive "$web_volume" "workspace/data/$other_app"; printf 'web\t%s\t%s\tworkspace/data/%s\t%s.tar.gz\n' "$other_app" "$web_volume" "$other_app" "$n" >> "$manifest"
+archive "$compose_volume" .; printf 'compose\t%s\t%s\tuploads\t%s.tar.gz\n' "$tag" "$compose_volume" "$n" >> "$manifest"
 
 # Wipe everything, then a full restore (the compose volume is deleted entirely).
 docker run --rm -v "$web_volume:/v" "$helper" sh -c 'rm -rf /v/workspace/data/*'
@@ -87,6 +85,7 @@ restore_app_data '' "$helper" "$work/empty" || fail 'a full restore of a backup 
 printf 'web\t%s\t/etc\t.\t1.tar.gz\n' "$app" > "$work/bad/app-data/manifest.tsv"
 restore_app_data '' "$helper" "$work/bad" >/dev/null 2>&1 && fail 'a manifest with a host path was accepted'
 # Apps on a Runner of another machine are listed and named in the warnings; apps on a local Runner are not.
+app_guid='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 source <(sed -n '/^# remote-apps:begin/,/^# remote-apps:end/p' "$repo/docker/install/backup.sh")
 mkdir "$work/remote"
 docker volume create --label automaton.resource=machine-workspace-volume --label automaton.installation-id=local-install "$tag-remote-ws" >/dev/null
