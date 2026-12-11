@@ -44,6 +44,7 @@ public sealed class TwoFactorResetEntryPointTests
         collection.AddSingleton<ITwoFactorAudit>(audit);
         collection.AddSingleton<ITwoFactorSecretProtector, Protector>();
         collection.AddScoped<TwoFactorReset>();
+        collection.AddScoped<TwoFactorSecretCheck>();
         collection.AddScoped<TwoFactorEnrolment>();
         services = collection.BuildServiceProvider();
 
@@ -141,6 +142,62 @@ public sealed class TwoFactorResetEntryPointTests
         Assert.That(program.IndexOf("RunAsync()", StringComparison.Ordinal), Is.GreaterThan(branch));
     }
 
+    [Test]
+    public async Task SecretCheck_WithTheRightKeys_ReportsAllReadableAndPrintsCountsOnly()
+    {
+        var output = new StringWriter();
+
+        var exit = await HostTwoFactorSecretCheck.RunAsync(services, output, default);
+
+        Assert.That(exit, Is.EqualTo(0));
+        Assert.That(output.ToString().Trim(), Is.EqualTo("two-factor secrets readable: 2 of 2"));
+    }
+
+    [Test]
+    public async Task SecretCheck_WithDifferentKeys_FailsWithACountAndLeaksNothing()
+    {
+        Protector.Broken = true;
+        try
+        {
+            var output = new StringWriter();
+
+            var exit = await HostTwoFactorSecretCheck.RunAsync(services, output, default);
+
+            Assert.That(exit, Is.EqualTo(1));
+            var text = output.ToString().Trim();
+            Assert.That(text, Is.EqualTo("two-factor secrets readable: 0 of 2"));
+            Assert.That(text, Does.Not.Contain("p:").And.Not.Contain("example.com"));
+        }
+        finally
+        {
+            Protector.Broken = false;
+        }
+    }
+
+    [Test]
+    public async Task SecretCheck_WithNobodyEnrolled_PassesWithZeroOfZero()
+    {
+        await using (var scope = services.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<ApplicationDbContext>().UserTwoFactors.ExecuteDeleteAsync();
+        var output = new StringWriter();
+
+        var exit = await HostTwoFactorSecretCheck.RunAsync(services, output, default);
+
+        Assert.That(exit, Is.EqualTo(0));
+        Assert.That(output.ToString().Trim(), Is.EqualTo("two-factor secrets readable: 0 of 0"));
+    }
+
+    [Test]
+    public void SecretCheckArguments_AreRecognisedAndHandledBeforeTheWebServer()
+    {
+        Assert.That(HostTwoFactorSecretCheck.TryParse(["check-two-factor-secrets"]), Is.True);
+        Assert.That(HostTwoFactorSecretCheck.TryParse(["reset-two-factor"]), Is.False);
+        var program = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src", "Automaton.Api", "Program.cs"));
+        var branch = program.IndexOf("return await HostTwoFactorSecretCheck.RunAsync", StringComparison.Ordinal);
+        Assert.That(branch, Is.GreaterThan(0));
+        Assert.That(program.IndexOf("InitializeAutomatonApiAsync", StringComparison.Ordinal), Is.GreaterThan(branch));
+    }
+
     private async Task<IActionResult> Reset(Guid target, Guid actor, string code)
     {
         await using var scope = services.CreateAsyncScope();
@@ -234,7 +291,10 @@ public sealed class TwoFactorResetEntryPointTests
 
     private sealed class Protector : ITwoFactorSecretProtector
     {
+        public static bool Broken { get; set; }
         public string Protect(string plainText) => "p:" + plainText;
-        public string Unprotect(string protectedText) => protectedText["p:".Length..];
+
+        public string Unprotect(string protectedText)
+            => Broken ? throw new InvalidOperationException("wrong key") : protectedText["p:".Length..];
     }
 }

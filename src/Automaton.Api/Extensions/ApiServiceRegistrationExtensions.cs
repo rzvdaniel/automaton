@@ -369,6 +369,8 @@ internal static class ApiMessagingRegistration
         services.AddScoped<AdminUserProvisioningService>();
         services.AddScoped<IExecutionSecretGrantService, ExecutionSecretGrantService>();
         services.AddSupervisedHostedService<SecretGrantCleanupService>();
+        services.AddScoped<BackupAlertService>();
+        services.AddHostedService<BackupAlertMonitor>();
         services.AddSupervisedHostedService<HostExecSweepService>();
         services.AddScoped<ServerMaintenanceHistory>();
         services.AddSupervisedHostedService<ServerMaintenanceHistoryRecorder>();

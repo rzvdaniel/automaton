@@ -45,7 +45,7 @@ while (($#)); do
         --admin-email) admin_email="${2:?Missing administrator email}"; shift 2 ;;
         --dns-wait-minutes) dns_wait_minutes="${2:?Missing minutes}"; [[ "$dns_wait_minutes" =~ ^[0-9]+$ ]] || { echo '--dns-wait-minutes needs a number.' >&2; exit 1; }; shift 2 ;;
         --status) status_only=true; shift ;;
-        --help) printf '%s\n' 'Usage: sudo bash install-automaton.sh [--version server-vVERSION] [--domain example.com] [--email admin@example.com]' 'Installs Docker Engine and Compose automatically on Ubuntu and Debian if missing (elsewhere, install Docker first). Existing Docker installations are preserved.' 'Without --version, a standalone installer selects the latest stable public server release; an extracted bundle installs its own version.' 'Optional: --install-dir PATH --config-dir PATH --public-ip ADDRESS --configure-only --status --quiet (do not print the setup link; read it from the secrets/setup-token file)' '--unattended also connects a Runner named main on this server; --no-runner skips it' 'Requires x86_64 Linux with systemd, public DNS and ports 80/443/5671. Optional --tls-mode cloudflare (Cloudflare DNS token) or delegated (one NS record, port 53; no token) enables wildcard certificates. --tls-mode custom --cert-file PEM --key-file PEM installs your own certificate (no Let'\''s Encrypt).' 'Switch an installed server: sudo bash /opt/automaton-server/install.sh --switch-tls --tls-mode cloudflare|delegated|http [--cloudflare-token-file PATH] (token via hidden prompt or AUTOMATON_CLOUDFLARE_TOKEN otherwise)'; exit 0 ;;
+        --help) printf '%s\n' 'Usage: sudo bash install-automaton.sh [--version server-vVERSION] [--domain example.com] [--email admin@example.com]' 'Installs Docker Engine and Compose automatically on Ubuntu and Debian if missing (elsewhere, install Docker first). Existing Docker installations are preserved.' 'Without --version, a standalone installer selects the latest stable public server release; an extracted bundle installs its own version.' 'Optional: --install-dir PATH --config-dir PATH --public-ip ADDRESS --configure-only --status --quiet (do not print the setup link; read it from the secrets/setup-token file)' 'Also connects a Runner named main on this server: asks for the administrator email (or use --admin-email) and makes a one-time password link; --no-runner skips it; --unattended never asks' 'Requires x86_64 Linux with systemd, public DNS and ports 80/443/5671. Optional --tls-mode cloudflare (Cloudflare DNS token) or delegated (one NS record, port 53; no token) enables wildcard certificates. --tls-mode custom --cert-file PEM --key-file PEM installs your own certificate (no Let'\''s Encrypt).' 'Switch an installed server: sudo bash /opt/automaton-server/install.sh --switch-tls --tls-mode cloudflare|delegated|http [--cloudflare-token-file PATH] (token via hidden prompt or AUTOMATON_CLOUDFLARE_TOKEN otherwise)'; exit 0 ;;
         *) printf 'Unknown option: %s\n' "$1" >&2; exit 1 ;;
     esac
 done
@@ -405,8 +405,12 @@ if [[ -n "$traefik_before" && "$traefik_before" == "$("${compose[@]}" ps -q trae
 fi
 # Validate actual public HTTPS/API routing as well as container health.
 verify_https
-# Unattended: create the first administrator with a password nobody sees, then a one-time link where they choose their own.
-if $unattended; then
+if ! $unattended && $connect_runner && [[ -z "$admin_email" ]] && ! $quiet && [[ -t 0 ]] \
+    && ! curl --silent --max-time 15 "https://api.$domain/api/install/status" 2>/dev/null | grep -q '"installationComplete" *: *true'; then
+    read -r -p 'Administrator email (connects a Runner named main on this server; leave empty to skip): ' admin_email
+fi
+# Create the first administrator with a password nobody sees, then a one-time link where they choose their own, and connect Runner main.
+if $unattended || { $connect_runner && [[ -n "$admin_email" ]]; }; then
     install -m 0700 /dev/stdin "$install_dir/admin-link.py" <<'PYLINK'
 import json, os, secrets, sys, urllib.request
 domain, config_dir, email, out = sys.argv[1:5]

@@ -82,6 +82,12 @@ export interface InstallationBackup {
   warnings?: string[]
 }
 
+export interface RemoteBackupApp {
+  id: string
+  name: string
+  runner: string
+}
+
 export interface InstallationBackupApp {
   id: string
   kind: string
@@ -124,6 +130,7 @@ export interface InstallationUpdateStatus {
 }
 
 export interface InstallationBackupStatus {
+  remoteApps?: RemoteBackupApp[]
   available: boolean
   lastAttemptAt: string | null
   lastSuccessAt: string | null

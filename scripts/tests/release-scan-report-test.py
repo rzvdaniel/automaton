@@ -54,4 +54,14 @@ assert rc == 1 and "/api/AiChatHistory/sessions/active/extra" in out
 pii = {"pluginid": "10062", "alert": "PII Disclosure", "riskcode": "3", "instances": [{"uri": "https://x/api/User/GetUserProfile", "evidence": "4111111111111111"}]}
 rc, out = run([pii], ok, name="api-spec"); assert rc == 1 and "matched `4111111111111111`" in out
 rc, out = run([pii], ok, name="api-spec", extra=("--warn-rule", "10062")); assert rc == 0 and "**warning**: PII Disclosure" in out
+# Wildcard allowlist paths and the shipped 10055 lines (#2358):
+def csp10055(host, path): return {"pluginid": "10055", "alert": "CSP: Wildcard Directive", "riskcode": "2", "instances": [{"uri": f"https://{host}.x{path}"}]}
+shipped = open(os.path.join(here, "..", "ci", "scan-allowlist.txt"), encoding="utf-8").read()
+for host, path in (("studio", "/"), ("api", "/a/appId"), ("api", "/api/public/store/front"), ("api", "/runtime-tunnel/apps/appId/targets/deploymentTargetId/path"), ("api", "/slug/media/path")):
+    rc, out = run([csp10055(host, path)], ok, shipped); assert rc == 0 and f"- allowed: CSP: Wildcard Directive on https://{host}.x{path}" in out, path
+for host, path in (("api", "/"), ("apps", "/a/appId"), ("studio", "/a/appId"), ("api", "/api/other"), ("api", "/a/appId/more"), ("api", "/api/x/media/y")):
+    rc, out = run([csp10055(host, path)], ok, shipped); assert "- allowed" not in out and f"[10055] on https://{host}.x{path}" in out, (host, path)
+for line in shipped.splitlines():
+    if line.strip() and not line.startswith("#"):
+        assert "configure.py" in line, line
 print("ok")

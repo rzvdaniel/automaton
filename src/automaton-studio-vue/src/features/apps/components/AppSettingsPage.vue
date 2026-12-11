@@ -68,7 +68,7 @@ async function save() {
         <h2 id="danger-title">Danger zone</h2>
         <p class="hint">Delete {{ app.name }}, its data and its public address. This can't be undone.</p>
       </div>
-      <Button label="Delete app…" severity="danger" outlined :loading="deleting" data-testid="delete-app" @click="askDelete" />
+      <Button label="Delete app…" severity="danger" outlined :loading="deleting" :disabled="deleting" data-testid="delete-app" @click="askDelete" />
     </section>
   </div>
 </template>

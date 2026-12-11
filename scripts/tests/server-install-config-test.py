@@ -52,6 +52,17 @@ class InstallationConfigurationTests(unittest.TestCase):
         block = text.split('website-security-headers:\n', 1)[1].split('\n\n', 1)[0]
         self.assertIn('contentSecurityPolicy:', block)
 
+    def test_forms_post_only_to_studio_itself(self):
+        edge = (Path(__file__).resolve().parents[2] / 'docker/traefik/prod/api-edge.yml').read_text()
+        self.assertEqual(["form-action 'self'"], __import__('re').findall(r"form-action [^;\"]*", edge))
+        module.configure(self.root, 'example.com', 'owner@example.com', 'cloudflare')
+        path = self.root / 'dynamic/security-headers.yml'
+        path.write_text(path.read_text().replace("form-action 'self';", "form-action 'self' https:;"))
+        module.ensure_security_headers(self.root)
+        csp = json.loads(path.read_text())['http']['middlewares']['security-headers']['headers']['contentSecurityPolicy']
+        self.assertIn("form-action 'self';", csp)
+        self.assertNotIn("form-action 'self' https:", csp)
+
     def test_mysql_installation_is_refused_unchanged(self):
         self.configure()
         (self.root / 'secrets/mysql-password').write_text('legacy')

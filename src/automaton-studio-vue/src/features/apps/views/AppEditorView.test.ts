@@ -7,7 +7,12 @@ import ToastService from 'primevue/toastservice'
 import ConfirmationService from 'primevue/confirmationservice'
 import AppEditorView from './AppEditorView.vue'
 import { appsService } from '../services/apps.service'
+import type { AppDeploymentTarget } from '../types/apps.types'
 import AppOverview from '../components/AppOverview.vue'
+
+vi.mock('primevue/useconfirm', () => ({
+  useConfirm: () => ({ require: (options: { accept?: () => void }) => options.accept?.() }),
+}))
 
 vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { id: 'app-1' }, query: {} }),
@@ -157,5 +162,51 @@ describe('AppEditorView pill during an update or deploy (#1929)', () => {
     overview.vm.$emit('work-ended', false)
     await flushPromises()
     expect(wrapper.get('[data-testid="app-health"]').text()).toBe('healthy')
+  })
+})
+
+describe('AppEditorView shows deploying and deleting as they happen (#2400)', () => {
+  const mountView = async () => {
+    setActivePinia(createPinia())
+    const wrapper = mount(AppEditorView, { global: { plugins: [PrimeVue, ToastService, ConfirmationService], stubs: { RouterLink: true } } })
+    await flushPromises()
+    return wrapper
+  }
+  const targets = async (patch: Partial<AppDeploymentTarget>): Promise<AppDeploymentTarget[]> => [{ ...(await appsService.listDeploymentTargets('app-1'))[0]!, ...patch }]
+
+  it('shows deploying… and Open app appears after a later poll without remounting', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.mocked(appsService.listDeploymentTargets)
+        .mockResolvedValueOnce(await targets({ status: 'Deploying', genericRuntimeDeployed: false }))
+      const wrapper = await mountView()
+      expect(wrapper.get('[data-testid="app-health"]').text()).toBe('deploying…')
+      expect(wrapper.find('[data-testid="open-app"]').exists()).toBe(false)
+      await vi.advanceTimersByTimeAsync(3100)
+      await flushPromises()
+      expect(wrapper.get('[data-testid="app-health"]').text()).toBe('healthy')
+      expect(wrapper.find('[data-testid="open-app"]').exists()).toBe(true)
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('confirming Delete shows deleting… and disables the actions; a failed delete restores them', async () => {
+    let rejectDelete: (error: Error) => void = () => undefined
+    ;(appsService as unknown as { delete: unknown }).delete = vi.fn(() => new Promise((_, reject) => { rejectDelete = reject }))
+    const wrapper = await mountView()
+    await wrapper.get('[data-testid="more-actions"]').trigger('click')
+    ;(document.body.querySelector('[data-testid="more-deleteapp"]') as HTMLElement).click()
+    await flushPromises()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="app-health"]').text()).toBe('deleting…')
+    expect(wrapper.get('[data-testid="more-actions"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-testid="open-app"]').attributes('disabled')).toBeDefined()
+    rejectDelete(new Error('nope'))
+    await flushPromises()
+    expect(wrapper.get('[data-testid="app-health"]').text()).toBe('healthy')
+    expect(wrapper.get('[data-testid="more-actions"]').attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
   })
 })

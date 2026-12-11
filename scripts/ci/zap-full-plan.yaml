@@ -27,6 +27,9 @@ env:
       urls: ["https://api.__DOMAIN__/"]
       includePaths: ["https://api[.]__DOMAIN_RX__/.*"]
       excludePaths: __EXCLUDES__
+    - name: canary
+      urls: ["__CANARY_ORIGIN__/"]
+      includePaths: ["__CANARY_ORIGIN_RX__/.*"]
   parameters:
     failOnError: false
     progressToStdout: true
@@ -71,6 +74,17 @@ jobs:
       context: studio
       user: ci-admin
       maxScanDurationInMins: 30
+  - type: requestor
+    parameters:
+      user: ""
+    requests:
+      - url: "__CANARY_URL__"
+        method: GET
+        responseCode: 200
+  - type: activeScan
+    parameters:
+      context: canary
+      maxScanDurationInMins: 10
   - type: export
     parameters:
       type: yaml
@@ -83,6 +97,6 @@ jobs:
       reportFile: full.json
   - type: report
     parameters:
-      template: traditional-html
+      template: traditional-md
       reportDir: /zap/wrk
-      reportFile: full.html
+      reportFile: full.md

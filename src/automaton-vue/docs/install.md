@@ -26,10 +26,10 @@ Create these A records (or AAAA) for the server's public IP, set to **DNS only**
 ```bash
 curl -fL https://raw.githubusercontent.com/rzvdaniel/automaton/main/scripts/install-automaton.sh -o install-automaton.sh
 less install-automaton.sh
-sudo bash install-automaton.sh --domain example.com --email you@example.com --quiet
+sudo bash install-automaton.sh --domain example.com --email you@example.com --admin-email you@example.com
 ```
 
-The installer checks DNS first and tells you which names to fix. It installs Docker if needed and starts the server. `--quiet` keeps the one-time setup link out of the terminal: you read the token from a file in step 3. The installer never prints the backup key: after the first administrator signs in, Studio shows it once on a **Save your backup key** step. Save it in a password manager, then paste it back into the page; only when it matches the server's backup key does the server delete its copy (a wrong paste says "This is not the backup key" and keeps it). If you skip the step, the key stays in the root-only file `/etc/automaton/secrets/backup-key` and the Backups page keeps warning.
+The installer checks DNS first and tells you which names to fix. It installs Docker if needed and starts the server. Without `--admin-email` it asks for the administrator email (the address you sign in with; not the certificate email). It then creates that administrator with a password nobody sees, writes a one-time link where you choose your own to the root-only file `/root/automaton-admin-link.txt` (read it with `sudo cat`), and connects a Runner named `main` on this server, so steps 3 and 5 are already done when it finishes. Add `--no-runner` to skip all of that (steps 3 and 5 then apply), or `--quiet` to keep the setup link out of the terminal and skip the question (read the token in step 3). If the Runner cannot connect, the install still succeeds and prints the command to run by hand (step 5). The installer never prints the backup key: after the first administrator signs in, Studio shows it once on a **Save your backup key** step. Save it in a password manager, then paste it back into the page; only when it matches the server's backup key does the server delete its copy (a wrong paste says "This is not the backup key" and keeps it). If you skip the step, the key stays in the root-only file `/etc/automaton/secrets/backup-key` and the Backups page keeps warning.
 
 Check it:
 
@@ -40,6 +40,8 @@ curl -fsS https://api.example.com/health
 You should see `"status":"ok"`.
 
 ## 3. Create the first administrator
+
+Skip this step if you gave the installer an administrator email in step 2 (and did not use `--no-runner` or `--quiet`).
 
 Run this on the server in Bash. It asks for your email and a password at a hidden prompt (12 or more characters with upper and lower case, a number and a symbol). The email you type is your sign-in; it is not the certificate email.
 
@@ -68,7 +70,7 @@ Open the address it prints in a browser, sign in with the administrator account 
 
 ## 5. Add a Runner
 
-A Runner is the service that builds and runs your apps. Install one on the server itself:
+A Runner is the service that builds and runs your apps. The installer in step 2 already connected one named `main` unless you used `--no-runner`; check with `automaton runners`. To install one on the server yourself:
 
 ```bash
 automaton runners install --name main --local --yes
