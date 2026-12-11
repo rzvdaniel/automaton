@@ -159,9 +159,32 @@ def runs_of(gh, repo, wf, status, since):
                    "--limit", "20", "--json", RUN_FIELDS]) or []
 
 
-def problems(gh, repo, since):
+SCAN = "Security full scan"
+FINDING_PREFIX = "Full scan finding:"
+
+
+def scan_findings(gh, reports_repo):
+    issues = js(gh, ["issue", "list", "-R", reports_repo, "--state", "all", "--search", f'"{FINDING_PREFIX}" in:title',
+                     "--limit", "100", "--json", "title,state,body,comments"]) or []
+    return [i for i in issues if i["title"].startswith(FINDING_PREFIX)]
+
+
+def mentions(finding):
+    """The issue body and every comment: the filing script comments the run on a finding it already knows."""
+    return "\n".join([finding.get("body") or ""] + [c.get("body") or "" for c in finding.get("comments") or []])
+
+
+def open_findings_link(reports_repo):
+    q = FINDING_PREFIX.replace(" ", "+")
+    return link(f"https://github.com/{reports_repo}/issues?q=is:issue+is:open+%22{q}%22+in:title", "Open findings")
+
+
+def problems(gh, repo, since, reports_repo):
     """Returns (main lines, branch lines, count of main problems not followed by a passing run)."""
     main_lines, branch_lines, open_main = [], [], 0
+    findings = scan_findings(gh, reports_repo)
+    open_findings = sum(f["state"] == "OPEN" for f in findings)
+    findings_shown = False
     for wf in WATCHED_RUNS:
         failed = sorted(runs_of(gh, repo, wf, "failure", since), key=lambda r: r["createdAt"])
         passed = [r["createdAt"] for r in runs_of(gh, repo, wf, "success", since)]
@@ -176,6 +199,13 @@ def problems(gh, repo, since):
             groups.setdefault(key, []).append(r)
         for (job, step, error), runs in groups.items():
             latest = runs[-1]
+            cited = [f for f in findings if any(r["url"] in mentions(f) for r in runs)]
+            if wf == SCAN and cited:
+                still = sum(f["state"] == "OPEN" for f in cited)
+                open_main += still > 0
+                findings_shown = True
+                main_lines.append(f"- {SCAN} reported {len(cited)} finding{'s' * (len(cited) != 1)}, {still} still open. {open_findings_link(reports_repo)}")
+                continue
             what = UNREADABLE if job is None else clean(f"{job}, step '{step}'") + (f" failed: {error}" if error else " failed")
             count = f" ({len(runs)} runs)" if len(runs) > 1 else ""
             fixed = any(t > latest["createdAt"] for t in passed)
@@ -187,6 +217,9 @@ def problems(gh, repo, since):
             fixed = any(t > branch[-1]["createdAt"] for t in passed)
             tail = "a later one passed" if fixed else "none passed since"
             branch_lines.append(f"- {wf} on branches: {len(branch)} failed, {tail}. {link(branch[-1]['url'], 'Latest failed run')}")
+    if open_findings and not findings_shown:
+        open_main += 1
+        main_lines.append(f"- {SCAN}: {open_findings} earlier finding{'s' * (open_findings != 1)} still open. {open_findings_link(reports_repo)}")
     deploys = js(gh, ["run", "list", "-R", repo, "--workflow", "deploy-production.yml", "--created", f">={since}",
                       "--limit", "20", "--json", "url,conclusion,createdAt"]) or []
     bad = [d for d in sorted(deploys, key=lambda d: d["createdAt"]) if d.get("conclusion") == "failure"]
@@ -213,7 +246,7 @@ def old_prs(gh, repo, now):
             for p in prs if p["createdAt"] <= limit and "dependabot" not in p["author"].get("login", "")]
 
 
-def build(gh, repo, board, now, since, owner):
+def build(gh, repo, board, now, since, owner, reports_repo):
     unreadable = []
 
     def part(name, fn, default):
@@ -224,7 +257,7 @@ def build(gh, repo, board, now, since, owner):
             return default
 
     cards, older, ready = part("cards", lambda: need_you(gh, repo, board, since), ([], "", []))
-    main_lines, branch_lines, open_main = part("runs", lambda: problems(gh, repo, since), ([], [], 0))
+    main_lines, branch_lines, open_main = part("runs", lambda: problems(gh, repo, since, reports_repo), ([], [], 0))
     ships = part("releases", lambda: shipped(gh, repo, since), [])
     changed = part("issues", lambda: issues_changed(gh, repo, since), None)
     prs = part("pull requests", lambda: old_prs(gh, repo, now), [])
@@ -262,7 +295,7 @@ def run(gh, repo, reports_repo, board, owner, now, dry_run=False):
     since = stamp(now - dt.timedelta(days=1))
     if reports:
         since = max(reports, key=lambda r: r["createdAt"])["createdAt"]
-    body = build(gh, repo, board, now, since, owner)
+    body = build(gh, repo, board, now, since, owner, reports_repo)
     if dry_run:
         return body
     gh(["issue", "create", "-R", reports_repo, "--title", title, "--body-file", "-"], stdin=body)

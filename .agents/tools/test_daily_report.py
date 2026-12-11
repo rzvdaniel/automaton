@@ -17,6 +17,7 @@ class Fake:
         self.fails = [{"url": "ru%d" % n, "createdAt": "2026-12-09T0%d:00:00Z" % n, "databaseId": 10 + n, **main} for n in (1, 2)]
         self.passes = [{"url": "ok", "createdAt": "2026-12-09T05:00:00Z", "databaseId": 30, **main}]
         self.deploys = []
+        self.findings = []
         self.calls = []
         self.created = []
         self.closed = []
@@ -31,6 +32,8 @@ class Fake:
             self.created.append(stdin); return ""
         if args[:2] == ["issue", "close"]:
             self.closed.append(args[2]); return ""
+        if args[:2] == ["issue", "list"] and "Full scan finding" in key:
+            return json.dumps(self.findings)
         if "automaton-reports" in key and args[:2] == ["issue", "list"]:
             return json.dumps(self.reports)
         if args[0] == "project":
@@ -137,6 +140,40 @@ class T(unittest.TestCase):
         self.assertIn("Security full scan on branches: 3 failed, a later one passed.", body)
         self.assertIn("all good on main", body.split("\n")[0])
         self.assertNotIn("step 'run the full scan'", body)
+
+    def finding(self, state, run="ru2", n=1):
+        return {"title": "Full scan finding: x%d" % n, "state": state, "body": "Run: " + run}
+
+    def test_failed_scan_with_findings_says_count_and_open(self):
+        f, body = self.report(lambda f: setattr(f, "findings", [self.finding("OPEN", n=n) for n in range(3)] + [self.finding("CLOSED", n=9)]))
+        problems = body.split("## Problems")[1].split("## ")[0]
+        self.assertIn("Security full scan reported 4 findings, 3 still open.", problems)
+        self.assertNotIn("step 'run the full scan'", problems)
+        self.assertNotIn("x1", body)
+        self.assertIn("1 problem on main", body.split("\n")[0])
+
+    def test_refound_open_finding_is_tied_to_failed_run_by_comment(self):
+        f, body = self.report(lambda f: setattr(f, "findings", [{**self.finding("OPEN", run="old-run"), "comments": [{"body": "Found again. Run: ru2"}]}]))
+        problems = body.split("## Problems")[1].split("## ")[0]
+        self.assertIn("Security full scan reported 1 finding, 1 still open.", problems)
+        self.assertNotIn("step 'run the full scan'", problems)
+
+    def test_findings_all_closed_are_not_a_problem(self):
+        f, body = self.report(lambda f: setattr(f, "findings", [self.finding("CLOSED")]))
+        self.assertIn("reported 1 finding, 0 still open.", body)
+        self.assertIn("all good on main", body.split("\n")[0])
+
+    def test_later_passing_run_keeps_line_while_findings_open(self):
+        def setup(f):
+            f.findings = [self.finding("OPEN", run="old-run")]
+        f, body = self.report(setup)
+        self.assertIn("1 earlier finding still open.", body)
+        self.assertIn("1 problem on main", body.split("\n")[0])
+
+    def test_broken_run_still_shows_failed_step(self):
+        f, body = self.report(lambda f: setattr(f, "findings", [self.finding("CLOSED", run="other")]))
+        self.assertIn("step 'run the full scan' failed", body)
+        self.assertNotIn("reported", body)
 
     def test_unreadable_failed_run_says_so(self):
         f, body = self.report(unreadable_annotations="view")
