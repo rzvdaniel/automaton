@@ -14,6 +14,9 @@ public sealed class AppActionRunnerGateway(
     public Task<T> SendAsync<T>(Guid runnerId, string kind, object payload, CancellationToken token)
         => SendAsync<T>(runnerId, kind, payload, limit: null, token);
 
+    public Task<T> SendScrubbedAsync<T>(Guid runnerId, string kind, object payload, CancellationToken token)
+        => SendAsync<T>(runnerId, kind, payload, limit: null, scrub: true, token);
+
     public Task<T> SendBoundedAsync<T>(Guid runnerId, string kind, object payload, CancellationToken token)
         => SendQuickAsync<T>(runnerId, kind, payload, token);
 
@@ -23,7 +26,10 @@ public sealed class AppActionRunnerGateway(
     private Task<T> SendQuickAsync<T>(Guid runnerId, string kind, object payload, CancellationToken token)
         => SendAsync<T>(runnerId, kind, payload, TimeSpan.FromSeconds(Math.Max(1, options.Value.ActionCommandTimeoutSeconds)), token);
 
-    private async Task<T> SendAsync<T>(Guid runnerId, string kind, object payload, TimeSpan? limit, CancellationToken token)
+    private Task<T> SendAsync<T>(Guid runnerId, string kind, object payload, TimeSpan? limit, CancellationToken token)
+        => SendAsync<T>(runnerId, kind, payload, limit, scrub: false, token);
+
+    private async Task<T> SendAsync<T>(Guid runnerId, string kind, object payload, TimeSpan? limit, bool scrub, CancellationToken token)
     {
         var id = await operations.QueueAsync(runnerId, userContext.GetUserId(),
             new( AppActionCommand.Create(kind, payload)), token);
@@ -38,6 +44,10 @@ public sealed class AppActionRunnerGateway(
         {
             throw new RunnerNotRespondingException(
                 $"The Runner assigned to this app did not answer within {limit.Value.TotalSeconds:0} seconds. It may be offline; try again when it is back.");
+        }
+        finally
+        {
+            if (scrub) await operations.ScrubAsync(id, CancellationToken.None);
         }
         if (result.Outcome != "Succeeded" || result.ActionResult is null)
             throw new InvalidOperationException(result.Error ?? "Runner Action management did not complete.");
