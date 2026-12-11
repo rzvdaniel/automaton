@@ -370,6 +370,10 @@ internal static class ApiMessagingRegistration
         services.AddScoped<IExecutionSecretGrantService, ExecutionSecretGrantService>();
         services.AddSupervisedHostedService<SecretGrantCleanupService>();
         services.AddScoped<BackupAlertService>();
+        services.AddScoped<BackupWebhookService>();
+        services.AddScoped<BackupOffsiteWatch>();
+        Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddSingleton(services, TimeProvider.System);
+        services.AddHttpClient(BackupWebhookService.ClientName, client => client.Timeout = TimeSpan.FromSeconds(10));
         services.AddHostedService<BackupAlertMonitor>();
         services.AddSupervisedHostedService<HostExecSweepService>();
         services.AddScoped<ServerMaintenanceHistory>();

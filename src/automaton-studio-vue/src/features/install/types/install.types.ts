@@ -216,3 +216,9 @@ export interface BackupResults {
   unreported: { runnerId: string; runnerName: string }[]
   server: { finishedAtUtc: string; outcome: string; archive: string | null; message: string | null; offSite: boolean } | null
 }
+
+export interface BackupAlertAddresses {
+  webhookSet: boolean
+  checkInSet: boolean
+  offSiteVerifiedAt: string | null
+}

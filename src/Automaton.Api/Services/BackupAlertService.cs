@@ -4,14 +4,15 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Automaton.Api.Services;
 
-public sealed record BackupAlertObservation(string Event, string Subject, bool? Failed, string? Reason);
+public sealed record BackupAlertObservation(string Event, string Subject, bool? Failed, string? Reason, string? RecoveredText = null);
 
 /// <summary>Emails the system administrators once on a backup or restore-check failure and once on recovery; last state is kept in settings.</summary>
 public sealed class BackupAlertService(ApplicationDbContext db, SmtpSettingsService smtp, IConfiguration configuration, ConfigurationService server,
-    ILogger<BackupAlertService> logger)
+    BackupWebhookService webhook, BackupOffsiteWatch offsite, ILogger<BackupAlertService> logger)
 {
     public const string EnabledKey = "BackupAlerts.Enabled";
     public const string BackupEvent = "backup", RestoreCheckEvent = "restore-check";
+    private const string CheckInKey = "BackupAlerts.CheckedIn";
     private const string StatePrefix = "BackupAlerts.State.";
     private const int MaxReasonLength = 200;
 
@@ -28,10 +29,40 @@ public sealed class BackupAlertService(ApplicationDbContext db, SmtpSettingsServ
     {
         var backup = await InstallationBackups.ReadAsync(configuration, token);
         var restore = await RestoreCheck.ReadAsync(configuration, token);
-        await ApplyAsync([
-            new(BackupEvent, "Backup", backup.Available ? !string.IsNullOrWhiteSpace(backup.LastError) : null, backup.LastError),
-            new(RestoreCheckEvent, "Restore check", restore.Enabled ? restore.Failed : null, restore.Latest?.Message)
-        ], token);
+        var failed = backup.Available ? !string.IsNullOrWhiteSpace(backup.LastError) : (bool?)null;
+        List<BackupAlertObservation> observations = [
+            new(BackupEvent, "Backup", failed, backup.LastError),
+            new(RestoreCheckEvent, "Restore check", restore.Enabled ? restore.Failed : null, restore.Latest?.Message),
+            .. await offsite.ObserveAsync(token)];
+        await ApplyAsync(observations, token);
+        if (failed == false) await CheckInAsync(backup.LastSuccessAt, token);
+    }
+
+    public async Task<bool> SendTestAsync(CancellationToken token)
+    {
+        var sent = await webhook.PostAsync("test", $"Test alert from {NotifyEmailService.ServerHost(server.WebsiteUrl)}: backup alerts reach this address.", token) ?? false;
+        var recipients = await RecipientsAsync(token);
+        if (!await IsEnabledAsync(token) || recipients.Count == 0 || !SmtpSettingsService.IsConfigured((await smtp.GetEffectiveAsync(token)).Config)) return sent;
+        try
+        {
+            await smtp.SendPlainAsync(recipients, "Test alert: backup alerts reach you", $"Backup alerts from {NotifyEmailService.ServerHost(server.WebsiteUrl)} reach this address.\n", token);
+            return true;
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            logger.LogWarning(error, "The test alert email was not sent");
+            return sent;
+        }
+    }
+
+    private async Task CheckInAsync(DateTimeOffset? lastSuccess, CancellationToken token)
+    {
+        if (lastSuccess is null) return;
+        var stamp = lastSuccess.Value.ToUniversalTime().ToString("O");
+        var last = (await db.Settings.AsNoTracking().SingleOrDefaultAsync(item => item.Key == CheckInKey, token))?.Value;
+        if (last == stamp || await webhook.CheckInAsync(token) is not true) return;
+        await SaveAsync(CheckInKey, stamp, "Last good backup reported to the check-in address.", token);
+        await db.SaveChangesAsync(token);
     }
 
     internal async Task ApplyAsync(IReadOnlyList<BackupAlertObservation> observations, CancellationToken token)
@@ -44,10 +75,18 @@ public sealed class BackupAlertService(ApplicationDbContext db, SmtpSettingsServ
             var last = (await db.Settings.AsNoTracking().SingleOrDefaultAsync(item => item.Key == key, token))?.Value;
             var recovered = !failed && last == "failed";
             if (failed == (last == "failed") && last is not null) continue;
-            if (enabled && (failed || recovered) && !await TrySendAsync(observation, failed, token)) continue;
+            if ((failed || recovered) && !await DeliverAsync(observation, failed, enabled, token)) continue;
             await SaveAsync(key, failed ? "failed" : "ok", "Last backup alert state.", token);
             await db.SaveChangesAsync(token);
         }
+    }
+
+    private async Task<bool> DeliverAsync(BackupAlertObservation observation, bool failed, bool emailEnabled, CancellationToken token)
+    {
+        var emailed = emailEnabled ? await TrySendAsync(observation, failed, token) : (bool?)null;
+        var host = NotifyEmailService.ServerHost(server.WebsiteUrl);
+        var posted = await webhook.PostAsync(observation.Event, Compose(observation, failed, host, $"{server.WebsiteUrl?.TrimEnd('/')}/admin/backups").Subject, token);
+        return (emailed, posted) is (null, null) || emailed == true || posted == true;
     }
 
     private async Task<bool> TrySendAsync(BackupAlertObservation observation, bool failed, CancellationToken token)
@@ -72,6 +111,8 @@ public sealed class BackupAlertService(ApplicationDbContext db, SmtpSettingsServ
 
     internal static (string Subject, string Text) Compose(BackupAlertObservation observation, bool failed, string host, string link)
     {
+        if (!failed && observation.RecoveredText is { } recoveredText)
+            return ($"{recoveredText} on {host}", $"{recoveredText} on {host}.\n\nBackups: {link}\n");
         if (!failed)
             return ($"{observation.Subject}s work again on {host}", $"{observation.Subject} works again on {host}.\n\nBackups: {link}\n");
         var reason = Reason(observation.Reason);

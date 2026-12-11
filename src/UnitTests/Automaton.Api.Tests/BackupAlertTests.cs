@@ -3,6 +3,8 @@ using Automaton.Api.Data;
 using Automaton.Api.Entities;
 using Automaton.Api.Enums;
 using Automaton.Api.Services;
+using Automaton.Api.ServerBackup;
+using Automaton.Core.Models;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -35,6 +37,9 @@ public sealed class BackupAlertTests
         await db.SaveChangesAsync();
         config = new EmailConfig { EmailHost = "smtp.example.test", EmailPort = 587, EmailAccount = "a", EmailPassword = "p" };
         smtp = new CountingSmtp(db, config);
+        http = new();
+        store = new();
+        clock = new();
     }
 
     [TearDown]
@@ -44,7 +49,106 @@ public sealed class BackupAlertTests
     {
         var server = new ConfigurationService(new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["AppConfig:WebsiteUrl"] = "https://runner-01.automaton.monster" }).Build());
-        return new(db, smtp, new ConfigurationBuilder().Build(), server, NullLogger<BackupAlertService>.Instance);
+        return new(db, smtp, new ConfigurationBuilder().Build(), server, Webhook(), Offsite(), NullLogger<BackupAlertService>.Instance);
+    }
+
+    private StubHttp http = null!;
+    private FakeStore store = null!;
+    private FakeClock clock = null!;
+    private readonly EphemeralDataProtectionProvider protection = new();
+
+    private BackupWebhookService Webhook() => new(db, protection, new StubClients(http), NullLogger<BackupWebhookService>.Instance);
+
+    private BackupStorageSettings Storage() => new(db, protection);
+
+    private BackupOffsiteWatch Offsite() => new(db, Storage(), store, clock);
+
+    private async Task UseStorageAndServerCopyAsync(TimeSpan age)
+    {
+        await Storage().SaveAsync(new("https://s3.example.test", "bucket", "auto", "key", "secret", 14), default);
+        var access = (await Storage().GetAccessAsync(default))!.Value.Access;
+        await Storage().SaveServerResultAsync(new(clock.GetUtcNow().UtcDateTime - age, BackupOutcomes.Succeeded, "server-1", null, BackupStorageSettings.DestinationOf(access)), default);
+        store.Keys = [await Storage().ServerFolderAsync(default) + "/server-1.tar.age"];
+    }
+
+    [Test]
+    public async Task AFailureAndItsRecoveryEachPostToTheWebhookOnceAndNeverReadTheAddressBack()
+    {
+        await Webhook().SaveAsync("https://hooks.example.test/secret-token", "https://ping.example.test/abc", default);
+        Assert.That((await Webhook().GetSummaryAsync(default)).WebhookSet, Is.True);
+        Assert.That(db.Settings.Single(item => item.Key == "BackupAlerts.Webhook").Value, Does.Not.Contain("secret-token"));
+
+        await Service().ApplyAsync([Backup(true)], default);
+        await Service().ApplyAsync([Backup(true)], default);
+        Assert.That(http.Posts, Has.Count.EqualTo(1));
+        Assert.That(http.Posts[0], Does.Contain("Backup failed").And.Contain("disk full"));
+
+        await Service().ApplyAsync([Backup(false)], default);
+        Assert.That(http.Posts, Has.Count.EqualTo(2));
+        Assert.That(http.Posts[1], Does.Contain("work again"));
+    }
+
+    [Test]
+    public async Task AFailedWebhookIsRetriedWhenEmailAlsoFailed()
+    {
+        smtp.Fail = true;
+        await Webhook().SaveAsync("https://hooks.example.test/x", null, default);
+        http.Fail = true;
+        await Service().ApplyAsync([Backup(true)], default);
+        http.Fail = false;
+        await Service().ApplyAsync([Backup(true)], default);
+        Assert.That(http.Posts, Has.Count.EqualTo(1));
+    }
+
+    [Test]
+    public async Task AStaleOffsiteCopyPostsOnceAndAFreshOneRecovers()
+    {
+        await Webhook().SaveAsync("https://hooks.example.test/x", null, default);
+        await UseStorageAndServerCopyAsync(TimeSpan.FromHours(30));
+        var observations = await Offsite().ObserveAsync(default);
+        Assert.That(observations.Single(item => item.Event == BackupOffsiteWatch.StaleEvent).Failed, Is.True);
+        await Service().ApplyAsync(observations, default);
+        await Service().ApplyAsync(observations, default);
+        Assert.That(http.Posts, Has.Count.EqualTo(1));
+        Assert.That(http.Posts[0], Does.Contain("Off-site copy failed").And.Contain("30 hours"));
+
+        await UseStorageAndServerCopyAsync(TimeSpan.FromHours(1));
+        await Service().ApplyAsync(await Offsite().ObserveAsync(default), default);
+        Assert.That(http.Posts, Has.Count.EqualTo(2));
+        Assert.That(http.Posts[1], Does.Contain("current again"));
+    }
+
+    [Test]
+    public async Task OffsiteVerificationFailsWhenTheArchiveIsGoneAndRecordsTheTimeWhenItIsThere()
+    {
+        await UseStorageAndServerCopyAsync(TimeSpan.FromHours(1));
+        var good = await Offsite().ObserveAsync(default);
+        Assert.That(good.Single(item => item.Event == BackupOffsiteWatch.VerifyEvent).Failed, Is.False);
+        Assert.That(await Offsite().VerifiedAtAsync(default), Is.EqualTo(clock.GetUtcNow().UtcDateTime));
+
+        Assert.That((await Offsite().ObserveAsync(default)).Any(item => item.Event == BackupOffsiteWatch.VerifyEvent), Is.False);
+        clock.Advance(TimeSpan.FromHours(7));
+        store.Keys = [];
+        var bad = await Offsite().ObserveAsync(default);
+        Assert.That(bad.Single(item => item.Event == BackupOffsiteWatch.VerifyEvent).Failed, Is.True);
+    }
+
+    [Test]
+    public async Task OnlyHttpAddressesAreAccepted()
+    {
+        Assert.ThrowsAsync<BackupWebhookUrlException>(async () => await Webhook().SaveAsync("file:///etc/passwd", null, default));
+        await Webhook().SaveAsync("https://hooks.example.test/x", "", default);
+        await Webhook().SaveAsync("", null, default);
+        Assert.That((await Webhook().GetSummaryAsync(default)).WebhookSet, Is.False);
+    }
+
+    [Test]
+    public async Task TheCheckInAddressIsCalledOncePerGoodBackup()
+    {
+        await Webhook().SaveAsync(null, "https://ping.example.test/abc", default);
+        Assert.That(await Webhook().CheckInAsync(default), Is.True);
+        Assert.That(http.Gets, Is.EqualTo(1));
+        Assert.That(await new BackupWebhookService(db, protection, new StubClients(http), NullLogger<BackupWebhookService>.Instance).PostAsync("x", "y", default), Is.Null);
     }
 
     private static BackupAlertObservation Backup(bool failed, string? reason = "disk full")
@@ -122,6 +226,41 @@ public sealed class BackupAlertTests
         Assert.That(subject + text, Does.Not.Contain("age1").And.Not.Contain("AGE-SECRET-KEY").And.Not.Contain("\nline two"));
         var long_ = BackupAlertService.Compose(new(BackupAlertService.BackupEvent, "Backup", true, new string('x', 5000)), true, "h", "l");
         Assert.That(long_.Text.Length, Is.LessThan(500));
+    }
+
+    private sealed class StubHttp : HttpMessageHandler
+    {
+        public List<string> Posts { get; } = [];
+        public int Gets { get; private set; }
+        public bool Fail { get; set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            if (Fail) return new(System.Net.HttpStatusCode.InternalServerError);
+            if (request.Method == HttpMethod.Post) Posts.Add(await request.Content!.ReadAsStringAsync(token));
+            else Gets++;
+            return new(System.Net.HttpStatusCode.OK);
+        }
+    }
+
+    private sealed class StubClients(HttpMessageHandler handler) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(handler, false);
+    }
+
+    private sealed class FakeStore : IBackupObjectStore
+    {
+        public IReadOnlyList<string> Keys { get; set; } = [];
+        public Task PutFileAsync(BackupStorageAccess storage, string key, string path, CancellationToken token) => Task.CompletedTask;
+        public Task<IReadOnlyList<string>> ListAsync(BackupStorageAccess storage, string prefix, CancellationToken token) => Task.FromResult(Keys);
+        public Task DeleteAsync(BackupStorageAccess storage, string key, CancellationToken token) => Task.CompletedTask;
+    }
+
+    private sealed class FakeClock : TimeProvider
+    {
+        private DateTimeOffset now = new(2026, 12, 11, 12, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => now;
+        public void Advance(TimeSpan span) => now += span;
     }
 
     private sealed class CountingSmtp(ApplicationDbContext db, EmailConfig config) : SmtpSettingsService(db, Options.Create(config), new EphemeralDataProtectionProvider())

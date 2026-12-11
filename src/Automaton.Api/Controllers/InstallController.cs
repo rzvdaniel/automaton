@@ -20,6 +20,8 @@ public sealed record InstallAppRestoreBody(string? Backup);
 
 public sealed record BackupAlertsBody(bool Enabled);
 
+public sealed record BackupAlertAddressesBody(string? Webhook, string? CheckIn);
+
 public sealed record BackupKeyBody(string? Key);
 
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
@@ -87,6 +89,28 @@ public class InstallController(InstallService installService, IConfiguration con
         await alerts.SetEnabledAsync(body.Enabled, token);
         return Ok(new { enabled = body.Enabled });
     }
+
+    [HttpGet("backups/alerts/addresses")]
+    [Authorize(Policy = "DeveloperApiAccess", Roles = UserRole.SystemAdministrator)]
+    public async Task<IActionResult> GetBackupAlertAddresses([FromServices] BackupWebhookService webhook, [FromServices] BackupOffsiteWatch offsite, CancellationToken token)
+    {
+        var summary = await webhook.GetSummaryAsync(token);
+        return Ok(new { summary.WebhookSet, summary.CheckInSet, offSiteVerifiedAt = await offsite.VerifiedAtAsync(token) });
+    }
+
+    [HttpPut("backups/alerts/addresses")]
+    [Authorize(Policy = "DeveloperApiAccess", Roles = UserRole.SystemAdministrator)]
+    public async Task<IActionResult> SetBackupAlertAddresses([FromBody] BackupAlertAddressesBody body, [FromServices] BackupWebhookService webhook, CancellationToken token)
+    {
+        try { await webhook.SaveAsync(body.Webhook, body.CheckIn, token); }
+        catch (BackupWebhookUrlException error) { return BadRequest(new { message = error.Message }); }
+        return Ok(await webhook.GetSummaryAsync(token));
+    }
+
+    [HttpPost("backups/alerts/test")]
+    [Authorize(Policy = "DeveloperApiAccess", Roles = UserRole.SystemAdministrator)]
+    public async Task<IActionResult> SendBackupTestAlert([FromServices] BackupAlertService alerts, CancellationToken token)
+        => await alerts.SendTestAsync(token) ? Ok() : BadRequest(new { message = "The test alert reached no address. Set a webhook, or turn on email and set up email for this server." });
 
     [HttpGet("backups")]
     [Authorize(Policy = Automaton.Api.Authentication.AppPermissionAuthenticationOptions.BackupsReadPolicy)]

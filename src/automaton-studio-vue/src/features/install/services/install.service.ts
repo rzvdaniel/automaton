@@ -1,6 +1,6 @@
 import axios from 'axios'
 import apiClient from '@/shared/services/api/axios-instance'
-import type { InstallCommand, InstallationStatusResponse, InstallationCheck, InstallationBackupStatus, InstallationUpdateStatus, InstallationSummary, RestoreCheckStatus, BackupStorageSummary, BackupStorageInput, BackupResults } from '../types/install.types'
+import type { InstallCommand, InstallationStatusResponse, InstallationCheck, InstallationBackupStatus, InstallationUpdateStatus, InstallationSummary, RestoreCheckStatus, BackupStorageSummary, BackupStorageInput, BackupResults, BackupAlertAddresses } from '../types/install.types'
 
 class InstallService {
   async getStatus(): Promise<InstallationStatusResponse> {
@@ -71,6 +71,19 @@ class InstallService {
 
   async setBackupAlerts(enabled: boolean): Promise<void> {
     await apiClient.put('/api/install/backups/alerts', { enabled })
+  }
+
+  async getBackupAlertAddresses(): Promise<BackupAlertAddresses> {
+    const { data } = await apiClient.get<BackupAlertAddresses>('/api/install/backups/alerts/addresses')
+    return data
+  }
+
+  async setBackupAlertAddresses(body: { webhook?: string; checkIn?: string }): Promise<void> {
+    await apiClient.put('/api/install/backups/alerts/addresses', body)
+  }
+
+  async sendBackupTestAlert(): Promise<void> {
+    await apiClient.post('/api/install/backups/alerts/test')
   }
 
   async runRestoreCheck(): Promise<void> {

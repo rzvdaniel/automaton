@@ -15,7 +15,7 @@ import type { BackupResults, BackupStorageSummary, InstallationBackupStatus, Run
 const status = ref<InstallationBackupStatus | null>(null)
 const loading = ref(true)
 const loadError = ref<string | null>(null)
-const tab = ref<'overview' | 'history' | 'storage'>('overview')
+const tab = ref<'overview' | 'history' | 'storage' | 'alerts'>('overview')
 const storage = ref<BackupStorageSummary | null>(null)
 const results = ref<BackupResults | null>(null)
 const historyShown = ref(14)
@@ -47,7 +47,12 @@ const stale = computed(() => {
   return !last || Date.now() - new Date(last).getTime() > staleHours * 3600_000
 })
 
-onMounted(() => { load(); loadApps(); loadStorage() })
+onMounted(() => { load(); loadApps(); loadStorage(); loadVerified() })
+
+const verifiedAt = ref<string | null>(null)
+async function loadVerified() {
+  try { verifiedAt.value = (await installService.getBackupAlertAddresses()).offSiteVerifiedAt } catch { verifiedAt.value = null }
+}
 
 async function loadApps() {
   try {
@@ -182,6 +187,10 @@ function formatSize(bytes: number) {
           id="backups-tab-storage" type="button" role="tab" class="tab" :class="{ on: tab === 'storage' }"
           :aria-selected="tab === 'storage'" aria-controls="backups-panel" data-test="tab-storage" @click="tab = 'storage'"
         >Storage</button>
+        <button
+          id="backups-tab-alerts" type="button" role="tab" class="tab" :class="{ on: tab === 'alerts' }"
+          :aria-selected="tab === 'alerts'" aria-controls="backups-panel" data-test="tab-alerts" @click="tab = 'alerts'"
+        >Alerts</button>
       </div>
 
       <div id="backups-panel" role="tabpanel" class="flex flex-column gap-3" :aria-labelledby="`backups-tab-${tab}`">
@@ -270,6 +279,7 @@ function formatSize(bytes: number) {
                 <template v-if="offsiteOn">
                   <div class="text-xl font-bold">{{ storage?.bucket }}</div>
                   <div class="studio-muted">{{ offsiteState }}</div>
+                  <div v-if="verifiedAt" class="studio-muted" data-test="offsite-verified">Verified {{ formatDate(verifiedAt) }}</div>
                 </template>
                 <template v-else>
                   <div class="text-xl font-bold">Not set up</div>
@@ -310,9 +320,10 @@ function formatSize(bytes: number) {
           </section>
 
           <RestoreCheckCard v-if="status.available" />
-          <BackupAlertsSetting v-if="status.available" />
 
         </template>
+
+        <BackupAlertsSetting v-else-if="tab === 'alerts'" />
 
         <BackupStoragePanel v-else-if="tab === 'storage'" :keep="status.keep" :nightly-time="status.nightlyTime ?? null" :schedule-available="status.available" @saved="load(false); loadStorage()" />
 
