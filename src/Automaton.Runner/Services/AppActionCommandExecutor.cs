@@ -10,7 +10,8 @@ internal sealed class AppActionCommandExecutor(AppActionExecutionService executi
     MachineApplicationStorageCleanup? storageCleanup = null,
     RunnerSelfUpgradeService? selfUpgrade = null,
     HostCleanupService? hostCleanup = null,
-    HostExecService? hostExec = null)
+    HostExecService? hostExec = null,
+    HostBackupService? hostBackup = null)
 {
     public async Task<RunnerExecutionResult> ExecuteAsync(AppActionCommand command, CancellationToken token)
     {
@@ -44,6 +45,7 @@ internal sealed class AppActionCommandExecutor(AppActionExecutionService executi
             "fail2ban-allowlist" => await (hostCleanup ?? throw new InvalidOperationException("Host maintenance is unavailable."))
                 .Fail2BanAllowlistAsync(command.Read<Fail2BanAddressRequest>(), token),
             "host-exec" => await (hostExec ?? throw new InvalidOperationException("Host commands are unavailable.")).RunAsync(command.Read<HostExecRequest>(), token),
+            "host-backup" => await (hostBackup ?? throw new InvalidOperationException("Host backup is unavailable.")).RunAsync(command.Read<HostBackupRequest>(), token),
             "disk-report" => await (hostCleanup ?? throw new InvalidOperationException("Host cleanup is unavailable."))
                 .DiskReportAsync(token),
             _ => throw new InvalidDataException("Unknown App Action command.")
