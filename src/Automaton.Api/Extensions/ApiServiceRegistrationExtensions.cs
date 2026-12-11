@@ -377,7 +377,7 @@ internal static class ApiMessagingRegistration
         services.AddScoped<Automaton.Api.ServerBackup.BackupStorageSettings>();
         services.AddScoped<Automaton.Api.ServerBackup.ServerBackupRunner>();
         services.AddSingleton<Automaton.Api.ServerBackup.IBackupObjectStore, Automaton.Api.ServerBackup.S3ObjectStore>();
-        services.AddHttpClient(Automaton.Api.ServerBackup.S3ObjectStore.ClientName, client => client.Timeout = TimeSpan.FromHours(2));
+        services.AddBackupStorageClient();
         services.AddSupervisedHostedService<Automaton.Api.ServerBackup.ServerBackupWatcher>();
         services.AddScoped<Automaton.Api.ServerCleanup.ServerCleanupService>();
         services.AddScoped<Automaton.Api.ServerCleanup.RunnerMaintenanceService>();
@@ -930,6 +930,16 @@ internal static class ApiCorsRegistration
             }));
         }
 
+        return services;
+    }
+}
+
+public static class BackupStorageClientExtensions
+{
+    public static IServiceCollection AddBackupStorageClient(this IServiceCollection services)
+    {
+        services.AddHttpClient(Automaton.Api.ServerBackup.S3ObjectStore.ClientName, client => client.Timeout = TimeSpan.FromHours(2))
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
         return services;
     }
 }

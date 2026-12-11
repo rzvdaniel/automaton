@@ -99,6 +99,8 @@ public static class AuditEventTypes
     public const string AiGuidanceResetToDefault = "AiGuidanceResetToDefault";
     public const string AiGuidanceDeleted = "AiGuidanceDeleted";
     public const string ServerUpdateRequested = "ServerUpdateRequested";
+    public const string BackupStorageChanged = "BackupStorageChanged";
+    public const string BackupRunStarted = "BackupRunStarted";
     public const string ServerBackupRequested = "ServerBackupRequested";
     public const string ServerRestartRequested = "ServerRestartRequested";
     public const string ServerOsUpdateRequested = "ServerOsUpdateRequested";

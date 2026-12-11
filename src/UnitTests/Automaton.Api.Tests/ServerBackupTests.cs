@@ -1,5 +1,9 @@
 using System.Text.Json;
 using Automaton.Api.Entities;
+using Automaton.Api.Enums;
+using Automaton.Api.Extensions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Http;
 using Automaton.Api.ServerBackup;
 using Automaton.Core.Enums;
 using Automaton.Core.Models;
@@ -25,7 +29,7 @@ public sealed class ServerBackupTests
     [TearDown]
     public void DeleteDirectory() => Directory.Delete(directory, true);
 
-    private (ServerBackupRunner Runner, BackupStorageSettings Settings, FakeRunner Fake, FakeStore Store, Automaton.Api.Data.ApplicationDbContext Db) SetUp(bool configured = true)
+    private (ServerBackupRunner Runner, BackupStorageSettings Settings, FakeRunner Fake, FakeStore Store, Automaton.Api.Data.ApplicationDbContext Db) SetUp(bool configured = true, bool administratorOwned = true)
     {
         var db = AppAuthorizationTestData.CreateDbContext();
         db.Runners.Add(new Runner
@@ -33,6 +37,12 @@ public sealed class ServerBackupTests
             Id = Guid.NewGuid(), Name = "runner-01", Purpose = RunnerPurposes.Managed, ApplicationProfile = RunnerApplicationProfiles.MachineManagement,
             InstallationId = $"sh_{Guid.NewGuid():N}", ConnectionId = "c", LastHeartbeatAtUtc = DateTime.UtcNow
         });
+        var runnerId = db.Runners.Local.Single().Id;
+        var owner = Guid.NewGuid();
+        var role = new ApplicationRole { Id = Guid.NewGuid(), Name = administratorOwned ? UserRole.SystemAdministrator : UserRole.Administrator };
+        db.Roles.Add(role);
+        db.UserRoles.Add(new ApplicationUserRole { UserId = owner, RoleId = role.Id });
+        db.RunnerUsers.Add(new RunnerUser { RunnerId = runnerId, UserId = owner });
         db.SaveChanges();
         var settings = new BackupStorageSettings(db, new EphemeralDataProtectionProvider());
         if (configured) settings.SaveAsync(Input, default).GetAwaiter().GetResult();
@@ -50,6 +60,93 @@ public sealed class ServerBackupTests
         var backups = names.Select(name => new { name, createdAt = DateTimeOffset.UtcNow, sizeBytes = 1, apps = Array.Empty<object>() });
         File.WriteAllText(Path.Combine(directory, "backup.json"), JsonSerializer.Serialize(new { lastAttemptAt = DateTimeOffset.UtcNow, keep = 7, backups }));
         foreach (var name in names) File.WriteAllText(Path.Combine(directory, name + ".tar.age"), "encrypted");
+    }
+
+    [Test]
+    public async Task ARunnerOfANonAdministratorGetsNoStorageAccessAndSaysWhy()
+    {
+        var (runner, settings, fake, _, _) = SetUp(administratorOwned: false);
+        await runner.RunAsync(DateTime.UtcNow, default);
+        var result = (await settings.GetResultsAsync(default)).Runners.Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(((HostBackupRequest)fake.Payload!).Storage, Is.Null);
+            Assert.That(result.Outcome, Is.EqualTo(BackupOutcomes.Succeeded));
+            Assert.That(result.Where, Does.StartWith("this machine only").And.Contain("owns or allowed"));
+        });
+    }
+
+    [Test]
+    public async Task AnAdministratorCanAllowARunnerOfSomeoneElse()
+    {
+        var (runner, settings, fake, _, db) = SetUp(administratorOwned: false);
+        await settings.SetRunnerAllowedAsync(db.Runners.Single().Id, true, default);
+        await runner.RunAsync(DateTime.UtcNow, default);
+        Assert.That(((HostBackupRequest)fake.Payload!).Storage, Is.Not.Null);
+    }
+
+    [Test]
+    public async Task WithoutStorageAnUnreachableRunnerIsNotRecordedAsFailed()
+    {
+        var (runner, settings, fake, _, _) = SetUp(configured: false);
+        fake.Error = new InvalidOperationException("offline");
+        await runner.RunAsync(DateTime.UtcNow, default);
+        Assert.That((await settings.GetResultsAsync(default)).Runners, Is.Empty);
+    }
+
+    [Test]
+    public async Task ServerArchivesLiveUnderAFolderOfThisServerAndOtherFoldersAreNeverPruned()
+    {
+        var (runner, settings, _, store, _) = SetUp();
+        var folder = await settings.ServerFolderAsync(default);
+        store.Keys.AddRange(["server-other/automaton-20200101T010000Z.tar.age", $"{folder}/automaton-20200102T010000Z.tar.age", $"{folder}/automaton-20200103T010000Z.tar.age"]);
+        WriteArchives("automaton-20261211T010000Z");
+        await runner.RunAsync(DateTime.UtcNow, default);
+        var again = await settings.ServerFolderAsync(default);
+        Assert.Multiple(() =>
+        {
+            Assert.That(again, Is.EqualTo(folder));
+            Assert.That(store.Keys, Does.Contain("server-other/automaton-20200101T010000Z.tar.age"));
+            Assert.That(store.Keys, Does.Contain($"{folder}/automaton-20261211T010000Z.tar.age"));
+            Assert.That(store.Keys, Does.Not.Contain($"{folder}/automaton-20200102T010000Z.tar.age"));
+        });
+    }
+
+    [Test]
+    public void AnAddressWithAUserNameOrPasswordIsRefused()
+    {
+        var (_, settings, _, _, _) = SetUp(configured: false);
+        Assert.ThrowsAsync<ArgumentException>(() => settings.SaveAsync(Input with { Endpoint = "https://user:pass@acct.example.test" }, default));
+        Assert.ThrowsAsync<ArgumentException>(() => settings.SaveAsync(Input with { Endpoint = "https://user@acct.example.test" }, default));
+    }
+
+    [Test]
+    public void TheStorageClientDoesNotFollowRedirects()
+    {
+        using var provider = new ServiceCollection().AddBackupStorageClient().BuildServiceProvider();
+        var handler = provider.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(S3ObjectStore.ClientName);
+        while (handler is DelegatingHandler outer) handler = outer.InnerHandler!;
+        Assert.That(((SocketsHttpHandler)handler).AllowAutoRedirect, Is.False);
+    }
+
+    [Test]
+    public async Task ChangingStorageAndStartingARunByHandAreAudited()
+    {
+        var (runner, settings, _, _, db) = SetUp();
+        var audit = new RecordingAudit();
+        var controller = new Automaton.Api.Controllers.Admin.AdminBackupStorageController(settings, runner, audit);
+        await controller.Put(Input, default);
+        await controller.Run(default);
+        Assert.That(audit.Types, Is.EqualTo(new[] { "BackupStorageChanged", "BackupRunStarted" }));
+        Assert.That(JsonSerializer.Serialize(audit.Requests), Does.Not.Contain(Secret).And.Not.Contain(AccessKey));
+    }
+
+    private sealed class RecordingAudit : Automaton.Api.Services.Interfaces.IAuditEventService
+    {
+        public List<Automaton.Api.Models.AuditEventWriteRequest> Requests { get; } = [];
+        public IEnumerable<string?> Types => Requests.Select(item => item.EventType);
+        public Task WriteAsync(Automaton.Api.Models.AuditEventWriteRequest request, CancellationToken cancellationToken = default) { Requests.Add(request); return Task.CompletedTask; }
+        public Task WriteAsync(string action, string entityType, Guid? entityId, string message, object? metadata = null, string outcome = "Success", bool failOnError = false, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
     [Test]
@@ -141,14 +238,15 @@ public sealed class ServerBackupTests
     public async Task TheServerArchiveReachesTheStorageAndOldOnesAreRemoved()
     {
         var (runner, settings, _, store, _) = SetUp();
-        store.Keys.AddRange(["server/automaton-20261209T010000Z.tar.age", "server/automaton-20261210T010000Z.tar.age"]);
+        var folder = await settings.ServerFolderAsync(default);
+        store.Keys.AddRange([$"{folder}/automaton-20261209T010000Z.tar.age", $"{folder}/automaton-20261210T010000Z.tar.age"]);
         WriteArchives("automaton-20261211T010000Z");
         await runner.RunAsync(DateTime.UtcNow, default);
         var server = (await settings.GetResultsAsync(default)).Server!;
         Assert.Multiple(() =>
         {
             Assert.That(server.Outcome, Is.EqualTo(BackupOutcomes.Succeeded));
-            Assert.That(store.Keys, Is.EqualTo(new[] { "server/automaton-20261210T010000Z.tar.age", "server/automaton-20261211T010000Z.tar.age" }));
+            Assert.That(store.Keys, Is.EqualTo(new[] { $"{folder}/automaton-20261210T010000Z.tar.age", $"{folder}/automaton-20261211T010000Z.tar.age" }));
         });
     }
 
