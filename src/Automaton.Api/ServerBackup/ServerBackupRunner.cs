@@ -70,7 +70,7 @@ public sealed class ServerBackupRunner(ApplicationDbContext db, BackupStorageSet
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !token.IsCancellationRequested)
         {
-            if (initialStorage is null) return;
+            if (initialStorage is null && exception.Message.Contains("Unknown App Action command", StringComparison.OrdinalIgnoreCase)) return; // an older Runner without host-backup
             var message = exception is OperationCanceledException ? "The Runner did not finish the backup in time." : exception.Message;
             logger.LogWarning("The backup of {Runner} failed: {Reason}", name, Scrub(message, storage, password));
             result = new(id, name, started, DateTime.UtcNow, BackupOutcomes.Failed, where, 0, 0, 0, [Scrub(message, storage, password)]);

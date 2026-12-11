@@ -86,12 +86,21 @@ public sealed class ServerBackupTests
     }
 
     [Test]
-    public async Task WithoutStorageAnUnreachableRunnerIsNotRecordedAsFailed()
+    public async Task WithoutStorageAnOlderRunnerIsNotRecordedAsFailed()
+    {
+        var (runner, settings, fake, _, _) = SetUp(configured: false);
+        fake.Error = new InvalidDataException("Unknown App Action command.");
+        await runner.RunAsync(DateTime.UtcNow, default);
+        Assert.That((await settings.GetResultsAsync(default)).Runners, Is.Empty);
+    }
+
+    [Test]
+    public async Task WithoutStorageAFailingRunnerIsStillRecordedAsFailed()
     {
         var (runner, settings, fake, _, _) = SetUp(configured: false);
         fake.Error = new InvalidOperationException("offline");
         await runner.RunAsync(DateTime.UtcNow, default);
-        Assert.That((await settings.GetResultsAsync(default)).Runners, Is.Empty);
+        Assert.That((await settings.GetResultsAsync(default)).Runners.Single().Outcome, Is.EqualTo(BackupOutcomes.Failed));
     }
 
     [Test]
