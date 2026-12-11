@@ -152,7 +152,7 @@ public sealed class HostBackupServiceTests
     }
 
     [Test]
-    public async Task RestoreTakesASafetyBackupOfTheAppThenRestoresWithItPausedAndKeysStayOutOfArguments()
+    public async Task RestoreTakesASafetyBackupOfTheAppThenRestoresWhileItIsStoppedAndKeysStayOutOfArguments()
     {
         var calls = new List<IReadOnlyList<string>>();
         var service = new HostBackupService(new(), (args, env, _) =>
@@ -168,10 +168,10 @@ public sealed class HostBackupServiceTests
         Assert.That(result.SafetySnapshot, Is.EqualTo("safe9999"));
         Assert.That(result.Restored, Is.EqualTo("abc12345"));
         var order = calls.Select(c => c[0] == "run" ? c.Contains("restore") ? "restore" : c.Contains("backup") ? "safety" : c.Contains("copy") ? "copy" : "other" : c[0]).ToList();
-        Assert.That(order.IndexOf("copy"), Is.LessThan(order.IndexOf("pause")));
-        Assert.That(order.IndexOf("pause"), Is.LessThan(order.IndexOf("safety")));
+        Assert.That(order.IndexOf("copy"), Is.LessThan(order.IndexOf("stop")));
+        Assert.That(order.IndexOf("stop"), Is.LessThan(order.IndexOf("safety")));
         Assert.That(order.IndexOf("safety"), Is.LessThan(order.IndexOf("restore")));
-        Assert.That(order.IndexOf("restore"), Is.LessThan(order.IndexOf("unpause")));
+        Assert.That(order.IndexOf("restore"), Is.LessThan(order.IndexOf("start")));
         var restore = calls.Single(c => c[0] == "run" && c.Contains("restore"));
         Assert.That(restore, Does.Contain("none"));
         Assert.That(restore.Any(a => a.EndsWith(":/source/data")), Is.True);
@@ -180,7 +180,7 @@ public sealed class HostBackupServiceTests
     }
 
     [Test]
-    public async Task RestoreResumesTheAppAndKeepsTheSafetyBackupWhenTheRestoreFails()
+    public async Task RestoreStartsTheAppAgainAndKeepsTheSafetyBackupWhenTheRestoreFails()
     {
         var calls = new List<IReadOnlyList<string>>();
         var service = new HostBackupService(new(), (args, env, _) =>
@@ -192,7 +192,7 @@ public sealed class HostBackupServiceTests
         }, _ => long.MaxValue, p => p);
         var error = Assert.ThrowsAsync<InvalidOperationException>(() => service.RestoreAsync(new(Guid.NewGuid(), App, "pw", null, Guid.NewGuid(), "pw"), default));
         Assert.That(error!.Message, Does.Contain("safety backup"));
-        Assert.That(calls.Any(c => c[0] == "unpause"), Is.True);
+        Assert.That(calls.Any(c => c[0] == "start"), Is.True);
         Assert.That(calls.Any(c => c[0] == "run" && c.Contains("copy")), Is.False);
     }
 

@@ -13,7 +13,6 @@ public sealed record AppRestoreOutcome(bool Accepted, string? Error, HostRestore
 public sealed class AppRestoreRunner(ApplicationDbContext db, BackupStorageSettings settings, IRunnerActionCommands runner, ILogger<AppRestoreRunner> logger)
 {
     private static readonly TimeSpan RunLimit = TimeSpan.FromHours(2);
-    private static readonly SemaphoreSlim OneAtATime = new(1, 1);
 
     public async Task<AppRestoreOutcome> RestoreAsync(Guid appId, Guid? runnerId, AppRestoreSource source, Guid? fromRunnerId, CancellationToken token)
     {
@@ -30,7 +29,7 @@ public sealed class AppRestoreRunner(ApplicationDbContext db, BackupStorageSetti
             if (storage is null) return new(false, "No backup storage is set.", null);
             if (!await settings.MayReceiveStorageAsync(id, token)) return new(false, "The storage access is sent only to Runners a system administrator owns or allowed.", null);
         }
-        if (!await OneAtATime.WaitAsync(0, token)) return new(false, "A restore is already running.", null);
+        if (!await ServerBackupRunner.OneAtATime.WaitAsync(0, token)) return new(false, "A backup or restore is already running.", null);
         var password = "";
         var sourcePassword = "";
         try
@@ -48,7 +47,7 @@ public sealed class AppRestoreRunner(ApplicationDbContext db, BackupStorageSetti
             logger.LogWarning("Restoring app {App} on Runner {Runner} failed", appId, id);
             return new(false, exception is OperationCanceledException ? "The Runner did not finish the restore in time." : Scrub(exception.Message, storage, password, sourcePassword), null);
         }
-        finally { OneAtATime.Release(); }
+        finally { ServerBackupRunner.OneAtATime.Release(); }
     }
 
     private static string Scrub(string message, BackupStorageAccess? storage, params string[] passwords)

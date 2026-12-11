@@ -25,7 +25,7 @@ internal sealed partial class HostBackupService
         var local = new Dictionary<string, string> { ["RESTIC_PASSWORD"] = request.RepositoryPassword };
         if (request.Storage is { } storage) await PullFromBucketAsync(app, request, storage, localRepository, token);
         var restored = await LatestSnapshotAsync(app, localRepository, local, token);
-        var safety = await RestoreWhilePausedAsync(app, localRepository, local, token);
+        var safety = await RestoreWhileStoppedAsync(app, localRepository, local, token);
         return new(safety, restored, (int)started.Elapsed.TotalSeconds);
     }
 
@@ -59,18 +59,18 @@ internal sealed partial class HostBackupService
         return newest ?? throw new InvalidOperationException("There is no backup of this app on this machine.");
     }
 
-    private async Task<string> RestoreWhilePausedAsync(AppSources app, string localRepository, IReadOnlyDictionary<string, string> environment, CancellationToken token)
+    private async Task<string> RestoreWhileStoppedAsync(AppSources app, string localRepository, IReadOnlyDictionary<string, string> environment, CancellationToken token)
     {
-        var paused = new List<string>();
+        var stopped = new List<string>();
         InvalidOperationException? failure = null;
         var safety = "";
         try
         {
             foreach (var id in await ListContainersAsync(app.AppId, token))
             {
-                var pause = await run(["pause", id], environment, token);
-                if (pause.ExitCode != 0) throw new InvalidOperationException("Could not pause the app for its restore: " + Tail(pause.Error));
-                paused.Add(id);
+                var stop = await run(["stop", id], environment, token);
+                if (stop.ExitCode != 0) throw new InvalidOperationException("Could not stop the app for its restore: " + Tail(stop.Error));
+                stopped.Add(id);
             }
             safety = (await SnapshotLocalAsync(app, localRepository, environment, "safety-" + Tag(app), token)).Snapshot;
             await ForgetAsync(app, localRepository, localRepository, SafetyKeep, environment, token, "safety-" + Tag(app));
@@ -81,13 +81,13 @@ internal sealed partial class HostBackupService
         }
         catch (InvalidOperationException exception) { failure = exception; }
         var notResumed = new List<string>();
-        foreach (var id in paused)
+        foreach (var id in stopped)
         {
-            var resume = await run(["unpause", id], environment, CancellationToken.None);
-            if (resume.ExitCode != 0) notResumed.Add(Tail(resume.Error));
+            var started = await run(["start", id], environment, CancellationToken.None);
+            if (started.ExitCode != 0) notResumed.Add(Tail(started.Error));
         }
         if (notResumed.Count > 0)
-            throw new InvalidOperationException("Could not resume the app after its restore: " + string.Join("; ", notResumed) + (failure is null ? "" : " (" + failure.Message + ")"));
+            throw new InvalidOperationException("Could not start the app again after its restore: " + string.Join("; ", notResumed) + (failure is null ? "" : " (" + failure.Message + ")"));
         return failure is null ? safety : throw failure;
     }
 }
