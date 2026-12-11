@@ -40,9 +40,7 @@ public sealed class ServerBackupRunner(ApplicationDbContext db, BackupStorageSet
     }
 
     private async Task<List<(Guid Id, string Name)>> OnlineMachinesAsync(DateTime now, CancellationToken token)
-        => (await db.Runners.AsNoTracking()
-            .Where(item => item.ApplicationProfile == RunnerApplicationProfiles.MachineManagement && item.DeletionRequestedAtUtc == null
-                && item.InstallationId != null && item.InstallationId != "")
+        => (await settings.BackedUpMachines()
             .Select(item => new { item.Id, item.Name, item.ConnectionId, item.LastHeartbeatAtUtc })
             .ToListAsync(token))
             .Where(item => RunnerPresenceEvaluator.IsOnline(item.ConnectionId, item.LastHeartbeatAtUtc, now))
@@ -66,7 +64,8 @@ public sealed class ServerBackupRunner(ApplicationDbContext db, BackupStorageSet
                 new HostBackupRequest(id, password, storage?.Access, storage?.Keep ?? BackupStorageSettings.DefaultKeep), limit.Token);
             var errors = done.Errors.Select(error => Scrub(error, storage, password)).ToList();
             result = new(id, name, started, DateTime.UtcNow, errors.Count == 0 ? BackupOutcomes.Succeeded : BackupOutcomes.Failed,
-                where, done.Apps, done.BytesAdded, done.Seconds, errors);
+                where, done.Apps, done.BytesAdded, done.Seconds, errors,
+                ReachedStorage(errors, storage));
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !token.IsCancellationRequested)
         {
@@ -77,6 +76,9 @@ public sealed class ServerBackupRunner(ApplicationDbContext db, BackupStorageSet
         }
         await settings.SaveResultAsync(result, CancellationToken.None);
     }
+
+    private static string? ReachedStorage(List<string> errors, (BackupStorageAccess Access, int Keep)? sent)
+        => errors.Count == 0 && sent is { } storage ? BackupStorageSettings.DestinationOf(storage.Access) : null;
 
     private async Task SendServerArchiveAsync(BackupStorageAccess storage, int keep, string prefix, CancellationToken token)
     {
@@ -94,7 +96,7 @@ public sealed class ServerBackupRunner(ApplicationDbContext db, BackupStorageSet
                 archive = latest.Name;
                 await store.PutFileAsync(storage, prefix + latest.Name + ".tar.age", path, token);
                 await PruneAsync(storage, keep, prefix, token);
-                result = new(DateTime.UtcNow, BackupOutcomes.Succeeded, archive, null);
+                result = new(DateTime.UtcNow, BackupOutcomes.Succeeded, archive, null, BackupStorageSettings.DestinationOf(storage));
             }
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !token.IsCancellationRequested)

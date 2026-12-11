@@ -232,6 +232,26 @@ public sealed class ServerBackupTests
     }
 
     [Test]
+    public async Task SavingWithoutAnAccessKeyKeepsTheStoredOne()
+    {
+        var (_, settings, _, _, _) = SetUp();
+        await settings.SaveAsync(Input with { AccessKey = "", SecretKey = null, Bucket = "other" }, default);
+        var access = (await settings.GetAccessAsync(default))!.Value.Access;
+        Assert.Multiple(() =>
+        {
+            Assert.That(access.AccessKey, Is.EqualTo(AccessKey));
+            Assert.That(access.Bucket, Is.EqualTo("other"));
+        });
+    }
+
+    [Test]
+    public void AFirstSaveNeedsAnAccessKey()
+    {
+        var (_, settings, _, _, _) = SetUp(configured: false);
+        Assert.ThrowsAsync<ArgumentException>(() => settings.SaveAsync(Input with { AccessKey = "" }, default));
+    }
+
+    [Test]
     public async Task EachRunnerGetsItsOwnStableEncryptedPassword()
     {
         var (_, settings, _, _, db) = SetUp();
@@ -314,6 +334,58 @@ public sealed class ServerBackupTests
         var (runner, settings, _, _, _) = SetUp();
         await runner.RunAsync(DateTime.UtcNow, default);
         Assert.That((await settings.GetResultsAsync(default)).Server!.Outcome, Is.EqualTo(BackupOutcomes.Skipped));
+    }
+
+    [Test]
+    public async Task OnlyACopyInTheCurrentStorageCountsAsOffSite()
+    {
+        var (runner, settings, _, _, _) = SetUp();
+        WriteArchives("automaton-20261211T010000Z");
+        await runner.RunAsync(DateTime.UtcNow, default);
+        var before = await settings.GetResultsAsync(default);
+        await settings.SaveAsync(Input with { Bucket = "another" }, default);
+        var after = await settings.GetResultsAsync(default);
+        Assert.Multiple(() =>
+        {
+            Assert.That(before.Runners.Single().OffSite && before.Server!.OffSite, Is.True);
+            Assert.That(after.Runners.Single().OffSite || after.Server!.OffSite, Is.False);
+        });
+    }
+
+    [Test]
+    public async Task ARunnerNotAllowedTheStorageOrReportingErrorsHasNoOffSiteCopy()
+    {
+        var (denied, deniedSettings, _, _, _) = SetUp(administratorOwned: false);
+        await denied.RunAsync(DateTime.UtcNow, default);
+        var (failing, failingSettings, fake, _, _) = SetUp();
+        fake.Response = new HostBackupResult(1, 0, 1, ["Sending the backup to storage failed: denied"]);
+        await failing.RunAsync(DateTime.UtcNow, default);
+        Assert.Multiple(async () =>
+        {
+            Assert.That((await deniedSettings.GetResultsAsync(default)).Runners.Single().OffSite, Is.False);
+            Assert.That((await failingSettings.GetResultsAsync(default)).Runners.Single().OffSite, Is.False);
+        });
+    }
+
+    [Test]
+    public async Task ResultsFollowTheMachinesThatExist()
+    {
+        var (runner, settings, _, _, db) = SetUp();
+        var before = await settings.GetResultsAsync(default);
+        await runner.RunAsync(DateTime.UtcNow, default);
+        var reported = await settings.GetResultsAsync(default);
+        db.Runners.Remove(db.Runners.Single());
+        await db.SaveChangesAsync();
+        var removed = await settings.GetResultsAsync(default);
+        Assert.Multiple(() =>
+        {
+            Assert.That(before.Unreported.Single().RunnerName, Is.EqualTo("runner-01"));
+            Assert.That(before.Runners, Is.Empty);
+            Assert.That(reported.Runners, Has.Count.EqualTo(1));
+            Assert.That(reported.Unreported, Is.Empty);
+            Assert.That(removed.Runners, Is.Empty);
+            Assert.That(removed.Unreported, Is.Empty);
+        });
     }
 
     private sealed class FakeStore : IBackupObjectStore

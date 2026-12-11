@@ -1,4 +1,7 @@
 using System.Security.Claims;
+using Automaton.Api.Authentication;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.Extensions.DependencyInjection;
 using Automaton.Api.Controllers;
 using Automaton.Api.Entities;
 using Automaton.Api.Enums;
@@ -62,6 +65,53 @@ public sealed class BackupRunTests
         Assert.That(logged.ActorUserId, Is.EqualTo(admin));
         Assert.That(logged.FailOnError, Is.True);
         Assert.That(await Post(tokens.Create(appId, admin)), Is.EqualTo(409), "a second request while one is waiting");
+    }
+
+    [Test]
+    public async Task StudioSchedule_IsForASignedInSystemAdministrator_AndLeavesTheAppEndpointAppOnly()
+    {
+        var services = new ServiceCollection().AddLogging().AddAuthorization(options =>
+        {
+            options.AddPolicy(InteractiveSessionPolicy.Name, policy => policy.RequireAuthenticatedUser()
+                .RequireAssertion(context => InteractiveSessionPolicy.IsAllowed(context.User)));
+            AppPermissionAuthenticationOptions.AddAppOnlyPermissionPolicy(options, AppPermissionAuthenticationOptions.BackupsRunPolicy, "backups:run");
+        }).BuildServiceProvider();
+        var attributes = typeof(InstallController).GetMethod(nameof(InstallController.SetBackupSchedule))!
+            .GetCustomAttributes(typeof(AuthorizeAttribute), true).Cast<AuthorizeAttribute>();
+        var policy = (await AuthorizationPolicy.CombineAsync(services.GetRequiredService<IAuthorizationPolicyProvider>(), attributes))!;
+        static ClaimsPrincipal Person(string role, params Claim[] more)
+            => new(new ClaimsIdentity([new Claim(ClaimTypes.Role, role), .. more], "test"));
+        async Task<bool> Allows(ClaimsPrincipal user, AuthorizationPolicy required)
+            => (await services.GetRequiredService<IAuthorizationService>().AuthorizeAsync(user, null, required)).Succeeded;
+        var appOnly = (await services.GetRequiredService<IAuthorizationPolicyProvider>().GetPolicyAsync(AppPermissionAuthenticationOptions.BackupsRunPolicy))!;
+
+        Assert.Multiple(async () =>
+        {
+            Assert.That(await Allows(Person(UserRole.SystemAdministrator), policy), Is.True);
+            Assert.That(await Allows(Person(UserRole.Administrator), policy), Is.False);
+            Assert.That(await Allows(Person(UserRole.SystemAdministrator, new Claim("api_key_scope", "Developer")), policy), Is.False);
+            Assert.That(await Allows(Person(UserRole.SystemAdministrator), appOnly), Is.False);
+        });
+    }
+
+    [Test]
+    public async Task StudioSchedule_AuditsAndDropsTheRequest_AndRefusesBadValues()
+    {
+        using var directory = new TempDirectory();
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Installation:BackupRequestsDirectory"] = directory.Path }).Build();
+        var audit = new Audit();
+        var controller = new InstallController(null!, configuration, null!, null!, null!, audit)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
+        async Task<int> Put(int keep, string time)
+            => (await controller.SetBackupSchedule(new BackupSettingsBody(keep, time), default) as IStatusCodeActionResult)?.StatusCode ?? 0;
+
+        Assert.That(await Put(1, "03:00"), Is.EqualTo(400));
+        Assert.That(audit.Events, Is.Empty);
+        Assert.That(await Put(7, "03:30"), Is.EqualTo(202));
+        Assert.That(Directory.GetFiles(directory.Path), Is.Not.Empty);
+        Assert.That(audit.Events.Single().FailOnError, Is.True);
     }
 
     [Test]
