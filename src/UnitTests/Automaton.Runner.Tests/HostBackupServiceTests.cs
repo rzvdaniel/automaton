@@ -250,6 +250,27 @@ public sealed class HostBackupServiceTests
     }
 
     [Test]
+    public async Task DrillSkipsAnAppWhoseSnapshotIsEmptyAndRestoresTheNextOne()
+    {
+        Directory.CreateDirectory(Path.Combine(root, "backups", "restic"));
+        var withFiles = Guid.NewGuid();
+        var snapshots = $"[{{\"time\":\"2026-01-02T00:00:00Z\",\"tags\":[\"app-{App:D}\"]}},{{\"time\":\"2026-01-01T00:00:00Z\",\"tags\":[\"app-{withFiles:D}\"]}}]";
+        var service = new HostBackupService(new(), (args, env, _) =>
+        {
+            if (args[0] != "run") return Task.FromResult((0, "", ""));
+            if (args.Contains("snapshots")) return Task.FromResult((0, snapshots, ""));
+            if (args.Contains("restore") && args.Contains("app-" + withFiles.ToString("D")))
+            {
+                var mount = args.Single(a => a.EndsWith(":/drill"));
+                File.WriteAllText(Path.Combine(mount[..mount.LastIndexOf(":/drill")], "f.txt"), "x");
+            }
+            return Task.FromResult((0, "", ""));
+        }, _ => long.MaxValue, p => p);
+        var result = await service.DrillAsync(new(Guid.NewGuid(), "pw"), default);
+        Assert.That(result.AppRestored, Is.EqualTo(withFiles));
+    }
+
+    [Test]
     public void DrillFailsWhenTheRepositoryCheckFails()
     {
         var (service, _) = DrillService(1, 0, true);

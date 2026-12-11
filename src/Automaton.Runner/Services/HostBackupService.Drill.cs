@@ -21,7 +21,17 @@ internal sealed partial class HostBackupService
         if (check.ExitCode != 0) throw new InvalidOperationException("The backup repository check failed: " + Tail(check.Error + check.Output));
         var apps = await SnapshotAppsAsync(none, localRepository, environment, token);
         if (apps.Count == 0) throw new InvalidOperationException("The repository holds no app backups to test.");
-        var app = apps[0];
+        foreach (var app in apps)
+        {
+            var files = await RestoreAppIntoScratchAsync(app, localRepository, environment, token);
+            if (files > 0) return new(apps.Count, app, files, (int)started.Elapsed.TotalSeconds);
+        }
+        throw new InvalidOperationException($"The test restore of {apps.Count} app(s) produced no files.");
+    }
+
+    private async Task<int> RestoreAppIntoScratchAsync(Guid app, string localRepository, IReadOnlyDictionary<string, string> environment, CancellationToken token)
+    {
+        var none = new AppSources(Guid.Empty, null, []);
         var scratch = Path.Combine(workspace.WorkspaceRoot, "backups", "drill-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(scratch);
         try
@@ -29,9 +39,7 @@ internal sealed partial class HostBackupService
             var restore = await run(ResticArguments(localRepository, none, localRepository, environment,
                 ["restore", "latest", "--tag", AppTagPrefix + app.ToString("D"), "--target", DrillTarget], withSources: false, local: true, scratch: scratch), environment, token);
             if (restore.ExitCode != 0) throw new InvalidOperationException($"The test restore of app {app:D} failed: " + Tail(restore.Error));
-            var files = Directory.EnumerateFiles(scratch, "*", SearchOption.AllDirectories).Count();
-            if (files == 0) throw new InvalidOperationException($"The test restore of app {app:D} produced no files.");
-            return new(apps.Count, app, files, (int)started.Elapsed.TotalSeconds);
+            return Directory.EnumerateFiles(scratch, "*", SearchOption.AllDirectories).Count();
         }
         finally
         {
