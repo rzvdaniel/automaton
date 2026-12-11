@@ -28,7 +28,6 @@ public sealed class BackupWebhookService(ApplicationDbContext db, IDataProtectio
         await db.SaveChangesAsync(token);
     }
 
-    /// <summary>Null when no webhook is set.</summary>
     public async Task<bool?> PostAsync(string eventName, string text, CancellationToken token)
     {
         var url = await ReadAsync(WebhookKey, token);
@@ -36,7 +35,6 @@ public sealed class BackupWebhookService(ApplicationDbContext db, IDataProtectio
         return await SendAsync(HttpMethod.Post, url, JsonContent.Create(new { @event = eventName, text, content = text }), token);
     }
 
-    /// <summary>Null when no check-in address is set.</summary>
     public async Task<bool?> CheckInAsync(CancellationToken token)
     {
         var url = await ReadAsync(CheckInKey, token);

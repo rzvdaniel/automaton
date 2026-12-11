@@ -6,7 +6,6 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Automaton.Api.Services;
 
-/// <summary>Judges whether the off-site copy is current and still in the storage.</summary>
 public sealed class BackupOffsiteWatch(ApplicationDbContext db, BackupStorageSettings settings, IBackupObjectStore store, TimeProvider time)
 {
     public const string StaleEvent = "offsite-stale", VerifyEvent = "offsite-verify";
