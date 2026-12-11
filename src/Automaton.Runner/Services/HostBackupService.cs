@@ -61,19 +61,27 @@ internal sealed class HostBackupService(RunnerWorkspaceService workspace, HostBa
     {
         var paused = await ListContainersAsync(app.AppId, token);
         foreach (var id in paused) await run(["pause", id], environment, token);
+        long added;
         try
         {
-            var added = await BackUpToAsync(app, localRepository, environment, token);
-            await run(ResticArguments(localRepository, app, ["forget", "--tag", Tag(app), "--group-by", "tags", "--keep-last", request.Keep.ToString(), "--prune"]), environment, token);
-            if (request.Storage is { } storage)
-                added += await BackUpToAsync(app, $"s3:{storage.Endpoint.TrimEnd('/')}/{storage.Bucket}/runner-{request.RunnerId:N}", environment, token);
-            return added;
+            added = await BackUpToAsync(app, localRepository, environment, token);
         }
         finally
         {
             foreach (var id in paused) await run(["unpause", id], environment, CancellationToken.None);
         }
+        await ForgetAsync(app, localRepository, request.Keep, environment, token);
+        if (request.Storage is { } storage)
+        {
+            var bucket = $"s3:{storage.Endpoint.TrimEnd('/')}/{storage.Bucket}/runner-{request.RunnerId:N}";
+            added += await BackUpToAsync(app, bucket, environment, token);
+            await ForgetAsync(app, bucket, request.Keep, environment, token);
+        }
+        return added;
     }
+
+    private async Task ForgetAsync(AppSources app, string repository, int keep, IReadOnlyDictionary<string, string> environment, CancellationToken token)
+        => await run(ResticArguments(repository, app, ["forget", "--tag", Tag(app), "--group-by", "tags", "--keep-last", keep.ToString(), "--prune"]), environment, token);
 
     private async Task<long> BackUpToAsync(AppSources app, string repository, IReadOnlyDictionary<string, string> environment, CancellationToken token)
     {
