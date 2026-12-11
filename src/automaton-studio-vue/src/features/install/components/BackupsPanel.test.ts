@@ -7,7 +7,7 @@ import { installService } from '../services/install.service'
 
 import { appsService } from '@/features/apps/services/apps.service'
 
-vi.mock('../services/install.service', () => ({ installService: { getBackups: vi.fn(), startBackup: vi.fn(), getRestoreCheck: vi.fn().mockRejectedValue(new Error('none')) } }))
+vi.mock('../services/install.service', () => ({ installService: { getBackups: vi.fn(), startBackup: vi.fn(), getRestoreCheck: vi.fn().mockRejectedValue(new Error('none')), getBackupStorage: vi.fn(), getBackupResults: vi.fn() } }))
 vi.mock('@/features/apps/services/apps.service', () => ({ appsService: { getApps: vi.fn(), getCatalog: vi.fn() } }))
 
 const RouterLinkStub = { props: ['to'], template: '<a :data-to="JSON.stringify(to)"><slot /></a>' }
@@ -16,13 +16,14 @@ const mountPanel = () => mount(BackupsPanel, { global: { plugins: [PrimeVue], st
 const catalog = (apps: unknown[] = []) => vi.mocked(appsService.getCatalog).mockResolvedValue({ apps } as never)
 
 describe('BackupsPanel', () => {
-  beforeEach(() => { vi.mocked(installService.getBackups).mockReset(); vi.mocked(appsService.getCatalog).mockReset(); catalog() })
+  beforeEach(() => { vi.mocked(installService.getBackups).mockReset(); vi.mocked(installService.getBackupStorage).mockRejectedValue(new Error('none')); vi.mocked(installService.getBackupResults).mockRejectedValue(new Error('none')); vi.mocked(appsService.getCatalog).mockReset(); catalog() })
 
   it('shows the last, next and offsite tiles and points to the Backups tab of an app for restoring one app', async () => {
     vi.mocked(appsService.getApps).mockResolvedValueOnce([
       { id: 'a1', name: 'Nightly copy to S3' }, { id: 'a2', name: 'Notes' },
     ] as never)
-    catalog([{ id: 'offsite-backup', installedAppId: 'a1' }])
+    vi.mocked(installService.getBackupStorage).mockResolvedValue({ configured: true, bucket: 'my-backups', endpoint: 'https://x', region: 'auto', accessKeySet: true, secretKeySet: true, keep: 7 })
+    vi.mocked(installService.getBackupResults).mockResolvedValue({ runners: [], server: null })
     vi.mocked(installService.getBackups).mockResolvedValueOnce({
       available: true, lastAttemptAt: new Date().toISOString(), lastSuccessAt: new Date().toISOString(), lastError: null,
       keep: 7, directory: null, backupNowCommand: 'sudo bash backup.sh', backupRecipient: null, backupKeyCommand: '', backups: [],
@@ -32,13 +33,18 @@ describe('BackupsPanel', () => {
 
     expect(wrapper.get('[data-test=tile-last]').text()).toContain('Less than an hour ago')
     expect(wrapper.get('[data-test=tile-next]').text()).toContain('every night')
-    expect(wrapper.get('[data-test=tile-offsite]').text()).toContain('Nightly copy to S3')
+    expect(wrapper.get('[data-test=tile-offsite]').text()).toContain('my-backups')
     await wrapper.get('[data-test=tab-history]').trigger('click')
-    expect(wrapper.get('[data-test=app-restore]').text()).toBe('To restore one app, open it and go to Backups.')
+    expect(wrapper.get('[data-test=app-restore]').text()).toContain('To restore one app, open it and go to Backups.')
     expect(wrapper.find('[data-test=app-search]').exists()).toBe(false)
   })
 
-  it('offers the catalog when the Offsite Backup app is not installed', async () => {
+  it('warns while no storage is set and lists problem machines first', async () => {
+    vi.mocked(installService.getBackupStorage).mockResolvedValue({ configured: false, bucket: null, endpoint: null, region: null, accessKeySet: false, secretKeySet: false, keep: 7 })
+    vi.mocked(installService.getBackupResults).mockResolvedValue({ runners: [
+      { runnerId: 'r1', runnerName: 'main', startedAtUtc: new Date().toISOString(), finishedAtUtc: new Date().toISOString(), outcome: 'succeeded', where: 'local', apps: 1, bytesAdded: 2048, seconds: 3, errors: [] },
+      { runnerId: 'r2', runnerName: 'second', startedAtUtc: new Date().toISOString(), finishedAtUtc: new Date().toISOString(), outcome: 'failed', where: 'local', apps: 1, bytesAdded: 0, seconds: 1, errors: ['offline'] },
+    ], server: null })
     vi.mocked(appsService.getApps).mockResolvedValueOnce([])
     vi.mocked(installService.getBackups).mockResolvedValueOnce({
       available: true, lastAttemptAt: null, lastSuccessAt: null, lastError: null,
@@ -48,7 +54,11 @@ describe('BackupsPanel', () => {
     await flushPromises()
 
     expect(wrapper.get('[data-test=tile-offsite]').text()).toContain('Not set up')
-    expect(wrapper.get('[data-test=problem-offsite]').text()).toContain('No off-site copy')
+    expect(wrapper.get('[data-test=problem-offsite]').text()).toContain('Backups are on the same machine')
+    const rows = wrapper.findAll('[data-test=machine-row]')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]!.text()).toContain('second')
+    expect(wrapper.get('[data-test=problem-machine]').text()).toContain('second was not backed up')
   })
 
   it('lists backups with the command to restore each one on the server', async () => {
@@ -105,8 +115,7 @@ describe('BackupsPanel', () => {
     const wrapper = mountPanel()
     await flushPromises()
 
-    expect(wrapper.find('[data-test="backup-key-off-server"]').text()).toContain('The key is kept off this server')
-    expect(wrapper.find('[data-test="backup-key-off-server"]').text()).toContain('age1recipient')
+    expect(wrapper.get('[data-test=tile-key]').text()).toContain('Off this server')
     expect(wrapper.find('[data-test="backup-key-on-server"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('sudo cat')
   })

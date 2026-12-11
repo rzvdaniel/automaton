@@ -1,6 +1,6 @@
 import axios from 'axios'
 import apiClient from '@/shared/services/api/axios-instance'
-import type { InstallCommand, InstallationStatusResponse, InstallationCheck, InstallationBackupStatus, InstallationUpdateStatus, InstallationSummary, RestoreCheckStatus } from '../types/install.types'
+import type { InstallCommand, InstallationStatusResponse, InstallationCheck, InstallationBackupStatus, InstallationUpdateStatus, InstallationSummary, RestoreCheckStatus, BackupStorageSummary, BackupStorageInput, BackupResults } from '../types/install.types'
 
 class InstallService {
   async getStatus(): Promise<InstallationStatusResponse> {
@@ -25,6 +25,26 @@ class InstallService {
   async getSummary(): Promise<InstallationSummary> {
     const { data } = await apiClient.get<InstallationSummary>('/api/install/summary')
     return data
+  }
+
+  async getBackupStorage(): Promise<BackupStorageSummary> {
+    const { data } = await apiClient.get<BackupStorageSummary>('/api/admin/installation/backup-storage')
+    return data
+  }
+
+  async saveBackupStorage(input: BackupStorageInput): Promise<void> {
+    await apiClient.put('/api/admin/installation/backup-storage', input)
+  }
+
+  /** The last backup of every machine, as its Runner reported it. */
+  async getBackupResults(): Promise<BackupResults> {
+    const { data } = await apiClient.get<BackupResults>('/api/admin/installation/backup-storage/results')
+    return data
+  }
+
+  /** Sets the nightly time (HH:mm, UTC) and how many backups are kept. */
+  async setBackupSchedule(keep: number, time: string): Promise<void> {
+    await apiClient.put('/api/install/backups/settings', { keep, time })
   }
 
   /** Asks the host to take a backup now (system administrators). */

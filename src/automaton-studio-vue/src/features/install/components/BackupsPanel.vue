@@ -3,27 +3,28 @@ import { computed, onMounted, ref } from 'vue'
 import Button from 'primevue/button'
 import Message from 'primevue/message'
 import CopyCommand from '@/features/apps/components/CopyCommand.vue'
-import { RouterLink } from 'vue-router'
 import BackupKeyPaste from './BackupKeyPaste.vue'
 import RestoreCheckCard from './RestoreCheckCard.vue'
+import BackupStoragePanel from './BackupStoragePanel.vue'
 import BackupAlertsSetting from './BackupAlertsSetting.vue'
 import { installService } from '../services/install.service'
 import { appsService } from '@/features/apps/services/apps.service'
 import type { AppListItem } from '@/features/apps/types/apps.types'
-import type { InstallationBackupStatus } from '../types/install.types'
+import type { BackupResults, BackupStorageSummary, InstallationBackupStatus, RunnerBackupResult } from '../types/install.types'
 
 const status = ref<InstallationBackupStatus | null>(null)
 const loading = ref(true)
 const loadError = ref<string | null>(null)
-const tab = ref<'overview' | 'history'>('overview')
+const tab = ref<'overview' | 'history' | 'storage'>('overview')
+const storage = ref<BackupStorageSummary | null>(null)
+const results = ref<BackupResults | null>(null)
+const historyShown = ref(14)
+const allMachines = ref(false)
+const openMachine = ref<string | null>(null)
 const openBackup = ref<string | null>(null)
 const apps = ref<AppListItem[]>([])
 const appsLoaded = ref(false)
 
-// The Offsite Backup maintenance app, when it is installed on this server: matched by its catalog id, not its name.
-const OFFSITE_CATALOG_ID = 'offsite-backup'
-const offsiteAppId = ref<string | null>(null)
-const offsiteApp = computed(() => apps.value.find((app) => app.id === offsiteAppId.value) ?? null)
 const requesting = ref(false)
 
 const uncoveredPattern = /^App (.+?) keeps files in (.+), which the backup does not cover\.$/
@@ -45,22 +46,45 @@ const stale = computed(() => {
   return !last || Date.now() - new Date(last).getTime() > staleHours * 3600_000
 })
 
-onMounted(() => { load(); loadApps() })
+onMounted(() => { load(); loadApps(); loadStorage() })
 
 async function loadApps() {
   try {
-    const [list, catalog] = await Promise.all([
-      appsService.getApps(),
-      appsService.getCatalog(false, { installed: true, pageSize: 100 }),
-    ])
-    apps.value = list.sort((a, b) => a.name.localeCompare(b.name))
-    offsiteAppId.value = catalog.apps.find((entry) => entry.id === OFFSITE_CATALOG_ID)?.installedAppId ?? null
+    apps.value = (await appsService.getApps()).sort((a, b) => a.name.localeCompare(b.name))
   } catch {
-    apps.value = [] // the offsite tile and the restore list are hints; the history stays usable
+    apps.value = [] // the apps under each machine are a hint; the rest stays usable
   } finally {
     appsLoaded.value = true
   }
 }
+
+async function loadStorage() {
+  try {
+    [storage.value, results.value] = await Promise.all([installService.getBackupStorage(), installService.getBackupResults()])
+  } catch {
+    storage.value = null // not a system administrator, or the settings cannot be read: the tiles say "Not set up"
+    results.value = null
+  }
+}
+
+interface MachineRow { id: string; name: string; sub: string; when: string; size: string; bad: boolean; problem: string; apps: string[] }
+const machines = computed<MachineRow[]>(() => {
+  const rows = (results.value?.runners ?? []).map((run: RunnerBackupResult) => {
+    const old = Date.now() - new Date(run.finishedAtUtc).getTime() > staleHours * 3600_000
+    const bad = run.outcome !== 'succeeded' || old
+    return {
+      id: run.runnerId, name: run.runnerName, sub: run.where === 'local' ? 'Local copy' : 'Local and off-site',
+      when: bad && old ? `${ago(run.finishedAtUtc)}` : formatDate(run.finishedAtUtc),
+      size: bad && run.outcome !== 'succeeded' ? (run.errors[0] ?? 'The backup failed') : `${formatSize(run.bytesAdded)}, took ${run.seconds} s`,
+      bad, problem: bad ? 'Not backed up' : (storage.value?.configured ? 'Local + off-site' : 'On this machine only'),
+      apps: apps.value.filter((app) => app.runner?.id === run.runnerId).map((app) => app.name),
+    }
+  })
+  return rows.sort((a, b) => Number(b.bad) - Number(a.bad))
+})
+const shownMachines = computed(() => (allMachines.value ? machines.value : machines.value.slice(0, 5)))
+const badMachines = computed(() => machines.value.filter((row) => row.bad))
+const offsiteOn = computed(() => !!storage.value?.configured)
 
 const dateFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
 const formatDate = (iso: string | number) => dateFormat.format(new Date(iso)).replace(' at ', ', ')
@@ -138,6 +162,10 @@ function formatSize(bytes: number) {
           id="backups-tab-history" type="button" role="tab" class="tab" :class="{ on: tab === 'history' }"
           :aria-selected="tab === 'history'" aria-controls="backups-panel" data-test="tab-history" @click="tab = 'history'"
         >History ({{ status.backups.length }})</button>
+        <button
+          id="backups-tab-storage" type="button" role="tab" class="tab" :class="{ on: tab === 'storage' }"
+          :aria-selected="tab === 'storage'" aria-controls="backups-panel" data-test="tab-storage" @click="tab = 'storage'"
+        >Storage</button>
       </div>
 
       <div id="backups-panel" role="tabpanel" class="flex flex-column gap-3" :aria-labelledby="`backups-tab-${tab}`">
@@ -151,8 +179,12 @@ function formatSize(bytes: number) {
             The last successful backup is older than {{ staleHours }} hours. Check the server's automaton-backup timer.
           </Message>
           <Message v-if="status.hint" severity="warn" :closable="false">{{ status.hint }}</Message>
-          <Message v-if="appsLoaded && !offsiteApp" severity="warn" :closable="false" data-test="problem-offsite">
-            No off-site copy is set up. These backups live on this server: copy them, the private key and /etc/automaton to separate storage, and turn on your host's snapshots.
+          <Message v-if="storage && !offsiteOn" severity="warn" :closable="false" data-test="problem-offsite">
+            <b>Backups are on the same machine as the apps.</b> If a machine is lost, its backups are lost too.
+            <a href="#" data-test="go-storage" @click.prevent="tab = 'storage'">Set up off-site storage</a>
+          </Message>
+          <Message v-for="row in badMachines" :key="row.id" severity="warn" :closable="false" data-test="problem-machine">
+            <b>{{ row.name }} was not backed up.</b> {{ row.size }}
           </Message>
           <Message v-if="uncovered.length" severity="warn" :closable="false" data-test="problem-uncovered">
             <div class="font-semibold">The backup does not cover some app files</div>
@@ -165,8 +197,22 @@ function formatSize(bytes: number) {
           </Message>
           <Message v-for="warning in otherWarnings" :key="warning" severity="warn" :closable="false" data-test="problem-warning">{{ warning }}</Message>
 
+          <section v-if="keyOnServer" class="studio-card key-card" data-test="backup-key-on-server">
+            <h2 class="key-card__title">Your backup key is still on this server</h2>
+            <span>Anyone who breaks in could open your backups. Save the key in a password manager, then remove it. This page updates at the next backup.</span>
+            <span class="studio-muted">1. Read it, and save it or compare it with your saved copy</span>
+            <CopyCommand :command="status.backupKeyCommand!" data-test="backup-key-read-command" />
+            <template v-if="status.backupKeyRemoveCommand">
+              <span class="studio-muted">2. Remove it, only after your copy matches. Without a copy, your backups cannot be opened.</span>
+              <CopyCommand :command="status.backupKeyRemoveCommand" data-test="backup-key-remove-command" />
+            </template>
+            <span class="studio-muted">Public key, to check which private key you need</span>
+            <CopyCommand :command="status.backupRecipient!" />
+            <BackupKeyPaste action-label="Test my key" :run="installService.testBackupKey" />
+          </section>
+
           <div class="grid">
-            <div class="col-12 md:col-4">
+            <div class="col-12 md:col-6 xl:col-3">
               <div class="studio-card h-full" data-test="tile-last">
                 <div class="studio-muted">Last backup</div>
                 <div class="text-xl font-bold">{{ ago(status.lastSuccessAt) }}</div>
@@ -187,7 +233,7 @@ function formatSize(bytes: number) {
                 </template>
               </div>
             </div>
-            <div class="col-12 md:col-4">
+            <div class="col-12 md:col-6 xl:col-3">
               <div class="studio-card h-full" data-test="tile-next">
                 <div class="studio-muted">Next backup</div>
                 <div class="text-xl font-bold">{{ status.available ? (nextBackup && !nextBackup.estimated ? nextBackup.at : 'Tonight') : 'Not scheduled' }}</div>
@@ -199,51 +245,70 @@ function formatSize(bytes: number) {
                 </div>
               </div>
             </div>
-            <div class="col-12 md:col-4">
+            <div class="col-12 md:col-6 xl:col-3">
               <div class="studio-card h-full" data-test="tile-offsite">
                 <div class="studio-muted">Off-site copy</div>
-                <template v-if="offsiteApp">
-                  <div class="text-xl font-bold">{{ offsiteApp.name }}</div>
-                  <RouterLink :to="`/apps/${offsiteApp.id}`" class="text-sm">Open the app to see its runs</RouterLink>
+                <template v-if="offsiteOn">
+                  <div class="text-xl font-bold">{{ storage?.bucket }}</div>
+                  <div class="studio-muted">
+                    <template v-if="badMachines.length">{{ machines.length - badMachines.length }} of {{ machines.length }} machines up to date</template>
+                    <template v-else>All up to date</template>
+                  </div>
                 </template>
-                <template v-else-if="appsLoaded">
+                <template v-else>
                   <div class="text-xl font-bold">Not set up</div>
-                  <RouterLink to="/apps/catalog" class="text-sm">Install the Offsite Backup app from the Catalog</RouterLink>
+                  <a href="#" class="text-sm" @click.prevent="tab = 'storage'">Set up storage</a>
                 </template>
-                <div v-else class="studio-muted">Checking...</div>
+              </div>
+            </div>
+            <div class="col-12 md:col-6 xl:col-3">
+              <div class="studio-card h-full" data-test="tile-key">
+                <div class="studio-muted">Backup key</div>
+                <div class="text-xl font-bold">{{ keyOnServer ? 'On this server' : 'Off this server' }}</div>
+                <template v-if="status.backupRecipient && !keyOnServer">
+                  <BackupKeyPaste action-label="Test my key" :run="installService.testBackupKey" />
+                </template>
               </div>
             </div>
           </div>
 
+          <section class="flex flex-column gap-2" data-test="machines">
+            <h2 class="m-0 text-xl">Machines ({{ machines.length }})</h2>
+            <div class="studio-card">
+              <p v-if="!machines.length" class="studio-muted m-0">No machine has reported a backup yet.</p>
+              <div v-for="row in shownMachines" :key="row.id" class="backup-item" data-test="machine-row">
+                <button type="button" class="backup-head" :aria-expanded="openMachine === row.id" @click="openMachine = openMachine === row.id ? null : row.id">
+                  <span class="machine-name"><b>{{ row.name }}</b><span class="studio-muted">{{ row.sub }}</span></span>
+                  <span>{{ row.when }}<span class="studio-muted"> {{ row.size }}</span></span>
+                  <span class="studio-pill" :class="{ 'studio-pill--off': row.bad }">{{ row.problem }}</span>
+                  <span class="studio-muted backup-hint">{{ openMachine === row.id ? 'Hide apps' : `${row.apps.length} app${row.apps.length === 1 ? '' : 's'}` }}</span>
+                </button>
+                <div v-if="openMachine === row.id" class="pb-3" data-test="machine-apps">
+                  <div v-for="name in row.apps" :key="name">{{ name }}</div>
+                  <div v-if="!row.apps.length && appsLoaded" class="studio-muted">No apps run here.</div>
+                  <div class="studio-muted">To restore one app, open it and go to Backups.</div>
+                </div>
+              </div>
+              <Button v-if="machines.length > 5" :label="allMachines ? 'Show fewer' : `Show all ${machines.length} machines`" class="mt-2" data-test="machines-all" @click="allMachines = !allMachines" />
+            </div>
+          </section>
+
           <RestoreCheckCard v-if="status.available" />
           <BackupAlertsSetting v-if="status.available" />
 
-          <section v-if="keyOnServer" class="studio-card key-card" data-test="backup-key-on-server">
-            <h2 class="key-card__title">Your backup key is still on this server</h2>
-            <span>Anyone who breaks in could open your backups. Save the key in a password manager, then remove it. This page updates at the next backup.</span>
-            <span class="studio-muted">1. Read it, and save it or compare it with your saved copy</span>
-            <CopyCommand :command="status.backupKeyCommand!" data-test="backup-key-read-command" />
-            <template v-if="status.backupKeyRemoveCommand">
-              <span class="studio-muted">2. Remove it, only after your copy matches. Without a copy, your backups cannot be opened.</span>
-              <CopyCommand :command="status.backupKeyRemoveCommand" data-test="backup-key-remove-command" />
-            </template>
-            <span class="studio-muted">Public key, to check which private key you need</span>
-            <CopyCommand :command="status.backupRecipient!" />
-            <BackupKeyPaste action-label="Test my key" :run="installService.testBackupKey" />
-          </section>
-          <section v-else-if="status.backupRecipient" class="studio-card" data-test="backup-key-off-server">
-            <span>The key is kept off this server</span>
-            <code class="key-public">{{ status.backupRecipient }}</code>
-            <BackupKeyPaste action-label="Test my key" :run="installService.testBackupKey" />
-          </section>
         </template>
 
+        <BackupStoragePanel v-else-if="tab === 'storage'" :keep="status.keep" :nightly-time="status.nightlyTime ?? null" :schedule-available="status.available" @saved="load(false); loadStorage()" />
+
         <template v-else>
-          <p class="studio-muted m-0" data-test="app-restore">To restore one app, open it and go to Backups.</p>
+          <p class="studio-muted m-0" data-test="app-restore">
+            The last {{ status.keep }} backups are kept; older ones are removed. Change this under Storage, Schedule.
+            To restore one app, open it and go to Backups.
+          </p>
 
           <div v-if="status.available" class="studio-card" data-test="backup-list">
             <p v-if="!status.backups.length" class="studio-muted m-0">No backups yet.</p>
-            <div v-for="data in status.backups" :key="data.name" class="backup-item">
+            <div v-for="data in status.backups.slice(0, historyShown)" :key="data.name" class="backup-item">
               <button
                 type="button" class="backup-head" :aria-expanded="openBackup === data.name" data-test="backup-row"
                 @click="openBackup = openBackup === data.name ? null : data.name"
@@ -259,7 +324,11 @@ function formatSize(bytes: number) {
               </div>
             </div>
           </div>
-          <Message v-else severity="warn" :closable="false">Nightly backups are not set up on this server yet.</Message>
+          <Button
+            v-if="status.available && status.backups.length > historyShown" label="Show more" class="align-self-start"
+            data-test="history-more" @click="historyShown += 14"
+          />
+          <Message v-else-if="!status.available" severity="warn" :closable="false">Nightly backups are not set up on this server yet.</Message>
         </template>
       </div>
     </template>
@@ -283,6 +352,7 @@ function formatSize(bytes: number) {
 .tab.on { border-bottom-color: var(--signal); color: var(--ink); font-weight: 600; }
 .key-card { border-color: var(--signal); }
 .key-card__title { margin: 0; font-size: 1.1rem; }
+.machine-name { display: flex; flex-direction: column; min-width: 10rem; }
 .key-public { overflow-wrap: anywhere; }
 .backup-item { border-bottom: 1px solid var(--line); }
 .backup-item:last-child { border-bottom: 0; }

@@ -148,6 +148,7 @@ export interface InstallationBackupStatus {
   warnings?: string[]
   /** When the host timer next starts a backup, if the host reports it. */
   nextRunAt?: string | null
+  nightlyTime?: string | null
   /** The host can start a backup requested from Studio. */
   triggerAvailable?: boolean
   requestPending?: boolean
@@ -175,4 +176,41 @@ export interface RestoreCheckStatus {
   history: RestoreCheckResult[]
   triggerAvailable: boolean
   requestPending: boolean
+}
+
+export interface BackupStorageSummary {
+  configured: boolean
+  endpoint: string | null
+  bucket: string | null
+  region: string | null
+  accessKeySet: boolean
+  secretKeySet: boolean
+  keep: number
+}
+
+export interface BackupStorageInput {
+  endpoint: string
+  bucket: string
+  region: string
+  accessKey: string
+  secretKey: string | null
+  keep: number
+}
+
+export interface RunnerBackupResult {
+  runnerId: string
+  runnerName: string
+  startedAtUtc: string
+  finishedAtUtc: string
+  outcome: string
+  where: string
+  apps: number
+  bytesAdded: number
+  seconds: number
+  errors: string[]
+}
+
+export interface BackupResults {
+  runners: RunnerBackupResult[]
+  server: { finishedAtUtc: string; outcome: string; archive: string | null; message: string | null } | null
 }
