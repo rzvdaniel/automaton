@@ -5,7 +5,6 @@ import { goTo, signIn } from '../accounts'
 
 const dir = process.env.AUTOMATON_SMOKE_DIR || 'smoke-results'
 
-// Viewing only: lists the machines and opens the Storage tab without saving anything.
 test('the Backups page lists the machines and has a Storage tab', async ({ browser }) => {
   const page = await signIn(browser, 'ADMIN')
   await goTo(page, '/admin/backups')

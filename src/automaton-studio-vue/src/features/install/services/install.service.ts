@@ -36,13 +36,11 @@ class InstallService {
     await apiClient.put('/api/admin/installation/backup-storage', input)
   }
 
-  /** The last backup of every machine, as its Runner reported it. */
   async getBackupResults(): Promise<BackupResults> {
     const { data } = await apiClient.get<BackupResults>('/api/admin/installation/backup-storage/results')
     return data
   }
 
-  /** Sets the nightly time (HH:mm, UTC) and how many backups are kept. */
   async setBackupSchedule(keep: number, time: string): Promise<void> {
     await apiClient.put('/api/install/backups/settings', { keep, time })
   }

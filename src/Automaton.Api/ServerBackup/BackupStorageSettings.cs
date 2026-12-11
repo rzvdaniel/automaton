@@ -87,8 +87,9 @@ public sealed class BackupStorageSettings(ApplicationDbContext db, IDataProtecti
 
     public async Task SaveAsync(BackupStorageInput input, CancellationToken token)
     {
-        Validate(input);
         var current = await ReadAsync(token);
+        if (string.IsNullOrWhiteSpace(input.AccessKey) && !string.IsNullOrEmpty(current?.AccessKey)) input = input with { AccessKey = current.AccessKey };
+        Validate(input);
         var secret = string.IsNullOrEmpty(input.SecretKey) ? current?.SecretKey : input.SecretKey;
         if (string.IsNullOrEmpty(secret)) throw new ArgumentException("Enter the secret key when you first save the storage.");
         var stored = new StoredStorage(input.Endpoint.Trim().TrimEnd('/'), input.Bucket.Trim(), input.Region.Trim(), input.AccessKey.Trim(), secret, input.Keep);
