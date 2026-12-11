@@ -37,6 +37,8 @@ public sealed class BackupStorageSettings(ApplicationDbContext db, IDataProtecti
     private const string ResultPrefix = "Backup.Result.";
     private const string ServerResultKey = "Backup.Result.server";
     private const string SeenKey = "Backup.LastSeenAttempt";
+    private const string AllowedKey = "Backup.AllowedRunners";
+    private const string FolderKey = "Backup.ServerFolder";
     private readonly IDataProtector protector = protection.CreateProtector("Automaton.Backup.Storage", "v1");
 
     private sealed record StoredStorage(string Endpoint, string Bucket, string Region, string AccessKey, string SecretKey, int Keep);
@@ -53,6 +55,35 @@ public sealed class BackupStorageSettings(ApplicationDbContext db, IDataProtecti
         => await ReadAsync(token) is { } stored
             ? (new BackupStorageAccess(stored.Endpoint, stored.Bucket, stored.Region, stored.AccessKey, stored.SecretKey), stored.Keep)
             : null;
+
+    public async Task<string> ServerFolderAsync(CancellationToken token)
+    {
+        var row = await db.Settings.AsNoTracking().SingleOrDefaultAsync(item => item.Key == FolderKey, token);
+        if (row is not null) return row.Value;
+        var folder = "server-" + Guid.NewGuid().ToString("N");
+        await UpsertAsync(FolderKey, folder, "Folder of this server's archives in the shared backup storage.", token);
+        return folder;
+    }
+
+    public async Task<IReadOnlySet<Guid>> GetAllowedRunnersAsync(CancellationToken token)
+    {
+        var row = await db.Settings.AsNoTracking().SingleOrDefaultAsync(item => item.Key == AllowedKey, token);
+        return row is null ? new HashSet<Guid>() : JsonSerializer.Deserialize<HashSet<Guid>>(row.Value)!;
+    }
+
+    public async Task SetRunnerAllowedAsync(Guid runnerId, bool allowed, CancellationToken token)
+    {
+        var set = new HashSet<Guid>(await GetAllowedRunnersAsync(token));
+        if (allowed) set.Add(runnerId); else set.Remove(runnerId);
+        await UpsertAsync(AllowedKey, JsonSerializer.Serialize(set), "Runners an administrator allowed to receive the backup storage access.", token);
+    }
+
+    public async Task<bool> MayReceiveStorageAsync(Guid runnerId, CancellationToken token)
+    {
+        if ((await GetAllowedRunnersAsync(token)).Contains(runnerId)) return true;
+        return await db.RunnerUsers.AnyAsync(link => link.RunnerId == runnerId && db.UserRoles.Any(member => member.UserId == link.UserId
+            && db.Roles.Any(role => role.Id == member.RoleId && role.Name == Enums.UserRole.SystemAdministrator)), token);
+    }
 
     public async Task SaveAsync(BackupStorageInput input, CancellationToken token)
     {
@@ -117,8 +148,8 @@ public sealed class BackupStorageSettings(ApplicationDbContext db, IDataProtecti
 
     private static void Validate(BackupStorageInput input)
     {
-        if (!Uri.TryCreate(input.Endpoint?.Trim(), UriKind.Absolute, out var endpoint) || endpoint.Scheme != Uri.UriSchemeHttps || endpoint.PathAndQuery.Trim('/').Length > 0)
-            throw new ArgumentException("The endpoint must be an https address such as https://<account>.r2.cloudflarestorage.com.");
+        if (!Uri.TryCreate(input.Endpoint?.Trim(), UriKind.Absolute, out var endpoint) || endpoint.Scheme != Uri.UriSchemeHttps || endpoint.UserInfo.Length > 0 || endpoint.PathAndQuery.Trim('/').Length > 0)
+            throw new ArgumentException("The endpoint must be an https address such as https://<account>.r2.cloudflarestorage.com, without a user name or password.");
         if (string.IsNullOrWhiteSpace(input.Bucket) || input.Bucket.Contains('/')) throw new ArgumentException("Enter the bucket name.");
         if (string.IsNullOrWhiteSpace(input.Region)) throw new ArgumentException("Enter the region (auto for R2).");
         if (string.IsNullOrWhiteSpace(input.AccessKey)) throw new ArgumentException("Enter the access key.");

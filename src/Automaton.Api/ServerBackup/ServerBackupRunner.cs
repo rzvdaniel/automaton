@@ -20,8 +20,7 @@ public static class BackupOutcomes
 public sealed class ServerBackupRunner(ApplicationDbContext db, BackupStorageSettings settings, IRunnerActionCommands runner,
     IBackupObjectStore store, IConfiguration configuration, ILogger<ServerBackupRunner> logger)
 {
-    public const string ArchivePrefix = "server/";
-    private static readonly TimeSpan RunLimit = TimeSpan.FromHours(2);
+        private static readonly TimeSpan RunLimit = TimeSpan.FromHours(2);
     private static readonly SemaphoreSlim OneAtATime = new(1, 1);
 
     /// <summary>Returns false when a run is already going.</summary>
@@ -33,7 +32,8 @@ public sealed class ServerBackupRunner(ApplicationDbContext db, BackupStorageSet
             var storage = await settings.GetAccessAsync(token);
             foreach (var machine in await OnlineMachinesAsync(now, token))
                 await BackupMachineAsync(machine.Id, machine.Name, storage, token);
-            if (storage is { } configured) await SendServerArchiveAsync(configured.Access, configured.Keep, token);
+            if (storage is { } configured)
+                await SendServerArchiveAsync(configured.Access, configured.Keep, await settings.ServerFolderAsync(token) + "/", token);
             return true;
         }
         finally { OneAtATime.Release(); }
@@ -48,11 +48,15 @@ public sealed class ServerBackupRunner(ApplicationDbContext db, BackupStorageSet
             .Where(item => RunnerPresenceEvaluator.IsOnline(item.ConnectionId, item.LastHeartbeatAtUtc, now))
             .Select(item => (item.Id, item.Name)).ToList();
 
-    private async Task BackupMachineAsync(Guid id, string name, (BackupStorageAccess Access, int Keep)? storage, CancellationToken token)
+    private async Task BackupMachineAsync(Guid id, string name, (BackupStorageAccess Access, int Keep)? initialStorage, CancellationToken token)
     {
+        var storage = initialStorage;
         var started = DateTime.UtcNow;
         var password = await settings.PasswordForAsync(id, token);
-        var where = storage is null ? "this machine only" : "this machine and the storage";
+        var trusted = storage is not null && await settings.MayReceiveStorageAsync(id, token);
+        if (!trusted) storage = null;
+        var where = trusted ? "this machine and the storage"
+            : initialStorage is null ? "this machine only" : "this machine only; the storage access is sent only to Runners a system administrator owns or allowed";
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         limit.CancelAfter(RunLimit);
         RunnerBackupResult result;
@@ -66,6 +70,7 @@ public sealed class ServerBackupRunner(ApplicationDbContext db, BackupStorageSet
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !token.IsCancellationRequested)
         {
+            if (initialStorage is null && exception.Message.Contains("Unknown App Action command", StringComparison.OrdinalIgnoreCase)) return; // an older Runner without host-backup
             var message = exception is OperationCanceledException ? "The Runner did not finish the backup in time." : exception.Message;
             logger.LogWarning("The backup of {Runner} failed: {Reason}", name, Scrub(message, storage, password));
             result = new(id, name, started, DateTime.UtcNow, BackupOutcomes.Failed, where, 0, 0, 0, [Scrub(message, storage, password)]);
@@ -73,7 +78,7 @@ public sealed class ServerBackupRunner(ApplicationDbContext db, BackupStorageSet
         await settings.SaveResultAsync(result, CancellationToken.None);
     }
 
-    private async Task SendServerArchiveAsync(BackupStorageAccess storage, int keep, CancellationToken token)
+    private async Task SendServerArchiveAsync(BackupStorageAccess storage, int keep, string prefix, CancellationToken token)
     {
         string? archive = null;
         ServerArchiveResult result;
@@ -87,8 +92,8 @@ public sealed class ServerBackupRunner(ApplicationDbContext db, BackupStorageSet
             else
             {
                 archive = latest.Name;
-                await store.PutFileAsync(storage, ArchivePrefix + latest.Name + ".tar.age", path, token);
-                await PruneAsync(storage, keep, token);
+                await store.PutFileAsync(storage, prefix + latest.Name + ".tar.age", path, token);
+                await PruneAsync(storage, keep, prefix, token);
                 result = new(DateTime.UtcNow, BackupOutcomes.Succeeded, archive, null);
             }
         }
@@ -99,9 +104,9 @@ public sealed class ServerBackupRunner(ApplicationDbContext db, BackupStorageSet
         await settings.SaveServerResultAsync(result, CancellationToken.None);
     }
 
-    private async Task PruneAsync(BackupStorageAccess storage, int keep, CancellationToken token)
+    private async Task PruneAsync(BackupStorageAccess storage, int keep, string prefix, CancellationToken token)
     {
-        var keys = (await store.ListAsync(storage, ArchivePrefix, token)).Where(key => key.EndsWith(".tar.age", StringComparison.Ordinal))
+        var keys = (await store.ListAsync(storage, prefix, token)).Where(key => key.EndsWith(".tar.age", StringComparison.Ordinal))
             .OrderByDescending(key => key, StringComparer.Ordinal).ToList();
         foreach (var old in keys.Skip(keep)) await store.DeleteAsync(storage, old, token);
     }
