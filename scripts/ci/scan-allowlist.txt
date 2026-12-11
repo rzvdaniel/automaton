@@ -1,5 +1,6 @@
 # Accepted findings of the external scan (scripts/ci/release-scan.sh). One per line:
-#   <ZAP plugin id or port/tcp> <[host label:]/path (* is one path segment), /path?param, host, or *> <reason>
+#   <ZAP plugin id[:METHOD] or port/tcp> <[host label:]/path[?param], host, or *> <reason>
+#   In a path, * is any one segment and {id} is the literal "id" ZAP sends, alone or with a payload appended.
 # A line without a reason is an error. Remove a line when the finding is fixed.
 # 10055 (CSP checks) is by design on two groups of pages; a 10055 alert on any other path still shows.
 # Studio root: the policy in docker/install/configure.py allows img-src https:, style-src 'unsafe-inline' and form-action https: on purpose (hardening is separate work).
@@ -9,3 +10,13 @@
 10055 api:/api/public/store/front Store page policy is set by the API; app-security-headers in docker/install/configure.py (security_headers_config) adds only HSTS and nosniff; by design
 10055 api:/runtime-tunnel/apps/*/targets/*/* App policy passes through the tunnel unchanged; app-security-headers in docker/install/configure.py (security_headers_config) adds only HSTS and nosniff; by design
 10055 api:/*/media/* App media policy is set by the app itself; app-security-headers in docker/install/configure.py (security_headers_config) adds only HSTS and nosniff; by design
+# 40018 (SQL injection) false positives, replayed on the test server (#2367; probes and results in the private reports repository). No request text reaches hand-written SQL: queries are EF Core with parameters.
+40018:GET api:/api/Apps/{id} Guid route id; replayed on 0.2.231: 400 for every probe, no delay
+40018:PUT api:/api/Apps/{id} Guid route id, EF Core; replayed on 0.2.231: 400 for a probed id; body text stored as text (204) or refused (400), no delay
+40018:GET api:/api/Organizations/{id} Guid route id; replayed on 0.2.231: 400 for every probe, no delay
+40018:DELETE api:/api/Organizations/{id} Guid route id; replayed on 0.2.231: 400 for every probe, no delay
+40018:POST api:/api/action-schedules EF Core; replayed on 0.2.231: text stored as text (201) or refused (400, 403), no delay
+40018:POST api:/api/action-schedules/{id}/enable Guid route id; replayed on 0.2.231: 404 for every probe, no delay
+40018:POST api:/api/action-schedules/{id}/disable Guid route id; replayed on 0.2.231: 404 for every probe, no delay
+# 6 (path traversal) false positive: category is only a database equality filter in PublicMarketplaceCatalogQuery.cs, never part of a file path.
+6:GET api:/api/public/marketplace/apps?category database equality filter in PublicMarketplaceCatalogQuery.cs; no file access

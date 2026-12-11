@@ -62,6 +62,28 @@ for host, path in (("studio", "/"), ("api", "/a/appId"), ("api", "/api/public/st
 for host, path in (("api", "/"), ("apps", "/a/appId"), ("studio", "/a/appId"), ("api", "/api/other"), ("api", "/a/appId/more"), ("api", "/api/x/media/y")):
     rc, out = run([csp10055(host, path)], ok, shipped); assert "- allowed" not in out and f"[10055] on https://{host}.x{path}" in out, (host, path)
 for line in shipped.splitlines():
-    if line.strip() and not line.startswith("#"):
+    if line.startswith("10055"):
         assert "configure.py" in line, line
+# Shipped false-positive lines match only the proven rule, method, endpoint and parameter (#2367):
+def hit(rule, method, path, param="", host="api"):
+    return {"pluginid": rule, "alert": "Finding", "riskcode": "3", "instances": [{"uri": f"https://{host}.x{path}", "method": method, "param": param}]}
+proven = [("40018", "GET", "/api/Apps/id"), ("40018", "PUT", "/api/Apps/id"), ("40018", "GET", "/api/Organizations/id"),
+    ("40018", "DELETE", "/api/Organizations/id%27+x"), ("40018", "POST", "/api/action-schedules"),
+    ("40018", "POST", "/api/action-schedules/id+x/enable"), ("40018", "POST", "/api/action-schedules/id%27+x/disable"),
+    ("6", "GET", "/api/public/marketplace/apps?category=a", "category")]
+for finding in proven:
+    rc, out = run([hit(*finding)], ok, shipped, name="api-full"); assert rc == 0 and "- allowed" in out, finding
+unproven = [("40018", "DELETE", "/api/Apps/id"), ("40018", "PUT", "/api/Organizations/id"), ("40018", "PUT", "/api/Runners/id"),
+    ("40018", "PUT", "/api/action-schedules/id/enable"), ("40018", "GET", "/api/action-schedules"), ("40018", "GET", "/api/Apps/tags"),
+    ("40018", "GET", "/api/Apps/identity"), ("40018", "PUT", "/api/Apps/id/runner"), ("40018", "POST", "/api/Apps/id"),
+    ("40018", "GET", "/api/public/marketplace/apps?category=a", "category"), ("6", "GET", "/api/public/marketplace/apps?search=a", "search"),
+    ("6", "POST", "/api/public/marketplace/apps", "category"), ("6", "GET", "/api/Apps/id"), ("40019", "PUT", "/api/Apps/id"),
+    ("40018", "POST", "/api/action-schedules", "", "studio")]
+for finding in unproven:
+    rc, out = run([hit(*finding)], ok, shipped, name="api-full"); assert rc == 1 and "- allowed" not in out, finding
+many = {"pluginid": "40018", "alert": "Finding", "riskcode": "3", "instances":
+    [{"uri": f"https://api.x/api/action-schedules/id+{i}/enable", "method": "POST"} for i in range(6)] + [{"uri": "https://api.x/api/Runners/id", "method": "PUT"}]}
+rc, out = run([many], ok, shipped, name="api-full"); assert rc == 1 and "**high**: Finding [40018] on https://api.x/api/Runners/id" in out
+both = hit("40018", "PUT", "/api/Apps/id"); both["instances"].append({**both["instances"][0], "method": "DELETE"})
+assert run([both], ok, shipped, name="api-full")[0] == 1
 print("ok")
