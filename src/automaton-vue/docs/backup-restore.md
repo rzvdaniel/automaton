@@ -67,6 +67,8 @@ sudo bash /opt/automaton-server/restore.sh automaton-20261101T031500Z
 
 It verifies checksums, asks you to type the server's domain (for automation, `--confirm example.com`), saves the current state as a new backup, stops the services, restores, starts and checks Studio. A backup from an older server version restores onto a newer one; the reverse is not supported.
 
+**Restore drill.** Once a week the server asks each online Runner to prove its backups restore: the Runner runs `restic check` on its local repository, then restores the newest backup of one app into a throwaway folder (removed afterwards) and counts the files. The result per Runner (apps held, apps restored, files, seconds, or the error) is kept on the server and served at `GET /api/admin/installation/backup-storage/drills`; a system administrator can run it now with `POST .../drills/run`. A damaged repository shows as failed with the reason. It never touches the app's live data.
+
 ### Restore one app
 
 Deleting an app removes its data, so you can restore just that app's data from a backup without touching the database or other apps:

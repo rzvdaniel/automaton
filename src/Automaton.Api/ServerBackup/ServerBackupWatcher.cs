@@ -27,9 +27,10 @@ public sealed class ServerBackupWatcher(IServiceScopeFactory scopeFactory, IConf
 
     private async Task CheckAsync(CancellationToken token)
     {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<RestoreDrillRunner>().RunAsync(DateTime.UtcNow, RestoreDrillRunner.Interval, token);
         var status = await InstallationBackups.ReadAsync(configuration, token);
         if (status.LastAttemptAt is not { } attempt) return;
-        await using var scope = scopeFactory.CreateAsyncScope();
         var settings = scope.ServiceProvider.GetRequiredService<BackupStorageSettings>();
         var stamp = attempt.ToString("O");
         if (await settings.GetLastSeenAttemptAsync(token) == stamp) return;

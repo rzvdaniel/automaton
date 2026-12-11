@@ -89,6 +89,31 @@ public sealed class ServerBackupTests
     }
 
     [Test]
+    public async Task ADrillReportsProvenThenFailedAndRunsAgainOnlyOnceItIsDue()
+    {
+        var (_, settings, fake, _, db) = SetUp();
+        var drills = new RestoreDrillRunner(settings, fake, NullLogger<RestoreDrillRunner>.Instance);
+        fake.Response = new HostDrillResult(3, Guid.NewGuid(), 12, 4);
+        await drills.RunAsync(DateTime.UtcNow, RestoreDrillRunner.Interval, default);
+        var proven = (await settings.GetDrillsAsync(default)).Single();
+        fake.Error = new InvalidOperationException("must not be sent");
+        await drills.RunAsync(DateTime.UtcNow, RestoreDrillRunner.Interval, default);
+        fake.Error = null;
+        var againOutcome = (await settings.GetDrillsAsync(default)).Single().Outcome;
+        Assert.Multiple(() =>
+        {
+            Assert.That(proven.Outcome, Is.EqualTo(BackupOutcomes.Succeeded));
+            Assert.That((proven.AppsInRepository, proven.AppsRestored, proven.FilesRestored), Is.EqualTo((3, 1, 12)));
+            Assert.That(againOutcome, Is.EqualTo(BackupOutcomes.Succeeded), "a drill younger than a week is not repeated");
+        });
+        fake.Error = new InvalidOperationException("The backup repository check failed: " + Secret);
+        await drills.RunAsync(DateTime.UtcNow, TimeSpan.Zero, default);
+        var failed = (await settings.GetDrillsAsync(default)).Single();
+        Assert.That(failed.Outcome, Is.EqualTo(BackupOutcomes.Failed));
+        Assert.That(failed.Error, Does.Contain("check failed"));
+    }
+
+    [Test]
     public async Task ARemovedRunnersRepositoryIsListedAndRestoresIntoTheReplacementsApps()
     {
         var (_, settings, fake, _, db) = SetUp();
@@ -208,7 +233,7 @@ public sealed class ServerBackupTests
     {
         var (runner, settings, fake, _, db) = SetUp();
         var audit = new RecordingAudit();
-        var controller = new Automaton.Api.Controllers.Admin.AdminBackupStorageController(settings, runner, Restorer(db, settings, fake), audit);
+        var controller = new Automaton.Api.Controllers.Admin.AdminBackupStorageController(settings, runner, Restorer(db, settings, fake), new RestoreDrillRunner(settings, fake, NullLogger<RestoreDrillRunner>.Instance), audit);
         await controller.Put(Input, default);
         await controller.Run(default);
         Assert.That(audit.Types, Is.EqualTo(new[] { "BackupStorageChanged", "BackupRunStarted" }));

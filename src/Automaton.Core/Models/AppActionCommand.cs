@@ -72,3 +72,9 @@ public sealed record HostRestoreRequest(Guid RunnerId, Guid AppId, string Reposi
 
 /// <summary>What one app restore did: the safety snapshot taken first, the snapshot restored and seconds taken.</summary>
 public sealed record HostRestoreResult(string SafetySnapshot, string Restored, int Seconds);
+
+/// <summary>Asks a Machine Management Runner to prove its backups restore: check its local repository, then restore one app's newest snapshot into a throwaway folder.</summary>
+public sealed record HostDrillRequest(Guid RunnerId, string RepositoryPassword);
+
+/// <summary>What one drill did: apps held in the repository, the app restored, files restored and seconds taken.</summary>
+public sealed record HostDrillResult(int AppsInRepository, Guid? AppRestored, int FilesRestored, int Seconds);

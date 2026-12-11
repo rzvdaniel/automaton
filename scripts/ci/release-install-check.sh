@@ -1040,6 +1040,11 @@ REMOTE
     helper_run "grep -qx runner-backup-$run_id /v/workspace/data/$app_id/ci-backup-marker" \
         || fail 'Runner backup: the restored app data does not hold the file that was backed up'
     summary '- Runner backup and restore: one app file was backed up and restored through the installed Runner'
+    body=$(curl -fsS -X POST "https://api.$domain/api/admin/installation/backup-storage/drills/run" -H "Authorization: Bearer $token") \
+        || fail 'Runner restore drill: the drill was refused'
+    jq -e 'length >= 1 and all(.[]; .outcome == "succeeded" and .appsRestored >= 1)' <<< "$body" >/dev/null \
+        || fail "Runner restore drill: a Runner did not prove its backup restores: $(jq -c '[.[] | {runnerName, outcome, appsRestored, error}]' <<< "$body")"
+    summary "- restore drill: $(jq -r '[.[] | "\(.runnerName) restored \(.appsRestored) of \(.appsInRepository) apps"] | join(", ")' <<< "$body")"
 }
 check_two_factor() {
     step_selected twofactor && depth_is_full || return 0
