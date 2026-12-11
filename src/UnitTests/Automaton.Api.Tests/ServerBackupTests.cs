@@ -55,6 +55,55 @@ public sealed class ServerBackupTests
         return (new ServerBackupRunner(db, settings, fake, store, configuration, NullLogger<ServerBackupRunner>.Instance), settings, fake, store, db);
     }
 
+    private static AppRestoreRunner Restorer(Automaton.Api.Data.ApplicationDbContext db, BackupStorageSettings settings, FakeRunner fake)
+        => new(db, settings, fake, NullLogger<AppRestoreRunner>.Instance);
+
+    private static Guid AddApp(Automaton.Api.Data.ApplicationDbContext db)
+    {
+        var appId = Guid.NewGuid();
+        db.AppDeploymentTargets.Add(new AppDeploymentTarget { Id = Guid.NewGuid(), WebAppId = appId, Name = "t", Slug = "t", ExecutionRunnerId = db.Runners.Single().Id, IsDefault = true });
+        db.SaveChanges();
+        return appId;
+    }
+
+    [Test]
+    public async Task RestoreSendsTheAppsRunnerItsOwnPasswordsAndStorageOnlyForAStorageRestore()
+    {
+        var (_, settings, fake, _, db) = SetUp();
+        fake.Response = new HostRestoreResult("safe", "snap", 2);
+        var appId = AddApp(db);
+        var local = await Restorer(db, settings, fake).RestoreAsync(appId, null, AppRestoreSource.Local, null, default);
+        var localRequest = (HostRestoreRequest)fake.Payload!;
+        var storage = await Restorer(db, settings, fake).RestoreAsync(appId, null, AppRestoreSource.Storage, Guid.NewGuid(), default);
+        var storageRequest = (HostRestoreRequest)fake.Payload!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(local.Accepted && storage.Accepted, Is.True);
+            Assert.That(fake.Kind, Is.EqualTo("host-restore"));
+            Assert.That(localRequest.Storage, Is.Null);
+            Assert.That(localRequest.AppId, Is.EqualTo(appId));
+            Assert.That(storageRequest.Storage, Is.Not.Null);
+            Assert.That(storageRequest.SourceRunnerId, Is.Not.EqualTo(storageRequest.RunnerId));
+            Assert.That(storageRequest.SourcePassword, Is.Not.EqualTo(storageRequest.RepositoryPassword));
+        });
+    }
+
+    [Test]
+    public async Task RestoreRefusesAnAppWithoutARunnerAndStorageForARunnerNotAllowedToHoldIt()
+    {
+        var (_, settings, fake, _, db) = SetUp(administratorOwned: false);
+        var appId = AddApp(db);
+        var unknown = await Restorer(db, settings, fake).RestoreAsync(Guid.NewGuid(), null, AppRestoreSource.Local, null, default);
+        var untrusted = await Restorer(db, settings, fake).RestoreAsync(appId, null, AppRestoreSource.Storage, null, default);
+        Assert.Multiple(() =>
+        {
+            Assert.That(unknown.Accepted, Is.False);
+            Assert.That(untrusted.Accepted, Is.False);
+            Assert.That(untrusted.Error, Does.Contain("owns or allowed"));
+            Assert.That(fake.Payload, Is.Null);
+        });
+    }
+
     private void WriteArchives(params string[] names)
     {
         var backups = names.Select(name => new { name, createdAt = DateTimeOffset.UtcNow, sizeBytes = 1, apps = Array.Empty<object>() });
@@ -141,9 +190,9 @@ public sealed class ServerBackupTests
     [Test]
     public async Task ChangingStorageAndStartingARunByHandAreAudited()
     {
-        var (runner, settings, _, _, db) = SetUp();
+        var (runner, settings, fake, _, db) = SetUp();
         var audit = new RecordingAudit();
-        var controller = new Automaton.Api.Controllers.Admin.AdminBackupStorageController(settings, runner, audit);
+        var controller = new Automaton.Api.Controllers.Admin.AdminBackupStorageController(settings, runner, Restorer(db, settings, fake), audit);
         await controller.Put(Input, default);
         await controller.Run(default);
         Assert.That(audit.Types, Is.EqualTo(new[] { "BackupStorageChanged", "BackupRunStarted" }));

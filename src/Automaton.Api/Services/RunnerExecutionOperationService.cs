@@ -177,7 +177,7 @@ public sealed class RunnerExecutionOperationService(
         try
         {
             var action = JsonSerializer.Deserialize<RunnerExecutionRequest>(protector.Unprotect(protectedRequest), JsonOptions)?.Action;
-            return action is { Kind: "host-exec" or "host-backup" } && action.Payload.ValueKind == JsonValueKind.Object && action.Payload.EnumerateObject().Any();
+            return action is { Kind: "host-exec" or "host-backup" or "host-restore" } && action.Payload.ValueKind == JsonValueKind.Object && action.Payload.EnumerateObject().Any();
         }
         catch (Exception error) when (error is System.Security.Cryptography.CryptographicException or JsonException) { return false; }
     }

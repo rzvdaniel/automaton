@@ -150,4 +150,54 @@ public sealed class HostBackupServiceTests
         var result = await service.RunAsync(new(Guid.NewGuid(), "pw", null, 7), default);
         Assert.That(result.Errors.Single(), Does.Contain("resume").And.Contain("stuck"));
     }
+
+    [Test]
+    public async Task RestoreTakesASafetyBackupOfTheAppThenRestoresWithItPausedAndKeysStayOutOfArguments()
+    {
+        var calls = new List<IReadOnlyList<string>>();
+        var service = new HostBackupService(new(), (args, env, _) =>
+        {
+            calls.Add(args);
+            if (args[0] == "run" && args.Contains("snapshots")) return Task.FromResult((0, "[{\"short_id\":\"abc12345\"}]", ""));
+            if (args[0] == "run" && args.Contains("backup")) return Task.FromResult((0, "{\"message_type\":\"summary\",\"snapshot_id\":\"safe9999\"}\n", ""));
+            return Task.FromResult(Reply(args));
+        }, _ => long.MaxValue, p => p);
+        var storage = new BackupStorageAccess("https://e.example", "bkt", "auto", "AKEYKEY", "SECRETSECRET");
+        var source = Guid.NewGuid();
+        var result = await service.RestoreAsync(new(Guid.NewGuid(), App, "pw", storage, source, "oldpw"), default);
+        Assert.That(result.SafetySnapshot, Is.EqualTo("safe9999"));
+        Assert.That(result.Restored, Is.EqualTo("abc12345"));
+        var order = calls.Select(c => c[0] == "run" ? c.Contains("restore") ? "restore" : c.Contains("backup") ? "safety" : c.Contains("copy") ? "copy" : "other" : c[0]).ToList();
+        Assert.That(order.IndexOf("copy"), Is.LessThan(order.IndexOf("pause")));
+        Assert.That(order.IndexOf("pause"), Is.LessThan(order.IndexOf("safety")));
+        Assert.That(order.IndexOf("safety"), Is.LessThan(order.IndexOf("restore")));
+        Assert.That(order.IndexOf("restore"), Is.LessThan(order.IndexOf("unpause")));
+        var restore = calls.Single(c => c[0] == "run" && c.Contains("restore"));
+        Assert.That(restore, Does.Contain("none"));
+        Assert.That(restore.Any(a => a.EndsWith(":/source/data")), Is.True);
+        Assert.That(calls.Any(c => c.Any(a => a.Contains("SECRETSECRET") || a.Contains("AKEYKEY") || a.Contains("oldpw"))), Is.False);
+        Assert.That(calls.Single(c => c[0] == "run" && c.Contains("copy")).Any(a => a == $"s3:https://e.example/bkt/runner-{source:N}"), Is.True);
+    }
+
+    [Test]
+    public async Task RestoreResumesTheAppAndKeepsTheSafetyBackupWhenTheRestoreFails()
+    {
+        var calls = new List<IReadOnlyList<string>>();
+        var service = new HostBackupService(new(), (args, env, _) =>
+        {
+            calls.Add(args);
+            if (args[0] == "run" && args.Contains("snapshots")) return Task.FromResult((0, "[{\"short_id\":\"abc12345\"}]", ""));
+            if (args[0] == "run" && args.Contains("restore")) return Task.FromResult((1, "", "boom"));
+            return Task.FromResult(Reply(args));
+        }, _ => long.MaxValue, p => p);
+        var error = Assert.ThrowsAsync<InvalidOperationException>(() => service.RestoreAsync(new(Guid.NewGuid(), App, "pw", null, Guid.NewGuid(), "pw"), default));
+        Assert.That(error!.Message, Does.Contain("safety backup"));
+        Assert.That(calls.Any(c => c[0] == "unpause"), Is.True);
+        Assert.That(calls.Any(c => c[0] == "run" && c.Contains("copy")), Is.False);
+    }
+
+    [Test]
+    public void RestoreRefusesAnAppThisMachineDoesNotHold()
+        => Assert.ThrowsAsync<InvalidOperationException>(() => new HostBackupService(new(), (args, env, _) => Task.FromResult(Reply(args)), _ => long.MaxValue, p => p)
+            .RestoreAsync(new(Guid.NewGuid(), Guid.NewGuid(), "pw", null, Guid.NewGuid(), "pw"), default));
 }
