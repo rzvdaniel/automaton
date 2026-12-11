@@ -7,7 +7,7 @@ import { installService } from '../services/install.service'
 
 vi.mock('../services/install.service', () => ({ installService: { getBackupStorage: vi.fn(), saveBackupStorage: vi.fn(), setBackupSchedule: vi.fn() } }))
 
-const empty = { configured: false, endpoint: null, bucket: null, region: null, accessKeySet: false, secretKeySet: false, keep: 7 }
+const empty = { configured: false, endpoint: null, bucket: null, region: null, accessKeySet: false, secretKeySet: false, keep: 14 }
 
 describe('BackupStoragePanel', () => {
   it('saves the storage and the schedule, and names the shared key risk', async () => {
@@ -23,7 +23,7 @@ describe('BackupStoragePanel', () => {
     await wrapper.get('[data-test=storage-secret]').setValue('SK')
     await wrapper.get('[data-test=storage-save]').trigger('click')
     await flushPromises()
-    expect(installService.saveBackupStorage).toHaveBeenCalledWith({ endpoint: 'https://s3.example', bucket: 'b', region: 'auto', accessKey: 'AK', secretKey: 'SK', keep: 7 })
+    expect(installService.saveBackupStorage).toHaveBeenCalledWith({ endpoint: 'https://s3.example', bucket: 'b', region: 'auto', accessKey: 'AK', secretKey: 'SK', keep: 14 })
     expect(wrapper.get('[data-test=storage-message]').text()).toBe('Storage saved.')
 
     await wrapper.get('[data-test=schedule-time]').setValue('03:30')

@@ -55,7 +55,7 @@ async function saveStorage() {
   try {
     await installService.saveBackupStorage({
       endpoint: endpoint.value.trim(), bucket: bucket.value.trim(), region: region.value.trim(),
-      accessKey: accessKey.value.trim(), secretKey: secretKey.value || null, keep: keep.value,
+      accessKey: accessKey.value.trim(), secretKey: secretKey.value || null, keep: summary.value?.keep ?? 14,
     })
     summary.value = await installService.getBackupStorage()
     accessKey.value = ''
