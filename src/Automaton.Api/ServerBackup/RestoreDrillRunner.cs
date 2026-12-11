@@ -4,7 +4,6 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Automaton.Api.ServerBackup;
 
-/// <summary>Asks each online Runner to prove its backups restore (repository check plus one app restored into a throwaway folder) and records the result per Runner.</summary>
 public sealed class RestoreDrillRunner(BackupStorageSettings settings, IRunnerActionCommands runner, ILogger<RestoreDrillRunner> logger)
 {
     public static readonly TimeSpan Interval = TimeSpan.FromDays(7);
@@ -40,8 +39,9 @@ public sealed class RestoreDrillRunner(BackupStorageSettings settings, IRunnerAc
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !token.IsCancellationRequested)
         {
-            if (exception.Message.Contains("Unknown App Action command", StringComparison.OrdinalIgnoreCase)) return;
-            var message = exception is OperationCanceledException ? "The Runner did not finish the restore test in time." : exception.Message;
+            var message = exception is OperationCanceledException ? "The Runner did not finish the restore test in time."
+                : exception.Message.Contains("Unknown App Action command", StringComparison.OrdinalIgnoreCase) ? "This Runner is too old for the restore test; update it."
+                : exception.Message;
             logger.LogWarning("The restore drill of {Runner} failed", name);
             result = new(id, name, DateTime.UtcNow, BackupOutcomes.Failed, 0, 0, 0, 0, ServerBackupRunner.Scrub(message, null, password));
         }
