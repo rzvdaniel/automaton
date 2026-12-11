@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Back up an Automaton server: a consistent database dump, the API and Worker Data Protection
-# keys that decrypt it, and the data of every app this host runs (web app data directories and
-# Compose volumes). Runs nightly from automaton-backup.timer.
+# keys that decrypt it. App data is backed up by each Runner with restic, not here. Runs nightly from automaton-backup.timer.
 #
 #   backup.sh                  take a backup now and rotate old ones
 #   backup.sh --install-timer  install and start the nightly systemd timer, and the unit that starts a backup
@@ -354,112 +353,17 @@ initialize_backup_key() {
     chmod 0644 "$recipient_file"
 }
 
-# app-data:begin
-# Apps keep files outside the database: web apps and Actions in workspace/data/<appId> of each Runner
-# workspace volume on this host (declared storage mounts live inside it), Compose apps in the named
-# volumes of their Compose project. Each is archived on its own so one app can be restored alone.
-# Running containers of the app are paused (frozen, not stopped) while its data is copied.
 app_guid='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-paused_containers=()
-resume_paused() {
-    if ((${#paused_containers[@]})); then docker unpause "${paused_containers[@]}" >/dev/null 2>&1 || true; fi
-    paused_containers=()
-}
-# archive_volume <label filter of containers to pause> <volume> <subdirectory> <output file> <helper image>
-archive_volume() {
-    local filter="$1" volume="$2" subdir="$3" out="$4" helper="$5" status=0
-    mapfile -t paused_containers < <(docker ps -q --filter status=running --filter "label=$filter")
-    if ((${#paused_containers[@]})); then docker pause "${paused_containers[@]}" >/dev/null || status=1; fi
-    if ((status == 0)); then
-        docker run --rm --user 0:0 --entrypoint sh -v "$volume:/v:ro" "$helper" -ec 'tar -C "/v/$1" -cf - .' _ "$subdir" \
-            < /dev/null | gzip > "$out" || status=1
-    fi
-    resume_paused
-    ((status == 0)) && tar -tzf "$out" > /dev/null
-}
-# backup_app_data <backup directory> <helper image with sh and tar> <server compose project>
-backup_app_data() {
-    local working="$1" helper="$2" server_project="$3" count=0 volume app project short
-    mkdir -m 0700 "$working/app-data"
-    local manifest="$working/app-data/manifest.tsv"
-    : > "$manifest"
-    while read -r volume; do
-        [[ -n "$volume" ]] || continue
-        while read -r app; do
-            [[ "$app" =~ $app_guid ]] || continue
-            count=$((count + 1))
-            archive_volume "com.automaton.app-id=$app" "$volume" "workspace/data/$app" "$working/app-data/$count.tar.gz" "$helper" \
-                || { echo "Could not back up the data of app $app." >&2; return 1; }
-            printf 'web\t%s\t%s\t%s\t%s\n' "$app" "$volume" "workspace/data/$app" "$count.tar.gz" >> "$manifest"
-        done < <(docker run --rm --user 0:0 --entrypoint sh -v "$volume:/v:ro" "$helper" -c 'ls -1 /v/workspace/data 2>/dev/null || true' < /dev/null)
-    done < <(docker volume ls -q --filter label=automaton.resource=machine-workspace-volume)
-    while read -r volume project short; do
-        [[ -n "$volume" && -n "$project" && "$project" != "$server_project" ]] || continue
-        count=$((count + 1))
-        archive_volume "com.docker.compose.project=$project" "$volume" . "$working/app-data/$count.tar.gz" "$helper" \
-            || { echo "Could not back up volume $volume of Compose app $project." >&2; return 1; }
-        printf 'compose\t%s\t%s\t%s\t%s\n' "$project" "$volume" "$short" "$count.tar.gz" >> "$manifest"
-    done < <(docker volume ls --filter label=com.docker.compose.project --format '{{.Name}} {{.Label "com.docker.compose.project"}} {{.Label "com.docker.compose.volume"}}')
-    echo "Backed up the data of $count app volume(s)."
-}
-# app-data:end
 
 # warnings:begin
-# backup_warnings <backup directory> <helper image> <server compose project> <previous backup directory or empty>
+# backup_warnings <backup directory> <previous backup directory or empty>
 # Writes warnings.txt (one line per warning). A warning never fails the backup.
 backup_warnings() {
-    local working="$1" helper="$2" server_project="$3" previous="$4" out="$1/warnings.txt"
+    local working="$1" previous="$2" out="$1/warnings.txt"
     : > "$out"
-    local manifest="$working/app-data/manifest.tsv" container app project label type name source dest mount_source
-    local mount_points covered=" $(cut -f3 "$manifest" | sort -u | tr '\n' ' ')" covered_binds=() kind id vol sub mp
-    while IFS=$'\t' read -r kind id vol sub _; do
-        [[ "$kind" == web ]] || continue
-        mp=$(docker volume inspect --format '{{.Mountpoint}}' "$vol" 2>/dev/null) || continue
-        [[ -n "$mp" ]] && covered_binds+=("$mp/$sub")
-    done < "$manifest"
-    while IFS=$'\x1f' read -r container app project; do
-        [[ -n "$container" && "$project" != "$server_project" ]] || continue
-        label=${app:-$project}
-        mount_points=$(docker inspect --format '{{range .Mounts}}{{.Destination}}{{"\n"}}{{end}}' "$container" 2>/dev/null)
-        while IFS=$'\x1f' read -r type name source dest; do
-            [[ "$dest" =~ ^/(tmp|var/tmp|run|var/run|proc|sys|dev)(/|$) ]] && continue
-            [[ "$type" == volume || "$type" == bind ]] || continue
-            [[ "$type" == volume && "$covered" == *" $name "* ]] && continue
-            if [[ "$type" == bind ]]; then
-                local b skip=0
-                for b in "${covered_binds[@]}"; do [[ "$source" == "$b" || "$source" == "$b"/* ]] && skip=1; done
-                ((skip)) && continue
-            fi
-            mount_source=$source
-            [[ "$type" == volume ]] && mount_source=$name
-            if [[ -n $(docker run --rm --user 0:0 --entrypoint sh -v "$mount_source:/v:ro" "$helper" -c 'find /v -type f 2>/dev/null | head -n1' < /dev/null 2>/dev/null) ]]; then
-                echo "App $label keeps files in $dest, which the backup does not cover." >> "$out"
-            fi
-        done < <(docker inspect --format '{{range .Mounts}}{{if .RW}}{{.Type}}{{"\x1f"}}{{.Name}}{{"\x1f"}}{{.Source}}{{"\x1f"}}{{.Destination}}{{"\n"}}{{end}}{{end}}' "$container" 2>/dev/null)
-        if docker diff "$container" 2>/dev/null | awk -v mounts="$mount_points" 'BEGIN { split(mounts, m, "\n") } $1 == "A" || $1 == "C" { for (i in m) if (m[i] != "" && ($2 == m[i] || index($2, m[i] "/") == 1 || index(m[i], $2 "/") == 1)) next; if ($2 !~ /^\/(tmp|var\/tmp|run|var\/run|proc|sys|dev|etc)(\/|$)/ && $2 !~ /^\/(var)?$/) found = 1 } END { exit !found }'; then
-            echo "App $label keeps files in its container layer, which the backup does not cover." >> "$out"
-        fi
-    done < <(docker ps --format '{{.ID}}{{"\x1f"}}{{.Label "com.automaton.app-id"}}{{"\x1f"}}{{.Label "com.docker.compose.project"}}' | awk -F'\x1f' '$2 != "" || $3 != ""')
-    awk '!seen[$0]++' "$out" > "$out.tmp" && mv -- "$out.tmp" "$out"
     if [[ -n "$previous" ]]; then
         python3 - "$previous" "$working" >> "$out" <<'PY' || true
 import os, sys
-def sizes(path):
-    apps = {}
-    try:
-        for line in open(os.path.join(path, 'app-data', 'manifest.tsv')):
-            f = line.rstrip('\n').split('\t')
-            if len(f) == 5:
-                apps[f[1]] = apps.get(f[1], 0) + os.path.getsize(os.path.join(path, 'app-data', f[4]))
-    except OSError:
-        pass
-    return apps
-old, new = sizes(sys.argv[1]), sizes(sys.argv[2])
-for app in sorted(old):
-    if app not in new:
-        print(f'App {app} was in the previous backup and is missing from this one.')
-    elif old[app] > 0 and new[app] * 2 < old[app]:
-        print(f'The data of app {app} shrank by more than half since the previous backup.')
 try:
     before, after = os.path.getsize(os.path.join(sys.argv[1], 'database.dump')), os.path.getsize(os.path.join(sys.argv[2], 'database.dump'))
     if after * 2 < before:
@@ -521,17 +425,13 @@ take_backup() {
     docker cp "$api:/app/data-protection-keys/." - | gzip > "$working/api-keys.tar.gz"
     docker cp "$worker:/app/data-protection-keys/." - | gzip > "$working/worker-keys.tar.gz"
     for archive in api-keys worker-keys; do tar -tzf "$working/$archive.tar.gz" >/dev/null; done
-    local server_project helper
-    server_project=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$api")
-    helper=$(docker inspect --format '{{.Config.Image}}' "$api")
-    backup_app_data "$working" "$helper" "$server_project"
     local previous
     previous=$(list_backups | head -n1)
-    backup_warnings "$working" "$helper" "$server_project" "${previous:+$backup_root/$previous}"
+    backup_warnings "$working" "${previous:+$backup_root/$previous}"
     remote_apps "$working"
     cp "$install_dir/version" "$working/version" 2>/dev/null || true
     [[ -z "$safety" ]] || : > "$working/safety"
-    (cd "$working" && sha256sum database.dump table-counts.txt api-keys.tar.gz worker-keys.tar.gz $(find app-data -type f | sort) > SHA256SUMS && sha256sum -c --quiet SHA256SUMS)
+    (cd "$working" && sha256sum database.dump table-counts.txt api-keys.tar.gz worker-keys.tar.gz $(find app-data -type f 2>/dev/null | sort) > SHA256SUMS && sha256sum -c --quiet SHA256SUMS)
     mv -- "$working" "$backup_root/$name"
     if [[ -n "$age_image" ]]; then
         [[ "$age_image" =~ @sha256:[0-9a-f]{64}$ ]] || { echo 'The release manifest has an invalid pinned age image.' >&2; return 1; }
@@ -564,7 +464,7 @@ case "$mode" in
         flock -w "${AUTOMATON_BACKUP_LOCK_WAIT:-3600}" 9 || { echo 'Another backup is running.' >&2; exit 1; }
         # Lets the API refuse a server restart while this backup runs (the status directory is mounted read-only into it).
         install -d -m 0755 "$status_dir" && : > "$status_dir/backup.running"
-        trap 'resume_paused; rm -f -- "$status_dir/backup.running"' EXIT
+        trap 'rm -f -- "$status_dir/backup.running"' EXIT
         if take_backup; then
             write_status true ''
             # The first backup is proven right away; later checks follow the timer.

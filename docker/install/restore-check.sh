@@ -267,9 +267,9 @@ check_files() {
         [[ -s "$dir/app-data/$file" ]] || { fail_check "The app-data archive $file is empty."; return 1; }
         line=$(tar -tzf "$dir/app-data/$file" 2>/dev/null | wc -l) || { fail_check "The app-data archive $file cannot be read to the end."; return 1; }
         ((line > 0)) || { fail_check "The app-data archive $file has no files in it."; return 1; }
-    done < "$dir/app-data/manifest.tsv"
+    done < <(cat "$dir/app-data/manifest.tsv" 2>/dev/null)
     passed "$archives app-data archive(s) read to the end"
-    if [[ -n "$previous" && -f "$backup_root/$previous/app-data/manifest.tsv" ]]; then
+    if [[ -n "$previous" && -f "$dir/app-data/manifest.tsv" && -f "$backup_root/$previous/app-data/manifest.tsv" ]]; then
         while read -r app size; do
             old=$(app_sizes "$backup_root/$previous" | awk -v a="$app" '$1 == a { print $2 }')
             if [[ -n "$old" ]] && ((old > 0 && size * 2 < old)); then
