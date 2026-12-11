@@ -26,6 +26,9 @@ internal sealed partial class HostBackupService(RunnerWorkspaceService workspace
     private readonly DockerRunner run = docker ?? RunDockerAsync;
     private readonly Func<string, string> mapPath = hostPath ?? DockerContainerRuntime.MapHostPath;
     private readonly Func<string, long> free = freeSpace ?? FreeBytes;
+    private readonly bool resolveWorkspaceVolume = hostPath is null;
+    internal (string Name, string Destination)? WorkspaceVolume { get => workspaceVolume; set => workspaceVolume = value; }
+    private (string Name, string Destination)? workspaceVolume;
 
     internal sealed record AppSources(Guid AppId, string? DataFolder, IReadOnlyList<string> Volumes);
 
@@ -39,6 +42,7 @@ internal sealed partial class HostBackupService(RunnerWorkspaceService workspace
         var apps = 0;
         var localRepository = Path.Combine(workspace.WorkspaceRoot, "backups", "restic");
         Directory.CreateDirectory(localRepository);
+        await FindWorkspaceVolumeAsync(token);
         var environment = Environment(request);
         foreach (var app in await FindAppsAsync(token))
         {
@@ -144,16 +148,51 @@ internal sealed partial class HostBackupService(RunnerWorkspaceService workspace
         if (local) arguments.AddRange(["--network", "none"]);
         foreach (var name in environment.Keys) arguments.AddRange(["-e", name]);
         var usesLocalRepository = local || mountLocal || command.Contains("--from-repo");
-        if (usesLocalRepository) arguments.AddRange(["-v", $"{mapPath(localRepository)}:{FromRepository}"]);
+        if (usesLocalRepository) arguments.AddRange(PathMount(localRepository, FromRepository, readOnly: false));
         if (withSources)
         {
-            if (app.DataFolder is not null) arguments.AddRange(["-v", $"{mapPath(app.DataFolder)}:{SourceData}{(writable ? "" : ":ro")}"]);
+            if (app.DataFolder is not null) arguments.AddRange(PathMount(app.DataFolder, SourceData, readOnly: !writable));
             foreach (var name in app.Volumes) arguments.AddRange(["-v", $"{name}:{SourceVolumes}/{name}{(writable ? "" : ":ro")}"]);
         }
         var target = local ? FromRepository : repository;
         arguments.AddRange(["--entrypoint", "restic", ResticImage, "-r", target, .. command]);
         return arguments;
     }
+
+    private string[] PathMount(string path, string target, bool readOnly)
+    {
+        var full = Path.GetFullPath(path).Replace('\\', '/');
+        if (workspaceVolume is { } volume && full.StartsWith(volume.Destination + "/", StringComparison.Ordinal) && !full.Contains(','))
+        {
+            var subpath = full[(volume.Destination.Length + 1)..];
+            return ["--mount", $"type=volume,source={volume.Name},target={target},volume-subpath={subpath}{(readOnly ? ",readonly" : "")}"];
+        }
+        return ["-v", $"{mapPath(path)}:{target}{(readOnly ? ":ro" : "")}"];
+    }
+
+    /// <summary>A Runner in a container without AUTOMATON_HOST_WORKSPACE_ROOT keeps its workspace on a Docker volume (the installer's layout):
+    /// restic then gets only the needed folders of that volume (volume-subpath, Docker 26+), not a host path the Runner cannot know.</summary>
+    internal async Task FindWorkspaceVolumeAsync(CancellationToken token)
+    {
+        if (!resolveWorkspaceVolume) return;
+        workspaceVolume = null;
+        if (!File.Exists("/.dockerenv")
+            || !string.IsNullOrWhiteSpace(System.Environment.GetEnvironmentVariable("AUTOMATON_HOST_WORKSPACE_ROOT"))) return;
+        var inspected = await run(["inspect", "--format", "{{json .Mounts}}", System.Environment.MachineName], new Dictionary<string, string>(), token);
+        if (inspected.ExitCode != 0) throw new InvalidOperationException("The Runner could not look up its own storage volume: " + Tail(inspected.Error));
+        try
+        {
+            var found = JsonSerializer.Deserialize<List<ContainerMount>>(inspected.Output, new JsonSerializerOptions { PropertyNameCaseInsensitive = true })?
+                .Where(item => item.Type == "volume" && !string.IsNullOrEmpty(item.Name) && !item.Name.Contains(',') && !string.IsNullOrEmpty(item.Destination)
+                    && Path.GetFullPath(workspace.WorkspaceRoot).Replace('\\', '/').TrimEnd('/') is var root
+                    && (root == item.Destination.TrimEnd('/') || root.StartsWith(item.Destination.TrimEnd('/') + "/", StringComparison.Ordinal)))
+                .OrderByDescending(item => item.Destination.Length).FirstOrDefault();
+            if (found is not null) workspaceVolume = (found.Name, found.Destination.TrimEnd('/'));
+        }
+        catch (JsonException) { }
+    }
+
+    private sealed record ContainerMount(string Type, string Name, string Destination);
 
     internal static string Tag(AppSources app) => "app-" + app.AppId.ToString("D");
 

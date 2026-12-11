@@ -45,6 +45,20 @@ public sealed class HostBackupServiceTests
     }
 
     [Test]
+    public async Task ARunnerOnAWorkspaceVolumeMountsOnlyTheAppFoldersOfThatVolume()
+    {
+        var calls = new List<IReadOnlyList<string>>();
+        var service = new HostBackupService(new(), (args, env, _) => { calls.Add(args); return Task.FromResult(Reply(args)); }, _ => long.MaxValue, _ => throw new InvalidOperationException("no host path"))
+        { WorkspaceVolume = ("ws-vol", root.Replace('\\', '/')) };
+        var result = await service.RunAsync(new(Guid.NewGuid(), "pw", null, 7), default);
+        Assert.That(result.Errors, Is.Empty);
+        var backup = calls.Single(c => c[0] == "run" && c.Contains("backup"));
+        Assert.That(backup, Does.Contain($"type=volume,source=ws-vol,target=/source/data,volume-subpath=data/{App},readonly"));
+        Assert.That(backup, Does.Contain("type=volume,source=ws-vol,target=/repository,volume-subpath=backups/restic"));
+        Assert.That(backup, Does.Not.Contain("-v"));
+    }
+
+    [Test]
     public async Task StorageAddsABackupToTheBucketAndKeysStayOutOfArguments()
     {
         var calls = new List<IReadOnlyList<string>>();
