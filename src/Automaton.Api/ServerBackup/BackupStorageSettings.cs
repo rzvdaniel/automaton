@@ -23,6 +23,8 @@ public sealed record UnreportedMachine(Guid RunnerId, string RunnerName);
 
 public sealed record BackupResults(IReadOnlyList<RunnerBackupResult> Runners, ServerArchiveResult? Server, IReadOnlyList<UnreportedMachine> Unreported);
 
+public sealed record RemovedRunnerRepository(Guid RunnerId, string RunnerName, DateTime LastBackupAtUtc, int Apps, bool OffSite);
+
 public sealed class BackupStorageUnreadableException : Exception
 {
     public BackupStorageUnreadableException() : base("Saved backup storage settings cannot be decrypted. Restore the matching Data Protection key ring and database backup.") { }
@@ -120,6 +122,18 @@ public sealed class BackupStorageSettings(ApplicationDbContext db, IDataProtecti
             && item.InstallationId != null && item.InstallationId != "");
 
     public static string DestinationOf(BackupStorageAccess access) => access.Endpoint + "/" + access.Bucket;
+
+    public async Task<IReadOnlyList<RemovedRunnerRepository>> GetRemovedRepositoriesAsync(CancellationToken token)
+    {
+        var current = await GetAccessAsync(token) is { } storage ? DestinationOf(storage.Access) : null;
+        var rows = await db.Settings.AsNoTracking().Where(item => item.Key.StartsWith(ResultPrefix) && item.Key != ServerResultKey).ToListAsync(token);
+        var stored = rows.Select(row => JsonSerializer.Deserialize<RunnerBackupResult>(row.Value)!).ToList();
+        var ids = stored.Select(result => result.RunnerId).ToList();
+        var present = await db.Runners.AsNoTracking().Where(item => ids.Contains(item.Id)).Select(item => item.Id).ToListAsync(token);
+        return stored.Where(result => !present.Contains(result.RunnerId))
+            .Select(result => new RemovedRunnerRepository(result.RunnerId, result.RunnerName, result.FinishedAtUtc, result.Apps, current is not null && result.Destination == current))
+            .OrderByDescending(item => item.LastBackupAtUtc).ToList();
+    }
 
     public async Task<BackupResults> GetResultsAsync(CancellationToken token)
     {

@@ -7,6 +7,8 @@ namespace Automaton.Api.ServerBackup;
 
 public enum AppRestoreSource { Local, Storage }
 
+public sealed record ReplacementAppRestore(Guid AppId, bool Restored, string? Error);
+
 public sealed record AppRestoreOutcome(bool Accepted, string? Error, HostRestoreResult? Result);
 
 /// <summary>Asks the Runner that runs an app to restore that app's data from its own local backups or from the off-site repository, with the repository passwords the server keeps.</summary>
@@ -48,6 +50,19 @@ public sealed class AppRestoreRunner(ApplicationDbContext db, BackupStorageSetti
             return new(false, exception is OperationCanceledException ? "The Runner did not finish the restore in time." : Scrub(exception.Message, storage, password, sourcePassword), null);
         }
         finally { ServerBackupRunner.OneAtATime.Release(); }
+    }
+
+    public async Task<IReadOnlyList<ReplacementAppRestore>> RestoreReplacementAsync(Guid runnerId, Guid fromRunnerId, CancellationToken token)
+    {
+        var appIds = await db.AppDeploymentTargets.AsNoTracking().Where(item => item.ExecutionRunnerId == runnerId)
+            .Select(item => item.WebAppId).Distinct().ToListAsync(token);
+        var results = new List<ReplacementAppRestore>();
+        foreach (var appId in appIds)
+        {
+            var outcome = await RestoreAsync(appId, runnerId, AppRestoreSource.Storage, fromRunnerId, token);
+            results.Add(new(appId, outcome.Accepted, outcome.Error));
+        }
+        return results;
     }
 
     private static string Scrub(string message, BackupStorageAccess? storage, params string[] passwords)

@@ -96,6 +96,8 @@ A system administrator restores one app on the machine it runs on with `POST /ap
 
 The result names the safety snapshot and the restored one. Other apps are not touched. Backups made before restic (the `app-data` archives of a server backup) still restore with `restore.sh --app` as above.
 
+A Runner's repository stays in the bucket, with its password in the server, when the Runner is removed. There is no way to delete it yet (no endpoint or Studio action), so it stays. `GET /api/admin/installation/backup-storage/removed-runners` lists the repositories of Runners that no longer exist (name, last backup, apps, whether it reached the current storage). After the server itself was lost, restore it first as above; re-enrolling a Runner does not restore anything by itself: move or deploy the apps on the Runner and call `restore-from` below for each re-enrolled Runner. That same list shows what has no machine yet. To restore every app on a replacement Runner in one call, move the apps to it, deploy them, then `POST /api/admin/installation/backup-storage/runners/<new Runner id>/restore-from/<old Runner id>`: it restores each app on that Runner from the old repository and returns one line per app, so an app with no backup shows its error and the others still come back.
+
 To bring an app back on a replacement machine, enroll the new Runner, deploy the app on it so its volumes exist, then restore with `{"source": "storage", "fromRunnerId": "<old Runner id>"}`. By hand, on the new machine with the old Runner's repository password (`RESTIC_PASSWORD`), the storage keys (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`) and restic 0.18:
 
 ```bash
