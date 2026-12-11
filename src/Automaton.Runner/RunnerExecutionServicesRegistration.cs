@@ -17,6 +17,7 @@ internal static class RunnerExecutionServicesRegistration
         });
         services.AddSingleton<HostCleanupService>(_ => new());
         services.AddSingleton<HostExecService>(_ => new());
+        services.AddSingleton<HostBackupService>(provider => new(provider.GetRequiredService<RunnerWorkspaceService>()));
         services.AddSingleton<AppActionCommandExecutor>();
         services.AddSingleton<MachineActionDependencyPreparer>();
         services.AddSingleton<MachineActionExecutionHandler>();
