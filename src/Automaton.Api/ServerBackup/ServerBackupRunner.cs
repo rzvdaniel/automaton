@@ -62,7 +62,7 @@ public sealed class ServerBackupRunner(ApplicationDbContext db, BackupStorageSet
         RunnerBackupResult result;
         try
         {
-            var done = await runner.SendAsync<HostBackupResult>(id, "host-backup",
+            var done = await runner.SendScrubbedAsync<HostBackupResult>(id, "host-backup",
                 new HostBackupRequest(id, password, storage?.Access, storage?.Keep ?? BackupStorageSettings.DefaultKeep), limit.Token);
             var errors = done.Errors.Select(error => Scrub(error, storage, password)).ToList();
             result = new(id, name, started, DateTime.UtcNow, errors.Count == 0 ? BackupOutcomes.Succeeded : BackupOutcomes.Failed,

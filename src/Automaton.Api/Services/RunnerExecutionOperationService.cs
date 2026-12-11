@@ -177,12 +177,12 @@ public sealed class RunnerExecutionOperationService(
         try
         {
             var action = JsonSerializer.Deserialize<RunnerExecutionRequest>(protector.Unprotect(protectedRequest), JsonOptions)?.Action;
-            return action is { Kind: "host-exec" } && action.Payload.ValueKind == JsonValueKind.Object && action.Payload.EnumerateObject().Any();
+            return action is { Kind: "host-exec" or "host-backup" } && action.Payload.ValueKind == JsonValueKind.Object && action.Payload.EnumerateObject().Any();
         }
         catch (Exception error) when (error is System.Security.Cryptography.CryptographicException or JsonException) { return false; }
     }
 
-    private async Task ScrubAsync(Guid id, CancellationToken token)
+    public async Task ScrubAsync(Guid id, CancellationToken token)
     {
         var emptyRequest = protector.Protect(JsonSerializer.Serialize(
             new RunnerExecutionRequest(AppActionCommand.Create("host-exec", new { })), JsonOptions));

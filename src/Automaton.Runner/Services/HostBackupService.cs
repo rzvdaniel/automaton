@@ -6,20 +6,25 @@ namespace Automaton.Runner.Console.Services;
 
 /// <summary>
 /// Backs up this machine's apps (<c>host-backup</c>): each app's data folder and Compose volumes, found by their app labels, go into a
-/// local restic repository and, when storage is sent, into one in the bucket. restic runs as a short-lived pinned container; storage
-/// access and the repository password reach it through its environment only, never an argument or a file.
+/// local restic repository; the app is paused only for that copy. When storage is sent, that same local snapshot is copied to the bucket
+/// after the app resumes. restic runs as a short-lived pinned container that mounts only the app's data (read-only) and the local
+/// repository; storage access and the repository password reach it through its environment only, never an argument or a file.
 /// </summary>
-internal sealed class HostBackupService(RunnerWorkspaceService workspace, HostBackupService.DockerRunner? docker = null, Func<string, long>? freeSpace = null)
+internal sealed class HostBackupService(RunnerWorkspaceService workspace, HostBackupService.DockerRunner? docker = null, Func<string, long>? freeSpace = null, Func<string, string>? hostPath = null)
 {
     internal delegate Task<(int ExitCode, string Output, string Error)> DockerRunner(
         IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string> environment, CancellationToken token);
 
-    internal const string ResticImage = "docker.io/restic/restic:0.18.1";
+    internal const string ResticImage = "docker.io/restic/restic:0.18.1@sha256:39d9072fb5651c80d75c7a811612eb60b4c06b32ffe87c2e9f3c7222e1797e76";
+    internal const string FromRepository = "/repository";
+    internal const string SourceData = "/source/data";
+    internal const string SourceVolumes = "/source/volumes";
     internal const long SpareBytes = 1L << 30;
     private const string AppLabel = "com.automaton.app-id";
     private const string VolumeLabel = "com.automaton.resource=compose-app-volume";
 
     private readonly DockerRunner run = docker ?? RunDockerAsync;
+    private readonly Func<string, string> mapPath = hostPath ?? DockerContainerRuntime.MapHostPath;
     private readonly Func<string, long> free = freeSpace ?? FreeBytes;
 
     internal sealed record AppSources(Guid AppId, string? DataFolder, IReadOnlyList<string> Volumes);
@@ -59,53 +64,91 @@ internal sealed class HostBackupService(RunnerWorkspaceService workspace, HostBa
     private async Task<long> BackUpAppAsync(AppSources app, HostBackupRequest request, string localRepository,
         IReadOnlyDictionary<string, string> environment, CancellationToken token)
     {
-        var paused = await ListContainersAsync(app.AppId, token);
-        foreach (var id in paused) await run(["pause", id], environment, token);
-        long added;
+        var local = environment.Where(pair => pair.Key == "RESTIC_PASSWORD").ToDictionary();
+        var containers = await ListContainersAsync(app.AppId, token);
+        var paused = new List<string>();
+        InvalidOperationException? failure = null;
+        long added = 0;
         try
         {
-            added = await BackUpToAsync(app, localRepository, environment, token);
+            foreach (var id in containers)
+            {
+                var pause = await run(["pause", id], local, token);
+                if (pause.ExitCode != 0) throw new InvalidOperationException("Could not pause the app for its backup: " + Tail(pause.Error));
+                paused.Add(id);
+            }
+            added = await BackUpLocalAsync(app, localRepository, local, token);
         }
-        finally
+        catch (InvalidOperationException exception) { failure = exception; }
+        var notResumed = new List<string>();
+        foreach (var id in paused)
         {
-            foreach (var id in paused) await run(["unpause", id], environment, CancellationToken.None);
+            var resume = await run(["unpause", id], local, CancellationToken.None);
+            if (resume.ExitCode != 0) notResumed.Add(Tail(resume.Error));
         }
-        await ForgetAsync(app, localRepository, request.Keep, environment, token);
+        if (notResumed.Count > 0)
+            throw new InvalidOperationException("Could not resume the app after its backup: " + string.Join("; ", notResumed) + (failure is null ? "" : " (" + failure.Message + ")"));
+        if (failure is not null) throw failure;
+        await ForgetAsync(app, localRepository, localRepository, request.Keep, local, token);
         if (request.Storage is { } storage)
         {
             var bucket = $"s3:{storage.Endpoint.TrimEnd('/')}/{storage.Bucket}/runner-{request.RunnerId:N}";
-            added += await BackUpToAsync(app, bucket, environment, token);
-            await ForgetAsync(app, bucket, request.Keep, environment, token);
+            await CopyToBucketAsync(app, bucket, localRepository, environment, token);
+            await ForgetAsync(app, bucket, localRepository, request.Keep, environment, token);
         }
         return added;
     }
 
-    private async Task ForgetAsync(AppSources app, string repository, int keep, IReadOnlyDictionary<string, string> environment, CancellationToken token)
-        => await run(ResticArguments(repository, app, ["forget", "--tag", Tag(app), "--group-by", "tags", "--keep-last", keep.ToString(), "--prune"]), environment, token);
-
-    private async Task<long> BackUpToAsync(AppSources app, string repository, IReadOnlyDictionary<string, string> environment, CancellationToken token)
+    private async Task ForgetAsync(AppSources app, string repository, string localRepository, int keep, IReadOnlyDictionary<string, string> environment, CancellationToken token)
     {
-        var check = await run(ResticArguments(repository, app, ["cat", "config"]), environment, token);
+        var forget = await run(ResticArguments(repository, app, localRepository, environment, ["forget", "--tag", Tag(app), "--group-by", "tags", "--keep-last", keep.ToString(), "--prune"], withSources: false, local: repository == localRepository), environment, token);
+        if (forget.ExitCode != 0) throw new InvalidOperationException("Cleaning up old backups failed: " + Tail(forget.Error));
+    }
+
+    private async Task<long> BackUpLocalAsync(AppSources app, string localRepository, IReadOnlyDictionary<string, string> environment, CancellationToken token)
+    {
+        var check = await run(ResticArguments(localRepository, app, localRepository, environment, ["cat", "config"], withSources: false, local: true), environment, token);
         if (check.ExitCode != 0)
         {
-            var init = await run(ResticArguments(repository, app, ["init"]), environment, token);
+            var init = await run(ResticArguments(localRepository, app, localRepository, environment, ["init"], withSources: false, local: true), environment, token);
             if (init.ExitCode != 0) throw new InvalidOperationException("Could not open or create the backup repository: " + Tail(init.Error));
         }
-        var paths = Paths(app);
-        var backup = await run(ResticArguments(repository, app, ["backup", "--json", "--tag", Tag(app), .. paths]), environment, token);
+        var backup = await run(ResticArguments(localRepository, app, localRepository, environment, ["backup", "--json", "--tag", Tag(app), .. Paths(app)], withSources: true, local: true), environment, token);
         if (backup.ExitCode != 0) throw new InvalidOperationException("The backup failed: " + Tail(backup.Error));
         return DataAdded(backup.Output);
     }
 
-    private IReadOnlyList<string> Paths(AppSources app)
-        => [.. (app.DataFolder is null ? [] : new[] { app.DataFolder }), .. app.Volumes.Select(name => "/volumes/" + name)];
-
-    private IReadOnlyList<string> ResticArguments(string repository, AppSources app, IReadOnlyList<string> command)
+    private async Task CopyToBucketAsync(AppSources app, string bucket, string localRepository, IReadOnlyDictionary<string, string> environment, CancellationToken token)
     {
-        var arguments = new List<string> { "run", "--rm", "--name", "automaton-backup-" + Guid.NewGuid().ToString("N"), "--volumes-from", System.Environment.MachineName };
-        arguments.AddRange(["-e", "RESTIC_PASSWORD", "-e", "AWS_ACCESS_KEY_ID", "-e", "AWS_SECRET_ACCESS_KEY", "-e", "AWS_DEFAULT_REGION"]);
-        foreach (var name in app.Volumes) arguments.AddRange(["-v", $"{name}:/volumes/{name}:ro"]);
-        arguments.AddRange(["--entrypoint", "restic", ResticImage, "-r", repository, .. command]);
+        var from = new Dictionary<string, string>(environment) { ["RESTIC_FROM_PASSWORD"] = environment["RESTIC_PASSWORD"] };
+        var check = await run(ResticArguments(bucket, app, localRepository, from, ["cat", "config"], withSources: false, local: false), from, token);
+        if (check.ExitCode != 0)
+        {
+            var init = await run(ResticArguments(bucket, app, localRepository, from, ["init", "--copy-chunker-params", "--from-repo", FromRepository], withSources: false, local: false), from, token);
+            if (init.ExitCode != 0) throw new InvalidOperationException("Could not open or create the storage repository: " + Tail(init.Error));
+        }
+        var copy = await run(ResticArguments(bucket, app, localRepository, from, ["copy", "--from-repo", FromRepository, "--tag", Tag(app)], withSources: false, local: false), from, token);
+        if (copy.ExitCode != 0) throw new InvalidOperationException("Sending the backup to storage failed: " + Tail(copy.Error));
+    }
+
+    private IReadOnlyList<string> Paths(AppSources app)
+        => [.. (app.DataFolder is null ? [] : new[] { SourceData }), .. app.Volumes.Select(name => SourceVolumes + "/" + name)];
+
+    private IReadOnlyList<string> ResticArguments(string repository, AppSources app, string localRepository, IReadOnlyDictionary<string, string> environment,
+        IReadOnlyList<string> command, bool withSources, bool local)
+    {
+        var arguments = new List<string> { "run", "--rm", "--name", "automaton-backup-" + Guid.NewGuid().ToString("N") };
+        if (local) arguments.AddRange(["--network", "none"]);
+        foreach (var name in environment.Keys) arguments.AddRange(["-e", name]);
+        var usesLocalRepository = local || command.Contains("--from-repo");
+        if (usesLocalRepository) arguments.AddRange(["-v", $"{mapPath(localRepository)}:{FromRepository}"]);
+        if (withSources)
+        {
+            if (app.DataFolder is not null) arguments.AddRange(["-v", $"{mapPath(app.DataFolder)}:{SourceData}:ro"]);
+            foreach (var name in app.Volumes) arguments.AddRange(["-v", $"{name}:{SourceVolumes}/{name}:ro"]);
+        }
+        var target = local ? FromRepository : repository;
+        arguments.AddRange(["--entrypoint", "restic", ResticImage, "-r", target, .. command]);
         return arguments;
     }
 
@@ -135,7 +178,8 @@ internal sealed class HostBackupService(RunnerWorkspaceService workspace, HostBa
     private async Task<IReadOnlyList<string>> ListContainersAsync(Guid appId, CancellationToken token)
     {
         var listed = await run(["ps", "-q", "--filter", $"label={AppLabel}={appId:D}"], new Dictionary<string, string>(), token);
-        return listed.ExitCode != 0 ? [] : listed.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (listed.ExitCode != 0) throw new InvalidOperationException("Could not list the app's containers to pause: " + Tail(listed.Error));
+        return listed.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     }
 
     private static bool IsSafeName(string name) => name.Length > 0 && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.');

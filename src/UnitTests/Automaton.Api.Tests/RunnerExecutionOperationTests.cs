@@ -63,6 +63,20 @@ public sealed class RunnerExecutionOperationTests
     }
 
     [Test]
+    public async Task ScrubEmptiesAHostBackupRequestWithItsPasswordAndStorageKey()
+    {
+        await using var db = Db();
+        var service = RunnerExecutionTestServices.Operations(db, new Publisher());
+        var request = new HostBackupRequest(Guid.NewGuid(), "repo-password-1", new BackupStorageAccess("https://e.example", "b", "auto", "ACCESS-1", "SECRET-1"), 7);
+        var id = await service.QueueAsync(Guid.NewGuid(), Guid.NewGuid(), new(AppActionCommand.Create("host-backup", request)), CancellationToken.None);
+        Assert.That(await service.SweepHostExecAsync(CancellationToken.None), Is.EqualTo(1), "a leftover backup request is swept at startup");
+        await service.ScrubAsync(id, CancellationToken.None);
+        var stored = await db.RunnerExecutionOperations.AsNoTracking().SingleAsync(o => o.Id == id);
+        Assert.That(await service.SweepHostExecAsync(CancellationToken.None), Is.EqualTo(0), "nothing left to empty");
+        Assert.That(stored.ProtectedRequest, Does.Not.Contain("repo-password-1"));
+    }
+
+    [Test]
     public async Task PayloadIsProtectedAndCommandContainsOnlyStableIdentities()
     {
         var queued = await QueueWorkflowOperationAsync();
