@@ -178,10 +178,11 @@ public class AutomatonApiClient : IDisposable
         string targetId,
         string? runnerId,
         bool cleanupDeployedRuntime = false,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool abandonOfflineRuntime = false)
     {
         var payload = JsonSerializer.Serialize(
-            new { runnerId, cleanupDeployedRuntime },
+            new { runnerId, cleanupDeployedRuntime, abandonOfflineRuntime },
             JsonOptions);
         using var resp = await PostJsonAsync(
             $"api/apps/{appId}/targets/{targetId}/assign-runner", payload, ct);

@@ -175,16 +175,7 @@ public sealed partial class AppDeploymentTargetManagementService(
                 return await ToSummaryAsync(target, cancellationToken);
             }
 
-            if (IsDeployed(target))
-            {
-                if (!request.CleanupDeployedRuntime)
-                {
-                    throw new AppDeploymentTargetConflictException(
-                        "This target is deployed. Its runtime must be removed from the current Runner before changing it: confirm the move in Studio, or run automaton set-runner with --cleanup-runtime, then redeploy.");
-                }
-                await runtimeCleanupService.CleanupRuntimeAsync(target, cancellationToken);
-                ResetDeploymentState(target);
-            }
+            await ReleaseDeployedRuntimeAsync(target, request, cancellationToken);
 
             target.ExecutionRunnerId = runner?.Id;
             target.ExecutionRunner = runner;
@@ -388,6 +379,27 @@ public sealed partial class AppDeploymentTargetManagementService(
         currentDefault.IsDefault = false;
         currentDefault.SynchronizeDefaultConstraint();
         currentDefault.UpdatedAt = now;
+    }
+
+    private async Task ReleaseDeployedRuntimeAsync(
+        AppDeploymentTarget target, AssignAppDeploymentTargetRunnerRequest request, CancellationToken cancellationToken)
+    {
+        if (!IsDeployed(target)) return;
+        if (request.AbandonOfflineRuntime)
+        {
+            if (RunnerPresenceEvaluator.HasRecentHeartbeat(target.ExecutionRunner?.LastHeartbeatAtUtc, DateTime.UtcNow))
+                throw new AppDeploymentTargetConflictException(
+                    "The current Runner is online. Move with cleanup instead: it removes the runtime from that machine.");
+            ResetDeploymentState(target);
+            return;
+        }
+        if (!request.CleanupDeployedRuntime)
+        {
+            throw new AppDeploymentTargetConflictException(
+                "This target is deployed. Its runtime must be removed from the current Runner before changing it: confirm the move in Studio, or run automaton set-runner with --cleanup-runtime, then redeploy.");
+        }
+        await runtimeCleanupService.CleanupRuntimeAsync(target, cancellationToken);
+        ResetDeploymentState(target);
     }
 
     private static void ResetDeploymentState(AppDeploymentTarget target)

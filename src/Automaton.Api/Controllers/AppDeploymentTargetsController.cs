@@ -59,9 +59,12 @@ public sealed class AppDeploymentTargetsController(
         Guid appId,
         Guid targetId,
         AssignAppDeploymentTargetRunnerRequest request,
-        CancellationToken cancellationToken) =>
-        Ok(await targetService.AssignRunnerAsync(
+        CancellationToken cancellationToken)
+    {
+        if (request.AbandonOfflineRuntime && !User.IsInRole("Admin") && !User.IsInRole("SysAdmin")) return Forbid();
+        return Ok(await targetService.AssignRunnerAsync(
             appId, targetId, request, userContextService.GetUserId(), cancellationToken));
+    }
 
     [HttpDelete("{targetId:guid}")]
     public async Task<IActionResult> Delete(

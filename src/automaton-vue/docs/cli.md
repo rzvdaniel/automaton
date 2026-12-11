@@ -161,7 +161,7 @@ Run `automaton <command> --help` for a command's options.
 | `automaton installation-status` | Show server version, resource counts and last backup |
 | `automaton notifications [--json]` | List your notifications: server update, expiring certificate, offline Runner, failed backup, permission requests, failing apps. `acknowledge <key>` hides one |
 | `automaton server` | Update the Automaton server you are logged in to |
-| `automaton set-runner <runner>` | Assign or clear the Runner for the Live environment |
+| `automaton set-runner <runner>` | Assign or clear the Runner for the Live environment (`--cleanup-runtime` removes the runtime from the old machine; `--abandon-offline-runtime`, administrators only, moves off a lost Runner without cleaning it) |
 | `automaton config` | View or update global CLI settings |
 | `automaton target` | Manage deployment targets for the linked app |
 | `automaton listing` | Set how the linked app appears in the public marketplace: summary, description, category, tags, cover image and screenshots. Publishing lists an app by default. |

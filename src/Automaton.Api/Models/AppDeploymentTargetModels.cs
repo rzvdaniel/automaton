@@ -46,4 +46,5 @@ public sealed class AssignAppDeploymentTargetRunnerRequest
 {
     public Guid? RunnerId { get; init; }
     public bool CleanupDeployedRuntime { get; init; } = false;
+    public bool AbandonOfflineRuntime { get; init; } = false;
 }
