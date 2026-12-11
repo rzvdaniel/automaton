@@ -24,14 +24,20 @@ public sealed class AppDeploymentTargetRuntimeCleanupService(
             return false;
         }
 
-        await CleanupRuntimeAsync(target, cancellationToken);
-        return true;
+        var cleaned = await CleanupRuntimeAsync(target, cancellationToken, abandonIfUnresponsive: abandonOfflineRuntime);
+        if (!cleaned)
+        {
+            skippedHostCleanup?.Add(
+                $"Environment '{target.Name}' on Runner '{target.ExecutionRunner?.Name}': containers and data may remain on that machine.");
+        }
+        return cleaned;
     }
 
-    public async Task CleanupRuntimeAsync(
+    public async Task<bool> CleanupRuntimeAsync(
         AppDeploymentTarget target,
         CancellationToken cancellationToken,
-        bool deleteApplicationStorage = false)
+        bool deleteApplicationStorage = false,
+        bool abandonIfUnresponsive = false)
     {
         target.CleanupPending = true;
         target.LastCleanupAttemptAt = DateTimeOffset.UtcNow;
@@ -66,6 +72,14 @@ public sealed class AppDeploymentTargetRuntimeCleanupService(
         {
             throw;
         }
+        catch (RunnerNotRespondingException) when (abandonIfUnresponsive)
+        {
+            target.CleanupPending = false;
+            target.LastCleanupError = null;
+            target.UpdatedAt = DateTimeOffset.UtcNow;
+            await dbContext.SaveChangesAsync(CancellationToken.None);
+            return false;
+        }
         catch (RunnerNotRespondingException)
         {
             // A Runner that stopped recently still looks online; answer now instead of waiting on it. Giving up
@@ -95,6 +109,7 @@ public sealed class AppDeploymentTargetRuntimeCleanupService(
         target.LastCleanupError = null;
         target.UpdatedAt = DateTimeOffset.UtcNow;
         await dbContext.SaveChangesAsync(cancellationToken);
+        return true;
     }
 
     private async Task RecordCleanupFailureAsync(

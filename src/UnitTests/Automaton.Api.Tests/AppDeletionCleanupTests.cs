@@ -119,6 +119,24 @@ public sealed class AppDeletionCleanupTests
         Assert.That(saved.CleanupPending, Is.True);
     }
 
+    [Test]
+    public async Task WholeAppCleanup_RunnerThatLooksOnlineButDoesNotAnswer_IsAbandonedWhenOperatorConfirmed()
+    {
+        await using var fixture = await AppDeploymentTargetManagementServiceTests.TestFixtureContext.CreateAsync(successfulCleanup: true);
+        var runner = fixture.AddRunner(online: true);
+        var target = await fixture.Db.AppDeploymentTargets.SingleAsync(t => t.WebAppId == fixture.App.Id);
+        target.ExecutionRunnerId = runner.Id;
+        await fixture.Db.SaveChangesAsync();
+        fixture.Commands.RunnerStopsAnswering = true;
+        var skipped = new List<string>();
+
+        await fixture.Service.ClaimAndCleanupAppRuntimesAsync(fixture.App.Id, abandonOfflineRuntimes: true, skippedHostCleanup: skipped);
+
+        Assert.That(skipped, Has.Count.EqualTo(1).And.Some.Contain("containers and data may remain"));
+        var saved = await fixture.Db.AppDeploymentTargets.AsNoTracking().SingleAsync(t => t.Id == target.Id);
+        Assert.That(saved.CleanupPending, Is.False);
+    }
+
     [TestCase(false)]
     [TestCase(true)]
     public async Task InterruptedDeletion_AbandonsOnlyOfflineRunnerAfterOperatorVerification(bool online)
