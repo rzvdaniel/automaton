@@ -91,6 +91,16 @@ rm "$backups/automaton-20261202T030000Z/table-counts.txt"
 run_check >/dev/null || fail 'a backup without a manifest must still pass'
 [[ $(state state) == proven ]] || fail 'a backup without a manifest must be proven'
 
+# A backup that holds no app-data (0.2.236 or later) is checked without a traceback and claims nothing about apps.
+nodata=$backups/automaton-20261203T030000Z
+mkdir "$nodata"
+cp "$backups/automaton-20261201T030000Z/database.dump" "$backups/automaton-20261201T030000Z/table-counts.txt" "$nodata/"
+(cd "$nodata" && sha256sum database.dump table-counts.txt > SHA256SUMS)
+run_check >"$work/nodata.out" 2>&1 || fail 'a backup without app-data must pass'
+! grep -q Traceback "$work/nodata.out" || fail 'a backup without app-data must not print a traceback'
+[[ $(state state) == proven && $(state apps) == None ]] || fail 'a backup without app-data must be proven and claim no apps'
+rm -rf "$nodata"
+
 # Two requests at once run one check.
 before=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["restoreCheck"]["history"]))' "$config/status/backup.json")
 run_check >/dev/null 2>&1 & first=$!
