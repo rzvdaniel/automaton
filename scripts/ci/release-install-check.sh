@@ -1095,6 +1095,7 @@ REMOTE
 }
 check_storage_restore() {
     if [[ -z "${CI_STORAGE_ENDPOINT:-}" || -z "${CI_STORAGE_BUCKET:-}" || -z "${CI_STORAGE_ACCESS_KEY:-}" || -z "${CI_STORAGE_SECRET_KEY:-}" ]]; then
+        depth_is_full && fail 'Storage restore: the CI_STORAGE_* secrets are not set, so a full check cannot prove the restore from storage'
         summary '- restore from storage: not run (the CI_STORAGE_* secrets are not set)'
         return 0
     fi

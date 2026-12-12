@@ -108,6 +108,7 @@ jobs:
       - run: bash scripts/tests/release-install-check-test.sh
       - run: bash scripts/tests/install-check-skip-guard-test.sh
       - run: bash scripts/tests/install-check-depth-test.sh
+      - run: bash scripts/tests/install-check-storage-secrets-test.sh
       - run: bash scripts/tests/install-check-timing-test.sh
       - run: bash scripts/tests/install-check-fail2ban-test.sh
       - run: bash scripts/tests/report-full-scan-failure-test.sh
