@@ -387,7 +387,7 @@ public sealed partial class AppDeploymentTargetManagementService(
         if (!IsDeployed(target)) return;
         if (request.AbandonOfflineRuntime)
         {
-            if (RunnerPresenceEvaluator.HasRecentHeartbeat(target.ExecutionRunner?.LastHeartbeatAtUtc, DateTime.UtcNow))
+            if (RunnerPresenceEvaluator.IsOnline(target.ExecutionRunner?.ConnectionId, target.ExecutionRunner?.LastHeartbeatAtUtc, DateTime.UtcNow))
                 throw new AppDeploymentTargetConflictException(
                     "The current Runner is online. Move with cleanup instead: it removes the runtime from that machine.");
             ResetDeploymentState(target);
