@@ -1077,6 +1077,9 @@ export PATH="\$HOME/.local/bin:\$PATH"
 command -v automaton >/dev/null || curl -fsSL https://github.com/rzvdaniel/automaton/releases/download/server-v$VERSION/install.sh | AUTOMATON_VERSION=server-v$VERSION sh
 automaton login --server https://api.$domain --email '$email' < /root/ci-storage-password >/dev/null
 rm -f /root/ci-storage-password
+automaton runners install --name restored-$run_id --local --yes >/dev/null || { echo 'enrolling a Runner on the restored server failed (a product bug if the restored server refuses it)' >&2; exit 1; }
+for i in \$(seq 1 60); do automaton runners | grep -w restored-$run_id | grep -qw connected && break; sleep 5; done
+automaton runners | grep -w restored-$run_id | grep -qw connected
 rm -rf /root/storage-action /root/storage-compose /root/storage-compose.yaml
 mkdir /root/storage-action && cd /root/storage-action
 automaton new "CI Storage Action $run_id" --template node
@@ -1127,7 +1130,7 @@ check_storage_restore() {
             || fail "Storage restore: the $kind app's restore from storage was refused or failed (a product bug if the server refuses this kind)"
     done
     storage_markers verify "$action_id" "$compose_id" "$web_id" || fail 'Storage restore: restored data is missing the web, Action or Compose marker'
-    summary '- restore from storage: a web app, a deployed Action app and a deployed Compose app were backed up to off-site storage by the Runner, their data removed and each restored from storage under its own app id'
+    summary '- restore from storage: a Runner was enrolled on the restored server, then a web app, a deployed Action app and a deployed Compose app were backed up to off-site storage by the Runner, their data removed and each restored from storage under its own app id'
 }
 check_two_factor() {
     step_selected twofactor && depth_is_full || return 0
