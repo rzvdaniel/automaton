@@ -166,6 +166,25 @@ public sealed class AppDeletionCleanupTests
     }
 
     [Test]
+    public async Task FreshDeletion_RunnerWithoutConnectionButRecentHeartbeat_IsSkippedAndAppDeleted()
+    {
+        await using var fixture = await AppDeploymentTargetManagementServiceTests.TestFixtureContext.CreateAsync(successfulCleanup: true);
+        var runner = fixture.AddRunner(online: true);
+        runner.ConnectionId = null;
+        runner.LastHeartbeatAtUtc = DateTime.UtcNow;
+        var target = await fixture.Db.AppDeploymentTargets.SingleAsync(t => t.WebAppId == fixture.App.Id);
+        target.ExecutionRunnerId = runner.Id;
+        target.Status = DeploymentTargetStatus.Running;
+        await fixture.Db.SaveChangesAsync();
+        var skipped = new List<string>();
+
+        await fixture.Service.ClaimAndCleanupAppRuntimesAsync(fixture.App.Id, abandonOfflineRuntimes: true, skippedHostCleanup: skipped);
+
+        Assert.That(fixture.Commands.Requests, Is.Empty);
+        Assert.That(skipped, Has.Count.EqualTo(1));
+    }
+
+    [Test]
     public async Task DeletionClaim_RejectsNewTargetAndDeploymentFromAnotherApiDuringCleanup()
     {
         await using var fixture = await AppDeploymentTargetManagementServiceTests.TestFixtureContext.CreateAsync(successfulCleanup: true);
