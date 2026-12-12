@@ -1048,6 +1048,39 @@ REMOTE
     summary "- restore drill: $(jq -r '[.[] | "\(.runnerName) restored \(.appsRestored) of \(.appsInRepository) apps"] | join(", ")' <<< "$body")"
     summary "- Runner backup step took $(format_duration $(( SECONDS - started )))"
 }
+check_storage_restore() {
+    if [[ -z "${CI_STORAGE_ENDPOINT:-}" || -z "${CI_STORAGE_BUCKET:-}" || -z "${CI_STORAGE_ACCESS_KEY:-}" || -z "${CI_STORAGE_SECRET_KEY:-}" ]]; then
+        summary '- restore from storage: not run (the CI_STORAGE_* secrets are not set)'
+        return 0
+    fi
+    step 'Restore one app from off-site storage on the restored server'
+    local token body api="https://api.$domain/api/admin/installation/backup-storage"
+    token=$(jq -n --arg e "$email" --arg p "$old_password" '{email:$e,password:$p}' |
+        curl -fsS -X POST "https://api.$domain/api/Account/LoginUser" -H 'Content-Type: application/json' --data-binary @- | jq -r '.accessToken // .AccessToken // empty')
+    [[ -n "$token" ]] || fail 'Storage restore: could not sign in on the restored server'
+    jq -n --arg e "$CI_STORAGE_ENDPOINT" --arg b "$CI_STORAGE_BUCKET" --arg a "$CI_STORAGE_ACCESS_KEY" --arg s "$CI_STORAGE_SECRET_KEY" \
+        '{endpoint:$e,bucket:$b,region:"auto",accessKey:$a,secretKey:$s,keep:2}' |
+        curl -fsS -X PUT "$api" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data-binary @- >/dev/null \
+        || fail 'Storage restore: the storage settings were refused'
+    body=$(curl -fsS -X POST "$api/run" -H "Authorization: Bearer $token") || fail 'Storage restore: the backup run was refused'
+    jq -e '[.runners[] | select(.apps >= 1 and (.errors | length) == 0)] | length >= 1' <<< "$body" >/dev/null \
+        || fail 'Storage restore: no Runner backed up an app to storage without errors'
+    remote "bash -s" <<REMOTE || fail 'Storage restore: could not remove the app data marker'
+set -euo pipefail
+volume=\$(docker volume ls -q --filter label=automaton.resource=machine-workspace-volume | head -1)
+helper=\$(docker inspect --format '{{.Config.Image}}' \$(docker ps -aq --filter label=com.docker.compose.service=api | head -1))
+docker run --rm --user 0:0 --entrypoint sh -v "\$volume:/v" "\$helper" -c 'rm /v/workspace/data/$app_id/ci-marker'
+REMOTE
+    curl -fsS -X POST "$api/apps/$app_id/restore" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"source":"storage"}' >/dev/null \
+        || fail 'Storage restore: the restore from storage was refused or failed'
+    remote "bash -s" <<REMOTE || fail 'Storage restore: the app data restored from storage does not hold the marker'
+set -euo pipefail
+volume=\$(docker volume ls -q --filter label=automaton.resource=machine-workspace-volume | head -1)
+helper=\$(docker inspect --format '{{.Config.Image}}' \$(docker ps -aq --filter label=com.docker.compose.service=api | head -1))
+docker run --rm --entrypoint cat -v "\$volume:/v:ro" "\$helper" /v/workspace/data/$app_id/ci-marker | grep -q restore-marker-$run_id
+REMOTE
+    summary '- restore from storage: one app marker was backed up to off-site storage, removed and restored from it on the restored server'
+}
 check_two_factor() {
     step_selected twofactor && depth_is_full || return 0
     step 'Two-factor sign-in and recovery'
@@ -1391,6 +1424,7 @@ REMOTE
     compared=$(bash "$compare_tool" compare "$work/expected" "$work/actual") || { echo "$compared"; fail 'Restore compare: the restored server does not match the backup (see the lines above)'; }
     echo "$compared"
     summary "- restore: passed (user, web app, Action and Compose app data came back after the rebuild; $compared)"
+    check_storage_restore
     echo "All checks passed ($mode)"
     exit 0
 fi
