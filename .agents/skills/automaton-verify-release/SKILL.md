@@ -185,7 +185,7 @@ Once that site answers (`curl -s -o /dev/null -w '%{http_code}' <website address
 - Spot-checked issues get `verified`, `verified-env-gap` (only items the test server cannot show; never website pages once the test server serves them, see Website pages; the proof names
   what is missing) or `verification-failed`. Other issues get no label: their PR proof is the verification.
 - `verification-failed`: comment the findings and move the card to `Ready for agents`
-  (`bash .agents/tools/agent-board.sh move <owner/repo> <number> "Ready for agents"`). Add `prod-harm`
+  (the label does it, posting a "next round" comment Agent Keeper reads (#2466); if the label is already on the issue, run `python3 .agents/tools/return-failed-verification.py <owner/repo> <number>`). Add `prod-harm`
   only when the failure would harm production (data loss, security, users locked out, a broken upgrade);
   other failures reopen the issue or get a fix-forward issue without `prod-harm` and do not block the deploy.
 - A spot-check that passes on an issue still labelled `verification-failed` removes that label when it adds `verified` (#2317).
