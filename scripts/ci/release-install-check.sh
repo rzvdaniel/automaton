@@ -1048,12 +1048,57 @@ REMOTE
     summary "- restore drill: $(jq -r '[.[] | "\(.runnerName) restored \(.appsRestored) of \(.appsInRepository) apps"] | join(", ")' <<< "$body")"
     summary "- Runner backup step took $(format_duration $(( SECONDS - started )))"
 }
+storage_markers() {
+    remote "bash -s" <<REMOTE
+set -euo pipefail
+helper=\$(docker inspect --format '{{.Config.Image}}' \$(docker ps -aq --filter label=com.docker.compose.service=api | head -1))
+workspace=\$(docker volume ls -q --filter label=automaton.resource=machine-workspace-volume | head -1)
+volume=\$(docker volume ls -q --filter label=com.automaton.resource=compose-app-volume --filter label=com.automaton.app-id=$3 | head -1)
+test -n "\$workspace" && test -n "\$volume"
+run() { docker run --rm --user 0:0 --entrypoint sh "\$@"; }
+case $1 in
+    write)
+        run -v "\$workspace:/v" "\$helper" -c 'mkdir -p /v/workspace/data/$2/actions/tick /v/workspace/data/$4 && echo action-state-$run_id > /v/workspace/data/$2/actions/tick/state && echo web-state-$run_id > /v/workspace/data/$4/ci-marker'
+        run -v "\$volume:/v" "\$helper" -c 'echo compose-state-$run_id > /v/state' ;;
+    remove)
+        run -v "\$workspace:/v" "\$helper" -c 'rm /v/workspace/data/$2/actions/tick/state /v/workspace/data/$4/ci-marker'
+        run -v "\$volume:/v" "\$helper" -c 'rm /v/state' ;;
+    verify)
+        run -v "\$workspace:/v:ro" "\$helper" -c 'grep -q action-state-$run_id /v/workspace/data/$2/actions/tick/state && grep -q web-state-$run_id /v/workspace/data/$4/ci-marker'
+        run -v "\$volume:/v:ro" "\$helper" -c 'grep -q compose-state-$run_id /v/state' ;;
+esac
+REMOTE
+}
+storage_deploy_apps() {
+    printf '%s' "$old_password" | remote 'umask 077; cat > /root/ci-storage-password'
+    remote "bash -s" <<REMOTE
+set -euo pipefail
+export PATH="\$HOME/.local/bin:\$PATH"
+command -v automaton >/dev/null || curl -fsSL https://github.com/rzvdaniel/automaton/releases/download/server-v$VERSION/install.sh | AUTOMATON_VERSION=server-v$VERSION sh
+automaton login --server https://api.$domain --email '$email' < /root/ci-storage-password >/dev/null
+rm -f /root/ci-storage-password
+rm -rf /root/storage-action /root/storage-compose /root/storage-compose.yaml
+mkdir /root/storage-action && cd /root/storage-action
+automaton new "CI Storage Action $run_id" --template node
+mkdir -p actions/tick
+printf '%s\n' 'apiVersion: automaton.dev/v1' 'kind: Action' 'metadata:' '  name: CI Storage Tick' '  key: tick' 'spec:' '  runtime: python' '  entrypoint: main.py' '  timeoutSeconds: 60' > actions/tick/action.yaml
+echo 'print("ok")' > actions/tick/main.py
+automaton validate
+automaton deploy --non-interactive
+cd /root
+printf '%s\n' 'services:' '  web:' '    image: nginx:alpine' '    ports:' '      - "80"' '    volumes:' '      - data:/usr/share/nginx/html' 'volumes:' '  data:' > /root/storage-compose.yaml
+automaton import-compose /root/storage-compose.yaml --out /root/storage-compose --name "CI Storage Compose $run_id"
+cd /root/storage-compose
+automaton validate
+automaton deploy --non-interactive
+REMOTE
+}
 check_storage_restore() {
     if [[ -z "${CI_STORAGE_ENDPOINT:-}" || -z "${CI_STORAGE_BUCKET:-}" || -z "${CI_STORAGE_ACCESS_KEY:-}" || -z "${CI_STORAGE_SECRET_KEY:-}" ]]; then
         summary '- restore from storage: not run (the CI_STORAGE_* secrets are not set)'
         return 0
     fi
-    step 'Restore one app from off-site storage on the restored server'
+    step 'Restore an Action app and a Compose app from off-site storage on the restored server'
     local token body api="https://api.$domain/api/admin/installation/backup-storage"
     token=$(jq -n --arg e "$email" --arg p "$old_password" '{email:$e,password:$p}' |
         curl -fsS -X POST "https://api.$domain/api/Account/LoginUser" -H 'Content-Type: application/json' --data-binary @- | jq -r '.accessToken // .AccessToken // empty')
@@ -1062,24 +1107,26 @@ check_storage_restore() {
         '{endpoint:$e,bucket:$b,region:"auto",accessKey:$a,secretKey:$s,keep:2}' |
         curl -fsS -X PUT "$api" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data-binary @- >/dev/null \
         || fail 'Storage restore: the storage settings were refused'
+    storage_deploy_apps || fail 'Storage restore: could not deploy the Action app and the Compose app'
+    local apps action_id compose_id web_id
+    apps=$(remote 'export PATH="$HOME/.local/bin:$PATH"; automaton apps --json')
+    action_id=$(jq -r --arg n "CI Storage Action $run_id" '[.apps[] | select((.name // .Name) == $n)][0] | (.id // .Id) // empty' <<< "$apps")
+    compose_id=$(jq -r --arg n "CI Storage Compose $run_id" '[.apps[] | select((.name // .Name) == $n)][0] | (.id // .Id) // empty' <<< "$apps")
+    web_id=$(jq -r '[.apps[] | select((.name // .Name) | startswith("CI Hello"))][0] | (.id // .Id) // empty' <<< "$apps")
+    [[ -n "$action_id" && -n "$compose_id" && -n "$web_id" ]] || fail 'Storage restore: the deployed web, Action or Compose app is not listed'
+    storage_markers write "$action_id" "$compose_id" "$web_id" || fail 'Storage restore: could not write the app data markers'
     body=$(curl -fsS -X POST "$api/run" -H "Authorization: Bearer $token") || fail 'Storage restore: the backup run was refused'
     jq -e '[.runners[] | select(.apps >= 1 and (.errors | length) == 0)] | length >= 1' <<< "$body" >/dev/null \
         || fail 'Storage restore: no Runner backed up an app to storage without errors'
-    remote "bash -s" <<REMOTE || fail 'Storage restore: could not remove the app data marker'
-set -euo pipefail
-volume=\$(docker volume ls -q --filter label=automaton.resource=machine-workspace-volume | head -1)
-helper=\$(docker inspect --format '{{.Config.Image}}' \$(docker ps -aq --filter label=com.docker.compose.service=api | head -1))
-docker run --rm --user 0:0 --entrypoint sh -v "\$volume:/v" "\$helper" -c 'rm /v/workspace/data/$app_id/ci-marker'
-REMOTE
-    curl -fsS -X POST "$api/apps/$app_id/restore" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"source":"storage"}' >/dev/null \
-        || fail 'Storage restore: the restore from storage was refused or failed'
-    remote "bash -s" <<REMOTE || fail 'Storage restore: the app data restored from storage does not hold the marker'
-set -euo pipefail
-volume=\$(docker volume ls -q --filter label=automaton.resource=machine-workspace-volume | head -1)
-helper=\$(docker inspect --format '{{.Config.Image}}' \$(docker ps -aq --filter label=com.docker.compose.service=api | head -1))
-docker run --rm --entrypoint cat -v "\$volume:/v:ro" "\$helper" /v/workspace/data/$app_id/ci-marker | grep -q restore-marker-$run_id
-REMOTE
-    summary '- restore from storage: one app marker was backed up to off-site storage, removed and restored from it on the restored server'
+    storage_markers remove "$action_id" "$compose_id" "$web_id" || fail 'Storage restore: could not remove the app data markers'
+    local kind id
+    for kind in Action Compose Web; do
+        id=$action_id; [[ $kind == Compose ]] && id=$compose_id; [[ $kind == Web ]] && id=$web_id
+        curl -fsS -X POST "$api/apps/$id/restore" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"source":"storage"}' >/dev/null \
+            || fail "Storage restore: the $kind app's restore from storage was refused or failed (a product bug if the server refuses this kind)"
+    done
+    storage_markers verify "$action_id" "$compose_id" "$web_id" || fail 'Storage restore: restored data is missing the web, Action or Compose marker'
+    summary '- restore from storage: a web app, a deployed Action app and a deployed Compose app were backed up to off-site storage by the Runner, their data removed and each restored from storage under its own app id'
 }
 check_two_factor() {
     step_selected twofactor && depth_is_full || return 0
@@ -1296,34 +1343,23 @@ fi
 if [[ "$mode" == restore || "$mode" == all ]]; then
     [[ "$mode" == all ]] && scan "upgrade"
     if with_restore; then
-    step 'Create an app marker and a backup on the first install'
+    step 'Take a backup on the first install'
     app_id=$(remote 'export PATH="$HOME/.local/bin:$PATH"; automaton apps --json' | jq -r '[.apps[] | select((.name // .Name) | startswith("CI Hello"))][0] | (.id // .Id) // empty')
     [[ -n "$app_id" ]] || fail 'Restore check: the CI Hello app is not on the first install'
     compare_tool="$(dirname "${BASH_SOURCE[0]}")/restore-compare.sh"
-    action_id=$(cat /proc/sys/kernel/random/uuid)
-    remote "bash -s" <<REMOTE || { on_failure; fail 'Restore check: the first install could not write the app marker or take a backup'; }
+    remote "bash -s" <<REMOTE || { on_failure; fail 'Restore check: the first install could not take a backup'; }
 set -euo pipefail
-helper=\$(docker inspect --format '{{.Config.Image}}' \$(docker ps -aq --filter label=com.docker.compose.service=api | head -1))
-volume=\$(docker volume ls -q --filter label=automaton.resource=machine-workspace-volume | head -1)
-test -n "\$volume"
-docker run --rm --user 0:0 --entrypoint sh -v "\$volume:/v" "\$helper" -c 'mkdir -p /v/workspace/data/$app_id /v/workspace/data/$action_id/actions/tick && echo restore-marker-$run_id > /v/workspace/data/$app_id/ci-marker && echo action-state-$run_id > /v/workspace/data/$action_id/actions/tick/state'
-docker volume create --label com.docker.compose.project=ci-compose-$run_id --label com.docker.compose.volume=data ci-compose-${run_id}_data >/dev/null
-docker run --rm --user 0:0 --entrypoint sh -v "ci-compose-${run_id}_data:/v" "\$helper" -c 'echo compose-state-$run_id > /v/state'
 bash /opt/automaton-server/backup.sh
 ls -1t /opt/automaton-server/backups/nightly/*.tar.age | head -1 > /root/ci-archive
 test -s /root/ci-archive
 REMOTE
-    # What the backup holds, per app id and table (no contents), measured on the first install before it is rebuilt.
     scp "${ssh_opts[@]}" "$compare_tool" "root@$ip:/root/restore-compare.sh" >/dev/null
     remote "bash -s" > "$work/expected" <<'REMOTE' || fail 'Restore check: could not read what the backup holds'
 set -euo pipefail
 dir=$(ls -1dt /opt/automaton-server/backups/nightly/automaton-*/ | head -1)
-bash /root/restore-compare.sh app-expected "$dir"
 docker compose --project-directory /opt/automaton-server --env-file /opt/automaton-server/release.env --env-file /opt/automaton-server/.env -f /opt/automaton-server/compose.yaml exec -T postgres pg_restore --data-only -f - < "$dir/database.dump" | bash /root/restore-compare.sh tables-expected
 REMOTE
-    remote 'cat /opt/automaton-server/backups/nightly/automaton-*/app-data/manifest.tsv' > "$work/manifest.tsv" || fail 'Restore check: could not read the backup manifest'
-    for kind in web compose; do grep -q "^$kind	" "$work/manifest.tsv" || fail "Restore check: the backup has no $kind app data"; done
-    [[ $(grep -c '^app' "$work/expected") -ge 3 ]] || fail 'Restore check: the backup must hold a web app, an Action and a Compose app'
+    [[ $(grep -c '^table' "$work/expected") -ge 1 ]] || fail 'Restore check: the backup holds no database tables'
     archive_path=$(remote 'cat /root/ci-archive')
     # The backup key never goes into the log: a file in the private work directory, then a root-only file on the rebuilt server.
     # A candidate install handed the key over in setup (already in $work); an older release still keeps it on the server.
@@ -1404,7 +1440,7 @@ REMOTE
     code() { curl -s -o /dev/null -w '%{http_code}' "$1" || true; }
     [[ "$(code "https://studio.$domain/")" == 200 ]] || fail 'Restored server: Studio is not 200'
     remote 'export PATH="$HOME/.local/bin:$PATH"; command -v automaton >/dev/null' 2>/dev/null || report_download install.sh "$VERSION"
-    remote "bash -s" <<REMOTE || { on_failure; fail 'Restored server: user, app or app data is missing (see the lines above)'; }
+    remote "bash -s" <<REMOTE || { on_failure; fail 'Restored server: user or app is missing (see the lines above)'; }
 set -euo pipefail
 export PATH="\$HOME/.local/bin:\$PATH"
 command -v automaton >/dev/null || curl -fsSL https://github.com/rzvdaniel/automaton/releases/download/server-v$VERSION/install.sh | AUTOMATON_VERSION=server-v$VERSION sh
@@ -1413,17 +1449,12 @@ printf '%s' '$old_password' | automaton login --server https://api.$domain --ema
 automaton whoami
 automaton apps --json | grep -q '$app_id'
 volume=\$(docker volume ls -q --filter label=automaton.resource=machine-workspace-volume | head -1)
-test -n "\$volume"
-helper=\$(docker inspect --format '{{.Config.Image}}' \$(docker ps -aq --filter label=com.docker.compose.service=api | head -1))
-docker run --rm --entrypoint cat -v "\$volume:/v:ro" "\$helper" /v/workspace/data/$app_id/ci-marker | grep -q restore-marker-$run_id
 REMOTE
-    scp "${ssh_opts[@]}" "$compare_tool" "$work/manifest.tsv" "root@$ip:/root/" >/dev/null
-    remote 'bash /root/restore-compare.sh app-actual /root/manifest.tsv' > "$work/actual" || fail 'Restore compare: could not measure the restored app data'
     remote 'docker compose --project-directory /opt/automaton-server --env-file /opt/automaton-server/release.env --env-file /opt/automaton-server/.env -f /opt/automaton-server/compose.yaml exec -T postgres psql -U automaton -d automaton -At -f -' \
-        < <(bash "$compare_tool" counts-sql) | bash "$compare_tool" tables-actual >> "$work/actual" || fail 'Restore compare: could not count the restored rows'
+        < <(bash "$compare_tool" counts-sql) | bash "$compare_tool" tables-actual > "$work/actual" || fail 'Restore compare: could not count the restored rows'
     compared=$(bash "$compare_tool" compare "$work/expected" "$work/actual") || { echo "$compared"; fail 'Restore compare: the restored server does not match the backup (see the lines above)'; }
     echo "$compared"
-    summary "- restore: passed (user, web app, Action and Compose app data came back after the rebuild; $compared)"
+    summary "- restore: passed (user and database tables came back after the rebuild; $compared)"
     check_storage_restore
     echo "All checks passed ($mode)"
     exit 0

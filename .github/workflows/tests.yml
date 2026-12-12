@@ -98,6 +98,7 @@ jobs:
       - run: bash scripts/tests/update-lock-wait-test.sh
       - run: bash scripts/tests/backup-settings-test.sh
       - run: bash scripts/tests/restore-compare-test.sh
+      - run: bash scripts/tests/ci-backup-files-test.sh
       - run: bash scripts/tests/restore-usable-test.sh
       - run: bash -n scripts/uninstall-automaton.sh
       - run: bash scripts/tests/uninstall-automaton-test.sh
