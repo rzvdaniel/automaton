@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # One check of what a restore brought back against what the backup held (automaton#2214). Used by restore-drill.sh and
 # release-install-check.sh. Lines are tab-separated: kind, name, count, bytes (rows and "-"). Names are table names, never
-# contents. The server backup holds only the database; each Runner backs up app data (proved in release-install-check.sh).
 #   tables-expected                       rows per table, from `pg_restore --data-only -f -` text on stdin
 #   tables-actual                         rows per table, from lines "table<TAB>rows" on stdin (the caller counts them)
 #   counts-sql                            the query that prints "table<TAB>rows" for every non-system table (run it in psql -At)

@@ -201,7 +201,6 @@ ok 'restore.sh --archive --key --confirm finished with the real archive'
 [[ "$(curl -s -o /dev/null -w '%{http_code}' "https://studio.$domain/" || true)" == 200 ]] || fail 'Restored server: Studio is not 200'
 ok 'Studio answers 200'
 
-# Every table's rows against what the archive holds. App data is not in the server backup (each Runner backs it up), so this drill does not prove it; release-install-check.sh restores it from off-site storage (restore-compare.sh).
 remote "$dc exec -T postgres pg_restore --data-only -f -" < "$held/database.dump" | bash "$compare_tool" tables-expected > "$work/expected" || fail 'Could not read the table row counts from the dump'
 remote "$dc exec -T postgres psql -U automaton -d automaton -At -f -" < <(bash "$compare_tool" counts-sql) | bash "$compare_tool" tables-actual > "$work/actual" || fail 'Could not count the restored rows'
 if compared=$(bash "$compare_tool" compare "$work/expected" "$work/actual"); then ok "$compared (database tables only: app data is not in the server backup, so this drill does not prove it)"; else echo "$compared"; fail 'The restored server does not match the archive (see the lines above)'; fi

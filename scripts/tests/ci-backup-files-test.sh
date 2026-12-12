@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # The CI checks may read only files docker/install/backup.sh still writes into a backup (#2463).
-#   bash scripts/tests/ci-backup-files-test.sh
 set -euo pipefail
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 fail() { echo "FAIL: $*" >&2; exit 1; }
