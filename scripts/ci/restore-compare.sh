@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # One check of what a restore brought back against what the backup held (automaton#2214). Used by restore-drill.sh and
-# release-install-check.sh. Lines are tab-separated: kind, name, count, bytes (rows and "-"). Names are table names, never
+# release-install-check.sh. Lines are tab-separated: kind, name, count, bytes (rows and "-"). Names are table names, never contents.
+# App data is not compared: the server backup does not hold it.
 #   tables-expected                       rows per table, from `pg_restore --data-only -f -` text on stdin
 #   tables-actual                         rows per table, from lines "table<TAB>rows" on stdin (the caller counts them)
 #   counts-sql                            the query that prints "table<TAB>rows" for every non-system table (run it in psql -At)
-#   compare <expected> <actual>           prints what matched; names every app or table that lost data and exits 1
+#   compare <expected> <actual>           prints what matched; names every table that lost data and exits 1
 # A table fails only when it has fewer rows than the dump: the API writes rows (sessions, audit)
 # once it is back up, so more rows are reported as grown, not lost.
 # Hangfire and CAP rows also expire by themselves, so those tables (except hangfire.schema) only have to exist.
