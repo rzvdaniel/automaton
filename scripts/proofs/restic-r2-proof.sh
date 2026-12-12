@@ -3,7 +3,8 @@
 # Usage: restic-r2-proof.sh [--lock | --lock-cleanup] [env-file]   (default ~/.config/automaton-test/r2.env; test bucket only)
 #   --lock          #2423: with a bucket lock on locktest/{data,index,snapshots}/, back up twice, restore, try to delete a
 #                   new snapshot and run forget --prune; the locktest/ repository stays in place
-#   --lock-cleanup  run a day later: forget --prune and remove the locktest/ repository once the lock has expired
+#   --lock-cleanup  run a day later: forget --prune --keep-last 1, check the kept snapshot restores, then remove the
+#                   locktest/ repository once the lock has expired
 set -uo pipefail
 
 RESTIC_IMAGE=restic/restic:0.20.0
@@ -97,10 +98,21 @@ lock_proof() {
 }
 
 lock_cleanup() {
-  local left
+  local left before after rc restored
   echo "== cleanup-only, repository $PREFIX"
-  lock_restic snapshots 2>&1 | tail -n 8
-  timeout 150 docker run --rm --env-file "$WORK/env" "$RESTIC_IMAGE" forget --prune --keep-last 0 --group-by "" 2>&1 | tail -n 15 | cut -c1-200
+  before=$(lock_restic snapshots --json 2>/dev/null | grep -o '"id"' | wc -l)
+  echo "snapshots before: $before"
+  timeout 150 docker run --rm --env-file "$WORK/env" "$RESTIC_IMAGE" forget --prune --keep-last 1 --group-by "" >"$WORK/prune.out" 2>&1; rc=$?
+  tail -n 15 "$WORK/prune.out" | cut -c1-200
+  [ $rc = 0 ] && check "forget --prune keep-last 1 succeeded" ok || check "forget --prune keep-last 1 (exit $rc)" no
+  after=$(lock_restic snapshots --json 2>/dev/null | grep -o '"id"' | wc -l)
+  echo "snapshots after: $after"
+  [ "$after" = 1 ] && check "one snapshot kept ($before before)" ok || check "one snapshot kept (found $after)" no
+  docker volume create "$RESTORE_VOL" >/dev/null
+  docker run --rm --env-file "$WORK/env" -v "$RESTORE_VOL":/restore "$RESTIC_IMAGE" restore latest --target /restore >/dev/null 2>&1
+  restored=$(docker run --rm -v "$RESTORE_VOL":/restore alpine:3.20 sh -c 'find /restore -type f | wc -l')
+  [ "$restored" -gt 0 ] && check "kept snapshot restores ($restored files)" ok || check "kept snapshot restores" no
+  if [ $fail != 0 ]; then echo "repository $PREFIX left in place"; return; fi
   lock_s3 s3 rm --recursive "s3://$R2_BUCKET/$PREFIX/" 2>&1 | tail -n 3 | cut -c1-200
   left=$(count_objects ""); echo "objects left under $PREFIX: $left"
   [ "$left" = 0 ] && check "locktest repository removed after lock expiry" ok || check "locktest repository removed (lock may not have expired yet)" no
