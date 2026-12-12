@@ -229,7 +229,8 @@ app_sizes() {
     python3 - "$1" <<'PY'
 import os, sys
 apps = {}
-for line in open(os.path.join(sys.argv[1], 'app-data', 'manifest.tsv')):
+manifest = os.path.join(sys.argv[1], 'app-data', 'manifest.tsv')
+for line in (open(manifest) if os.path.isfile(manifest) else []):
     f = line.rstrip('\n').split('\t')
     if len(f) == 5:
         apps[f[1]] = apps.get(f[1], 0) + os.path.getsize(os.path.join(sys.argv[1], 'app-data', f[4]))
@@ -268,6 +269,7 @@ check_files() {
         line=$(tar -tzf "$dir/app-data/$file" 2>/dev/null | wc -l) || { fail_check "The app-data archive $file cannot be read to the end."; return 1; }
         ((line > 0)) || { fail_check "The app-data archive $file has no files in it."; return 1; }
     done < <(cat "$dir/app-data/manifest.tsv" 2>/dev/null)
+    [[ -f "$dir/app-data/manifest.tsv" ]] || { passed 'no app data in this backup'; return 0; }
     passed "$archives app-data archive(s) read to the end"
     if [[ -n "$previous" && -f "$dir/app-data/manifest.tsv" && -f "$backup_root/$previous/app-data/manifest.tsv" ]]; then
         while read -r app size; do
@@ -373,7 +375,8 @@ run_check() {
     fi
     remove_throwaway
     local apps
-    apps=$(app_sizes "$dir" | grep -c . || true)
+    apps=''
+    [[ ! -f "$dir/app-data/manifest.tsv" ]] || apps=$(app_sizes "$dir" | grep -c . || true)
     if [[ -n "$failure" ]]; then
         record failed "$failure" "$name" "$checks_done" '' '' "$restore_seconds" false
         echo "Restore check failed: $failure" >&2
