@@ -1048,7 +1048,7 @@ REMOTE
     summary "- restore drill: $(jq -r '[.[] | "\(.runnerName) restored \(.appsRestored) of \(.appsInRepository) apps"] | join(", ")' <<< "$body")"
     summary "- Runner backup step took $(format_duration $(( SECONDS - started )))"
 }
-storage_markers() { # storage_markers write|remove|verify ACTION_APP_ID COMPOSE_APP_ID
+storage_markers() {
     remote "bash -s" <<REMOTE
 set -euo pipefail
 helper=\$(docker inspect --format '{{.Config.Image}}' \$(docker ps -aq --filter label=com.docker.compose.service=api | head -1))
@@ -1058,13 +1058,13 @@ test -n "\$workspace" && test -n "\$volume"
 run() { docker run --rm --user 0:0 --entrypoint sh "\$@"; }
 case $1 in
     write)
-        run -v "\$workspace:/v" "\$helper" -c 'mkdir -p /v/workspace/data/$2/actions/tick && echo action-state-$run_id > /v/workspace/data/$2/actions/tick/state'
+        run -v "\$workspace:/v" "\$helper" -c 'mkdir -p /v/workspace/data/$2/actions/tick /v/workspace/data/$4 && echo action-state-$run_id > /v/workspace/data/$2/actions/tick/state && echo web-state-$run_id > /v/workspace/data/$4/ci-marker'
         run -v "\$volume:/v" "\$helper" -c 'echo compose-state-$run_id > /v/state' ;;
     remove)
-        run -v "\$workspace:/v" "\$helper" -c 'rm /v/workspace/data/$2/actions/tick/state'
+        run -v "\$workspace:/v" "\$helper" -c 'rm /v/workspace/data/$2/actions/tick/state /v/workspace/data/$4/ci-marker'
         run -v "\$volume:/v" "\$helper" -c 'rm /v/state' ;;
     verify)
-        run -v "\$workspace:/v:ro" "\$helper" -c 'grep -q action-state-$run_id /v/workspace/data/$2/actions/tick/state'
+        run -v "\$workspace:/v:ro" "\$helper" -c 'grep -q action-state-$run_id /v/workspace/data/$2/actions/tick/state && grep -q web-state-$run_id /v/workspace/data/$4/ci-marker'
         run -v "\$volume:/v:ro" "\$helper" -c 'grep -q compose-state-$run_id /v/state' ;;
 esac
 REMOTE
@@ -1108,24 +1108,25 @@ check_storage_restore() {
         curl -fsS -X PUT "$api" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data-binary @- >/dev/null \
         || fail 'Storage restore: the storage settings were refused'
     storage_deploy_apps || fail 'Storage restore: could not deploy the Action app and the Compose app'
-    local apps action_id compose_id
+    local apps action_id compose_id web_id
     apps=$(remote 'export PATH="$HOME/.local/bin:$PATH"; automaton apps --json')
     action_id=$(jq -r --arg n "CI Storage Action $run_id" '[.apps[] | select((.name // .Name) == $n)][0] | (.id // .Id) // empty' <<< "$apps")
     compose_id=$(jq -r --arg n "CI Storage Compose $run_id" '[.apps[] | select((.name // .Name) == $n)][0] | (.id // .Id) // empty' <<< "$apps")
-    [[ -n "$action_id" && -n "$compose_id" ]] || fail 'Storage restore: the deployed Action app or Compose app is not listed'
-    storage_markers write "$action_id" "$compose_id" || fail 'Storage restore: could not write the app data markers'
+    web_id=$(jq -r '[.apps[] | select((.name // .Name) | startswith("CI Hello"))][0] | (.id // .Id) // empty' <<< "$apps")
+    [[ -n "$action_id" && -n "$compose_id" && -n "$web_id" ]] || fail 'Storage restore: the deployed web, Action or Compose app is not listed'
+    storage_markers write "$action_id" "$compose_id" "$web_id" || fail 'Storage restore: could not write the app data markers'
     body=$(curl -fsS -X POST "$api/run" -H "Authorization: Bearer $token") || fail 'Storage restore: the backup run was refused'
     jq -e '[.runners[] | select(.apps >= 1 and (.errors | length) == 0)] | length >= 1' <<< "$body" >/dev/null \
         || fail 'Storage restore: no Runner backed up an app to storage without errors'
-    storage_markers remove "$action_id" "$compose_id" || fail 'Storage restore: could not remove the app data markers'
+    storage_markers remove "$action_id" "$compose_id" "$web_id" || fail 'Storage restore: could not remove the app data markers'
     local kind id
-    for kind in Action Compose; do
-        id=$action_id; [[ $kind == Compose ]] && id=$compose_id
+    for kind in Action Compose Web; do
+        id=$action_id; [[ $kind == Compose ]] && id=$compose_id; [[ $kind == Web ]] && id=$web_id
         curl -fsS -X POST "$api/apps/$id/restore" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"source":"storage"}' >/dev/null \
             || fail "Storage restore: the $kind app's restore from storage was refused or failed (a product bug if the server refuses this kind)"
     done
-    storage_markers verify "$action_id" "$compose_id" || fail 'Storage restore: restored data is missing the Action or the Compose marker'
-    summary '- restore from storage: a deployed Action app and a deployed Compose app were backed up to off-site storage by the Runner, their data removed and each restored from storage under its own app id'
+    storage_markers verify "$action_id" "$compose_id" "$web_id" || fail 'Storage restore: restored data is missing the web, Action or Compose marker'
+    summary '- restore from storage: a web app, a deployed Action app and a deployed Compose app were backed up to off-site storage by the Runner, their data removed and each restored from storage under its own app id'
 }
 check_two_factor() {
     step_selected twofactor && depth_is_full || return 0
