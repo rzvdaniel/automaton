@@ -16,8 +16,8 @@ public sealed class AppDeploymentTargetRuntimeCleanupService(
         AppDeploymentTarget target, bool abandonOfflineRuntime, CancellationToken cancellationToken,
         List<string>? skippedHostCleanup = null)
     {
-        if (abandonOfflineRuntime && !RunnerPresenceEvaluator.HasRecentHeartbeat(
-                target.ExecutionRunner?.LastHeartbeatAtUtc, DateTime.UtcNow))
+        if (abandonOfflineRuntime && !RunnerPresenceEvaluator.IsOnline(
+                target.ExecutionRunner?.ConnectionId, target.ExecutionRunner?.LastHeartbeatAtUtc, DateTime.UtcNow))
         {
             skippedHostCleanup?.Add(
                 $"Environment '{target.Name}' on Runner '{target.ExecutionRunner?.Name}': containers and data may remain on that machine.");

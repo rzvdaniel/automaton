@@ -157,6 +157,27 @@ public class AppDeploymentTargetManagementServiceTests
     }
 
     [Test]
+    public async Task AssignRunner_AbandoningRunnerWithoutConnectionDoesNotWaitForHeartbeatToExpire()
+    {
+        await using var fixture = await TestFixtureContext.CreateAsync();
+        var stoppedRunner = fixture.AddRunner(online: true);
+        stoppedRunner.ConnectionId = null;
+        var newRunner = fixture.AddRunner(online: true);
+        var target = await fixture.Db.AppDeploymentTargets
+            .SingleAsync(candidate => candidate.WebAppId == fixture.App.Id && candidate.IsDefault);
+        target.ExecutionRunnerId = stoppedRunner.Id;
+        target.GenericRuntimeDeployed = true;
+        await fixture.Db.SaveChangesAsync();
+
+        await fixture.Service.AssignRunnerAsync(
+            fixture.App.Id, target.Id,
+            new AssignAppDeploymentTargetRunnerRequest { RunnerId = newRunner.Id, AbandonOfflineRuntime = true },
+            fixture.UserId);
+
+        Assert.That(target.ExecutionRunnerId, Is.EqualTo(newRunner.Id));
+    }
+
+    [Test]
     public async Task AssignRunner_AbandoningLostRunnerSkipsCleanup()
     {
         await using var fixture = await TestFixtureContext.CreateAsync();
