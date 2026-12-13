@@ -1092,9 +1092,9 @@ cd /root
 printf '%s\n' 'services:' '  web:' '    image: nginx:alpine' '    ports:' '      - "80"' '    volumes:' '      - data:/usr/share/nginx/html' 'volumes:' '  data:' > /root/storage-compose.yaml
 automaton import-compose /root/storage-compose.yaml --out /root/storage-compose --name "CI Storage Compose $run_id"
 cd /root/storage-compose
-automaton create --runner restored-$run_id
+automaton create
 automaton validate
-automaton deploy --non-interactive
+automaton deploy --non-interactive --runner restored-$run_id
 REMOTE
 }
 check_storage_restore() {
