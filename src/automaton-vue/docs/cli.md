@@ -38,7 +38,7 @@ automaton validate
 automaton deploy
 ```
 
-An existing folder that has an `automaton.json` is created with `automaton create` instead of `new`. With several Runners add `--runner NAME`.
+An existing folder that has an `automaton.json` is created with `automaton create` instead of `new`. With several Runners add `--runner NAME` to `automaton deploy`.
 
 `Deploy complete` means the package was applied, not that the app runs. Wait until `automaton apps` shows `Running` for it. Then open it: `automaton open` (or **Apps** in Studio).
 
