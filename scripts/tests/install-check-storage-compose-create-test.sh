@@ -20,5 +20,6 @@ for opt in $(grep '^automaton create\b' <<< "$body" | grep -o ' --[a-z-]*'); do
 done
 
 grep -q 'docker logs.*' <<< "$body" && grep -q 'automaton-self-hosted' <<< "$body" || fail_test 'a failed Compose deploy must print the Runner log'
+grep -qF -- "--runner restored-\$run_id" <<< "$body" && ! grep -qF -- "restored-\\\$run_id" <<< "$body" || fail_test "the deploy must pass the local run id to the remote shell"
 
 echo 'install-check-storage-compose-create-test: ok'
