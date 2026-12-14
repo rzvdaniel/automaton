@@ -1,0 +1,70 @@
+using Automaton.Core.Enums;
+using Automaton.Core.Models;
+using Automaton.Runner.Console.Services;
+using Microsoft.Extensions.Logging;
+using NUnit.Framework;
+
+namespace Automaton.Runner.Console.Tests;
+
+[TestFixture]
+public sealed class HostContainerComposeFailureOutputTests
+{
+    private const string Secret = "s3cr3t-value-xyz";
+
+    [Test]
+    public async Task FailingUp_ShowsDockerMessageInLogAndError_WithoutEnvironmentValues()
+    {
+        var logger = new CapturingLogger();
+        var service = new HostContainerExecutionService((arguments, _, _) =>
+            Task.FromResult(arguments.Contains("up")
+                ? new InfrastructureCommandResponse { ExitStatus = 1, Error = $"Error response: bind port in use\nenv DB={Secret} rejected" }
+                : new InfrastructureCommandResponse { Success = true, Output = arguments.Contains("ps") ? "" : "example/app@sha256:" + new string('a', 64) }),
+            logger: logger);
+        using var machine = MachineContainerTestEnvironment.Create();
+        using var testWorkspace = RunnerRuntimeContainerTestWorkspace.Create();
+        var priorPurpose = Environment.GetEnvironmentVariable("AUTOMATON_RUNNER_PURPOSE");
+        var priorCapabilities = Environment.GetEnvironmentVariable("AUTOMATON_RUNNER_CAPABILITIES");
+        HostContainerExecutionResponse result;
+        try
+        {
+        Environment.SetEnvironmentVariable("AUTOMATON_RUNNER_PURPOSE", RunnerPurposes.Managed);
+        Environment.SetEnvironmentVariable("AUTOMATON_RUNNER_CAPABILITIES", RunnerCapabilities.ManagedContainerExecution);
+        result = await service.ExecuteAsync(new HostContainerExecutionRequest
+        {
+            Scope = MachineContainerTestEnvironment.CurrentScope(),
+            Operation = HostContainerOperationKinds.ApplyComposeProject,
+            CandidateId = Guid.NewGuid(),
+            Resources = new(HostContainerResourceKinds.Source, HostContainerResourceKinds.Artifact, HostContainerResourceKinds.ApplicationData),
+            ContainerLimits = new(1m, 1024, 256), MinimumFreeDiskMb = 256,
+            SharedMemoryMb = 64, DockerLogMaxSizeMb = 10, DockerLogMaxFiles = 3,
+            Compose = new ApplicationComposeSpec
+            {
+                PublicService = "web",
+                Services = [new() { Name = "web", Image = "example/app:1", Port = 8080, Environment = { ["DB"] = Secret } }]
+            }
+        });
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("AUTOMATON_RUNNER_PURPOSE", priorPurpose);
+            Environment.SetEnvironmentVariable("AUTOMATON_RUNNER_CAPABILITIES", priorCapabilities);
+        }
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.ErrorCode, Is.EqualTo("compose_start"));
+            Assert.That(result.Error, Does.Contain("bind port in use"));
+            Assert.That(result.Error, Does.Not.Contain(Secret));
+            Assert.That(logger.Text, Does.Contain("bind port in use"));
+            Assert.That(logger.Text, Does.Not.Contain(Secret));
+        });
+    }
+
+    private sealed class CapturingLogger : ILogger
+    {
+        public string Text { get; private set; } = "";
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => Text += formatter(state, exception) + "\n";
+    }
+}
