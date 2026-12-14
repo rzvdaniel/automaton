@@ -73,6 +73,19 @@ public sealed class HostContainerComposeFailureOutputTests
         Assert.That(text, Does.Not.Contain("command59"));
     }
 
+    [Test]
+    public void ComposeFailureOutput_KeepsErrorThatFollowsManyProgressLines()
+    {
+        var progress = string.Join('\n', Enumerable.Range(0, 40).Select(i => $" Container app-{i}  Creating"));
+        var result = new InfrastructureCommandResponse
+        {
+            ExitStatus = 1,
+            Error = $"{progress}\nError response from daemon: bind port in use"
+        };
+        var text = HostContainerComposeProjectExecutor.ComposeFailureOutput(result, new ApplicationComposeSpec());
+        Assert.That(text, Does.Contain("bind port in use"));
+    }
+
     private sealed class CapturingLogger : ILogger
     {
         public string Text { get; private set; } = "";
