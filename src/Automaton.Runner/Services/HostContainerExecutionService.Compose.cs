@@ -241,8 +241,10 @@ internal sealed class HostContainerComposeProjectExecutor(
         foreach (var value in compose.Services.SelectMany(service => service.Environment.Values)
                      .Where(value => !string.IsNullOrEmpty(value)).Distinct().OrderByDescending(value => value.Length))
             text = text.Replace(value, "***", StringComparison.Ordinal);
-        var tail = string.Join('\n', text.Split('\n', StringSplitOptions.TrimEntries)
-            .Where(line => line.Length > 0).TakeLast(maxLines));
+        var lines = text.Split('\n', StringSplitOptions.TrimEntries).Where(line => line.Length > 0).ToList();
+        var usageStart = lines.FindIndex(line => line.StartsWith("Usage:", StringComparison.OrdinalIgnoreCase));
+        if (usageStart > 0) lines = lines[..usageStart];
+        var tail = string.Join('\n', lines.TakeLast(maxLines));
         if (tail.Length > maxChars) tail = "..." + tail[^maxChars..];
         return tail.Length == 0 ? $"Docker exited with code {result.ExitStatus} and printed nothing." : $"Docker said:\n{tail}";
     }
