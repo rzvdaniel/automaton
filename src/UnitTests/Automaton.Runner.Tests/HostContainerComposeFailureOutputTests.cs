@@ -59,6 +59,20 @@ public sealed class HostContainerComposeFailureOutputTests
         });
     }
 
+    [Test]
+    public void ComposeFailureOutput_KeepsErrorLineAndDropsUsageText()
+    {
+        var usage = string.Join('\n', Enumerable.Range(0, 60).Select(i => $"  command{i}  Does thing {i}"));
+        var result = new InfrastructureCommandResponse
+        {
+            ExitStatus = 125,
+            Error = $"unknown flag: --wait-timeout\n\nUsage:  docker [OPTIONS] COMMAND\n\n{usage}"
+        };
+        var text = HostContainerComposeProjectExecutor.ComposeFailureOutput(result, new ApplicationComposeSpec());
+        Assert.That(text, Does.Contain("unknown flag: --wait-timeout"));
+        Assert.That(text, Does.Not.Contain("command59"));
+    }
+
     private sealed class CapturingLogger : ILogger
     {
         public string Text { get; private set; } = "";
