@@ -19,4 +19,6 @@ for opt in $(grep '^automaton create\b' <<< "$body" | grep -o ' --[a-z-]*'); do
   grep -qx -- "$opt" <<< "$defined" || fail_test "automaton create is passed $opt, which CreateCommand.cs does not define"
 done
 
+grep -q 'docker logs.*' <<< "$body" && grep -q 'automaton-self-hosted' <<< "$body" || fail_test 'a failed Compose deploy must print the Runner log'
+
 echo 'install-check-storage-compose-create-test: ok'
