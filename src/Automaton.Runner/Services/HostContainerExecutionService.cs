@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using Automaton.Core.Enums;
 using Automaton.Core.Models;
+using Microsoft.Extensions.Logging;
 
 namespace Automaton.Runner.Console.Services;
 
@@ -20,14 +21,17 @@ public sealed partial class HostContainerExecutionService
     private readonly MachineWorkloadDiskAdmission diskAdmission;
     private readonly AppHostPortLedger portLedger;
 
-    public HostContainerExecutionService(InfrastructureCommandService infrastructureCommandService)
-        : this((arguments, timeout, cancellationToken) => infrastructureCommandService.ExecuteTypedDockerAsync(arguments, timeout, cancellationToken))
+    public HostContainerExecutionService(
+        InfrastructureCommandService infrastructureCommandService,
+        ILogger<HostContainerExecutionService>? logger = null)
+        : this((arguments, timeout, cancellationToken) => infrastructureCommandService.ExecuteTypedDockerAsync(arguments, timeout, cancellationToken), null, logger)
     {
     }
 
     internal HostContainerExecutionService(
         Func<IReadOnlyList<string>, TimeSpan, CancellationToken, Task<InfrastructureCommandResponse>> executor,
-        MachineWorkloadDiskAdmission? diskAdmission = null)
+        MachineWorkloadDiskAdmission? diskAdmission = null,
+        ILogger? logger = null)
     {
         this.executor = executor;
         workspace = new RunnerWorkspaceService();
@@ -35,7 +39,7 @@ public sealed partial class HostContainerExecutionService
         this.diskAdmission = diskAdmission ?? new MachineWorkloadDiskAdmission();
         buildExecutor = new HostContainerBuildExecutor(executor);
         actionExecutor = new HostContainerActionExecutor(executor, workspace);
-        composeExecutor = new HostContainerComposeProjectExecutor(executor);
+        composeExecutor = new HostContainerComposeProjectExecutor(executor, logger);
     }
 
     public async Task<HostContainerExecutionResponse> ExecuteAsync(

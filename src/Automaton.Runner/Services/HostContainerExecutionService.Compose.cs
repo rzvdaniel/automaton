@@ -2,11 +2,13 @@ using System.Net;
 using System.Globalization;
 using System.Text.Json;
 using Automaton.Core.Models;
+using Microsoft.Extensions.Logging;
 
 namespace Automaton.Runner.Console.Services;
 
 internal sealed class HostContainerComposeProjectExecutor(
-    Func<IReadOnlyList<string>, TimeSpan, CancellationToken, Task<InfrastructureCommandResponse>> executor)
+    Func<IReadOnlyList<string>, TimeSpan, CancellationToken, Task<InfrastructureCommandResponse>> executor,
+    ILogger? logger = null)
 {
     private static readonly TimeSpan ComposeOperationTimeout = TimeSpan.FromMinutes(15);
 
@@ -76,7 +78,11 @@ internal sealed class HostContainerComposeProjectExecutor(
                 ["docker", "compose", "--project-name", project, "--file", file, "up", "--detach", "--pull", "never"],
                 ComposeOperationTimeout, cancellationToken);
             if (!up.Success)
-                return Failure("compose_start", "Docker Compose could not start the validated application services.");
+            {
+                var detail = ComposeFailureOutput(up, compose);
+                logger?.LogError("docker compose up failed for project {Project} (exit {ExitStatus}): {Output}", project, up.ExitStatus, detail);
+                return Failure("compose_start", $"Docker Compose could not start the validated application services. {detail}");
+            }
             return await FindRunningPublicServiceAsync(scope, request.CandidateId, compose, hostAddress, cancellationToken);
         }
         finally
@@ -226,6 +232,19 @@ internal sealed class HostContainerComposeProjectExecutor(
         }
         else if (element.ValueKind == JsonValueKind.Array)
             foreach (var item in element.EnumerateArray()) RejectDuplicateProperties(item);
+    }
+
+    internal static string ComposeFailureOutput(InfrastructureCommandResponse result, ApplicationComposeSpec compose)
+    {
+        const int maxLines = 20, maxChars = 2000;
+        var text = result.Error + "\n" + result.Output;
+        foreach (var value in compose.Services.SelectMany(service => service.Environment.Values)
+                     .Where(value => !string.IsNullOrEmpty(value)).Distinct().OrderByDescending(value => value.Length))
+            text = text.Replace(value, "***", StringComparison.Ordinal);
+        var tail = string.Join('\n', text.Split('\n', StringSplitOptions.TrimEntries)
+            .Where(line => line.Length > 0).TakeLast(maxLines));
+        if (tail.Length > maxChars) tail = "..." + tail[^maxChars..];
+        return tail.Length == 0 ? $"Docker exited with code {result.ExitStatus} and printed nothing." : $"Docker said:\n{tail}";
     }
 
     private static HostContainerExecutionResponse Failure(string code, string error)
