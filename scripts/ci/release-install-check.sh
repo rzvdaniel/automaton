@@ -1094,7 +1094,12 @@ automaton import-compose /root/storage-compose.yaml --out /root/storage-compose 
 cd /root/storage-compose
 automaton create
 automaton validate
-automaton deploy --non-interactive --runner restored-$run_id
+automaton deploy --non-interactive --runner restored-$run_id || {
+    status=\$?
+    echo 'Compose deploy failed; the restored Runner log follows:' >&2
+    for c in \$(docker ps -aq --filter name=automaton-self-hosted); do docker logs --tail 200 "\$c" 2>&1 | grep -viE 'password|secret|token|key' >&2 || true; done
+    exit \$status
+}
 REMOTE
 }
 check_storage_restore() {
