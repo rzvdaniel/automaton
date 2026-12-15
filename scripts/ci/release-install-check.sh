@@ -1087,7 +1087,7 @@ mkdir -p actions/tick
 printf '%s\n' 'apiVersion: automaton.dev/v1' 'kind: Action' 'metadata:' '  name: CI Storage Tick' '  key: tick' 'spec:' '  runtime: python' '  entrypoint: main.py' '  timeoutSeconds: 60' > actions/tick/action.yaml
 echo 'print("ok")' > actions/tick/main.py
 automaton validate
-automaton deploy --non-interactive
+automaton deploy --non-interactive --runner restored-$run_id
 cd /root
 printf '%s\n' 'services:' '  web:' '    image: nginxinc/nginx-unprivileged:alpine' '    ports:' '      - "8080"' '    volumes:' '      - data:/usr/share/nginx/html' 'volumes:' '  data:' > /root/storage-compose.yaml
 automaton import-compose /root/storage-compose.yaml --out /root/storage-compose --name "CI Storage Compose $run_id"
