@@ -60,6 +60,73 @@ public sealed class HostContainerComposeFailureOutputTests
     }
 
     [Test]
+    public async Task ExitedService_NamesTheServiceAndItsState()
+    {
+        using var machine = MachineContainerTestEnvironment.Create();
+        using var testWorkspace = RunnerRuntimeContainerTestWorkspace.Create();
+        var scope = MachineContainerTestEnvironment.CurrentScope();
+        var candidate = Guid.NewGuid();
+        var id = new string('b', 64);
+        var json = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object>
+        {
+            ["Id"] = id,
+            ["State"] = new { Running = false },
+            ["Config"] = new { Labels = new Dictionary<string, string>
+            {
+                ["com.automaton.managed"] = "true", ["com.automaton.runtime-kind"] = "generic",
+                ["com.automaton.app-id"] = scope.AppId.ToString(),
+                ["com.automaton.deployment-target-id"] = scope.DeploymentTargetId.ToString(),
+                ["com.automaton.machine-runner-id"] = scope.MachineRunnerId.ToString(),
+                ["com.automaton.compose-candidate"] = candidate.ToString("N"),
+                ["com.docker.compose.service"] = "web"
+            } },
+            ["NetworkSettings"] = new { Ports = new Dictionary<string, object>() }
+        });
+        var created = false;
+        var service = new HostContainerExecutionService((arguments, _, _) =>
+        {
+            created |= arguments.Contains("up");
+            return Task.FromResult(new InfrastructureCommandResponse
+            {
+                Success = true,
+                Output = arguments.Contains("ps") ? (created ? id : "")
+                    : arguments.Contains("{{json .}}") ? json
+                    : arguments.Contains("inspect") && arguments.Any(a => a.Contains("State.Status")) ? "exited (exit code 1) "
+                    : "example/app@sha256:" + new string('a', 64)
+            });
+        });
+        var priorPurpose = Environment.GetEnvironmentVariable("AUTOMATON_RUNNER_PURPOSE");
+        var priorCapabilities = Environment.GetEnvironmentVariable("AUTOMATON_RUNNER_CAPABILITIES");
+        HostContainerExecutionResponse result;
+        try
+        {
+            Environment.SetEnvironmentVariable("AUTOMATON_RUNNER_PURPOSE", RunnerPurposes.Managed);
+            Environment.SetEnvironmentVariable("AUTOMATON_RUNNER_CAPABILITIES", RunnerCapabilities.ManagedContainerExecution);
+            result = await service.ExecuteAsync(new HostContainerExecutionRequest
+            {
+                Scope = scope,
+                Operation = HostContainerOperationKinds.ApplyComposeProject,
+                CandidateId = candidate,
+                Resources = new(HostContainerResourceKinds.Source, HostContainerResourceKinds.Artifact, HostContainerResourceKinds.ApplicationData),
+                ContainerLimits = new(1m, 1024, 256), MinimumFreeDiskMb = 256,
+                SharedMemoryMb = 64, DockerLogMaxSizeMb = 10, DockerLogMaxFiles = 3,
+                Compose = new ApplicationComposeSpec { PublicService = "web", Services = [new() { Name = "web", Image = "example/app:1", Port = 8080 }] }
+            });
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("AUTOMATON_RUNNER_PURPOSE", priorPurpose);
+            Environment.SetEnvironmentVariable("AUTOMATON_RUNNER_CAPABILITIES", priorCapabilities);
+        }
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.ErrorCode, Is.EqualTo("compose_start"));
+            Assert.That(result.Error, Does.Contain("'web'"));
+            Assert.That(result.Error, Does.Contain("exited (exit code 1)"));
+        });
+    }
+
+    [Test]
     public void ComposeFailureOutput_KeepsErrorLineAndDropsUsageText()
     {
         var usage = string.Join('\n', Enumerable.Range(0, 60).Select(i => $"  command{i}  Does thing {i}"));
