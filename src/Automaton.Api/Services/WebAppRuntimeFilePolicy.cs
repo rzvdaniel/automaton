@@ -42,6 +42,11 @@ public static class WebAppRuntimeFilePolicy
             ".mp4" => "video/mp4",
             ".webm" => "video/webm",
             ".pdf" => "application/pdf",
+            ".glb" => "model/gltf-binary",
+            ".gltf" => "model/gltf+json",
+            ".ogg" => "audio/ogg",
+            ".wav" => "audio/wav",
+            ".bin" => "application/octet-stream",
             _ => "application/octet-stream"
         };
     }
