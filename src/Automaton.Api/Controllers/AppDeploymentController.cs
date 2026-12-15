@@ -3,6 +3,7 @@ using Automaton.Api.Services;
 using Automaton.Api.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
 
 namespace Automaton.Api.Controllers;
 
@@ -16,8 +17,30 @@ public sealed class AppDeploymentController(
     IAppDeployCapabilityService appDeployCapabilityService,
     ManagedRunnerBootstrapService managedRunnerBootstrapService,
     DeploymentOperationService deploymentOperationService,
-    StoredSourceDeploymentService storedSourceDeploymentService) : ControllerBase
+    StoredSourceDeploymentService storedSourceDeploymentService) : ControllerBase, IAlwaysRunResultFilter
 {
+    /// <summary>Logs every 4xx answer, including model-binding and form-limit rejections that never reach the action body.</summary>
+    public void OnResultExecuting(ResultExecutingContext context)
+    {
+        var status = (context.Result as Microsoft.AspNetCore.Mvc.Infrastructure.IStatusCodeActionResult)?.StatusCode;
+        if (status is >= 400 and < 500)
+        {
+            var detail = context.Result is ObjectResult { Value: not null } objectResult
+                ? objectResult.Value is ValidationProblemDetails validation
+                    ? string.Join("; ", validation.Errors.Select(e => $"{e.Key}: {string.Join(", ", e.Value)}"))
+                    : objectResult.Value.ToString()
+                : "";
+            Serilog.Log.Warning(
+                "Deployment request rejected: Path={Path} Status={Status} ContentType={ContentType} ContentLength={ContentLength} Detail={Detail}",
+                context.HttpContext.Request.Path, status, context.HttpContext.Request.ContentType,
+                context.HttpContext.Request.ContentLength, detail);
+        }
+    }
+
+    public void OnResultExecuted(ResultExecutedContext context)
+    {
+    }
+
     [HttpPost("api/apps/{appId:guid}/managed-runtime/readiness")]
     [Authorize(Policy = "AllowApiKey")]
     public async Task<ActionResult<ManagedRunnerBootstrapResult>> GetManagedRuntimeReadiness(

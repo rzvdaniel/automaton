@@ -659,7 +659,8 @@ public class AutomatonApiClient : IDisposable
         };
         request.Headers.TryAddWithoutValidation("X-Automaton-Correlation-Id", correlationId);
 
-        using var resp = await SendUploadRequestAsync(request, url, zipStream, correlationId, ct);
+        var startPosition = zipStream.CanSeek ? zipStream.Position : (long?)null;
+        using var resp = await SendUploadRequestAsync(request, url, zipStream, correlationId, startPosition, ct);
         return await WaitForDeploymentResultAsync(appId, resp, ct);
     }
 
@@ -677,6 +678,7 @@ public class AutomatonApiClient : IDisposable
         string url,
         Stream zipStream,
         string correlationId,
+        long? startPosition,
         CancellationToken cancellationToken)
     {
         try
@@ -686,8 +688,30 @@ public class AutomatonApiClient : IDisposable
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
         {
             if (cancellationToken.IsCancellationRequested) throw;
+            var packageBytes = GetPackageBytes(zipStream);
+            // The server may have answered an early 400 and then reset the connection while the body was
+            // still being sent. Send once more so the answer's reason can be read and printed.
+            if (startPosition.HasValue && ex is not TaskCanceledException
+                && !ContainsException<AuthenticationException>(ex))
+            {
+                try
+                {
+                    zipStream.Position = startPosition.Value;
+                    using var retryContent = new MultipartFormDataContent();
+                    var retryFile = new StreamContent(zipStream);
+                    retryFile.Headers.ContentType = new MediaTypeHeaderValue("application/zip");
+                    retryContent.Add(retryFile, "file", "deploy-package.zip");
+                    using var retry = new HttpRequestMessage(HttpMethod.Post, url) { Content = retryContent };
+                    retry.Headers.TryAddWithoutValidation("X-Automaton-Correlation-Id", correlationId);
+                    return await _http.SendAsync(retry, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                }
+                catch (Exception retryEx) when (retryEx is HttpRequestException or TaskCanceledException or IOException)
+                {
+                    if (cancellationToken.IsCancellationRequested) throw;
+                }
+            }
             throw new CliHttpRequestException(
-                BuildUploadDiagnostic(_http.BaseAddress, url, GetPackageBytes(zipStream), correlationId, ex),
+                BuildUploadDiagnostic(_http.BaseAddress, url, packageBytes, correlationId, ex),
                 correlationId, ex);
         }
     }

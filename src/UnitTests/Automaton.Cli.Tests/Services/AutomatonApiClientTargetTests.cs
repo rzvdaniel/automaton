@@ -82,6 +82,35 @@ public class AutomatonApiClientTargetTests
         Assert.That(exception.Message, Does.Contain("may have rejected the package"));
     }
 
+    [Test]
+    public void DeployPackageAsync_ShowsServerReasonWhenConnectionResetsAfterEarly400()
+    {
+        var calls = 0;
+        using var httpClient = new HttpClient(new StubHandler(request =>
+        {
+            if (calls++ == 0)
+                throw new HttpRequestException("send failed", new SocketException(10054));
+            return new HttpResponseMessage(HttpStatusCode.BadRequest)
+            {
+                Content = new StringContent(
+                    "{\"error\":\"File type .node is not allowed\"}", Encoding.UTF8, "application/json")
+            };
+        }))
+        {
+            BaseAddress = new Uri("https://api.example.test/")
+        };
+        using var client = new AutomatonApiClient(httpClient, "ak_test");
+        using var package = new MemoryStream([1, 2, 3]);
+
+        var exception = Assert.ThrowsAsync<HttpRequestException>(async () =>
+            await client.DeployPackageAsync("app-1", package));
+        Assert.Multiple(() =>
+        {
+            Assert.That(calls, Is.EqualTo(2));
+            Assert.That(exception!.Message, Does.Contain("File type .node is not allowed"));
+        });
+    }
+
     [TestCase("backend/server.py", "api/apps/app-1/filesystem/source/backend/server.py")]
     [TestCase("folder with space/file#.txt", "api/apps/app-1/filesystem/source/folder%20with%20space/file%23.txt")]
     public async Task ReadScopedFileAsync_PreservesCatchAllPathHierarchy(
