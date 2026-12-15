@@ -1127,7 +1127,7 @@ check_storage_restore() {
     storage_markers write "$action_id" "$compose_id" "$web_id" || fail 'Storage restore: could not write the app data markers'
     body=$(curl -fsS -X POST "$api/run" -H "Authorization: Bearer $token") || fail 'Storage restore: the backup run was refused'
     jq -e '[.runners[] | select(.apps >= 1 and (.errors | length) == 0)] | length >= 1' <<< "$body" >/dev/null \
-        || fail 'Storage restore: no Runner backed up an app to storage without errors'
+        || fail "Storage restore: no Runner backed up an app to storage without errors: $(jq -c '[.runners[] | {outcome, apps, errors}]' <<< "$body")"
     storage_markers remove "$action_id" "$compose_id" "$web_id" || fail 'Storage restore: could not remove the app data markers'
     local kind id
     for kind in Action Compose Web; do
