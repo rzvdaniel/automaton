@@ -59,6 +59,7 @@ public sealed class AppDeploymentController(
         }
         catch (InvalidDataException exception)
         {
+            Serilog.Log.Warning("Deploy package rejected with 400: AppId={AppId} Reason={Reason}", appId, exception.Message);
             return BadRequest(new { error = exception.Message });
         }
         catch (Exception ex)

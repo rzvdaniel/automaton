@@ -79,6 +79,7 @@ public class AutomatonApiClientTargetTests
         Assert.That(exception.Message, Does.Contain("ConnectionError"));
         Assert.That(exception.Message, Does.Contain($"Correlation ID: {correlationId}"));
         Assert.That(exception.Message, Does.Not.Contain("ak_secret"));
+        Assert.That(exception.Message, Does.Contain("may have rejected the package"));
     }
 
     [TestCase("backend/server.py", "api/apps/app-1/filesystem/source/backend/server.py")]

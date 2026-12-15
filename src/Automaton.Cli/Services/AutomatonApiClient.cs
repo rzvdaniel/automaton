@@ -767,7 +767,10 @@ public class AutomatonApiClient : IDisposable
             + $"Package bytes: {bytes}; "
             + $"HTTP request error category: {category}; "
             + $"Exception chain: {chain}; "
-            + $"Correlation ID: {correlationId}";
+            + $"Correlation ID: {correlationId}"
+            + (category == "ConnectionError"
+                ? ". The server may have rejected the package before reading it; run with --verbose or check the API log for this correlation ID"
+                : "");
     }
 
     private static IEnumerable<string> ExceptionChain(Exception exception)
