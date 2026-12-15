@@ -1132,8 +1132,14 @@ check_storage_restore() {
     local kind id
     for kind in Action Compose Web; do
         id=$action_id; [[ $kind == Compose ]] && id=$compose_id; [[ $kind == Web ]] && id=$web_id
-        curl -fsS -X POST "$api/apps/$id/restore" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"source":"storage"}' >/dev/null \
-            || fail "Storage restore: the $kind app's restore from storage was refused or failed (a product bug if the server refuses this kind)"
+        local restore_out restore_code
+        restore_out=$(curl -sS -o - -w '\n%{http_code}' -X POST "$api/apps/$id/restore" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"source":"storage"}') \
+            || fail "Storage restore: the $kind app's restore from storage could not be requested"
+        restore_code=${restore_out##*$'\n'}
+        if [[ $restore_code != 2* ]]; then
+            echo "Storage restore: the server answered HTTP $restore_code: ${restore_out%$'\n'*}" >&2
+            fail "Storage restore: the $kind app's restore from storage was refused or failed (a product bug if the server refuses this kind)"
+        fi
     done
     storage_markers verify "$action_id" "$compose_id" "$web_id" || fail 'Storage restore: restored data is missing the web, Action or Compose marker'
     summary '- restore from storage: a Runner was enrolled on the restored server, then a web app, a deployed Action app and a deployed Compose app were backed up to off-site storage by the Runner, their data removed and each restored from storage under its own app id'
