@@ -7,7 +7,8 @@ public static class PublishedStaticOutputFilePolicy
     {
         ".html", ".htm", ".css", ".js", ".mjs", ".json",
         ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico", ".txt", ".xml", ".webmanifest",
-        ".wasm", ".woff", ".woff2", ".ttf", ".eot", ".otf", ".mp3", ".mp4", ".webm", ".pdf"
+        ".wasm", ".woff", ".woff2", ".ttf", ".eot", ".otf", ".mp3", ".mp4", ".webm", ".pdf",
+        ".glb", ".gltf", ".bin", ".ogg", ".wav"
     };
 
     private static readonly HashSet<string> PrivateSegments = new(StringComparer.OrdinalIgnoreCase)
