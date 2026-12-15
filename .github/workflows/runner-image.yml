@@ -75,6 +75,7 @@ jobs:
             test "$(id -u)" = 1000
             command -v docker
             docker --version
+            docker compose version
             test -f /app/automaton-runner.dll
             test -x /app/docker-entrypoint.sh
             test -x /usr/local/bin/automaton-host-exec
