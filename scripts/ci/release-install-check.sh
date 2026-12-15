@@ -1089,7 +1089,7 @@ echo 'print("ok")' > actions/tick/main.py
 automaton validate
 automaton deploy --non-interactive
 cd /root
-printf '%s\n' 'services:' '  web:' '    image: nginx:alpine' '    ports:' '      - "80"' '    volumes:' '      - data:/usr/share/nginx/html' 'volumes:' '  data:' > /root/storage-compose.yaml
+printf '%s\n' 'services:' '  web:' '    image: nginxinc/nginx-unprivileged:alpine' '    ports:' '      - "8080"' '    volumes:' '      - data:/usr/share/nginx/html' 'volumes:' '  data:' > /root/storage-compose.yaml
 automaton import-compose /root/storage-compose.yaml --out /root/storage-compose --name "CI Storage Compose $run_id"
 cd /root/storage-compose
 automaton create
