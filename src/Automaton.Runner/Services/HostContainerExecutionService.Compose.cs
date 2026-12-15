@@ -132,7 +132,7 @@ internal sealed class HostContainerComposeProjectExecutor(
             var inspected = await InspectComposeContainerAsync(id, scope, candidateId, hostAddress, cancellationToken);
             if (!inspected.Success) return inspected;
             if (!inspected.Running)
-                return Failure("compose_start", await DescribeStoppedComposeServiceAsync(id, inspected, cancellationToken));
+                return Failure("compose_start", await DescribeStoppedComposeServiceAsync(id, inspected, compose, cancellationToken));
             if (inspected.Labels!.TryGetValue("com.docker.compose.service", out var name)
                 && string.Equals(name, compose.PublicService, StringComparison.Ordinal))
                 result = inspected;
@@ -143,6 +143,7 @@ internal sealed class HostContainerComposeProjectExecutor(
     private async Task<string> DescribeStoppedComposeServiceAsync(
         string id,
         HostContainerExecutionResponse inspected,
+        ApplicationComposeSpec compose,
         CancellationToken cancellationToken)
     {
         var service = inspected.Labels!.GetValueOrDefault("com.docker.compose.service", "unknown");
@@ -150,7 +151,17 @@ internal sealed class HostContainerComposeProjectExecutor(
             ["docker", "container", "inspect", "--format", "{{.State.Status}} (exit code {{.State.ExitCode}}) {{.State.Error}}", id],
             ComposeOperationTimeout, cancellationToken);
         var detail = state.Success ? state.Output.Trim() : "state unavailable";
-        return $"The Docker Compose service '{service}' did not reach the running state: {detail}";
+        var logs = await executor(["docker", "logs", "--tail", "20", id], ComposeOperationTimeout, cancellationToken);
+        var message = $"The Docker Compose service '{service}' did not reach the running state: {detail}";
+        if (!logs.Success) return message;
+        var tail = ComposeFailureOutput(logs, compose);
+        if (logs.Error.Length + logs.Output.Length == 0) return message;
+        message += $"\nLast log lines:\n{tail[(tail.IndexOf('\n') + 1)..]}";
+        var text = logs.Error + logs.Output;
+        if (new[] { "permission denied", "operation not permitted", "read-only file system" }
+            .Any(hint => text.Contains(hint, StringComparison.OrdinalIgnoreCase)))
+            message += "\nThe log shows a permission error: the Runner's limits (read-only root, no added capabilities) may block this image.";
+        return message;
     }
 
     private async Task<List<string>> FindComposeContainerIdsAsync(Guid candidateId, CancellationToken cancellationToken)
