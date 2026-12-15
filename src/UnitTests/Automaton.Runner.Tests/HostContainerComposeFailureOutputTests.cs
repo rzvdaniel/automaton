@@ -91,6 +91,7 @@ public sealed class HostContainerComposeFailureOutputTests
                 Success = true,
                 Output = arguments.Contains("ps") ? (created ? id : "")
                     : arguments.Contains("{{json .}}") ? json
+                    : arguments.Contains("logs") ? "nginx: mkdir() \"/var/cache/nginx\" failed (13: Permission denied) DB=" + Secret
                     : arguments.Contains("inspect") && arguments.Any(a => a.Contains("State.Status")) ? "exited (exit code 1) "
                     : "example/app@sha256:" + new string('a', 64)
             });
@@ -110,7 +111,7 @@ public sealed class HostContainerComposeFailureOutputTests
                 Resources = new(HostContainerResourceKinds.Source, HostContainerResourceKinds.Artifact, HostContainerResourceKinds.ApplicationData),
                 ContainerLimits = new(1m, 1024, 256), MinimumFreeDiskMb = 256,
                 SharedMemoryMb = 64, DockerLogMaxSizeMb = 10, DockerLogMaxFiles = 3,
-                Compose = new ApplicationComposeSpec { PublicService = "web", Services = [new() { Name = "web", Image = "example/app:1", Port = 8080 }] }
+                Compose = new ApplicationComposeSpec { PublicService = "web", Services = [new() { Name = "web", Image = "example/app:1", Port = 8080, Environment = { ["DB"] = Secret } }] }
             });
         }
         finally
@@ -121,6 +122,9 @@ public sealed class HostContainerComposeFailureOutputTests
         Assert.Multiple(() =>
         {
             Assert.That(result.ErrorCode, Is.EqualTo("compose_start"));
+            Assert.That(result.Error, Does.Contain("/var/cache/nginx"));
+            Assert.That(result.Error, Does.Contain("Runner's limits"));
+            Assert.That(result.Error, Does.Not.Contain(Secret));
             Assert.That(result.Error, Does.Contain("'web'"));
             Assert.That(result.Error, Does.Contain("exited (exit code 1)"));
         });
