@@ -130,13 +130,27 @@ internal sealed class HostContainerComposeProjectExecutor(
         foreach (var id in ids)
         {
             var inspected = await InspectComposeContainerAsync(id, scope, candidateId, hostAddress, cancellationToken);
-            if (!inspected.Success || !inspected.Running)
-                return Failure("compose_start", "A Docker Compose service did not reach the running state.");
+            if (!inspected.Success) return inspected;
+            if (!inspected.Running)
+                return Failure("compose_start", await DescribeStoppedComposeServiceAsync(id, inspected, cancellationToken));
             if (inspected.Labels!.TryGetValue("com.docker.compose.service", out var name)
                 && string.Equals(name, compose.PublicService, StringComparison.Ordinal))
                 result = inspected;
         }
         return result ?? Failure("compose_public_service", "Docker Compose did not create the routed service.");
+    }
+
+    private async Task<string> DescribeStoppedComposeServiceAsync(
+        string id,
+        HostContainerExecutionResponse inspected,
+        CancellationToken cancellationToken)
+    {
+        var service = inspected.Labels!.GetValueOrDefault("com.docker.compose.service", "unknown");
+        var state = await executor(
+            ["docker", "container", "inspect", "--format", "{{.State.Status}} (exit code {{.State.ExitCode}}) {{.State.Error}}", id],
+            ComposeOperationTimeout, cancellationToken);
+        var detail = state.Success ? state.Output.Trim() : "state unavailable";
+        return $"The Docker Compose service '{service}' did not reach the running state: {detail}";
     }
 
     private async Task<List<string>> FindComposeContainerIdsAsync(Guid candidateId, CancellationToken cancellationToken)
