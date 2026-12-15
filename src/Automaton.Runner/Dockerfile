@@ -45,7 +45,7 @@ RUN dotnet publish Automaton.Runner/Automaton.Runner.csproj \
 # =============================================================================
 FROM python:3.13-slim AS final
 
-# Install .NET 10 runtime dependencies. Docker CLI only. The Runner controls the
+# Install .NET 10 runtime dependencies. Docker CLI and the Compose plugin only. The Runner controls the
 # host Docker daemon through the mounted /var/run/docker.sock; it does not run
 # Docker-in-Docker.
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -54,6 +54,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \
     docker-cli \
+    docker-compose \
     util-linux \
     sudo \
     && rm -rf /var/lib/apt/lists/*
