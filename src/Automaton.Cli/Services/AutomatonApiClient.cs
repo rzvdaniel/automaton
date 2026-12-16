@@ -1269,17 +1269,29 @@ public class AutomatonApiClient : IDisposable
         }
     }
 
-    /// <summary>The server's own reason from a problem or error body (detail, message, then title), or null.</summary>
+    /// <summary>The server's own reason from a problem or error body (detail, message, error, errors, then title), or null.</summary>
     internal static string? ServerReason(string body)
     {
         try
         {
             using var doc = JsonDocument.Parse(body);
             if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
-            foreach (var name in new[] { "detail", "message", "title" })
+            foreach (var name in new[] { "detail", "message", "error" })
                 if (doc.RootElement.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
                     && !string.IsNullOrWhiteSpace(value.GetString()))
                     return value.GetString();
+            if (doc.RootElement.TryGetProperty("errors", out var errors) && errors.ValueKind == JsonValueKind.Object)
+            {
+                var messages = errors.EnumerateObject()
+                    .SelectMany(p => p.Value.ValueKind == JsonValueKind.Array ? p.Value.EnumerateArray() : Enumerable.Empty<JsonElement>())
+                    .Where(v => v.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(v.GetString()))
+                    .Select(v => v.GetString()!)
+                    .ToList();
+                if (messages.Count > 0) return string.Join(" ", messages);
+            }
+            if (doc.RootElement.TryGetProperty("title", out var title) && title.ValueKind == JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(title.GetString()))
+                return title.GetString();
         }
         catch (JsonException) { }
         return null;
