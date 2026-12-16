@@ -319,4 +319,14 @@ boot=$(sed -n "/^step 'Wait for first boot'/,/^wait_healthy/p" "$repo/scripts/ci
   || fail_test 'install_cli_binary must run after wait_ssh and before the first_from_bundle branch'
 ! grep -q 'pick_cli_version\|release_has_cli' "$repo/scripts/ci/release-install-check.sh" || fail_test 'the release-picking CLI fallback should be gone'
 
+# A refused backup run prints the HTTP status and body, never the token; an accepted one returns the body.
+source <(sed -n '/^post_showing_refusal() {/,/^}/p' "$repo/scripts/ci/release-install-check.sh")
+curl() { printf 'backup already running\n409'; }
+refused_err=$(post_showing_refusal https://api.example/run -H 'Authorization: Bearer s3cret' 2>&1 >/dev/null) && fail_test 'expected a 409 to fail'
+[[ "$refused_err" == *'HTTP 409: backup already running'* && "$refused_err" != *s3cret* ]] || fail_test "unexpected refusal output: $refused_err"
+curl() { printf '{"runners":[]}\n200'; }
+[[ $(post_showing_refusal https://api.example/run) == '{"runners":[]}' ]] || fail_test 'expected the body on 200'
+unset -f curl
+grep -c 'post_showing_refusal' "$repo/scripts/ci/release-install-check.sh" | grep -qx 3 || fail_test 'both backup run calls must use post_showing_refusal'
+
 echo 'release-install-check-test: ok'
