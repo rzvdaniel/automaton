@@ -20,6 +20,7 @@ public sealed class AppDeploymentController(
     StoredSourceDeploymentService storedSourceDeploymentService) : ControllerBase, IAlwaysRunResultFilter
 {
     /// <summary>Logs every 4xx answer, including model-binding and form-limit rejections that never reach the action body.</summary>
+    [NonAction]
     public void OnResultExecuting(ResultExecutingContext context)
     {
         var status = (context.Result as Microsoft.AspNetCore.Mvc.Infrastructure.IStatusCodeActionResult)?.StatusCode;
@@ -37,6 +38,7 @@ public sealed class AppDeploymentController(
         }
     }
 
+    [NonAction]
     public void OnResultExecuted(ResultExecutedContext context)
     {
     }
