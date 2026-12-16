@@ -658,6 +658,9 @@ public class AutomatonApiClient : IDisposable
             Content = content
         };
         request.Headers.TryAddWithoutValidation("X-Automaton-Correlation-Id", correlationId);
+        // Ask the server to answer before the body is sent, so an early 400 and its reason arrive
+        // instead of a connection reset in the middle of the upload. The body is never sent twice.
+        request.Headers.ExpectContinue = true;
 
         using var resp = await SendUploadRequestAsync(request, url, zipStream, correlationId, ct);
         return await WaitForDeploymentResultAsync(appId, resp, ct);
@@ -686,8 +689,9 @@ public class AutomatonApiClient : IDisposable
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
         {
             if (cancellationToken.IsCancellationRequested) throw;
+            var packageBytes = GetPackageBytes(zipStream);
             throw new CliHttpRequestException(
-                BuildUploadDiagnostic(_http.BaseAddress, url, GetPackageBytes(zipStream), correlationId, ex),
+                BuildUploadDiagnostic(_http.BaseAddress, url, packageBytes, correlationId, ex),
                 correlationId, ex);
         }
     }
@@ -767,7 +771,10 @@ public class AutomatonApiClient : IDisposable
             + $"Package bytes: {bytes}; "
             + $"HTTP request error category: {category}; "
             + $"Exception chain: {chain}; "
-            + $"Correlation ID: {correlationId}";
+            + $"Correlation ID: {correlationId}"
+            + (category == "ConnectionError"
+                ? ". The server may have rejected the package before reading it; run with --verbose or check the API log for this correlation ID"
+                : "");
     }
 
     private static IEnumerable<string> ExceptionChain(Exception exception)

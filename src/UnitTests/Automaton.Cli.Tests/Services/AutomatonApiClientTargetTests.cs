@@ -79,6 +79,52 @@ public class AutomatonApiClientTargetTests
         Assert.That(exception.Message, Does.Contain("ConnectionError"));
         Assert.That(exception.Message, Does.Contain($"Correlation ID: {correlationId}"));
         Assert.That(exception.Message, Does.Not.Contain("ak_secret"));
+        Assert.That(exception.Message, Does.Contain("may have rejected the package"));
+    }
+
+    [Test]
+    public void DeployPackageAsync_WhenEveryAttemptResets_SendsBodyOnceAndExpectsContinue()
+    {
+        var calls = 0;
+        var expectContinue = false;
+        using var httpClient = new HttpClient(new StubHandler(request =>
+        {
+            calls++;
+            expectContinue = request.Headers.ExpectContinue == true;
+            throw new HttpRequestException("send failed", new SocketException(10054));
+        }))
+        {
+            BaseAddress = new Uri("https://api.example.test/")
+        };
+        using var client = new AutomatonApiClient(httpClient, "ak_test");
+        using var package = new MemoryStream([1, 2, 3]);
+
+        var exception = Assert.ThrowsAsync<CliHttpRequestException>(async () =>
+            await client.DeployPackageAsync("app-1", package));
+        Assert.Multiple(() =>
+        {
+            Assert.That(calls, Is.EqualTo(1));
+            Assert.That(expectContinue, Is.True);
+            Assert.That(exception!.Message, Does.Contain("may have rejected the package"));
+        });
+    }
+
+    [Test]
+    public void DeployPackageAsync_ShowsServerErrorTextOfAn400()
+    {
+        using var httpClient = new HttpClient(new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.BadRequest)
+        {
+            Content = new StringContent("{\"error\":\"File type .node is not allowed\"}", Encoding.UTF8, "application/json")
+        }))
+        {
+            BaseAddress = new Uri("https://api.example.test/")
+        };
+        using var client = new AutomatonApiClient(httpClient, "ak_test");
+        using var package = new MemoryStream([1, 2, 3]);
+
+        var exception = Assert.ThrowsAsync<HttpRequestException>(async () =>
+            await client.DeployPackageAsync("app-1", package));
+        Assert.That(exception!.Message, Does.Contain("File type .node is not allowed"));
     }
 
     [TestCase("backend/server.py", "api/apps/app-1/filesystem/source/backend/server.py")]
