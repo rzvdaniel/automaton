@@ -70,6 +70,23 @@ post_backup_run() {
         return 1
     done
 }
+app_id_by_name() { jq -r --arg n "$1" '[.apps[] | select((.name // .Name) == $n)][0] | (.id // .Id) // empty' <<< "$2"; }
+restorer_log_tail() {
+    remote 'for c in $(docker ps -aq --filter name=automaton-self-hosted); do docker logs --tail 60 "$c" 2>&1 | grep -viE "password|secret|token|key|authorization"; done' || true
+}
+post_app_restore() {
+    local kind=$1 name=$2 id=$3 out code
+    echo "Storage restore: restoring the $kind app '$name' ($id)"
+    out=$(curl -sS --max-time "${RESTORE_WAIT_SECONDS:-600}" -o - -w '\n%{http_code}' -X POST "${@:4}" -H 'Content-Type: application/json' -d '{"source":"storage"}') || {
+        echo "Storage restore: the $kind app '$name' ($id) did not answer within ${RESTORE_WAIT_SECONDS:-600} seconds; the Runner log follows" >&2
+        restorer_log_tail >&2
+        return 1
+    }
+    code=${out##*$'\n'}
+    [[ $code == 2* ]] && return 0
+    echo "Storage restore: the server answered HTTP $code for '$name' ($id): ${out%$'\n'*}" >&2
+    return 1
+}
 summary() { if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then printf '%s\n' "$*" >> "$GITHUB_STEP_SUMMARY"; fi; }
 
 write_timing_summary() {
@@ -1098,7 +1115,12 @@ rm -f /root/ci-storage-password
 automaton runners install --name restored-$run_id --local --yes >/dev/null || { echo 'enrolling a Runner on the restored server failed (a product bug if the restored server refuses it)' >&2; exit 1; }
 for i in \$(seq 1 60); do automaton runners | grep -w restored-$run_id | grep -qw connected && break; sleep 5; done
 automaton runners | grep -w restored-$run_id | grep -qw connected
-rm -rf /root/storage-action /root/storage-compose /root/storage-compose.yaml
+rm -rf /root/storage-web /root/storage-action /root/storage-compose /root/storage-compose.yaml
+mkdir /root/storage-web && cd /root/storage-web
+automaton new "CI Storage Web $run_id" --template static
+automaton validate
+automaton deploy --non-interactive --runner restored-$run_id
+cd /root
 mkdir /root/storage-action && cd /root/storage-action
 automaton new "CI Storage Action $run_id" --template node
 mkdir -p actions/tick
@@ -1140,24 +1162,21 @@ check_storage_restore() {
     apps=$(remote 'export PATH="$HOME/.local/bin:$PATH"; automaton apps --json')
     action_id=$(jq -r --arg n "CI Storage Action $run_id" '[.apps[] | select((.name // .Name) == $n)][0] | (.id // .Id) // empty' <<< "$apps")
     compose_id=$(jq -r --arg n "CI Storage Compose $run_id" '[.apps[] | select((.name // .Name) == $n)][0] | (.id // .Id) // empty' <<< "$apps")
-    web_id=$(jq -r '[.apps[] | select((.name // .Name) | startswith("CI Hello"))][0] | (.id // .Id) // empty' <<< "$apps")
+    web_id=$(app_id_by_name "CI Storage Web $run_id" "$apps")
+    echo "Storage restore: Web app 'CI Storage Web $run_id' is $web_id"
     [[ -n "$action_id" && -n "$compose_id" && -n "$web_id" ]] || fail 'Storage restore: the deployed web, Action or Compose app is not listed'
     storage_markers write "$action_id" "$compose_id" "$web_id" || fail 'Storage restore: could not write the app data markers'
     body=$(post_backup_run "$api/run" -H "Authorization: Bearer $token") || fail 'Storage restore: the backup run was refused'
     jq -e '[.runners[] | select(.apps >= 1 and (.errors | length) == 0)] | length >= 1' <<< "$body" >/dev/null \
         || fail "Storage restore: no Runner backed up an app to storage without errors: $(jq -c '[.runners[] | {outcome, apps, errors}]' <<< "$body")"
     storage_markers remove "$action_id" "$compose_id" "$web_id" || fail 'Storage restore: could not remove the app data markers'
-    local kind id
+    local kind id name
     for kind in Action Compose Web; do
-        id=$action_id; [[ $kind == Compose ]] && id=$compose_id; [[ $kind == Web ]] && id=$web_id
-        local restore_out restore_code
-        restore_out=$(curl -sS -o - -w '\n%{http_code}' -X POST "$api/apps/$id/restore" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"source":"storage"}') \
-            || fail "Storage restore: the $kind app's restore from storage could not be requested"
-        restore_code=${restore_out##*$'\n'}
-        if [[ $restore_code != 2* ]]; then
-            echo "Storage restore: the server answered HTTP $restore_code: ${restore_out%$'\n'*}" >&2
-            fail "Storage restore: the $kind app's restore from storage was refused or failed (a product bug if the server refuses this kind)"
-        fi
+        id=$action_id; name="CI Storage Action $run_id"
+        [[ $kind == Compose ]] && { id=$compose_id; name="CI Storage Compose $run_id"; }
+        [[ $kind == Web ]] && { id=$web_id; name="CI Storage Web $run_id"; }
+        post_app_restore "$kind" "$name" "$id" "$api/apps/$id/restore" -H "Authorization: Bearer $token" \
+            || fail "Storage restore: the $kind app's restore from storage was refused or failed (a product bug if the server refuses this kind)"
     done
     storage_markers verify "$action_id" "$compose_id" "$web_id" || fail 'Storage restore: restored data is missing the web, Action or Compose marker'
     summary '- restore from storage: a Runner was enrolled on the restored server, then a web app, a deployed Action app and a deployed Compose app were backed up to off-site storage by the Runner, their data removed and each restored from storage under its own app id'
