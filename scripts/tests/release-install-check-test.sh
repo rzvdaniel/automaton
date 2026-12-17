@@ -339,4 +339,21 @@ timeout_err=$(post_backup_run https://api.example/run 2>&1 >/dev/null) && fail_t
 unset -f curl sleep
 grep -c 'post_backup_run' "$repo/scripts/ci/release-install-check.sh" | grep -qx 3 || fail_test 'both backup run calls must use post_backup_run'
 
+# The storage restore picks its Web app by exact name among similar ones, and bounds each restore, naming the app and printing the Runner log.
+source <(sed -n '/^app_id_by_name() {/p' "$repo/scripts/ci/release-install-check.sh")
+source <(sed -n '/^post_app_restore() {/,/^}/p' "$repo/scripts/ci/release-install-check.sh")
+apps='{"apps":[{"name":"CI Hello fresh install of 0.2.243","id":"a"},{"name":"CI Hello after the upgrade","id":"b"},{"name":"CI Storage Web 7","id":"c"},{"name":"CI Storage Web 77","id":"d"}]}'
+[[ $(app_id_by_name 'CI Storage Web 7' "$apps") == c ]] || fail_test 'expected the exact name to win over similar apps'
+[[ -z $(app_id_by_name 'CI Storage Web 8' "$apps") ]] || fail_test 'expected no match for an unknown name'
+restorer_log_tail() { echo 'runner-log-line'; }
+curl() { return 28; }
+hang_err=$(RESTORE_WAIT_SECONDS=1 post_app_restore Web 'CI Storage Web 7' c https://api.example/r -H 'Authorization: Bearer s3cret' 2>&1 >/dev/null) && fail_test 'expected a restore that never answers to fail'
+[[ "$hang_err" == *"'CI Storage Web 7' (c)"*runner-log-line* && "$hang_err" != *s3cret* ]] || fail_test "unexpected hang output: $hang_err"
+curl() { printf '{"message":"no"}\n409'; }
+post_app_restore Web n c https://api.example/r >/dev/null 2>&1 && fail_test 'expected 409 to fail'
+curl() { printf '{}\n200'; }
+post_app_restore Web n c https://api.example/r >/dev/null || fail_test 'expected 200 to pass'
+unset -f curl restorer_log_tail
+sed -n '/^check_storage_restore() {/,/^}/p' "$repo/scripts/ci/release-install-check.sh" | grep -q 'startswith("CI Hello")' && fail_test 'the storage restore must not pick its Web app by prefix'
+
 echo 'release-install-check-test: ok'
