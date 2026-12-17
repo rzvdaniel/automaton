@@ -52,15 +52,23 @@ step() {
     printf '\n== %s\n' "$*"
 }
 fail() { printf '::error::%s\n' "$*" >&2; exit 1; }
-post_showing_refusal() {
-    local out code
-    out=$(curl -sS -o - -w '\n%{http_code}' -X POST "$@") || return 1
-    code=${out##*$'\n'}
-    if [[ $code != 2* ]]; then
-        echo "The server answered HTTP $code: ${out%$'\n'*}" >&2
+post_backup_run() {
+    local out code body deadline=$(( SECONDS + 600 ))
+    while :; do
+        out=$(curl -sS -o - -w '\n%{http_code}' -X POST "$@") || return 1
+        code=${out##*$'\n'}
+        body=${out%$'\n'*}
+        if [[ $code == 2* ]]; then
+            printf '%s' "$body"
+            return 0
+        fi
+        if [[ $code == 409 && $body == *'already running'* ]] && (( SECONDS < deadline )); then
+            sleep "${BACKUP_WAIT_SECONDS:-15}"
+            continue
+        fi
+        echo "The server answered HTTP $code: $body" >&2
         return 1
-    fi
-    printf '%s' "${out%$'\n'*}"
+    done
 }
 summary() { if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then printf '%s\n' "$*" >> "$GITHUB_STEP_SUMMARY"; fi; }
 
@@ -1041,7 +1049,7 @@ REMOTE
     }
     helper_run "mkdir -p /v/workspace/data/$app_id && echo runner-backup-$run_id > /v/workspace/data/$app_id/ci-backup-marker" \
         || fail 'Runner backup: could not write the app data marker'
-    body=$(post_showing_refusal "https://api.$domain/api/admin/installation/backup-storage/run" -H "Authorization: Bearer $token") \
+    body=$(post_backup_run "https://api.$domain/api/admin/installation/backup-storage/run" -H "Authorization: Bearer $token") \
         || fail 'Runner backup: the backup run was refused'
     jq -e '[.runners[] | select(.apps >= 1 and (.errors | length) == 0)] | length >= 1' <<< "$body" >/dev/null \
         || fail "Runner backup: no Runner backed up an app without errors: $(jq -c '[.runners[] | {outcome, apps, errors}]' <<< "$body")"
@@ -1135,7 +1143,7 @@ check_storage_restore() {
     web_id=$(jq -r '[.apps[] | select((.name // .Name) | startswith("CI Hello"))][0] | (.id // .Id) // empty' <<< "$apps")
     [[ -n "$action_id" && -n "$compose_id" && -n "$web_id" ]] || fail 'Storage restore: the deployed web, Action or Compose app is not listed'
     storage_markers write "$action_id" "$compose_id" "$web_id" || fail 'Storage restore: could not write the app data markers'
-    body=$(post_showing_refusal "$api/run" -H "Authorization: Bearer $token") || fail 'Storage restore: the backup run was refused'
+    body=$(post_backup_run "$api/run" -H "Authorization: Bearer $token") || fail 'Storage restore: the backup run was refused'
     jq -e '[.runners[] | select(.apps >= 1 and (.errors | length) == 0)] | length >= 1' <<< "$body" >/dev/null \
         || fail "Storage restore: no Runner backed up an app to storage without errors: $(jq -c '[.runners[] | {outcome, apps, errors}]' <<< "$body")"
     storage_markers remove "$action_id" "$compose_id" "$web_id" || fail 'Storage restore: could not remove the app data markers'

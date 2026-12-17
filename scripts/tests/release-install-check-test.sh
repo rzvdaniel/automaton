@@ -319,14 +319,24 @@ boot=$(sed -n "/^step 'Wait for first boot'/,/^wait_healthy/p" "$repo/scripts/ci
   || fail_test 'install_cli_binary must run after wait_ssh and before the first_from_bundle branch'
 ! grep -q 'pick_cli_version\|release_has_cli' "$repo/scripts/ci/release-install-check.sh" || fail_test 'the release-picking CLI fallback should be gone'
 
-# A refused backup run prints the HTTP status and body, never the token; an accepted one returns the body.
-source <(sed -n '/^post_showing_refusal() {/,/^}/p' "$repo/scripts/ci/release-install-check.sh")
-curl() { printf 'backup already running\n409'; }
-refused_err=$(post_showing_refusal https://api.example/run -H 'Authorization: Bearer s3cret' 2>&1 >/dev/null) && fail_test 'expected a 409 to fail'
-[[ "$refused_err" == *'HTTP 409: backup already running'* && "$refused_err" != *s3cret* ]] || fail_test "unexpected refusal output: $refused_err"
-curl() { printf '{"runners":[]}\n200'; }
-[[ $(post_showing_refusal https://api.example/run) == '{"runners":[]}' ]] || fail_test 'expected the body on 200'
-unset -f curl
-grep -c 'post_showing_refusal' "$repo/scripts/ci/release-install-check.sh" | grep -qx 3 || fail_test 'both backup run calls must use post_showing_refusal'
+# A backup run waits while the server reports one already running (bounded), fails at once on other refusals, never prints the token.
+source <(sed -n '/^post_backup_run() {/,/^}/p' "$repo/scripts/ci/release-install-check.sh")
+BACKUP_WAIT_SECONDS=0
+calls_file=$(mktemp)
+curl() { echo x >> "$calls_file"; if (( $(wc -l < "$calls_file") < 3 )); then printf '{"message":"A backup is already running."}\n409'; else printf '{"runners":[]}\n200'; fi; }
+[[ $(post_backup_run https://api.example/run -H 'Authorization: Bearer s3cret') == '{"runners":[]}' ]] || fail_test 'expected the run to wait out a running backup'
+(( $(wc -l < "$calls_file") == 3 )) || fail_test 'expected 3 posts'
+rm -f "$calls_file"
+curl() { printf 'forbidden\n403'; }
+refused_err=$(post_backup_run https://api.example/run -H 'Authorization: Bearer s3cret' 2>&1 >/dev/null) && fail_test 'expected a 403 to fail'
+[[ "$refused_err" == *'HTTP 403: forbidden'* && "$refused_err" != *s3cret* ]] || fail_test "unexpected refusal output: $refused_err"
+curl() { printf 'bad\n409'; }
+post_backup_run https://api.example/run >/dev/null 2>&1 && fail_test 'a 409 that is not a running backup must fail'
+curl() { printf '{"message":"A backup is already running."}\n409'; }
+sleep() { SECONDS=$((SECONDS + 400)); }
+timeout_err=$(post_backup_run https://api.example/run 2>&1 >/dev/null) && fail_test 'expected the wait to give up'
+[[ "$timeout_err" == *'HTTP 409'*'already running'* ]] || fail_test "unexpected timeout output: $timeout_err"
+unset -f curl sleep
+grep -c 'post_backup_run' "$repo/scripts/ci/release-install-check.sh" | grep -qx 3 || fail_test 'both backup run calls must use post_backup_run'
 
 echo 'release-install-check-test: ok'
