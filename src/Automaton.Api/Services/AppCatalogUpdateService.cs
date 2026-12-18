@@ -153,7 +153,7 @@ public sealed class AppCatalogUpdateService(
     private static GitAppSource Target(AppCatalogService.PinnedApp pinned) => new(pinned.Repo, pinned.Folder, pinned.Commit);
 
     /// <summary>Where the update comes from, read again right before it is applied.</summary>
-    private async Task<GitAppSource> CurrentTargetAsync(GitAppSource installed, string expectedCommit, string? token, CancellationToken cancellationToken)
+    internal async Task<GitAppSource> CurrentTargetAsync(GitAppSource installed, string expectedCommit, string? token, CancellationToken cancellationToken)
     {
         var pinned = await catalog.PinnedAsync(installed.Repo, installed.Folder, cancellationToken);
         if (pinned is null && token is not null)
@@ -339,7 +339,7 @@ public sealed class AppCatalogUpdateService(
     }
 
     /// <summary>The read token saved as the app's own secret at install, or null for an app without one.</summary>
-    private async Task<string?> StoredTokenAsync(Guid appId, CancellationToken cancellationToken)
+    internal async Task<string?> StoredTokenAsync(Guid appId, CancellationToken cancellationToken)
     {
         if (secrets is null) return null;
         var resolved = await secrets.ResolveForDispatchAsync(appId, cancellationToken);
