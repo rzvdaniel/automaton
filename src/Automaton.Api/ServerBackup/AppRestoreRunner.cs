@@ -12,8 +12,10 @@ public sealed record ReplacementAppRestore(Guid AppId, bool Restored, string? Er
 public sealed record AppRestoreOutcome(bool Accepted, string? Error, HostRestoreResult? Result);
 
 /// <summary>Asks the Runner that runs an app to restore that app's data from its own local backups or from the off-site repository, with the repository passwords the server keeps.</summary>
-public sealed class AppRestoreRunner(ApplicationDbContext db, BackupStorageSettings settings, IRunnerActionCommands runner, ILogger<AppRestoreRunner> logger)
+public sealed class AppRestoreRunner(ApplicationDbContext db, BackupStorageSettings settings, IRunnerActionCommands runner, ILogger<AppRestoreRunner> logger, TimeSpan? presenceCheckInterval = null)
 {
+    private readonly TimeSpan presenceInterval = presenceCheckInterval ?? TimeSpan.FromSeconds(30);
+
     private static readonly TimeSpan RunLimit = TimeSpan.FromHours(2);
 
     public async Task<AppRestoreOutcome> RestoreAsync(Guid appId, Guid? runnerId, AppRestoreSource source, Guid? fromRunnerId, CancellationToken token)
@@ -31,8 +33,11 @@ public sealed class AppRestoreRunner(ApplicationDbContext db, BackupStorageSetti
             if (storage is null) return new(false, "No backup storage is set.", null);
             if (!await settings.MayReceiveStorageAsync(id, token)) return new(false, "The storage access is sent only to Runners a system administrator owns or allowed.", null);
         }
+        var runnerName = await RunnerNameIfOfflineAsync(id, token);
+        if (runnerName is not null) return new(false, OfflineMessage(runnerName), null);
         if (!await ServerBackupRunner.OneAtATime.WaitAsync(0, token)) return new(false, "A backup or restore is already running.", null);
         var password = "";
+        Task<string?>? watcher = null;
         var sourcePassword = "";
         try
         {
@@ -41,15 +46,45 @@ public sealed class AppRestoreRunner(ApplicationDbContext db, BackupStorageSetti
             sourcePassword = await settings.PasswordForAsync(from, token);
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
             limit.CancelAfter(RunLimit);
+            using var watch = new CancellationTokenSource();
+            watcher = WatchRunnerAsync(id, limit, watch.Token);
             var request = new HostRestoreRequest(id, appId, password, storage, from, sourcePassword);
-            return new(true, null, await runner.SendScrubbedAsync<HostRestoreResult>(id, "host-restore", request, limit.Token));
+            try { return new(true, null, await runner.SendScrubbedAsync<HostRestoreResult>(id, "host-restore", request, limit.Token)); }
+            finally { await watch.CancelAsync(); }
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !token.IsCancellationRequested)
         {
             logger.LogWarning("Restoring app {App} on Runner {Runner} failed", appId, id);
+            if (exception is OperationCanceledException && watcher is { IsCompletedSuccessfully: true, Result: { } name }) return new(false, OfflineMessage(name), null);
             return new(false, exception is OperationCanceledException ? "The Runner did not finish the restore in time." : Scrub(exception.Message, storage, password, sourcePassword), null);
         }
         finally { ServerBackupRunner.OneAtATime.Release(); }
+    }
+
+    private static string OfflineMessage(string runnerName)
+        => $"That app's Runner ({runnerName}) is offline. Start it, or restore the app to another Runner.";
+
+    private async Task<string?> RunnerNameIfOfflineAsync(Guid runnerId, CancellationToken token)
+    {
+        var found = await db.Runners.AsNoTracking().Where(item => item.Id == runnerId)
+            .Select(item => new { item.Name, item.ConnectionId, item.LastHeartbeatAtUtc }).FirstOrDefaultAsync(token);
+        return found is null || !RunnerPresenceEvaluator.IsOnline(found.ConnectionId, found.LastHeartbeatAtUtc, DateTime.UtcNow) ? found?.Name ?? runnerId.ToString() : null;
+    }
+
+    private async Task<string?> WatchRunnerAsync(Guid runnerId, CancellationTokenSource limit, CancellationToken done)
+    {
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(presenceInterval, done);
+                var name = await RunnerNameIfOfflineAsync(runnerId, done);
+                if (name is null) continue;
+                await limit.CancelAsync();
+                return name;
+            }
+        }
+        catch (OperationCanceledException) { return null; }
     }
 
     public async Task<IReadOnlyList<ReplacementAppRestore>> RestoreReplacementAsync(Guid runnerId, Guid fromRunnerId, CancellationToken token)
