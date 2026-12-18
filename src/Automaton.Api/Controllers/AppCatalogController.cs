@@ -14,10 +14,13 @@ public class CatalogController(AppCatalogService catalog, AppCatalogInstallServi
     public async Task<ActionResult<CatalogResponse>> Get([FromQuery] CatalogQuery query, [FromQuery] bool refresh = false, CancellationToken cancellationToken = default) =>
         Ok(await catalog.GetAsync(GetUserId(), refresh, cancellationToken, query));
 
+    /// <summary>A private repository's read token travels in a header, never in the address, so it stays out of access logs.</summary>
+    private string? TokenHeader() => Request.Headers["X-Git-Access-Token"].FirstOrDefault() is { Length: > 0 } value ? value.Trim() : null;
+
     [HttpGet("resolve")]
     public async Task<ActionResult<GitAppSource>> Resolve([FromQuery] string url, CancellationToken cancellationToken)
     {
-        try { return Ok(await installer.ResolveUrlAsync(url, cancellationToken)); }
+        try { return Ok(await installer.ResolveUrlAsync(url, cancellationToken, TokenHeader())); }
         catch (ArgumentException exception) { return BadRequest(new { message = exception.Message }); }
     }
 
@@ -25,7 +28,7 @@ public class CatalogController(AppCatalogService catalog, AppCatalogInstallServi
     public async Task<ActionResult<CatalogInstallSourceModel>> InstallSource(
         [FromQuery] string repo, [FromQuery] string commit, [FromQuery] string? folder, CancellationToken cancellationToken)
     {
-        try { return Ok(await installer.GetSourceAsync(AppCatalogInstallService.Validate(repo, folder, commit), cancellationToken)); }
+        try { return Ok(await installer.GetSourceAsync(AppCatalogInstallService.Validate(repo, folder, commit), cancellationToken, TokenHeader())); }
         catch (ArgumentException exception) { return BadRequest(new { message = exception.Message }); }
     }
 
