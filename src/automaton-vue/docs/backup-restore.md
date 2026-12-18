@@ -82,7 +82,7 @@ To move to a new server, install the same release there, copy a backup folder in
 
 ### Restore one app on its Runner
 
-A system administrator restores one app on the machine it runs on with `POST /api/admin/installation/backup-storage/apps/<app id>/restore` and a body such as `{"source": "local"}` (the default) or `{"source": "storage"}`. Optional `runnerId` picks the Runner when the app runs on several (otherwise its default one) and `fromRunnerId` the Runner whose off-site repository to read (default: the same Runner). The server sends the command to that Runner with the repository passwords; no app data passes through the server, and each call is recorded in the audit log. The Runner:
+A system administrator restores one app on the machine it runs on with `POST /api/admin/installation/backup-storage/apps/<app id>/restore` and a body such as `{"source": "local"}` (the default) or `{"source": "storage"}`. Optional `runnerId` picks the Runner when the app runs on several (otherwise its default one) and `fromRunnerId` the Runner whose off-site repository to read (default: the same Runner). The server sends the command to that Runner with the repository passwords; no app data passes through the server, and each call is recorded in the audit log. The Runner: If the app's Runner is offline, the call answers at once with a message naming the Runner and holds no backup lock; a Runner that goes offline during the restore ends the call within a minute or so the same way.
 
 1. for `storage`, fetches the newest snapshot of the app from the bucket into its local repository (storage access is sent only to Runners a system administrator owns or allowed);
 2. pauses the app;
