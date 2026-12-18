@@ -18,5 +18,11 @@
 40018:POST api:/api/action-schedules EF Core; replayed on 0.2.231: text stored as text (201) or refused (400, 403), no delay
 40018:POST api:/api/action-schedules/{id}/enable Guid route id; replayed on 0.2.231: 404 for every probe, no delay
 40018:POST api:/api/action-schedules/{id}/disable Guid route id; replayed on 0.2.231: 404 for every probe, no delay
+40018:POST api:/api/ApiKeys EF Core; replayed with a real app: 400 (expiresAt is a DateTime, bound before any query) for the benign value, AND 1=1 and AND 1=2, no delay
+40018:POST api:/api/Apps/{id}/fork EF Core; replayed with a real app: 400 (runnerId is a Guid, bound before any query) for the benign value, AND 1=1 and AND 1=2, no delay
+40018:POST api:/api/Apps/{id}/publish EF Core; replayed with a real app: 400 (executionRunnerId is a Guid, bound before any query) for the benign value, AND 1=1 and AND 1=2, no delay
+40018:POST api:/api/Apps/{id}/screenshots EF Core; replayed with a real app: 400 "File content is not a valid image" for the benign, AND 1=1 and AND 1=2 file text, no delay
+40018:POST api:/api/Apps/{id}/upload-background EF Core; replayed with a real app: 400 "File content is not a valid image" for the benign, AND 1=1 and AND 1=2 file text, no delay
+40018:POST api:/api/GitHub/repositories GitHub API call, no database query; replayed: identical 500 for the benign, AND 1=1 and AND 1=2 description (test user has no GitHub token), no delay
 # 6 (path traversal) false positive: category is only a database equality filter in PublicMarketplaceCatalogQuery.cs, never part of a file path.
 6:GET api:/api/public/marketplace/apps?category database equality filter in PublicMarketplaceCatalogQuery.cs; no file access
