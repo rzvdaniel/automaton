@@ -349,6 +349,7 @@ internal static class ApiMessagingRegistration
     {
         var configurationManager = applicationBuilder.Configuration;
         services.AddHttpClient();
+        services.AddHttpClient(AppCatalogInstallService.ClientName).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         services.AddHttpClient(nameof(HostedRunnerBrokerProvisioner))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         services.AddHttpClient<ICloudflareTurnstileService, CloudflareTurnstileService>();

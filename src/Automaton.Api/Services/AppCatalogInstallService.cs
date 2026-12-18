@@ -13,7 +13,7 @@ using Microsoft.Extensions.FileSystemGlobbing;
 namespace Automaton.Api.Services;
 
 /// <summary>
-/// Installs an app from a public GitHub repository at one pinned commit: a catalog entry or a pasted Git URL.
+/// Installs an app from a GitHub repository (public, or private with the owner's read-only token) at one pinned commit: a catalog entry or a pasted Git URL.
 /// The files are fetched on the server (never on the browser), only from github.com, and written as the installing
 /// user's own app; permissions are not granted here.
 /// </summary>
@@ -26,8 +26,13 @@ public sealed partial class AppCatalogInstallService(
     Services.Interfaces.IAuditEventService auditEventService,
     IHttpClientFactory httpClientFactory,
     IConfiguration configuration,
-    AppCatalogService catalog)
+    AppCatalogService catalog,
+    AppSecretService? secrets = null)
 {
+    public const string TokenSecretName = "GIT_ACCESS_TOKEN";
+    public const string ClientName = "github-source";
+    private const string NotFoundMessage = "GitHub could not find that repository, branch or commit: not found, or the token has no read access.";
+
     private Guid UserId => userContextService.GetUserId();
 
     [GeneratedRegex(@"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")]
@@ -51,30 +56,34 @@ public sealed partial class AppCatalogInstallService(
         string.IsNullOrEmpty(folder) || (folder.Length <= 300 && FolderPattern().IsMatch(folder) && !folder.Split('/').Any(part => part is "." or ".."));
 
     /// <summary>Turns a pasted https://github.com/owner/repo[/tree/ref[/folder]] URL into a pinned source.</summary>
-    public async Task<GitAppSource> ResolveUrlAsync(string url, CancellationToken cancellationToken)
+    public async Task<GitAppSource> ResolveUrlAsync(string url, CancellationToken cancellationToken, string? token = null)
     {
         var match = GitUrlPattern().Match((url ?? "").Trim());
         if (!match.Success)
-            throw new ArgumentException("Paste a public GitHub repository address such as https://github.com/owner/name.");
+            throw new ArgumentException("Paste a GitHub repository address such as https://github.com/owner/name.");
         var repo = $"{match.Groups[1].Value}/{match.Groups[2].Value}";
         var folder = match.Groups[4].Success ? match.Groups[4].Value : "";
         if (!IsValidFolder(folder)) throw new ArgumentException("That folder name is not valid.");
         var reference = match.Groups[3].Success ? match.Groups[3].Value : "HEAD";
-
-        using var client = Client();
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"{Base("Catalog:ApiBaseUrl", "https://api.github.com")}/repos/{repo}/commits/{Uri.EscapeDataString(reference)}");
-        request.Headers.TryAddWithoutValidation("Accept", "application/vnd.github.sha");
-        using var response = await client.SendAsync(request, cancellationToken);
-        if (!response.IsSuccessStatusCode)
-            throw new ArgumentException("GitHub could not find that repository or branch. Only public repositories can be installed.");
-        var commit = (await response.Content.ReadAsStringAsync(cancellationToken)).Trim();
-        if (!CommitPattern().IsMatch(commit)) throw new ArgumentException("GitHub did not return a commit for that address.");
-        return new GitAppSource(repo, folder, commit);
+        return new GitAppSource(repo, folder, await ResolveCommitAsync(repo, reference, token, cancellationToken));
     }
 
-    public async Task<CatalogInstallSourceModel> GetSourceAsync(GitAppSource source, CancellationToken cancellationToken)
+    /// <summary>The commit a branch, tag or HEAD points to now.</summary>
+    public async Task<string> ResolveCommitAsync(string repo, string reference, string? token, CancellationToken cancellationToken)
     {
-        using var package = await DownloadAsync(source, cancellationToken);
+        if (!RepoPattern().IsMatch(repo ?? "")) throw new ArgumentException("The repository must be a GitHub owner/name.");
+        using var response = await SendAsync(
+            $"{Base("Catalog:ApiBaseUrl", "https://api.github.com")}/repos/{repo}/commits/{Uri.EscapeDataString(reference)}",
+            "application/vnd.github.sha", token, HttpCompletionOption.ResponseContentRead, cancellationToken);
+        if (!response.IsSuccessStatusCode) throw new ArgumentException(NotFoundMessage);
+        var commit = (await response.Content.ReadAsStringAsync(cancellationToken)).Trim();
+        if (!CommitPattern().IsMatch(commit)) throw new ArgumentException("GitHub did not return a commit for that address.");
+        return commit;
+    }
+
+    public async Task<CatalogInstallSourceModel> GetSourceAsync(GitAppSource source, CancellationToken cancellationToken, string? token = null)
+    {
+        using var package = await DownloadAsync(source, cancellationToken, token);
         var manifest = ReadManifest(package, source);
         return new CatalogInstallSourceModel
         {
@@ -102,8 +111,8 @@ public sealed partial class AppCatalogInstallService(
 
     public async Task<AppModel> InstallAsync(CatalogInstallRequest request, CancellationToken cancellationToken)
     {
-        var source = Validated(request.Repo, request.Folder, request.Commit);
-        using var package = await DownloadAsync(source, cancellationToken);
+        var (source, token) = await SourceAndTokenAsync(request, cancellationToken);
+        using var package = await DownloadAsync(source, cancellationToken, token);
         var manifest = ReadManifest(package, source);
         var name = string.IsNullOrWhiteSpace(request.Name) ? manifest.Name : request.Name.Trim();
         if (name.Length > 200) name = name[..200];
@@ -143,6 +152,7 @@ public sealed partial class AppCatalogInstallService(
         try
         {
             await WriteSourceAsync(package, source, id, cancellationToken);
+            if (token is not null) await secrets!.SetAsync(id, UserId, TokenSecretName, token, cancellationToken);
         }
         catch
         {
@@ -178,28 +188,35 @@ public sealed partial class AppCatalogInstallService(
         return model;
     }
 
+    private async Task<(GitAppSource Source, string? Token)> SourceAndTokenAsync(CatalogInstallRequest request, CancellationToken cancellationToken)
+    {
+        var token = string.IsNullOrWhiteSpace(request.Token) ? null : request.Token.Trim();
+        if (token is not null && secrets is null) throw new InvalidOperationException("Secrets are not available.");
+        var commit = request.Commit;
+        if (string.IsNullOrWhiteSpace(commit) && !string.IsNullOrWhiteSpace(request.Branch))
+            commit = await ResolveCommitAsync(request.Repo, request.Branch.Trim(), token, cancellationToken);
+        return (Validated(request.Repo, request.Folder, commit), token);
+    }
+
     private static GitAppSource Validated(string repo, string? folder, string commit)
     {
         folder = (folder ?? "").Trim('/');
         if (!IsValidSource(repo ?? "", folder, commit ?? ""))
-            throw new ArgumentException("The source must be a public GitHub owner/name, an optional folder and a full 40-character commit.");
+            throw new ArgumentException("The source must be a GitHub owner/name, an optional folder and a full 40-character commit.");
         return new GitAppSource(repo!, folder, commit!);
     }
 
     public static GitAppSource Validate(string repo, string? folder, string commit) => Validated(repo, folder, commit);
 
-    internal async Task<ZipArchive> DownloadAsync(GitAppSource source, CancellationToken cancellationToken)
+    internal async Task<ZipArchive> DownloadAsync(GitAppSource source, CancellationToken cancellationToken, string? token = null)
     {
-        using var client = Client();
-        // A private source's token is used only for an app its own catalog lists at exactly this folder and commit.
-        var token = await catalog.TokenForAsync(source.Repo, source.Folder, source.Commit, cancellationToken);
-        using var request = token is null
-            ? new HttpRequestMessage(HttpMethod.Get, $"{Base("Catalog:ArchiveBaseUrl", "https://codeload.github.com")}/{source.Repo}/zip/{source.Commit}")
-            : new HttpRequestMessage(HttpMethod.Get, $"{Base("Catalog:ApiBaseUrl", "https://api.github.com")}/repos/{source.Repo}/zipball/{source.Commit}");
-        if (token is not null) request.Headers.TryAddWithoutValidation("Authorization", $"Bearer {token}");
-        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        if (!response.IsSuccessStatusCode)
-            throw new ArgumentException("GitHub could not provide that commit. Check that the repository is public or listed in a catalog source with a valid token.");
+        // A private catalog source's token is used only for an app its own catalog lists at exactly this folder and commit.
+        token ??= await catalog.TokenForAsync(source.Repo, source.Folder, source.Commit, cancellationToken);
+        var url = token is null
+            ? $"{Base("Catalog:ArchiveBaseUrl", "https://codeload.github.com")}/{source.Repo}/zip/{source.Commit}"
+            : $"{Base("Catalog:ApiBaseUrl", "https://api.github.com")}/repos/{source.Repo}/zipball/{source.Commit}";
+        using var response = await SendAsync(url, null, token, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        if (!response.IsSuccessStatusCode) throw new ArgumentException(NotFoundMessage);
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
         var buffer = new MemoryStream();
         var chunk = new byte[64 * 1024];
@@ -337,9 +354,33 @@ public sealed partial class AppCatalogInstallService(
     private const string ManifestFileName = "automaton.json";
     private const string AutomatonIgnoreFileName = ".automatonignore";
 
+    private const int MaxRedirects = 5;
+
+    /// <summary>Sends a GET and follows redirects by hand: the token goes only to the two configured GitHub hosts, never to the host a redirect names.</summary>
+    private async Task<HttpResponseMessage> SendAsync(string url, string? accept, string? token, HttpCompletionOption completion, CancellationToken cancellationToken)
+    {
+        var allowed = new[] { Base("Catalog:ApiBaseUrl", "https://api.github.com"), Base("Catalog:ArchiveBaseUrl", "https://codeload.github.com") }
+            .Select(value => new Uri(value).Authority).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        using var client = Client();
+        var current = new Uri(url);
+        for (var hop = 0; ; hop++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, current);
+            if (accept is not null) request.Headers.TryAddWithoutValidation("Accept", accept);
+            if (token is not null && allowed.Contains(current.Authority)) request.Headers.TryAddWithoutValidation("Authorization", $"Bearer {token}");
+            var response = await client.SendAsync(request, completion, cancellationToken);
+            var redirect = (int)response.StatusCode is 301 or 302 or 303 or 307 or 308 ? response.Headers.Location : null;
+            if (redirect is null) return response;
+            response.Dispose();
+            if (hop >= MaxRedirects) throw new ArgumentException("GitHub redirected too many times.");
+            current = redirect.IsAbsoluteUri ? redirect : new Uri(current, redirect);
+            if (current.Scheme != Uri.UriSchemeHttps && !allowed.Contains(current.Authority)) throw new ArgumentException("GitHub redirected to an address that is not allowed.");
+        }
+    }
+
     private HttpClient Client()
     {
-        var client = httpClientFactory.CreateClient();
+        var client = httpClientFactory.CreateClient(ClientName);
         client.Timeout = TimeSpan.FromSeconds(60);
         client.DefaultRequestHeaders.UserAgent.ParseAdd("Automaton-Server");
         return client;

@@ -170,6 +170,8 @@ git init -b main && git add . && git commit -m "First apps repository"
 
 Push it to GitHub, wait for the `Catalog` workflow to write `catalog.json`, then a system administrator adds the repository under **Apps → Catalog → Catalog sources**. Each app folder needs `name` and `summary` in its `automaton.json`. Installing makes the installer's own copy; permissions are never granted by the catalog. The format is under [Catalog files](#catalog-files).
 
+**Install from a private repository.** `POST /api/catalog/install` with `repo`, `folder`, a `commit` (or a `branch`) and a `token` installs an app from a private GitHub repository, with no zip upload and no 50 MiB limit. Use a fine-grained, read-only token limited to that one repository. The token is saved as the app's secret `GIT_ACCESS_TOKEN` (shown by name only) and is sent only to GitHub; an app update reads that secret and deploys the newest commit. A repository that is missing, or that the token cannot read, gives "not found, or the token has no read access". The tools for AI assistants come separately.
+
 ## Common errors
 
 - **Build fails with "No space left on device".** The build container's `/tmp` is a few tens of MB. Unpack and cache inside the app folder and point `HOME` and `TMPDIR` there.

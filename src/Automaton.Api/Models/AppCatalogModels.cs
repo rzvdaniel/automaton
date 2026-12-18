@@ -87,6 +87,10 @@ public sealed class CatalogInstallRequest
     public string Commit { get; set; } = string.Empty;
     public string? Name { get; set; }
     public Guid? RunnerId { get; set; }
+    /// <summary>A branch to install the newest commit of, when no commit is given.</summary>
+    public string? Branch { get; set; }
+    /// <summary>A read-only GitHub token for a private repository; stored as the app's secret GIT_ACCESS_TOKEN, never returned.</summary>
+    public string? Token { get; set; }
 }
 
 /// <summary>A catalog source as an administrator sees it. The token is never returned, only whether one is saved.</summary>
