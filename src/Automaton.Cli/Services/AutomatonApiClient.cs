@@ -646,6 +646,8 @@ public class AutomatonApiClient : IDisposable
         string? targetSlug = null,
         CancellationToken ct = default)
     {
+        DeployPackageSizeCheck.EnsureWithinLimit(zipStream);
+        var packageBytes = GetPackageBytes(zipStream);
         using var content = new MultipartFormDataContent();
         var streamContent = new StreamContent(zipStream);
         streamContent.Headers.ContentType = new MediaTypeHeaderValue("application/zip");
@@ -662,7 +664,7 @@ public class AutomatonApiClient : IDisposable
         // instead of a connection reset in the middle of the upload. The body is never sent twice.
         request.Headers.ExpectContinue = true;
 
-        using var resp = await SendUploadRequestAsync(request, url, zipStream, correlationId, ct);
+        using var resp = await SendUploadRequestAsync(request, url, packageBytes, correlationId, ct);
         return await WaitForDeploymentResultAsync(appId, resp, ct);
     }
 
@@ -678,7 +680,7 @@ public class AutomatonApiClient : IDisposable
     private async Task<HttpResponseMessage> SendUploadRequestAsync(
         HttpRequestMessage request,
         string url,
-        Stream zipStream,
+        long? packageBytes,
         string correlationId,
         CancellationToken cancellationToken)
     {
@@ -689,7 +691,6 @@ public class AutomatonApiClient : IDisposable
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
         {
             if (cancellationToken.IsCancellationRequested) throw;
-            var packageBytes = GetPackageBytes(zipStream);
             throw new CliHttpRequestException(
                 BuildUploadDiagnostic(_http.BaseAddress, url, packageBytes, correlationId, ex),
                 correlationId, ex);

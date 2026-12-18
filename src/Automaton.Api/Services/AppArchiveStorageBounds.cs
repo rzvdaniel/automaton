@@ -6,7 +6,7 @@ namespace Automaton.Api.Services;
 
 internal static class AppArchiveStorageBounds
 {
-    public const long MaximumUploadBytes = 50L * 1024 * 1024;
+    public const long MaximumUploadBytes = Automaton.Core.Models.DeployPackageLimits.MaximumUploadBytes;
     public const long MaximumExpandedBytes = 200L * 1024 * 1024;
     public const int MaximumEntries = 10_000;
 
