@@ -12,7 +12,7 @@ public sealed record ReplacementAppRestore(Guid AppId, bool Restored, string? Er
 public sealed record AppRestoreOutcome(bool Accepted, string? Error, HostRestoreResult? Result);
 
 /// <summary>Asks the Runner that runs an app to restore that app's data from its own local backups or from the off-site repository, with the repository passwords the server keeps.</summary>
-public sealed class AppRestoreRunner(ApplicationDbContext db, BackupStorageSettings settings, IRunnerActionCommands runner, ILogger<AppRestoreRunner> logger, TimeSpan? presenceCheckInterval = null)
+public sealed class AppRestoreRunner(ApplicationDbContext db, BackupStorageSettings settings, IRunnerActionCommands runner, IServiceScopeFactory scopes, ILogger<AppRestoreRunner> logger, TimeSpan? presenceCheckInterval = null)
 {
     private readonly TimeSpan presenceInterval = presenceCheckInterval ?? TimeSpan.FromSeconds(30);
 
@@ -26,14 +26,9 @@ public sealed class AppRestoreRunner(ApplicationDbContext db, BackupStorageSetti
         if (target is not { } id) return new(false, "That app does not run on a Runner.", null);
         if (!await db.AppDeploymentTargets.AnyAsync(item => item.WebAppId == appId && item.ExecutionRunnerId == id, token))
             return new(false, "That app does not run on that Runner.", null);
-        BackupStorageAccess? storage = null;
-        if (source == AppRestoreSource.Storage)
-        {
-            storage = (await settings.GetAccessAsync(token))?.Access;
-            if (storage is null) return new(false, "No backup storage is set.", null);
-            if (!await settings.MayReceiveStorageAsync(id, token)) return new(false, "The storage access is sent only to Runners a system administrator owns or allowed.", null);
-        }
-        var runnerName = await RunnerNameIfOfflineAsync(id, token);
+        var (storage, refusal) = await StorageForAsync(id, source, token);
+        if (refusal is not null) return new(false, refusal, null);
+        var runnerName = await RunnerNameIfOfflineAsync(db, id, token);
         if (runnerName is not null) return new(false, OfflineMessage(runnerName), null);
         if (!await ServerBackupRunner.OneAtATime.WaitAsync(0, token)) return new(false, "A backup or restore is already running.", null);
         var password = "";
@@ -61,12 +56,21 @@ public sealed class AppRestoreRunner(ApplicationDbContext db, BackupStorageSetti
         finally { ServerBackupRunner.OneAtATime.Release(); }
     }
 
+    private async Task<(BackupStorageAccess? Storage, string? Refusal)> StorageForAsync(Guid id, AppRestoreSource source, CancellationToken token)
+    {
+        if (source != AppRestoreSource.Storage) return (null, null);
+        var storage = (await settings.GetAccessAsync(token))?.Access;
+        if (storage is null) return (null, "No backup storage is set.");
+        if (!await settings.MayReceiveStorageAsync(id, token)) return (null, "The storage access is sent only to Runners a system administrator owns or allowed.");
+        return (storage, null);
+    }
+
     private static string OfflineMessage(string runnerName)
         => $"That app's Runner ({runnerName}) is offline. Start it, or restore the app to another Runner.";
 
-    private async Task<string?> RunnerNameIfOfflineAsync(Guid runnerId, CancellationToken token)
+    private async Task<string?> RunnerNameIfOfflineAsync(ApplicationDbContext context, Guid runnerId, CancellationToken token)
     {
-        var found = await db.Runners.AsNoTracking().Where(item => item.Id == runnerId)
+        var found = await context.Runners.AsNoTracking().Where(item => item.Id == runnerId)
             .Select(item => new { item.Name, item.ConnectionId, item.LastHeartbeatAtUtc }).FirstOrDefaultAsync(token);
         return found is null || !RunnerPresenceEvaluator.IsOnline(found.ConnectionId, found.LastHeartbeatAtUtc, DateTime.UtcNow) ? found?.Name ?? runnerId.ToString() : null;
     }
@@ -78,7 +82,9 @@ public sealed class AppRestoreRunner(ApplicationDbContext db, BackupStorageSetti
             while (true)
             {
                 await Task.Delay(presenceInterval, done);
-                var name = await RunnerNameIfOfflineAsync(runnerId, done);
+                // The request's own context is busy with the Runner call, so the check uses a context of its own.
+                using var scope = scopes.CreateScope();
+                var name = await RunnerNameIfOfflineAsync(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(), runnerId, done);
                 if (name is null) continue;
                 await limit.CancelAsync();
                 return name;

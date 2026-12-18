@@ -56,8 +56,11 @@ public sealed class ServerBackupTests
         return (new ServerBackupRunner(db, settings, fake, store, configuration, NullLogger<ServerBackupRunner>.Instance), settings, fake, store, db);
     }
 
+    private static IServiceScopeFactory Scopes(Automaton.Api.Data.ApplicationDbContext db)
+        => new ServiceCollection().AddSingleton(db).BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
+
     private static AppRestoreRunner Restorer(Automaton.Api.Data.ApplicationDbContext db, BackupStorageSettings settings, FakeRunner fake)
-        => new(db, settings, fake, NullLogger<AppRestoreRunner>.Instance);
+        => new(db, settings, fake, Scopes(db), NullLogger<AppRestoreRunner>.Instance);
 
     private static Guid AddApp(Automaton.Api.Data.ApplicationDbContext db)
     {
@@ -115,7 +118,7 @@ public sealed class ServerBackupTests
         {
             db.Runners.Single().LastHeartbeatAtUtc = DateTime.UtcNow.AddHours(-1);
             db.SaveChanges();
-        }), NullLogger<AppRestoreRunner>.Instance, TimeSpan.FromMilliseconds(20));
+        }), Scopes(db), NullLogger<AppRestoreRunner>.Instance, TimeSpan.FromMilliseconds(20));
         var outcome = await restorer.RestoreAsync(appId, null, AppRestoreSource.Local, null, default).WaitAsync(TimeSpan.FromSeconds(30));
         Assert.Multiple(() =>
         {
