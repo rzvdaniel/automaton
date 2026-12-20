@@ -31,7 +31,8 @@ public sealed class AppMcpManager(
     RunnerService runners,
     ConfigurationService configuration,
     Microsoft.Extensions.Options.IOptions<Automaton.Api.Config.PublishedAppsConfig>? publishedApps = null,
-    StoredSourceDeploymentService? storedSource = null)
+    StoredSourceDeploymentService? storedSource = null,
+    AppCatalogUpdateService? updater = null)
 {
     public const long MaxDeployBytes = AppArchiveStorageBounds.MaximumUploadBytes;
     public const long MaxRequestBytes = MaxDeployBytes * 2 + 1024 * 1024;
@@ -146,6 +147,35 @@ public sealed class AppMcpManager(
             return await AfterInstallAsync(app.Id, app.Name, token);
         }
         catch (ArgumentException ex) { throw new McpUserException(ex.Message); }
+    }
+
+    public async Task<object> InstallFromGitAsync(string repo, string? folder, string? reference, string? name, CancellationToken token)
+    {
+        await RequireConfirmedEmailAsync(token);
+        var userId = users.GetUserId();
+        var request = new CatalogInstallRequest { Repo = repo, Folder = folder, Branch = string.IsNullOrWhiteSpace(reference) ? "HEAD" : reference, Name = name };
+        request.Token = await secrets.ReadUserSecretAsync(userId, AppCatalogInstallService.TokenSecretName, token);
+        try
+        {
+            var app = await installer.InstallAsync(request, token);
+            return await AfterInstallAsync(app.Id, app.Name, token);
+        }
+        catch (ArgumentException ex) { throw new McpUserException(ex.Message + $" For a private repository, save a read-only token as the secret {AppCatalogInstallService.TokenSecretName} under Settings → Secrets in Studio, then call again. The token never passes through MCP."); }
+    }
+
+    public async Task<object> UpdateFromGitAsync(Guid appId, CancellationToken token)
+    {
+        var userId = users.GetUserId();
+        if (!await authorization.CanUpdateAppAsync(appId, userId, token)) throw new McpUserException(AppMcpReader.NotFound);
+        await RequireConfirmedEmailAsync(token);
+        if (updater is null) throw new McpUserException("Updating from Git is not available.");
+        try
+        {
+            var accepted = await updater.UpdateAsync(appId, new AppCatalogUpdateRequest(), token);
+            return await WaitForOperationAsync(appId, userId, accepted.OperationId, token);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or UnauthorizedAccessException) { throw new McpUserException(ex.Message); }
+        catch (KeyNotFoundException) { throw new McpUserException(AppMcpReader.NotFound); }
     }
 
     /// <summary>Deploys the stored source of a just-installed app, or reports the required secrets it waits for.</summary>

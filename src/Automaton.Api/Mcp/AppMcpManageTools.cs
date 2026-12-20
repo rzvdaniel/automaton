@@ -52,6 +52,19 @@ public sealed class AppMcpManageTools(AppMcpManager manager)
         CancellationToken token = default)
         => Run(() => manager.InstallFromCatalogAsync(repo, folder, commit, name, token));
 
+    [McpServerTool(Name = "install_from_git", Destructive = false), Description("Install an app from a GitHub repository (public, or private with a read-only token), at the newest commit of a branch, then deploy it. There is no token argument: for a private repository the owner saves the token as the secret GIT_ACCESS_TOKEN under Settings → Secrets in Studio first; the result names any missing secret and the Studio link. Secret values never pass through MCP.")]
+    public Task<object> InstallFromGit(
+        [Description("Repository (owner/name)")] string repo,
+        [Description("Folder inside the repository; empty for the root")] string? folder = null,
+        [Description("Branch or tag; the default branch when empty")] string? reference = null,
+        [Description("A different name for the new app")] string? name = null,
+        CancellationToken token = default)
+        => Run(() => manager.InstallFromGitAsync(repo, folder, reference, name, token));
+
+    [McpServerTool(Name = "update_from_git", Destructive = false), Description("Update an app installed from Git to the newest commit and redeploy it, using the token secret GIT_ACCESS_TOKEN already saved on the app. The token is never passed or returned.")]
+    public Task<object> UpdateFromGit([Description("The app id")] Guid appId, CancellationToken token = default)
+        => Run(() => manager.UpdateFromGitAsync(appId, token));
+
     [McpServerTool(Name = "app_guidance", ReadOnly = true), Description("The AI guidance files the CLI writes with 'automaton new': how an Automaton app is built, automaton.json and its rules.")]
     public Task<object> AppGuidance(CancellationToken token = default) => Run(() => manager.GuidanceAsync(token));
 
