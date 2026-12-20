@@ -1,5 +1,7 @@
 using System.Reflection;
 using Automaton.Api.Mcp;
+using Automaton.Api.Data;
+using Microsoft.Extensions.Configuration;
 using Automaton.Api.Services;
 using Microsoft.AspNetCore.DataProtection;
 using ModelContextProtocol.Server;
@@ -58,5 +60,67 @@ public class AppMcpGitToolsTests
         var failure = Assert.ThrowsAsync<McpUserException>(() => manager.UpdateFromGitAsync(appId, default));
 
         Assert.That(failure!.Message, Is.EqualTo(AppMcpReader.NotFound));
+    }
+
+    [Test]
+    public async Task InstallFromGit_APrivateRepoWithoutTheUserSecret_NamesGitAccessToken_AndSendsNoAuthorization()
+    {
+        var seen = new List<string?>();
+        var (manager, _, _) = Build(request => { seen.Add(request.Headers.Authorization?.ToString()); return new HttpResponseMessage(System.Net.HttpStatusCode.NotFound); }, withSecret: false);
+
+        var failure = Assert.ThrowsAsync<McpUserException>(() => manager.InstallFromGitAsync("acme/priv", null, null, null, default));
+
+        Assert.That(failure!.Message, Does.Contain("GIT_ACCESS_TOKEN").And.Not.Contain(Token));
+        Assert.That(seen, Is.Not.Empty.And.All.Null);
+    }
+
+    [Test]
+    public async Task InstallFromGit_WithTheUserSecret_UsesItAgainstGitHub_AndNeverReturnsIt()
+    {
+        var seen = new List<string?>();
+        var (manager, _, db) = Build(request => { seen.Add(request.Headers.Authorization?.ToString()); return new HttpResponseMessage(System.Net.HttpStatusCode.NotFound); }, withSecret: true);
+
+        var failure = Assert.ThrowsAsync<McpUserException>(() => manager.InstallFromGitAsync("acme/priv", null, null, null, default));
+
+        Assert.That(seen, Is.Not.Empty.And.All.EqualTo("Bearer " + Token));
+        Assert.That(failure!.Message, Does.Not.Contain(Token));
+        Assert.That(System.Text.Json.JsonSerializer.Serialize(db.AuditEvents.ToList()), Does.Not.Contain(Token));
+    }
+
+    private static (AppMcpManager Manager, Guid User, ApplicationDbContext Db) Build(Func<HttpRequestMessage, HttpResponseMessage> respond, bool withSecret)
+    {
+        var db = AppAuthorizationTestData.CreateDbContext();
+        var user = Guid.NewGuid();
+        var appId = Guid.NewGuid();
+        AppAuthorizationTestData.SeedApp(db, appId, user, "app");
+        db.SaveChanges();
+        var protector = new DataProtectionSecretProtector(new EphemeralDataProtectionProvider());
+        var users = AppAuthorizationTestData.CreateUserContextService(user);
+        var audit = new SecretAuditLog(new AuditEventService(db, users, new Microsoft.AspNetCore.Http.HttpContextAccessor()), db);
+        var secrets = new AppSecretService(db, new SecretStore(db, protector), protector, new ResourceAuthorizationService(db, users), audit);
+        if (withSecret) secrets.SetAsync(appId, user, AppSecretScopes.User, AppCatalogInstallService.TokenSecretName, Token, null, default).GetAwaiter().GetResult();
+        var config = new Microsoft.Extensions.Configuration.ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Catalog:MinimumRefreshSeconds"] = "0" }).Build();
+        var factory = new Factory(new Stub(respond));
+        var catalog = new AppCatalogService(db, factory, config, Microsoft.Extensions.Logging.Abstractions.NullLogger<AppCatalogService>.Instance, new CatalogSourceStore(db, null!));
+        var installer = new AppCatalogInstallService(db, users, null!, null!, null!, null!, factory, config, catalog, secrets);
+        var manager = new AppMcpManager(null!, null!, null!, null!, secrets, catalog, installer, null!, db,
+            new ResourceAuthorizationService(db, users), users, new ConfirmedGuard(), null!, null!, null!);
+        return (manager, user, db);
+    }
+
+    private sealed class ConfirmedGuard : ConfirmedEmailGuardService
+    {
+        public ConfirmedGuard() : base(null!) { }
+        public override Task<bool> IsConfirmedAsync(Guid userId) => Task.FromResult(true);
+    }
+
+    private sealed class Stub(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => Task.FromResult(respond(request));
+    }
+
+    private sealed class Factory(HttpMessageHandler handler) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
     }
 }
