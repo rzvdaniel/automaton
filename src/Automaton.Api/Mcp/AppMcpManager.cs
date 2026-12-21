@@ -14,14 +14,14 @@ namespace Automaton.Api.Mcp;
 /// through the same services the CLI's API endpoints use, so the caller's rights are exactly the API key's. An app the
 /// caller cannot manage is "not found". Results carry no secret values, API keys or tokens.
 /// </summary>
-public sealed class AppMcpManager(
+public class AppMcpManager(
     AppsService apps,
     DeploymentOperationService deployments,
     AppSharingService sharing,
     AppPauseService pause,
     AppSecretService secrets,
     AppCatalogService catalog,
-    AppCatalogInstallService installer,
+    IGitAppInstaller installer,
     IAiGuidanceRuntimeService guidance,
     ApplicationDbContext db,
     ResourceAuthorizationService authorization,
@@ -32,7 +32,8 @@ public sealed class AppMcpManager(
     ConfigurationService configuration,
     Microsoft.Extensions.Options.IOptions<Automaton.Api.Config.PublishedAppsConfig>? publishedApps = null,
     StoredSourceDeploymentService? storedSource = null,
-    AppCatalogUpdateService? updater = null)
+    IGitAppUpdater? updater = null,
+    Automaton.Api.Services.Interfaces.IAuditEventService? audit = null)
 {
     public const long MaxDeployBytes = AppArchiveStorageBounds.MaximumUploadBytes;
     public const long MaxRequestBytes = MaxDeployBytes * 2 + 1024 * 1024;
@@ -158,6 +159,7 @@ public sealed class AppMcpManager(
         try
         {
             var app = await installer.InstallAsync(request, token);
+            await AuditAsync("install_from_git", app.Id, $"App '{app.Name}' was installed from {repo} through MCP", token);
             return await AfterInstallAsync(app.Id, app.Name, token);
         }
         catch (ArgumentException ex) { throw new McpUserException(ex.Message + $" For a private repository, save a read-only token as the secret {AppCatalogInstallService.TokenSecretName} under Settings → Secrets in Studio, then call again. The token never passes through MCP."); }
@@ -172,6 +174,7 @@ public sealed class AppMcpManager(
         try
         {
             var accepted = await updater.UpdateAsync(appId, new AppCatalogUpdateRequest(), token);
+            await AuditAsync("update_from_git", appId, "App was updated from Git through MCP", token);
             return await WaitForOperationAsync(appId, userId, accepted.OperationId, token);
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or UnauthorizedAccessException) { throw new McpUserException(ex.Message); }
@@ -232,7 +235,23 @@ public sealed class AppMcpManager(
         if (!files.Keys.Any(p => p.Replace('\\', '/') == "automaton.json")) throw new McpUserException("automaton.json is missing. Call app_guidance for the format.");
     }
 
-    private async Task<object> WaitForOperationAsync(Guid appId, Guid userId, Guid operationId, CancellationToken token)
+    private async Task AuditAsync(string tool, Guid appId, string message, CancellationToken token)
+    {
+        if (audit is null) return;
+        await audit.WriteAsync(new AuditEventWriteRequest
+        {
+            Action = Constants.AuditActions.InstalledFromSource,
+            EntityType = Constants.AuditEntityTypes.App,
+            EntityId = appId,
+            EventType = Constants.AuditEventTypes.AppInstalledFromSource,
+            Message = message,
+            Outcome = Constants.AuditOutcomes.Success,
+            ActorUserId = users.GetUserId(),
+            Metadata = new { Via = "mcp", Tool = tool },
+        });
+    }
+
+    internal virtual async Task<object> WaitForOperationAsync(Guid appId, Guid userId, Guid operationId, CancellationToken token)
     {
         var deadline = DateTime.UtcNow + Wait;
         DeploymentOperationResponse? operation = null;

@@ -27,7 +27,7 @@ public sealed partial class AppCatalogInstallService(
     IHttpClientFactory httpClientFactory,
     IConfiguration configuration,
     AppCatalogService catalog,
-    AppSecretService? secrets = null)
+    AppSecretService? secrets = null) : IGitAppInstaller
 {
     public const string TokenSecretName = "GIT_ACCESS_TOKEN";
     public const string ClientName = "github-source";

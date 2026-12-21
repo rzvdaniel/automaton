@@ -578,6 +578,8 @@ internal static class ApiAppCatalogRegistration
         services.AddScoped<CatalogSourceStore>();
         services.AddScoped<AppCatalogService>();
         services.AddScoped<AppCatalogInstallService>();
+        services.AddScoped<IGitAppInstaller>(sp => sp.GetRequiredService<AppCatalogInstallService>());
+        services.AddScoped<IGitAppUpdater>(sp => sp.GetRequiredService<AppCatalogUpdateService>());
         services.AddScoped<AppCatalogBackfillService>();
         services.AddScoped<AppCatalogUpdateService>();
         services.AddSupervisedHostedService<EssentialCatalogBootstrapService>();

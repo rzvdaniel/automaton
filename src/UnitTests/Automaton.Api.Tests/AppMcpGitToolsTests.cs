@@ -1,3 +1,4 @@
+using Automaton.Api.Models;
 using System.Reflection;
 using Automaton.Api.Mcp;
 using Automaton.Api.Data;
@@ -85,6 +86,97 @@ public class AppMcpGitToolsTests
         Assert.That(seen, Is.Not.Empty.And.All.EqualTo("Bearer " + Token));
         Assert.That(failure!.Message, Does.Not.Contain(Token));
         Assert.That(System.Text.Json.JsonSerializer.Serialize(db.AuditEvents.ToList()), Does.Not.Contain(Token));
+    }
+
+
+    [Test]
+    public async Task InstallFromGit_Succeeds_ListsTheMissingSecretByName_AuditsTheCall_AndNeverReturnsTheToken()
+    {
+        var f = BuildWithFakes(declareToken: true);
+
+        var result = await f.Manager.InstallFromGitAsync("acme/priv", "apps/x", "main", null, default);
+
+        var json = System.Text.Json.JsonSerializer.Serialize(result);
+        Assert.That(f.Installer.Requests.Single(), Has.Property("Repo").EqualTo("acme/priv").And.Property("Branch").EqualTo("main").And.Property("Token").EqualTo(Token));
+        Assert.That(json, Does.Contain("OPENAI_API_KEY").And.Contain("\"deployed\":false").And.Not.Contain(Token));
+        AssertAudited(f.Db, "install_from_git", f.AppId);
+    }
+
+    [Test]
+    public async Task UpdateFromGit_OnAnOwnedApp_RedeploysWithTheStoredSecret_AuditsTheCall_AndNeverReturnsTheToken()
+    {
+        var f = BuildWithFakes(declareToken: false);
+
+        var result = await f.Manager.UpdateFromGitAsync(f.AppId, default);
+
+        Assert.That(f.Updater.Updated, Is.EqualTo(new[] { f.AppId }));
+        Assert.That(f.Manager.Waited, Is.EqualTo(f.Updater.OperationId));
+        Assert.That(System.Text.Json.JsonSerializer.Serialize(result), Does.Contain("\"deployed\":true").And.Not.Contain(Token));
+        AssertAudited(f.Db, "update_from_git", f.AppId);
+    }
+
+    private static void AssertAudited(ApplicationDbContext db, string tool, Guid appId)
+    {
+        var events = db.AuditEvents.Where(e => e.EntityId == appId).ToList();
+        var serialized = System.Text.Json.JsonSerializer.Serialize(events);
+        Assert.That(serialized, Does.Contain(tool).And.Contain("mcp").And.Not.Contain(Token));
+    }
+
+    private static (RecordingManager Manager, FakeInstaller Installer, FakeUpdater Updater, ApplicationDbContext Db, Guid AppId) BuildWithFakes(bool declareToken)
+    {
+        var db = AppAuthorizationTestData.CreateDbContext();
+        var user = Guid.NewGuid();
+        var appId = Guid.NewGuid();
+        AppAuthorizationTestData.SeedApp(db, appId, user, "app");
+        db.WebApps.Single(a => a.Id == appId).ApplicationContractJson = Automaton.Core.Models.ApplicationContractSerialization.Serialize(new Automaton.Core.Models.ApplicationContract
+        {
+            Secrets = declareToken ? [new Automaton.Core.Models.ApplicationSecretDeclaration { Name = "OPENAI_API_KEY" }] : [],
+        });
+        db.SaveChanges();
+        var protector = new DataProtectionSecretProtector(new EphemeralDataProtectionProvider());
+        var users = AppAuthorizationTestData.CreateUserContextService(user);
+        var audit = new AuditEventService(db, users, new Microsoft.AspNetCore.Http.HttpContextAccessor());
+        var secrets = new AppSecretService(db, new SecretStore(db, protector), protector, new ResourceAuthorizationService(db, users), new SecretAuditLog(audit, db));
+        secrets.SetAsync(appId, user, AppSecretScopes.User, AppCatalogInstallService.TokenSecretName, Token, null, default).GetAwaiter().GetResult();
+        var installer = new FakeInstaller(appId);
+        var updater = new FakeUpdater();
+        var manager = new RecordingManager(secrets, installer, db, new ResourceAuthorizationService(db, users), users, updater, audit);
+        return (manager, installer, updater, db, appId);
+    }
+
+    private sealed class RecordingManager(AppSecretService secrets, IGitAppInstaller installer, ApplicationDbContext db, ResourceAuthorizationService authorization, UserContextService users, IGitAppUpdater updater, Automaton.Api.Services.Interfaces.IAuditEventService audit)
+        : AppMcpManager(null!, null!, null!, null!, secrets, null!, installer, null!, db, authorization, users, new ConfirmedGuard(), null!, null!, new ConfigurationService(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["AppConfig:WebsiteUrl"] = "https://studio.example.com" }).Build()), null, null, updater, audit)
+    {
+        public Guid Waited { get; private set; }
+
+        internal override Task<object> WaitForOperationAsync(Guid appId, Guid userId, Guid operationId, CancellationToken token)
+        {
+            Waited = operationId;
+            return Task.FromResult<object>(new { appId, deployed = true });
+        }
+    }
+
+    private sealed class FakeInstaller(Guid appId) : IGitAppInstaller
+    {
+        public List<CatalogInstallRequest> Requests { get; } = [];
+
+        public Task<Automaton.Api.Models.AppModel> InstallAsync(CatalogInstallRequest request, CancellationToken cancellationToken)
+        {
+            Requests.Add(request);
+            return Task.FromResult(new Automaton.Api.Models.AppModel { Id = appId, Name = "app" });
+        }
+    }
+
+    private sealed class FakeUpdater : IGitAppUpdater
+    {
+        public Guid OperationId { get; } = Guid.NewGuid();
+        public List<Guid> Updated { get; } = [];
+
+        public Task<Automaton.Api.Models.DeploymentOperationResponse> UpdateAsync(Guid appId, AppCatalogUpdateRequest request, CancellationToken cancellationToken)
+        {
+            Updated.Add(appId);
+            return Task.FromResult(new Automaton.Api.Models.DeploymentOperationResponse { OperationId = OperationId });
+        }
     }
 
     private static (AppMcpManager Manager, Guid User, ApplicationDbContext Db) Build(Func<HttpRequestMessage, HttpResponseMessage> respond, bool withSecret)
