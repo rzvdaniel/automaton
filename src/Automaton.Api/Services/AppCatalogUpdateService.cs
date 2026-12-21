@@ -66,7 +66,7 @@ public sealed class AppCatalogUpdateService(
     ILogger<AppCatalogUpdateService> logger,
     Services.Interfaces.IAuditEventService auditEventService,
     IMemoryCache cache,
-    AppSecretService? secrets = null)
+    AppSecretService? secrets = null) : IGitAppUpdater
 {
     // The Overview asks on every visit and the answer needs two downloads, so it is kept for a few minutes.
     private static readonly TimeSpan CacheFor = TimeSpan.FromMinutes(10);

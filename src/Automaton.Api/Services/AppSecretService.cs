@@ -399,6 +399,13 @@ public sealed class AppSecretService(
         return (await CurrentAsync(vaults.App, names, token)).ToDictionary(secret => secret.Name, secret => protector.Unprotect(secret.ProtectedValue), StringComparer.Ordinal);
     }
 
+    /// <summary>The caller's own user-vault secret by name, or null; the value stays on the server.</summary>
+    internal async Task<string?> ReadUserSecretAsync(Guid userId, string name, CancellationToken token)
+    {
+        var current = await CurrentAsync(new SecretOwner(SecretOwnerTypes.User, userId), [name], token);
+        return current.Count == 0 ? null : protector.Unprotect(current[0].ProtectedValue);
+    }
+
     private sealed record CurrentSecret(string Name, string ProtectedValue, int Version);
 
     /// <summary>The current, unrevoked, unexpired version of each secret of an owner, optionally by name.</summary>

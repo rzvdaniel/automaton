@@ -14,14 +14,14 @@ namespace Automaton.Api.Mcp;
 /// through the same services the CLI's API endpoints use, so the caller's rights are exactly the API key's. An app the
 /// caller cannot manage is "not found". Results carry no secret values, API keys or tokens.
 /// </summary>
-public sealed class AppMcpManager(
+public class AppMcpManager(
     AppsService apps,
     DeploymentOperationService deployments,
     AppSharingService sharing,
     AppPauseService pause,
     AppSecretService secrets,
     AppCatalogService catalog,
-    AppCatalogInstallService installer,
+    IGitAppInstaller installer,
     IAiGuidanceRuntimeService guidance,
     ApplicationDbContext db,
     ResourceAuthorizationService authorization,
@@ -31,7 +31,9 @@ public sealed class AppMcpManager(
     RunnerService runners,
     ConfigurationService configuration,
     Microsoft.Extensions.Options.IOptions<Automaton.Api.Config.PublishedAppsConfig>? publishedApps = null,
-    StoredSourceDeploymentService? storedSource = null)
+    StoredSourceDeploymentService? storedSource = null,
+    IGitAppUpdater? updater = null,
+    Automaton.Api.Services.Interfaces.IAuditEventService? audit = null)
 {
     public const long MaxDeployBytes = AppArchiveStorageBounds.MaximumUploadBytes;
     public const long MaxRequestBytes = MaxDeployBytes * 2 + 1024 * 1024;
@@ -148,6 +150,37 @@ public sealed class AppMcpManager(
         catch (ArgumentException ex) { throw new McpUserException(ex.Message); }
     }
 
+    public async Task<object> InstallFromGitAsync(string repo, string? folder, string? reference, string? name, CancellationToken token)
+    {
+        await RequireConfirmedEmailAsync(token);
+        var userId = users.GetUserId();
+        var request = new CatalogInstallRequest { Repo = repo, Folder = folder, Branch = string.IsNullOrWhiteSpace(reference) ? "HEAD" : reference, Name = name };
+        request.Token = await secrets.ReadUserSecretAsync(userId, AppCatalogInstallService.TokenSecretName, token);
+        try
+        {
+            var app = await installer.InstallAsync(request, token);
+            await AuditAsync("install_from_git", app.Id, $"App '{app.Name}' was installed from {repo} through MCP", token);
+            return await AfterInstallAsync(app.Id, app.Name, token);
+        }
+        catch (ArgumentException ex) { throw new McpUserException(ex.Message + $" For a private repository, save a read-only token as the secret {AppCatalogInstallService.TokenSecretName} under Settings → Secrets in Studio, then call again. The token never passes through MCP."); }
+    }
+
+    public async Task<object> UpdateFromGitAsync(Guid appId, CancellationToken token)
+    {
+        var userId = users.GetUserId();
+        if (!await authorization.CanUpdateAppAsync(appId, userId, token)) throw new McpUserException(AppMcpReader.NotFound);
+        await RequireConfirmedEmailAsync(token);
+        if (updater is null) throw new McpUserException("Updating from Git is not available.");
+        try
+        {
+            var accepted = await updater.UpdateAsync(appId, new AppCatalogUpdateRequest(), token);
+            await AuditAsync("update_from_git", appId, "App was updated from Git through MCP", token);
+            return await WaitForOperationAsync(appId, userId, accepted.OperationId, token);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or UnauthorizedAccessException) { throw new McpUserException(ex.Message); }
+        catch (KeyNotFoundException) { throw new McpUserException(AppMcpReader.NotFound); }
+    }
+
     /// <summary>Deploys the stored source of a just-installed app, or reports the required secrets it waits for.</summary>
     internal async Task<object> AfterInstallAsync(Guid appId, string name, CancellationToken token)
     {
@@ -202,7 +235,23 @@ public sealed class AppMcpManager(
         if (!files.Keys.Any(p => p.Replace('\\', '/') == "automaton.json")) throw new McpUserException("automaton.json is missing. Call app_guidance for the format.");
     }
 
-    private async Task<object> WaitForOperationAsync(Guid appId, Guid userId, Guid operationId, CancellationToken token)
+    private async Task AuditAsync(string tool, Guid appId, string message, CancellationToken token)
+    {
+        if (audit is null) return;
+        await audit.WriteAsync(new AuditEventWriteRequest
+        {
+            Action = Constants.AuditActions.InstalledFromSource,
+            EntityType = Constants.AuditEntityTypes.App,
+            EntityId = appId,
+            EventType = Constants.AuditEventTypes.AppInstalledFromSource,
+            Message = message,
+            Outcome = Constants.AuditOutcomes.Success,
+            ActorUserId = users.GetUserId(),
+            Metadata = new { Via = "mcp", Tool = tool },
+        });
+    }
+
+    internal virtual async Task<object> WaitForOperationAsync(Guid appId, Guid userId, Guid operationId, CancellationToken token)
     {
         var deadline = DateTime.UtcNow + Wait;
         DeploymentOperationResponse? operation = null;
