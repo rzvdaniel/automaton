@@ -73,6 +73,10 @@ public class RunnerService
 
     public Task<int> CloseStaleConnectionSessionsAsync(CancellationToken cancellationToken)
         => connectionSessionService.CloseStaleConnectionSessionsAsync(cancellationToken);
+    /// <summary>A Runner may see and change only itself; <paramref name="runnerKeyId"/> is null for everyone else.</summary>
+    public async Task<bool> IsOwnRunnerAsync(Guid? runnerKeyId, Guid runnerId, CancellationToken cancellationToken) =>
+        runnerKeyId is null || await dbContext.Runners.AnyAsync(runner => runner.Id == runnerId && runner.ApiKeyId == runnerKeyId, cancellationToken);
+
     public async Task Update(Guid id, UpdateRunnerRequest runner, CancellationToken cancellationToken)
     {
         // Check if user can update this runner (personal owner OR project member with Developer/Admin role)

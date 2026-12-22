@@ -1,5 +1,11 @@
+using System.Security.Claims;
 using Automaton.Api.Controllers;
+using Automaton.Api.Data;
+using Automaton.Api.Entities;
+using Automaton.Api.Models;
 using Automaton.Api.Services;
+using Automaton.Core.Enums;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using NUnit.Framework;
@@ -24,6 +30,42 @@ public sealed class RunnersControllerAccessTests
             .Put(Guid.NewGuid(), new Automaton.Api.Models.UpdateRunnerRequest { Name = "renamed" }, default);
 
         Assert.That(result, Is.TypeOf<ForbidResult>());
+    }
+
+    [TestCase(nameof(ApiKeyScope.Runner), false)]
+    [TestCase(nameof(ApiKeyScope.Developer), true)]
+    [TestCase(null, true)]
+    public async Task ARunnerSeesAndChangesOnlyItself_WhileItsOwnerMayAll(string? keyScope, bool mayAll)
+    {
+        var db = AppAuthorizationTestData.CreateDbContext();
+        Guid owner = Guid.NewGuid(), key = Guid.NewGuid();
+        var own = AddRunner(db, owner, "own", key);
+        var other = AddRunner(db, owner, "other", Guid.NewGuid());
+        await db.SaveChangesAsync();
+        var users = AppAuthorizationTestData.CreateUserContextService(owner);
+        var authorization = new ResourceAuthorizationService(db, users);
+        var sessions = new RunnerConnectionSessionService(db, null!, users);
+        var service = new RunnerService(db, users, authorization, null!, sessions, new RunnerQueryService(db, authorization, users, sessions), null!);
+        Claim[] claims = keyScope is null ? [] : [new("api_key_scope", keyScope), new("api_key_id", key.ToString())];
+        var controller = new RunnersController(service, Microsoft.Extensions.Options.Options.Create(new Automaton.Api.Config.HostedRunnerOptions()))
+        {
+            ControllerContext = new() { HttpContext = new DefaultHttpContext { User = new(new ClaimsIdentity(claims, "test")) } }
+        };
+
+        var listed = (IEnumerable<RunnerDetails>)((OkObjectResult)(await controller.Get(null, default)).Result!).Value!;
+        Assert.That(listed.Select(runner => runner.Id), Is.EquivalentTo(mayAll ? new[] { own, other } : [own]));
+        Assert.That((await controller.GetByName("own", default)).Result, Is.TypeOf<OkObjectResult>());
+        Assert.That((await controller.GetByName("other", default)).Result, mayAll ? Is.TypeOf<OkObjectResult>() : Is.TypeOf<NotFoundResult>());
+        Assert.That(await controller.Put(own, new Automaton.Api.Models.UpdateRunnerRequest { Name = "own" }, default), Is.TypeOf<NoContentResult>());
+        Assert.That(await controller.Put(other, new Automaton.Api.Models.UpdateRunnerRequest { Name = "renamed" }, default), mayAll ? Is.TypeOf<NoContentResult>() : Is.TypeOf<ForbidResult>());
+    }
+
+    private static Guid AddRunner(ApplicationDbContext db, Guid owner, string name, Guid keyId)
+    {
+        var runner = new Runner { Id = Guid.NewGuid(), Name = name, ApiKeyId = keyId, Purpose = RunnerPurposes.Managed, ApplicationProfile = RunnerApplicationProfiles.MachineManagement };
+        db.Runners.Add(runner);
+        db.RunnerUsers.Add(new RunnerUser { RunnerId = runner.Id, UserId = owner });
+        return runner.Id;
     }
 
     [TestCase("owner", true)]

@@ -23,7 +23,9 @@ public class RunnersController : BaseController
     [Authorize(Policy = "AllowApiKey")]
     public async Task<ActionResult<IEnumerable<RunnerDetails>>> Get([FromQuery] Guid? projectId, CancellationToken cancellationToken)
     {
-        var runners = (await runnersService.List(projectId, cancellationToken)).ToList();
+        var runners = new List<RunnerDetails>();
+        foreach (var runner in await runnersService.List(projectId, cancellationToken))
+            if (await runnersService.IsOwnRunnerAsync(RunnerKey.IdOf(User), runner.Id, cancellationToken)) runners.Add(runner);
         foreach (var runner in runners)
             runner.UpgradeAvailable = !string.IsNullOrEmpty(runner.InstallationId)
                 && !RunnerUpgradeService.IsCurrent(runner.ImageDigest, currentImage);
@@ -41,6 +43,7 @@ public class RunnersController : BaseController
     [Authorize(Policy = "AllowApiKey")]
     public async Task<IActionResult> Put(Guid id, Automaton.Api.Models.UpdateRunnerRequest runner, CancellationToken cancellationToken)
     {
+        if (!await runnersService.IsOwnRunnerAsync(RunnerKey.IdOf(User), id, cancellationToken)) return Forbid();
         try { await runnersService.Update(id, runner, cancellationToken); }
         catch (UnauthorizedAccessException) { return Forbid(); }
         catch (ArgumentException exception) { return BadRequest(new { message = exception.Message }); }
@@ -151,7 +154,7 @@ public class RunnersController : BaseController
     {
         var runner = await runnersService.GetByNameAsync(name, cancellationToken);
 
-        if (runner == null)
+        if (runner == null || !await runnersService.IsOwnRunnerAsync(RunnerKey.IdOf(User), runner.Id, cancellationToken))
         {
             return NotFound();
         }
