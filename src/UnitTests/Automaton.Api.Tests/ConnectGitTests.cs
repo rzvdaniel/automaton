@@ -150,8 +150,9 @@ public class ConnectGitTests
         Assert.That(await Read(rig.Owner, "acme/priv", null), Is.InstanceOf<Microsoft.AspNetCore.Mvc.BadRequestObjectResult>());
         Assert.That(await Read(Guid.NewGuid(), "acme/priv", rig.AppId), Is.InstanceOf<Microsoft.AspNetCore.Mvc.BadRequestObjectResult>());
         Assert.That(await Read(rig.Owner, "other/priv", rig.AppId), Is.InstanceOf<Microsoft.AspNetCore.Mvc.BadRequestObjectResult>());
-        Assert.That(await rig.UpdaterFor(rig.Owner).TokenForOwnRepositoryAsync(rig.AppId, "other/priv", default), Is.Null);
-        Assert.That(await rig.UpdaterFor(Guid.NewGuid()).TokenForOwnRepositoryAsync(rig.AppId, "acme/priv", default), Is.Null);
+        Assert.That(await rig.UpdaterFor(rig.Owner).TokenForOwnRepositoryAsync(rig.AppId, new("other/priv", "", First), default), Is.Null);
+        Assert.That(await rig.UpdaterFor(rig.Owner).TokenForOwnRepositoryAsync(rig.AppId, new("acme/priv", "secret-folder", First), default), Is.Null);
+        Assert.That(await rig.UpdaterFor(Guid.NewGuid()).TokenForOwnRepositoryAsync(rig.AppId, new("acme/priv", "", First), default), Is.Null);
     }
 
     [Test]

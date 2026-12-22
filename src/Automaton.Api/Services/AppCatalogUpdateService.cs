@@ -376,12 +376,12 @@ public sealed partial class AppCatalogUpdateService(
         return await secrets.ReadAppSecretAsync(appId, AppCatalogInstallService.TokenSecretName, cancellationToken);
     }
 
-    /// <summary>The app's saved token, only for someone who may update the app and only for the repository it was installed from; else null.</summary>
-    public async Task<string?> TokenForOwnRepositoryAsync(Guid appId, string repo, CancellationToken cancellationToken)
+    /// <summary>The app's saved token, only for someone who may update the app and only for the repository and folder it was installed from; else null.</summary>
+    public async Task<string?> TokenForOwnRepositoryAsync(Guid appId, GitAppSource source, CancellationToken cancellationToken)
     {
         if (!await authorizationService.CanUpdateAppAsync(appId, userContextService.GetUserId(), cancellationToken)) return null;
-        var own = await dbContext.WebApps.AsNoTracking().Where(app => app.Id == appId).Select(app => app.InstalledFromRepo).FirstOrDefaultAsync(cancellationToken);
-        return string.Equals(own, repo, StringComparison.OrdinalIgnoreCase) ? await StoredTokenAsync(appId, cancellationToken) : null;
+        var own = await dbContext.WebApps.AsNoTracking().Where(app => app.Id == appId).Select(app => new { app.InstalledFromRepo, app.InstalledFromFolder }).FirstOrDefaultAsync(cancellationToken);
+        return string.Equals(own?.InstalledFromRepo, source.Repo, StringComparison.OrdinalIgnoreCase) && (own?.InstalledFromFolder ?? "").Trim('/') == source.Folder ? await StoredTokenAsync(appId, cancellationToken) : null;
     }
 
     private static AppCatalogUpdateModel None(string? commit) => new(false, commit, null, null, false, [], [], []);

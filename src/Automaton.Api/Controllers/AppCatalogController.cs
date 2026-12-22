@@ -33,7 +33,7 @@ public class CatalogController(AppCatalogService catalog, AppCatalogInstallServi
         {
             var source = AppCatalogInstallService.Validate(repo, folder, commit);
             var token = TokenHeader() ?? await installer.PersonalTokenAsync(tokenSecret, cancellationToken);
-            if (token is null && appId is { } app) token = await updater.TokenForOwnRepositoryAsync(app, source.Repo, cancellationToken);
+            if (token is null && appId is { } app) token = await updater.TokenForOwnRepositoryAsync(app, source, cancellationToken);
             return Ok(await installer.GetSourceAsync(source, cancellationToken, token));
         }
         catch (ArgumentException exception) { return BadRequest(new { message = exception.Message }); }
