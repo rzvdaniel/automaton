@@ -76,7 +76,7 @@ async function inTurn(): Promise<{ accessToken: string }> {
 /** Signs out after a renewal in any tab has finished, so the sign-in that ends is the current one. */
 export async function endSession(): Promise<void> {
   const signOut = async () => {
-    await axios.post(tokenUrl('Logout'), {}, { withCredentials: true })
+    await axios.post(tokenUrl('Logout'), {}, { withCredentials: true, timeout: 30000 })
   }
   if (!navigator.locks) return signOut()
   let started = false

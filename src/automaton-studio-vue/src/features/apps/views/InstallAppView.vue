@@ -63,17 +63,17 @@ const missingRequired = computed(() => [
 onMounted(async () => {
   try {
     source.value = gitSource ? await appsService.getGitInstallSource(gitSource) : await appsService.getInstallSource(sourceId)
+    name.value = source.value.name
+    for (const item of manifest.value.settings ?? []) settings[item.name] = item.default ?? ''
+    for (const item of manifest.value.schedules ?? []) schedules[item.name] = true
+    if (!manifest.value.settings?.length && manifest.value.secrets?.length) tab.value = 'secrets'
+    else if (!manifest.value.settings?.length && !manifest.value.secrets?.length && ((manifest.value.permissions?.length ?? 0) > 0 || (manifest.value.schedules?.length ?? 0) > 0)) tab.value = 'access'
     try {
       runnerOptions.value = getDeploymentTargetRunnerOptions(await runnersService.list())
       runnerId.value = runnerOptions.value.find((option) => !option.disabled)?.value ?? null
     } catch {
       runnerOptions.value = []
     }
-    name.value = source.value.name
-    for (const item of manifest.value.settings ?? []) settings[item.name] = item.default ?? ''
-    for (const item of manifest.value.schedules ?? []) schedules[item.name] = true
-    if (!manifest.value.settings?.length && manifest.value.secrets?.length) tab.value = 'secrets'
-    else if (!manifest.value.settings?.length && !manifest.value.secrets?.length && ((manifest.value.permissions?.length ?? 0) > 0 || (manifest.value.schedules?.length ?? 0) > 0)) tab.value = 'access'
   } catch (failure) {
     loadError.value = message(failure, gitSource ? 'This app cannot be installed from that source.' : 'This app cannot be installed: it is not published, not forkable, or has no source.')
   }

@@ -178,6 +178,7 @@ public class PrivateRepoInstallTests
             var factory = new Factory(new Stub(request =>
             {
                 var path = request.RequestUri!.AbsolutePath;
+                if (path.Contains("/priv/") && request.Headers.Authorization is null) return new HttpResponseMessage(HttpStatusCode.NotFound);
                 if (!path.Contains("/commits/")) return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Zip()) };
                 asked.Add(path);
                 return Text(Commit);
@@ -203,6 +204,74 @@ public class PrivateRepoInstallTests
             Assert.That(asked, Has.Count.EqualTo(2).And.All.EndsWith(expected));
         }
         finally { Directory.Delete(root, true); }
+    }
+
+    [TestCase("acme/pub", HttpStatusCode.OK, false, true)]
+    [TestCase("acme/priv", HttpStatusCode.NotFound, true, true)]
+    [TestCase("acme/pub", HttpStatusCode.TooManyRequests, false, false)]
+    [TestCase("acme/pub", HttpStatusCode.BadGateway, false, false)]
+    public async Task AnInstall_UsesAndSavesTheNamedToken_OnlyWhenGitHubDoesNotFindTheRepositoryWithoutIt(string repo, HttpStatusCode withoutToken, bool saved, bool installs)
+    {
+        var root = Directory.CreateTempSubdirectory("automaton-token-").FullName;
+        try
+        {
+            var (db, secrets, user, _) = Seeded();
+            await secrets.SetPersonalAsync(user, AppCatalogInstallService.TokenSecretName, Token, null, default);
+            var runner = new Runner
+            {
+                Id = Guid.NewGuid(), Name = "main", Purpose = RunnerPurposes.Managed, ApplicationProfile = RunnerApplicationProfiles.MachineManagement,
+                CapabilitiesJson = RunnerCapabilities.Serialize(RunnerCapabilities.DefaultsForPurpose(RunnerPurposes.Managed), RunnerPurposes.Managed), Status = "Online"
+            };
+            db.Runners.Add(runner);
+            db.RunnerUsers.Add(new RunnerUser { RunnerId = runner.Id, UserId = user });
+            await db.SaveChangesAsync();
+            var tokens = new List<string?>();
+            var factory = new Factory(new Stub(request =>
+            {
+                tokens.Add(request.Headers.Authorization?.Parameter);
+                return request.Headers.Authorization is null && withoutToken != HttpStatusCode.OK
+                    ? new HttpResponseMessage(withoutToken) : new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Zip()) };
+            }));
+            var config = new ConfigurationBuilder().Build();
+            var users = AppAuthorizationTestData.CreateUserContextService(user);
+            var storage = new AppFileStorageService(new TestWebHostEnvironment { ContentRootPath = root, WebRootPath = root }, Microsoft.Extensions.Options.Options.Create(new AppFileRuleBaselineOptions()));
+            var catalog = new AppCatalogService(db, new Factory(new Stub(_ => new HttpResponseMessage(HttpStatusCode.NotFound))), config, NullLogger<AppCatalogService>.Instance, new CatalogSourceStore(db, null!));
+            var installer = new AppCatalogInstallService(db, users, storage, new AppRunnerAssignmentPolicy(db, new AppRunnerAuthorizationPolicy(db, new ResourceAuthorizationService(db, users)), null!),
+                new RecentActivityService(db, users), new AuditEventService(db, users, new HttpContextAccessor()), factory, config, catalog, secrets);
+            var request = new CatalogInstallRequest { Repo = repo, Commit = Commit, TokenSecret = AppCatalogInstallService.TokenSecretName };
+
+            if (!installs) Assert.ThrowsAsync<ArgumentException>(() => installer.InstallAsync(request, default));
+            else Assert.That(await secrets.ReadAppSecretAsync((await installer.InstallAsync(request, default)).Id, AppCatalogInstallService.TokenSecretName, default), Is.EqualTo(saved ? Token : null));
+
+            Assert.That(tokens, Is.EqualTo(saved ? new[] { null, Token } : new string?[] { null }));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [TestCase(true, false, false, TestName = "TheRepositoryToken_TheAppDoesNotGet_RestartsNothing")]
+    [TestCase(true, true, true, TestName = "TheRepositoryToken_TheAppAsksFor_RestartsIt")]
+    [TestCase(false, false, true, TestName = "TheSameName_OnAnUploadedApp_RestartsIt")]
+    public async Task TokenRestart(bool fromGit, bool declared, bool expected)
+    {
+        var (db, _, user, appId) = Seeded();
+        var app = await db.WebApps.SingleAsync(x => x.Id == appId);
+        if (fromGit) app.InstalledFromRepo = "acme/priv";
+        app.ApplicationContractJson = JsonSerializer.Serialize(new { secrets = declared ? new[] { new { name = AppCatalogInstallService.TokenSecretName } } : [] });
+        await db.SaveChangesAsync();
+        var restarts = new Restarts();
+        var protector = new DataProtectionSecretProtector(new EphemeralDataProtectionProvider());
+        var secrets = new AppSecretService(db, new SecretStore(db, protector), protector, new ResourceAuthorizationService(db, AppAuthorizationTestData.CreateUserContextService(user)), restarts: restarts);
+
+        await secrets.SetAsync(appId, user, AppCatalogInstallService.TokenSecretName, Token, default);
+        await secrets.SetAsync(appId, user, "OTHER_KEY", "other", default);
+
+        Assert.That(restarts.Names, Is.EqualTo(expected ? new[] { AppCatalogInstallService.TokenSecretName, "OTHER_KEY" } : ["OTHER_KEY"]));
+    }
+
+    private sealed class Restarts : IAppSecretRestartScheduler
+    {
+        public List<string> Names { get; } = [];
+        public void SecretChanged(Guid appId, Guid userId, string name) => Names.Add(name);
     }
 
     [Test]

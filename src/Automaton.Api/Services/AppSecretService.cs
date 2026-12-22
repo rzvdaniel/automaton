@@ -105,7 +105,7 @@ public sealed class AppSecretService(
         }
         await db.SaveChangesAsync(token);
         if (auditLog is not null) await auditLog.ChangedAsync(owner, appId, userId, name, created.Version, token);
-        if (scope == AppSecretScopes.App) restarts?.SecretChanged(appId, userId, name);
+        await RestartAsync(appId, userId, scope, name, token);
         return new(name, created.Version, DateTime.UtcNow, scope, description);
     }
 
@@ -138,9 +138,22 @@ public sealed class AppSecretService(
         db.SecretDefinitions.Remove(definition);
         await db.SaveChangesAsync(token);
         if (auditLog is not null) await auditLog.ChangedAsync(owner, appId, userId, name, null, token);
-        if (scope == AppSecretScopes.App) restarts?.SecretChanged(appId, userId, name);
+        await RestartAsync(appId, userId, scope, name, token);
         return true;
     }
+
+    private async Task RestartAsync(Guid appId, Guid userId, string scope, string name, CancellationToken token)
+    {
+        if (restarts is null || scope != AppSecretScopes.App) return;
+        if (name == AppCatalogInstallService.TokenSecretName && await WithheldAsync(appId, await ContractAsync(appId, token), token) is not null) return;
+        restarts.SecretChanged(appId, userId, name);
+    }
+
+    /// <summary>The repository token's name when the app's own code does not get it: a Git install that does not ask for it by name.</summary>
+    private async Task<string?> WithheldAsync(Guid appId, ApplicationContract contract, CancellationToken token) =>
+        await IsGitInstallAsync(appId, token)
+            && !(contract.Secrets ?? []).Any(declaration => declaration.Name == AppCatalogInstallService.TokenSecretName)
+                ? AppCatalogInstallService.TokenSecretName : null;
 
     /// <summary>For each declaration, whether a value is available to the app and from which scope.</summary>
     public async Task<IReadOnlyList<AppSecretStatus>> StatusAsync(Guid appId, Guid userId,
@@ -219,9 +232,7 @@ public sealed class AppSecretService(
         var delivered = new List<SecretDelivery>();
         var contract = await ContractAsync(appId, token);
         // The server reads a private repository with this token; the app's own code must not get it unless it asks by name.
-        var withheld = await IsGitInstallAsync(appId, token)
-            && !(contract.Secrets ?? []).Any(declaration => declaration.Name == AppCatalogInstallService.TokenSecretName)
-                ? AppCatalogInstallService.TokenSecretName : null;
+        var withheld = await WithheldAsync(appId, contract, token);
         foreach (var secret in await CurrentAsync(vaults.App, null, token))
         {
             if (secret.Name == withheld) continue;
