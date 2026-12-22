@@ -62,6 +62,8 @@ public class RuntimeCookieService
     private static readonly TimeSpan SessionCookieLifetime = TimeSpan.FromDays(30);
     private static readonly TimeSpan RenewAfter = TimeSpan.FromDays(1);
     private const string CurrentTokenVersion = "1";
+    // An older server does not check the sign-in, so after a rollback it must refuse these long cookies.
+    private const string SessionTokenVersion = "2";
 
     private readonly IDataProtector dataProtector;
     private readonly PublishedAppsConfig publishedAppsConfig;
@@ -85,7 +87,7 @@ public class RuntimeCookieService
             appId,
             RuntimeCookieConstants.AccessScope,
             expiresAtUtc,
-            CurrentTokenVersion,
+            sessionId is null ? CurrentTokenVersion : SessionTokenVersion,
             sessionId);
 
         return dataProtector.Protect(JsonSerializer.Serialize(payload));
@@ -107,7 +109,7 @@ public class RuntimeCookieService
                 payload.UserId == Guid.Empty ||
                 payload.ExpiresAtUtc <= DateTimeOffset.UtcNow ||
                 !string.Equals(payload.AccessScope, RuntimeCookieConstants.AccessScope, StringComparison.Ordinal) ||
-                !string.Equals(payload.TokenVersion, CurrentTokenVersion, StringComparison.Ordinal))
+                !string.Equals(payload.TokenVersion, payload.SessionId is null ? CurrentTokenVersion : SessionTokenVersion, StringComparison.Ordinal))
             {
                 return RuntimeCookieValidationResult.Invalid();
             }

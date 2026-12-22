@@ -47,6 +47,17 @@ public class RuntimeCookieServiceTests
     }
 
     [Test]
+    public void ACookieOfASignIn_HasAVersionAnOlderServerRefuses()
+    {
+        var provider = DataProtectionProvider.Create(Directory.CreateTempSubdirectory("automaton-runtime-cookie-version-"));
+        var cookie = CreateService(provider: provider).CreateRuntimeCookie(Guid.NewGuid(), Guid.NewGuid(), sessionId: Guid.NewGuid());
+
+        var payload = provider.CreateProtector("Automaton.RuntimeCookie.v1").Unprotect(cookie);
+
+        Assert.That(payload, Does.Contain("\"TokenVersion\":\"2\""));
+    }
+
+    [Test]
     public void ValidateRuntimeCookie_WhenProtectedPayloadIsNotJson_ReturnsInvalid()
     {
         var provider = DataProtectionProvider.Create(Directory.CreateTempSubdirectory("automaton-runtime-cookie-invalid-"));
