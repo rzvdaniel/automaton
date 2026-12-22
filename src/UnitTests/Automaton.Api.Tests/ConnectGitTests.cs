@@ -119,6 +119,21 @@ public class ConnectGitTests
         Assert.That((await rig.AppAsync()).InstalledFromRepo, Is.EqualTo("acme/pub"));
     }
 
+    [TestCase(HttpStatusCode.Forbidden)]
+    [TestCase(HttpStatusCode.TooManyRequests)]
+    [TestCase(HttpStatusCode.BadGateway)]
+    public async Task WhenGitHubRefusesToAnswer_TheTokenIsNotTried(HttpStatusCode status)
+    {
+        await using var rig = await Rig.CreateAsync();
+        await rig.Secrets.SetPersonalAsync(rig.Owner, "GIT_ACCESS_TOKEN", Token, null, default);
+        rig.WithoutToken = status;
+
+        Assert.CatchAsync<ArgumentException>(() => rig.Updater.ConnectAsync(rig.AppId, new() { Repo = "acme/pub", TokenSecret = "GIT_ACCESS_TOKEN", ConfirmReplace = true }, default));
+
+        Assert.That(await rig.Secrets.ReadAppSecretAsync(rig.AppId, "GIT_ACCESS_TOKEN", default), Is.Null);
+        await rig.AssertUnchangedAsync();
+    }
+
     [Test]
     public async Task AnAppThatDeclaresTheTokenName_IsRefused()
     {
@@ -151,6 +166,7 @@ public class ConnectGitTests
         public string Commit { get; set; } = First;
         public string Application { get; set; } = App;
         public List<string> Asked { get; } = [];
+        public HttpStatusCode? WithoutToken { get; set; }
         public AppSecretService Secrets { get; private set; } = null!;
         public AppCatalogUpdateService Updater { get { ActAs(Owner); return updater; } }
         private AppCatalogUpdateService updater = null!;
@@ -209,6 +225,7 @@ public class ConnectGitTests
         private HttpResponseMessage Answer(HttpRequestMessage request)
         {
             var path = request.RequestUri!.AbsolutePath;
+            if (WithoutToken is { } status && request.Headers.Authorization is null) return new(status);
             if (path.Contains("/priv/") && request.Headers.Authorization?.ToString() != "Bearer " + Token) return new(HttpStatusCode.NotFound);
             if (path.Contains("/commits/")) { Asked.Add(path); return new(HttpStatusCode.OK) { Content = new StringContent(Commit) }; }
             using var stream = new MemoryStream();

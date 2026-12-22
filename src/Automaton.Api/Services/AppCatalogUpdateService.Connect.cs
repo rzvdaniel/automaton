@@ -58,12 +58,12 @@ public sealed partial class AppCatalogUpdateService
         return await deployment.AcceptAsync(appId, userId, ownerId, null, false, cancellationToken);
     }
 
-    /// <summary>The token is used, and later saved with the app, only when the repository cannot be read without it: others who deploy the app could read it there.</summary>
+    /// <summary>The token is used, and later saved with the app, only when GitHub does not find the repository without it, never after a rate limit or an outage: others who deploy the app could read it there.</summary>
     private async Task<(GitAppSource Source, string? Token)> RepositoryAsync(AppGitConnectRequest request, CancellationToken cancellationToken)
     {
         var source = new CatalogInstallRequest { Repo = request.Repo, Folder = request.Folder, Branch = string.IsNullOrWhiteSpace(request.Branch) ? "HEAD" : request.Branch };
         try { return await installer.SourceAndTokenAsync(source, cancellationToken); }
-        catch (ArgumentException) when (!string.IsNullOrWhiteSpace(request.TokenSecret))
+        catch (GitRepositoryNotFoundException) when (!string.IsNullOrWhiteSpace(request.TokenSecret))
         {
             source.TokenSecret = request.TokenSecret;
             return await installer.SourceAndTokenAsync(source, cancellationToken);
