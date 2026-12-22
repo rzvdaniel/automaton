@@ -63,7 +63,7 @@
 /src/Automaton.Infrastructure/Entities/ExecutionSecretGrant.cs  @rzvdaniel
 /src/Automaton.Infrastructure/Entities/SecretDefinition.cs      @rzvdaniel
 /src/Automaton.Infrastructure/Entities/SecretVersion.cs         @rzvdaniel
-# Workflows that release, deploy, run the reviews, or hold production or repository secrets
+# Workflows that release, deploy or run the reviews, or hold production, backup or repository-secret keys
 /.github/workflows/deploy-production.yml                       @rzvdaniel
 /.github/workflows/deploy-website.yml                          @rzvdaniel
 /.github/workflows/server-release.yml                          @rzvdaniel
@@ -75,37 +75,12 @@
 /.github/workflows/restore-drill.yml                            @rzvdaniel
 /.github/workflows/runner-image.yml                             @rzvdaniel
 /scripts/ci/restore-drill.sh                                    @rzvdaniel
-# How a Runner signs in and receives secrets
-/src/Automaton.Runner/Models/ClientAuthConfig.cs               @rzvdaniel
-/src/Automaton.Runner/Models/RunnerEnrollmentModels.cs         @rzvdaniel
-/src/Automaton.Runner/Services/ApiKeyAuthenticationService.cs  @rzvdaniel
-/src/Automaton.Runner/Services/HostContainerRunnerAuthorization.cs @rzvdaniel
-/src/Automaton.Runner/Services/RunnerCredentialValidationResult.cs @rzvdaniel
-/src/Automaton.Runner/Services/RunnerEnrollmentWorkflow.cs     @rzvdaniel
-/src/Automaton.Runner/Services/RunnerRuntimeSecretSource.cs    @rzvdaniel
-/src/Automaton.Runner/Services/RunnerGatewayAccess.cs           @rzvdaniel
-/src/Automaton.Runner/Services/RunnerRuntimeGatewayService.cs   @rzvdaniel
-/src/Automaton.Runner/Services/RunnerRuntimeGatewayProxy.cs     @rzvdaniel
-/src/Automaton.Runner/Services/RunnerRuntimeContainerManager.cs @rzvdaniel
-/src/Automaton.Runner/Services/AppActionProcessExecutor.cs      @rzvdaniel
-/src/Automaton.Runner/Services/HostExecService.cs               @rzvdaniel
-/src/Automaton.Runner/Services/RunnerTunnel.cs                  @rzvdaniel
-/src/Automaton.Runner/Services/HubConnectionFactory.cs          @rzvdaniel
-/src/Automaton.Runner/Services/RunnerBrokerConnectionFactory.cs @rzvdaniel
-/src/Automaton.Runner/Services/RunnerRegistrationWorkflow.cs    @rzvdaniel
-/src/Automaton.Runner/Services/RunnerExecutionApiClient.cs      @rzvdaniel
-/src/Automaton.Runner/Services/RunnerHostService.cs             @rzvdaniel
-/src/Automaton.Runner/Services/HostContainerExecutionService.Compose.cs @rzvdaniel
-/src/Automaton.Runner/Services/HostContainerExecutionService.Runtime.cs @rzvdaniel
-/src/Automaton.Runner/Services/HostContainerExecutionService.cs @rzvdaniel
-/src/Automaton.Runner/Services/HostBackupService.Drill.cs       @rzvdaniel
-/src/Automaton.Runner/Services/HostBackupService.Restore.cs     @rzvdaniel
-/src/Automaton.Runner/Services/HostBackupService.cs             @rzvdaniel
+# The Runner signs in, receives app secrets and runs commands on the machine
+/src/Automaton.Runner/                                         @rzvdaniel
 # --- security pass ---
 # Below this marker: medium tier, but the review must include a security pass (a "Security:" section).
 /.github/workflows/                                            @rzvdaniel
 /src/Automaton.Infrastructure/Migrations/                      @rzvdaniel
-/src/Automaton.Runner/                                         @rzvdaniel
 /src/Automaton.RuntimeHost/                                    @rzvdaniel
 /src/Automaton.Messaging/                                      @rzvdaniel
 # Release scripts that people run as root or pipe into a shell.

@@ -99,15 +99,15 @@ def file(path, status="modified", deletions=0):
 
 
 class HardToUndo(unittest.TestCase):
-    def test_migrations_runner_and_ci_need_one_review_with_a_security_part(self):
+    def test_migrations_and_ci_need_one_review_with_a_security_part(self):
         real = open(os.path.join(os.path.dirname(__file__), "..", "..", ".github", "CODEOWNERS")).read()
-        for path in ("src/Automaton.Infrastructure/Migrations/2026_X.cs", "src/Automaton.Runner/Program.cs",
+        for path in ("src/Automaton.Infrastructure/Migrations/2026_X.cs",
                      "src/Automaton.RuntimeHost/a.cs", "src/Automaton.Messaging/a.cs", ".github/workflows/tests.yml"):
             self.assertEqual(gate.path_tier([path], REAL), "medium", path)
             self.assertTrue(any(gate.matches(path, p) for p in gate.security_patterns(real)), path)
 
     def test_runner_access_and_secret_carrying_workflows_need_the_second_review(self):
-        for path in ("src/Automaton.Runner/Services/RunnerGatewayAccess.cs", "src/Automaton.Runner/Services/HostExecService.cs",
+        for path in ("src/Automaton.Runner/Program.cs", "src/Automaton.Runner/Services/HostExecService.cs",
                      ".github/workflows/merge-gate.yml", ".github/workflows/restore-drill.yml", ".github/workflows/website-image.yml"):
             self.assertEqual(gate.path_tier([path], REAL), "high", path)
         for line in REAL:
