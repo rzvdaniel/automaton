@@ -41,9 +41,15 @@ api_call() {
 
 login() {
     local email="$1" password="$2"
-    local payload status token
+    local payload status token try
     payload=$(jq -n --arg e "$email" --arg p "$password" '{email:$e,password:$p}')
-    status=$(api_call '' POST '/api/Account/LoginUser' "$payload")
+    # The API allows five sign-ins a minute, and the steps before this one use some of them.
+    for try in 1 2 3 4; do
+        status=$(api_call '' POST '/api/Account/LoginUser' "$payload")
+        [[ "$status" == 429 && "$try" != 4 ]] || break
+        echo "sign-in limit reached, waiting ${LOGIN_WAIT_SECONDS:-25}s (attempt $try)" >&2
+        sleep "${LOGIN_WAIT_SECONDS:-25}"
+    done
     if [[ "$status" != 200 ]]; then
         echo "FAIL setup login ($email): expected 200, got $status" >&2
         return 1

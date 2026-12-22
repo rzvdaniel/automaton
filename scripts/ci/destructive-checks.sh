@@ -68,7 +68,7 @@ else result FAIL 1769 'after systemctl restart docker the Runner did not reconne
 
 # #1752: the disk warning card appears on Studio's Home (disk-low:/) once the Runner reports.
 token=$(jq -n --arg e "$EMAIL" --arg p "$PASSWORD" '{email:$e,password:$p}' |
-    curl -s -m 20 -X POST "$API/api/Account/LoginUser" -H 'Content-Type: application/json' --data-binary @- | jq -r '.accessToken // empty')
+    curl -s -m 20 --retry 3 --retry-delay 25 -X POST "$API/api/Account/LoginUser" -H 'Content-Type: application/json' --data-binary @- | jq -r '.accessToken // empty')
 seen=no
 if [[ -n "$token" ]]; then
     for _ in $(seq 1 40); do

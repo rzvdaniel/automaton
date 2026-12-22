@@ -771,7 +771,7 @@ checks() { # checks LABEL [SMOKE_LABEL]
         step 'Save the backup key in setup, then the server keeps no private key'
         # The installer and the service logs must not contain the key (#2194); it comes only through the signed-in setup step.
         token=$(jq -n --arg e "$email" --arg p "$password" '{email:$e,password:$p}' |
-            curl -fsS -X POST "https://api.$domain/api/Account/LoginUser" -H 'Content-Type: application/json' --data-binary @- | jq -r '.accessToken // empty')
+            curl -fsS --retry 3 --retry-delay 25 -X POST "https://api.$domain/api/Account/LoginUser" -H 'Content-Type: application/json' --data-binary @- | jq -r '.accessToken // empty')
         [[ -n "$token" ]] || fail "$1: signing in as the administrator failed"
         (umask 077; curl -fsS "https://api.$domain/api/install/backup-key" -H "Authorization: Bearer $token" | jq -r '.key // empty' > "$work/backup-key")
         [[ -s "$work/backup-key" ]] || fail "$1: setup did not hand over the backup key"
@@ -963,7 +963,7 @@ curl -fsS http://127.0.0.1:8025/api/v1/messages >/dev/null
 
 pw=\$(cat /root/ci-password)
 token=\$(python3 -c 'import json, sys; print(json.dumps({"email": sys.argv[1], "password": sys.argv[2]}))' '$email' "\$pw" |
-    curl -fsS -X POST "https://api.$domain/api/Account/LoginUser" -H 'Content-Type: application/json' --data-binary @- |
+    curl -fsS --retry 3 --retry-delay 25 -X POST "https://api.$domain/api/Account/LoginUser" -H 'Content-Type: application/json' --data-binary @- |
     python3 -c 'import json, sys; print(json.load(sys.stdin).get("accessToken") or "")')
 test -n "\$token"
 
@@ -1051,7 +1051,7 @@ check_runner_backup() {
     local app_id token body
     app_id=$(remote 'export PATH="$HOME/.local/bin:$PATH"; automaton apps --json' | jq -r '[.apps[] | select((.name // .Name) | startswith("CI Hello"))][0] | (.id // .Id) // empty')
     [[ -n "$app_id" ]] || fail 'Runner backup: the CI Hello app is not on this install'
-    token=$(curl -fsS -X POST "https://api.$domain/api/Account/LoginUser" -H 'Content-Type: application/json' \
+    token=$(curl -fsS --retry 3 --retry-delay 25 -X POST "https://api.$domain/api/Account/LoginUser" -H 'Content-Type: application/json' \
         -d "$(jq -n --arg e "$email" --arg p "$password" '{email:$e,password:$p}')" | jq -r '.accessToken // .AccessToken // empty')
     [[ -n "$token" ]] || fail 'Runner backup: could not sign in as the administrator'
     helper_run() { # helper_run SHELL: runs SHELL as root inside the Runner's workspace volume on the server
@@ -1150,7 +1150,7 @@ check_storage_restore() {
     step 'Restore an Action app and a Compose app from off-site storage on the restored server'
     local token body api="https://api.$domain/api/admin/installation/backup-storage"
     token=$(jq -n --arg e "$email" --arg p "$old_password" '{email:$e,password:$p}' |
-        curl -fsS -X POST "https://api.$domain/api/Account/LoginUser" -H 'Content-Type: application/json' --data-binary @- | jq -r '.accessToken // .AccessToken // empty')
+        curl -fsS --retry 3 --retry-delay 25 -X POST "https://api.$domain/api/Account/LoginUser" -H 'Content-Type: application/json' --data-binary @- | jq -r '.accessToken // .AccessToken // empty')
     [[ -n "$token" ]] || fail 'Storage restore: could not sign in on the restored server'
     jq -n --arg e "$CI_STORAGE_ENDPOINT" --arg b "$CI_STORAGE_BUCKET" --arg a "$CI_STORAGE_ACCESS_KEY" --arg s "$CI_STORAGE_SECRET_KEY" \
         '{endpoint:$e,bucket:$b,region:"auto",accessKey:$a,secretKey:$s,keep:2}' |
@@ -1273,7 +1273,7 @@ for a in apps:
 test -n "\$probe_app_id"
 pw=\$(cat /root/ci-password)
 token=\$(python3 -c 'import json, sys; print(json.dumps({"email": sys.argv[1], "password": sys.argv[2]}))' '$email' "\$pw" |
-    curl -fsS -X POST "https://api.$domain/api/Account/LoginUser" -H 'Content-Type: application/json' --data-binary @- |
+    curl -fsS --retry 3 --retry-delay 25 -X POST "https://api.$domain/api/Account/LoginUser" -H 'Content-Type: application/json' --data-binary @- |
     python3 -c 'import json, sys; print(json.load(sys.stdin).get("accessToken") or "")')
 test -n "\$token"
 
