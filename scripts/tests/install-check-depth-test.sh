@@ -45,6 +45,7 @@ plan() { env -u SCHEDULE -u MODE -u DEPTH -u WRONG_KEY "$@" bash "$repo/scripts/
 [[ $(plan SCHEDULE='0 2 * * 3') == 'depth=full parts=["all"] ' ]] || fail_test 'the Wednesday run is the full check'
 grep -qF "CI_SUB: \${{ matrix.part == 'upgrade' && 'ci2' || 'ci' }}" "$workflow" || fail_test 'the two servers must use different names'
 grep -qF 'run=$RUN_ID,part=$PART' "$workflow" || fail_test 'the cleanup must delete only the server of its own part'
+! grep -q "&& '' ||" "$workflow" || fail_test "\"x && '' || y\" is always y: the Let's Encrypt run would get the CI certificate"
 grep -qF "needs.openapi.outputs.depth == 'full'" "$workflow" || fail_test 'a failed full run must be reported'
 grep -q "ISSUE_LABEL: nightly-check" "$workflow" || fail_test 'a failed nightly run must report under the nightly-check label'
 grep -q 'depth=quick' "$repo/.github/workflows/server-release.yml" || fail_test 'server-release must dispatch the install check with depth=quick'
