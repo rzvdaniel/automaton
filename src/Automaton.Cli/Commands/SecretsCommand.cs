@@ -184,7 +184,6 @@ public static class SecretsCommand
         return (new AutomatonApiClient(resolved.Server, resolved.ApiKey), resolved.AppId, project.Application.Secrets ?? []);
     }
 
-    /// <summary>Your personal vault needs no app, so it works from any folder once you are signed in.</summary>
     private static (AutomatonApiClient Client, string AppId, IReadOnlyList<ApplicationSecretDeclaration> Declarations) ConnectPersonal(ConfigService config)
     {
         var (server, apiKey) = config.RequireCredentials(directory: Directory.GetCurrentDirectory());

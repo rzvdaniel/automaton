@@ -155,7 +155,6 @@ public class AppMcpManager(
         await RequireConfirmedEmailAsync(token);
         var userId = users.GetUserId();
         var request = new CatalogInstallRequest { Repo = repo, Folder = folder, Branch = string.IsNullOrWhiteSpace(reference) ? "HEAD" : reference, Name = name };
-        // A named personal secret is required; without one the default is used when it exists, so a public repository needs none.
         if (string.IsNullOrWhiteSpace(tokenSecret)) request.Token = await secrets.ReadUserSecretAsync(userId, AppCatalogInstallService.TokenSecretName, token);
         else request.TokenSecret = tokenSecret;
         try

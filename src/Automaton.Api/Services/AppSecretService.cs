@@ -50,7 +50,6 @@ public sealed class AppSecretService(
     public const int MaxSecretsPerVault = 200;
     public const int MaxValueLength = 16 * 1024;
 
-    /// <summary>The caller's personal vault, addressed without an app: names and versions only.</summary>
     public async Task<IReadOnlyList<AppSecretSummary>> ListPersonalAsync(Guid userId, CancellationToken token)
         => await Definitions(new SecretOwner(SecretOwnerTypes.User, userId)).OrderBy(secret => secret.Name)
             .Select(secret => new AppSecretSummary(secret.Name, secret.CurrentVersion, secret.UpdatedAtUtc, AppSecretScopes.User, secret.Description))

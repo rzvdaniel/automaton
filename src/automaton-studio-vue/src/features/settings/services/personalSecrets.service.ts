@@ -1,4 +1,3 @@
-/** Your personal vault: write-only secrets that belong to you, not to an app. Values are never returned. */
 import apiClient from '@/shared/services/api/axios-instance'
 
 export interface PersonalSecret {
@@ -22,7 +21,6 @@ export const personalSecretsService = {
   },
 }
 
-/** An environment variable name, as the server requires: capitals, digits and underscores, no leading digit, not AUTOMATON_. */
 export function isValidSecretName(name: string): boolean {
   return /^[A-Z_][A-Z0-9_]*$/.test(name) && !name.startsWith('AUTOMATON_')
 }

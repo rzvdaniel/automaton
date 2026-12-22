@@ -441,7 +441,6 @@ public class AutomatonApiClient : IDisposable
         return await ReadJsonAsync(resp, ct);
     }
 
-    /// <summary>Your personal vault, which needs no app.</summary>
     public async Task<JsonElement> ListPersonalSecretsAsync(CancellationToken ct = default)
     {
         using var resp = await _http.GetAsync("api/user/secrets", ct);
@@ -944,7 +943,6 @@ public class AutomatonApiClient : IDisposable
         return await ReadJsonAsync(resp, ct);
     }
 
-    /// <summary>Installs from a branch of a GitHub repository; the token is read on the server from a secret in your personal vault.</summary>
     public async Task<JsonElement> InstallFromGitAsync(string repo, string folder, string branch, string? name, string? runnerId, string? tokenSecret, CancellationToken ct = default)
     {
         var payload = JsonSerializer.Serialize(new { repo, folder, commit = "", branch, name, runnerId, tokenSecret }, JsonOptions);
