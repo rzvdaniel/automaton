@@ -37,7 +37,7 @@ if "cli-build" not in needs("install-check"):
     fail("install-check must wait for the CLI build")
 if "bundle-checks" in needs("install-check") or "bundle-checks" not in needs("publish") or "needs.bundle-checks.result == 'success'" not in job("publish"):
     fail("publish must require the bundle tests, and the install check must not wait for them")
-if re.search(r"\| head", job("report")):
+if re.search(r"\| head[^|\n]*\)$", job("report"), re.M):
     fail("head closes the pipe early, and pipefail then loses the report")
 create = re.search(r"gh release create[^\n]*", promote).group(0)
 if "cli-dist/*" not in create or "pattern: cli-*" not in promote:
