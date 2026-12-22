@@ -109,6 +109,24 @@ public sealed class ActionWebhookServiceTests
     }
 
     [Test]
+    public async Task Call_ToAWebhookOfADisabledPerson_IsRefused_UntilTheyAreEnabled()
+    {
+        await using var h = new Harness();
+        var (hook, secret) = await h.CreateAsync();
+        async Task<int> CallAsync(DateTimeOffset? lockedUntil)
+        {
+            (await h.Db.Users.SingleAsync(user => user.Id == OwnerId)).LockoutEnd = lockedUntil;
+            await h.Db.SaveChangesAsync();
+            return (await h.For(OwnerId).CallAsync(hook.Id, secret, "{}", default)).StatusCode;
+        }
+
+        Assert.That(await CallAsync(DateTimeOffset.MaxValue), Is.EqualTo(403));
+        Assert.That(h.Executions.Started, Is.Empty);
+        Assert.That(await CallAsync(DateTimeOffset.UtcNow.AddMinutes(5)), Is.EqualTo(202));
+        Assert.That(await CallAsync(null), Is.EqualTo(202));
+    }
+
+    [Test]
     public async Task Rotate_MakesTheOldSecretFail_AndTheNewOneWork()
     {
         await using var h = new Harness();

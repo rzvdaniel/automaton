@@ -32,6 +32,7 @@ public class AutomatonHub : Hub
     private readonly ILogger<AutomatonHub> logger;
     private readonly IAppDeploymentTargetResolver deploymentTargetResolver;
     private readonly RunnerExecutionIdentityService runnerIdentity;
+    private readonly AppLogViewers logViewers;
 
     public AutomatonHub(
         RunnerService runnerService,
@@ -39,7 +40,8 @@ public class AutomatonHub : Hub
         ApiInstanceIdentityService apiInstanceIdentityService,
         ILogger<AutomatonHub> logger,
         IAppDeploymentTargetResolver deploymentTargetResolver,
-        RunnerExecutionIdentityService runnerIdentity)
+        RunnerExecutionIdentityService runnerIdentity,
+        AppLogViewers logViewers)
     {
         this.runnerService = runnerService;
         this.appsService = appsService;
@@ -47,6 +49,7 @@ public class AutomatonHub : Hub
         this.logger = logger;
         this.deploymentTargetResolver = deploymentTargetResolver;
         this.runnerIdentity = runnerIdentity;
+        this.logViewers = logViewers;
     }
 
     public override async Task OnConnectedAsync()
@@ -95,6 +98,7 @@ public class AutomatonHub : Hub
 
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
+        logViewers.Remove(Context.ConnectionId);
         var runner = GetRunnerOrNull();
         if (runner == null)
         {
@@ -133,6 +137,7 @@ public class AutomatonHub : Hub
             deploymentTargetId,
             userId,
             Context.ConnectionAborted);
+        logViewers.Add(Context);
         await Groups.AddToGroupAsync(
             Context.ConnectionId,
             GetAppRuntimeLogsGroupName(appId, target.Id));

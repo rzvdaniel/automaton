@@ -129,7 +129,8 @@ public sealed class ActionWebhookService(
             return await RecordAsync(hook, ActionWebhookCallOutcomes.Disabled, StatusCodes.Status403Forbidden, "This webhook is disabled.", null, ct);
         if (await db.WebApps.AnyAsync(app => app.Id == hook.ApplicationId && app.IsPaused, ct))
             return await RecordAsync(hook, ActionWebhookCallOutcomes.AppPaused, StatusCodes.Status409Conflict, "The app is paused, so its Actions do not run. Resume the app first.", null, ct);
-        if (!await authorization.CanExecuteAppAsync(hook.ApplicationId, hook.OwnerUserId, ct))
+        var owner = await db.Users.AsNoTracking().SingleOrDefaultAsync(user => user.Id == hook.OwnerUserId, ct);
+        if (owner is null || UsersService.IsDisabled(owner) || !await authorization.CanExecuteAppAsync(hook.ApplicationId, hook.OwnerUserId, ct))
             return await RecordAsync(hook, ActionWebhookCallOutcomes.Rejected, StatusCodes.Status403Forbidden, "The webhook's owner can no longer run this app's Actions.", null, ct);
         return null;
     }

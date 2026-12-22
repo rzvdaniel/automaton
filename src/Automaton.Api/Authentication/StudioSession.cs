@@ -3,6 +3,8 @@ using System.Security.Authentication;
 using System.Security.Claims;
 using Automaton.Api.Data;
 using Automaton.Api.Entities;
+using Automaton.Api.Services;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 
 namespace Automaton.Api.Authentication;
@@ -48,4 +50,19 @@ public static class StudioSession
     public static Task<bool> IsAliveAsync(ApplicationDbContext db, Guid sessionId, Guid userId, CancellationToken cancellationToken) =>
         db.RefreshTokens.AnyAsync(token => token.SessionId == sessionId && token.UserId == userId
             && token.RevokedAt == null && token.Expires > DateTime.UtcNow, cancellationToken);
+
+    public static async Task<bool> MayContinueAsync(ApplicationDbContext db, ClaimsPrincipal caller, CancellationToken cancellationToken)
+    {
+        if (!Guid.TryParse(caller.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var userId)) return false;
+        if (Of(caller) is { } sessionId) return await IsAliveAsync(db, sessionId, userId, cancellationToken);
+        var user = await db.Users.AsNoTracking().SingleOrDefaultAsync(item => item.Id == userId, cancellationToken);
+        return user is { IsDeleted: false } && !UsersService.IsDisabled(user);
+    }
+
+    public static async Task RefuseEndedAsync(TokenValidatedContext context)
+    {
+        var services = context.HttpContext.RequestServices;
+        if (!await MayContinueAsync(services.GetRequiredService<ApplicationDbContext>(), context.Principal!, context.HttpContext.RequestAborted))
+            context.Fail("This sign-in has ended.");
+    }
 }

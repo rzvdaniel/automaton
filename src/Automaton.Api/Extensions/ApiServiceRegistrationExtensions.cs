@@ -376,6 +376,8 @@ internal static class ApiMessagingRegistration
         Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddSingleton(services, TimeProvider.System);
         services.AddHttpClient(BackupWebhookService.ClientName, client => client.Timeout = TimeSpan.FromSeconds(10));
         services.AddHostedService<BackupAlertMonitor>();
+        services.AddSingleton<AppLogViewers>();
+        services.AddHostedService(provider => provider.GetRequiredService<AppLogViewers>());
         services.AddSupervisedHostedService<HostExecSweepService>();
         services.AddScoped<ServerMaintenanceHistory>();
         services.AddSupervisedHostedService<ServerMaintenanceHistoryRecorder>();

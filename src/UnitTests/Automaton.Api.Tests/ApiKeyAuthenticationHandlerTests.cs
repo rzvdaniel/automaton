@@ -102,7 +102,7 @@ public sealed class ApiKeyAuthenticationHandlerTests
     [Test]
     public void ARunnerKey_WithoutRunnerHeaders_CannotFollowAppLogs()
     {
-        var hub = new AutomatonHub(null!, null!, null!, NullLogger<AutomatonHub>.Instance, null!, null!) { Context = new RunnerKeyConnection() };
+        var hub = new AutomatonHub(null!, null!, null!, NullLogger<AutomatonHub>.Instance, null!, null!, null!) { Context = new RunnerKeyConnection() };
 
         var refused = Assert.ThrowsAsync<HubException>(() => hub.JoinAppRuntimeLogs(Guid.NewGuid(), Guid.NewGuid()));
 
