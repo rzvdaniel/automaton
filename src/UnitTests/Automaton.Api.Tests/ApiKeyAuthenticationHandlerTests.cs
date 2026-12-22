@@ -47,8 +47,12 @@ public sealed class ApiKeyAuthenticationHandlerTests
     [TestCase(ApiKeyScope.Developer, ApiKeySource.CliAuthorization, "/api/apps", false)]
     [TestCase(ApiKeyScope.Developer, ApiKeySource.McpConnector, "/mcp", false)]
     [TestCase(ApiKeyScope.FullAccess, ApiKeySource.Manual, "/api/apps", false)]
-    [TestCase(ApiKeyScope.Runner, ApiKeySource.RunnerProvisioning, "/api/apps", true)]
-    public async Task ADisabledPersonsKey_IsRefusedUntilTheyAreEnabled_ExceptTheirRunners(ApiKeyScope scope, ApiKeySource source, string path, bool worksWhileDisabled)
+    [TestCase(ApiKeyScope.Developer, ApiKeySource.Manual, "/api/runner-executions/configuration", false)]
+    [TestCase(ApiKeyScope.Runner, ApiKeySource.RunnerProvisioning, "/api/apps", false)]
+    [TestCase(ApiKeyScope.Runner, ApiKeySource.RunnerProvisioning, "/api/apps/6b7b591e-6283-453a-a24c-dcdb6d582b73/secrets/NAME", false)]
+    [TestCase(ApiKeyScope.Runner, ApiKeySource.RunnerProvisioning, "/api/runner-executions/configuration", true)]
+    [TestCase(ApiKeyScope.Runner, ApiKeySource.RunnerProvisioning, "/api/workflow/hub", true)]
+    public async Task ADisabledPersonsKey_IsRefusedUntilTheyAreEnabled_ExceptOnRunnerRoutes(ApiKeyScope scope, ApiKeySource source, string path, bool worksWhileDisabled)
     {
         await using var setup = await AuthenticationSetup.CreateAsync("User", scope, source: source);
 
@@ -58,6 +62,24 @@ public sealed class ApiKeyAuthenticationHandlerTests
         await setup.LockOwnerAsync(null);
         Assert.That((await setup.AuthenticateAsync(path)).Succeeded, Is.True);
     }
+
+    [TestCase("GET", "/api/runner-runtime/apps/6b7b591e-6283-453a-a24c-dcdb6d582b73/targets/6b7b591e-6283-453a-a24c-dcdb6d582b73/secrets", true)]
+    [TestCase("POST", "/api/runner-storage/machine", true)]
+    [TestCase("POST", "/api/runner-health/machine", true)]
+    [TestCase("GET", "/api/runner-tunnel/connect", true)]
+    [TestCase("POST", "/api/host-container-executions", true)]
+    [TestCase("POST", "/api/workflow/hub/negotiate", true)]
+    [TestCase("GET", "/api/runners", true)]
+    [TestCase("GET", "/api/runners/by-name/my%20box", true)]
+    [TestCase("PUT", "/api/runners/6b7b591e-6283-453a-a24c-dcdb6d582b73", true)]
+    [TestCase("POST", "/api/runners", false)]
+    [TestCase("POST", "/api/runners/6b7b591e-6283-453a-a24c-dcdb6d582b73/upgrade-command", false)]
+    [TestCase("GET", "/api/runner-enrollments/x", false)]
+    [TestCase("GET", "/api/workflow/hubs", false)]
+    [TestCase("PUT", "/api/apps/6b7b591e-6283-453a-a24c-dcdb6d582b73/secrets/NAME", false)]
+    [TestCase("GET", "/mcp", false)]
+    public void RunnerRoutes_AreOnlyTheOnesARunnerCalls(string method, string path, bool expected)
+        => Assert.That(RunnerKey.IsRunnerRoute(method, path), Is.EqualTo(expected));
 
     [Test]
     public async Task AKey_KeepsWorkingWhileItsOwnerIsLockedAfterWrongPasswords()

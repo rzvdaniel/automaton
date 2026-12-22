@@ -298,7 +298,7 @@ public static class LoginCommand
         }
         if (state == "denied")
         {
-            throw new InvalidOperationException("The approver is no longer a system administrator; no key was created.");
+            throw new InvalidOperationException("No key was created: the person who approved this login is disabled or no longer a system administrator.");
         }
         if (state == "cancelled")
         {

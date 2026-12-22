@@ -116,7 +116,7 @@ public class AutomatonHub : Hub
 
     public async Task JoinAppRuntimeLogs(Guid appId, Guid deploymentTargetId)
     {
-        if (GetRunnerOrNull() != null)
+        if (GetRunnerOrNull() != null || Context.User?.FindFirst("api_key_scope")?.Value == nameof(Automaton.Core.Enums.ApiKeyScope.Runner))
         {
             throw new HubException("Runner connections cannot subscribe to app runtime logs.");
         }

@@ -157,7 +157,7 @@ public class ApiKeysController : BaseController
         }
 
         var user = await dbContext.Users.FindAsync(userId);
-        if (user == null)
+        if (user == null || (apiKeyEntity.Scope != ApiKeyScope.Runner && UsersService.IsDisabled(user)))
         {
             return Unauthorized(new { message = "User not found for API key" });
         }
