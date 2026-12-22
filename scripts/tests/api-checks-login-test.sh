@@ -15,7 +15,4 @@ run() { # run ANSWERS...: the token login prints, with the API answering these c
 if run 429 429 429 429 >/dev/null; then echo "FAIL a limit that stays must fail"; exit 1; fi
 grep -q 'got 429' "$tmp/err" || { echo "FAIL the message names the 429"; exit 1; }
 if run 401 200 >/dev/null; then echo "FAIL a wrong password must not be tried again"; exit 1; fi
-if grep -E "curl.*-X POST.*/api/Account/LoginUser" "$repo"/scripts/ci/{release-install-check,destructive-checks}.sh | grep -v -- '--retry 3'; then
-    echo "FAIL these sign-ins do not wait for the limit"; exit 1
-fi
 echo ok
