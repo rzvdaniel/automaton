@@ -18,7 +18,6 @@ public static partial class RunnerKey
     [GeneratedRegex(@"^/api/runners(/by-name/[^/]+|/[0-9a-f-]{36})?/?\z", RegexOptions.IgnoreCase)]
     private static partial Regex RegistrationPath();
 
-    /// <summary>Why this key may not make this request, or null when it may.</summary>
     public static string? Refusal(ApiKeyScope scope, ApplicationUser owner, HttpRequest request)
     {
         if (scope == ApiKeyScope.Runner)
@@ -26,7 +25,6 @@ public static partial class RunnerKey
         return UsersService.IsDisabled(owner) ? "The owner of this API key is disabled." : null;
     }
 
-    /// <summary>The key's id when a Runner is calling; null for people and other keys.</summary>
     public static Guid? IdOf(ClaimsPrincipal? caller)
     {
         if (caller?.FindFirst("api_key_scope")?.Value != nameof(ApiKeyScope.Runner)) return null;
