@@ -25,10 +25,13 @@ public class PasswordSignInService(
             throw new InvalidCredentialsException();
 
         var result = await verifier.BeginSignInAsync(user.Id, cancellationToken);
-        // The password may have been changed since it was checked, before there was a challenge to delete.
-        if (result.Status == SignInStatus.Challenge && user.SecurityStamp != await userManager.Users
-                .Where(current => current.Id == user.Id).Select(current => current.SecurityStamp).SingleOrDefaultAsync(cancellationToken))
-            throw new InvalidCredentialsException();
+        // The password may have been changed, or the person disabled, before there was a challenge to delete.
+        if (result.Status == SignInStatus.Challenge)
+        {
+            var current = await userManager.Users.AsNoTracking().SingleOrDefaultAsync(item => item.Id == user.Id, cancellationToken);
+            if (current is null || current.SecurityStamp != user.SecurityStamp || UsersService.IsDisabled(current))
+                throw new InvalidCredentialsException();
+        }
 
         return result.Status == SignInStatus.Refused ? throw new InvalidCredentialsException() : result;
     }

@@ -139,6 +139,13 @@ public class ApiKeyAuthenticationHandler : AuthenticationHandler<ApiKeyAuthentic
         Guid userId,
         ApplicationUser user)
     {
+        // A Runner key acts for a machine, which may serve other people, and cannot change apps.
+        if (apiKeyEntity.Scope != Automaton.Core.Enums.ApiKeyScope.Runner && UsersService.IsDisabled(user))
+        {
+            Logger.LogWarning("API key {ApiKeyId} refused: its owner {UserId} is disabled", apiKeyEntity.Id, userId);
+            return AuthenticateResult.Fail("The owner of this API key is disabled.");
+        }
+
         var claims = new List<Claim>
         {
             new(ClaimTypes.NameIdentifier, userId.ToString()),

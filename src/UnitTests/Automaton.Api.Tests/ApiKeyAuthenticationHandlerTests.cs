@@ -43,6 +43,32 @@ public sealed class ApiKeyAuthenticationHandlerTests
         Assert.That(result.Principal.IsInRole("SysAdmin"), Is.False);
     }
 
+    [TestCase(ApiKeyScope.Developer, ApiKeySource.Manual, "/api/apps", false)]
+    [TestCase(ApiKeyScope.Developer, ApiKeySource.CliAuthorization, "/api/apps", false)]
+    [TestCase(ApiKeyScope.Developer, ApiKeySource.McpConnector, "/mcp", false)]
+    [TestCase(ApiKeyScope.FullAccess, ApiKeySource.Manual, "/api/apps", false)]
+    [TestCase(ApiKeyScope.Runner, ApiKeySource.RunnerProvisioning, "/api/apps", true)]
+    public async Task ADisabledPersonsKey_IsRefusedUntilTheyAreEnabled_ExceptTheirRunners(ApiKeyScope scope, ApiKeySource source, string path, bool worksWhileDisabled)
+    {
+        await using var setup = await AuthenticationSetup.CreateAsync("User", scope, source: source);
+
+        await setup.LockOwnerAsync(DateTimeOffset.MaxValue);
+        Assert.That((await setup.AuthenticateAsync(path)).Succeeded, Is.EqualTo(worksWhileDisabled));
+
+        await setup.LockOwnerAsync(null);
+        Assert.That((await setup.AuthenticateAsync(path)).Succeeded, Is.True);
+    }
+
+    [Test]
+    public async Task AKey_KeepsWorkingWhileItsOwnerIsLockedAfterWrongPasswords()
+    {
+        await using var setup = await AuthenticationSetup.CreateAsync("User");
+
+        await setup.LockOwnerAsync(DateTimeOffset.UtcNow.AddMinutes(15));
+
+        Assert.That((await setup.AuthenticateAsync()).Succeeded, Is.True);
+    }
+
     private static readonly string AppId = Guid.NewGuid().ToString();
 
     [TestCase("/api/admin/apps/{0}/permissions")]
@@ -144,14 +170,15 @@ public sealed class ApiKeyAuthenticationHandlerTests
             this.apiKey = apiKey;
         }
 
-        public static async Task<AuthenticationSetup> CreateAsync(string role, ApiKeyScope scope = ApiKeyScope.Developer, DateTime? expiresAt = null)
+        public static async Task<AuthenticationSetup> CreateAsync(string role, ApiKeyScope scope = ApiKeyScope.Developer, DateTime? expiresAt = null,
+            ApiKeySource source = ApiKeySource.Manual)
         {
             var provider = CreateServiceProvider();
             var db = provider.GetRequiredService<ApplicationDbContext>();
             var userManager = provider.GetRequiredService<UserManager<ApplicationUser>>();
             var roleManager = provider.GetRequiredService<RoleManager<ApplicationRole>>();
             var user = await CreateUserAsync(userManager, roleManager, role);
-            var (apiKeyService, apiKey) = await CreateApiKeyAsync(db, user.Id, scope, expiresAt);
+            var (apiKeyService, apiKey) = await CreateApiKeyAsync(db, user.Id, scope, expiresAt, source);
             return new AuthenticationSetup(provider, db, apiKeyService, apiKey);
         }
 
@@ -188,15 +215,22 @@ public sealed class ApiKeyAuthenticationHandlerTests
             ApplicationDbContext db,
             Guid userId,
             ApiKeyScope scope,
-            DateTime? expiresAt)
+            DateTime? expiresAt,
+            ApiKeySource source)
         {
             var apiKeyService = new ApiKeyService(
                 db,
                 NullLogger<ApiKeyService>.Instance,
                 authorizationService: null!,
                 new NoOpAuditEventService());
-            var created = await apiKeyService.CreateApiKeyAsync(userId, "test", scope, expiresAt: expiresAt);
+            var created = await apiKeyService.CreateApiKeyAsync(userId, "test", scope, expiresAt: expiresAt, source: source);
             return (apiKeyService, created.apiKey);
+        }
+
+        public async Task LockOwnerAsync(DateTimeOffset? until)
+        {
+            (await db.Users.SingleAsync()).LockoutEnd = until;
+            await db.SaveChangesAsync();
         }
 
         public IHeaderDictionary LastResponseHeaders { get; private set; } = new HeaderDictionary();

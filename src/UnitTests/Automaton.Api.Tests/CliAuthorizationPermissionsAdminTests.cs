@@ -112,6 +112,21 @@ public sealed class CliAuthorizationPermissionsAdminTests
         Assert.That(audit.Events.Single().Outcome, Is.EqualTo("Denied"));
     }
 
+    [TestCase(true, "denied")]
+    [TestCase(false, "authorized")]
+    public async Task ALoginApprovedBeforeThePersonWasDisabled_GetsNoKey(bool disabled, string status)
+    {
+        var (service, db, _, _) = Create();
+        var user = new Entities.ApplicationUser { Id = Guid.NewGuid(), UserName = "a", PublicUsername = "a", LockoutEnd = disabled ? DateTimeOffset.MaxValue : null };
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+        var created = await service.CreateAsync("e2e-box", null, default);
+        Assert.That(await service.ApproveAsync(created.RequestId, created.UserCode, user.Id, default), Is.True);
+
+        Assert.That((await service.PollAsync(created.RequestId, created.Verifier, default)).Status, Is.EqualTo(status));
+        Assert.That(await db.ApiKeys.CountAsync(), Is.EqualTo(disabled ? 0 : 1));
+    }
+
     [Test]
     public async Task ExpiredAdminRequest_IsRefused()
     {
