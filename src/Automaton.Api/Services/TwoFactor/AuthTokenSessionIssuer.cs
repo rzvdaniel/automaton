@@ -1,8 +1,8 @@
+using Automaton.Api.Authentication;
 using Automaton.Api.Data;
 using Automaton.Api.Entities;
 using Automaton.Identity.TwoFactor;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.EntityFrameworkCore;
 
 namespace Automaton.Api.Services;
 
@@ -24,13 +24,6 @@ public sealed class AuthTokenSessionIssuer(
         return new SessionGrant(jwt.AccessToken, jwt.RefreshToken, DateTimeOffset.FromUnixTimeSeconds(jwt.Expires).UtcDateTime, user.Id);
     }
 
-    public async Task RevokeRefreshTokensAsync(Guid userId, string? keepRefreshToken, CancellationToken cancellationToken)
-    {
-        var tokens = await db.RefreshTokens
-            .Where(t => t.UserId == userId && t.RevokedAt == null && t.Token != keepRefreshToken)
-            .ToListAsync(cancellationToken);
-        foreach (var token in tokens)
-            token.Revoke();
-        await db.SaveChangesAsync(cancellationToken);
-    }
+    public Task RevokeRefreshTokensAsync(Guid userId, string? keepRefreshToken, CancellationToken cancellationToken) =>
+        StudioSession.EndAsync(db, token => token.UserId == userId && token.Token != keepRefreshToken, cancellationToken);
 }

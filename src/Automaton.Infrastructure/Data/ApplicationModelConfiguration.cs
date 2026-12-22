@@ -198,7 +198,8 @@ internal static class ApplicationModelConfiguration
             {
                 entity.HasKey(e => new { e.Id });
                 entity.Property(s => s.Token).IsRequired();
-                entity.Property(s => s.RevokedAt).IsRequired(false);
+                // A renewal that read the token before it was revoked must fail, not replace it with a live one.
+                entity.Property(s => s.RevokedAt).IsRequired(false).IsConcurrencyToken();
                 entity.Property(s => s.CreatedAt)
                     .IsRequired()
                     .ValueGeneratedOnAdd()

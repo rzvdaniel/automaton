@@ -37,9 +37,9 @@ namespace Automaton.Api.Application.Commands.Handlers
                 return;
             }
 
-            refreshToken.Revoke();
-            dataContext.Set<RefreshToken>().Update(refreshToken);
-            await dataContext.SaveChangesAsync(cancellationToken);
+            // The whole sign-in: a renewal may have replaced this token since it was read.
+            var (id, session) = (refreshToken.Id, refreshToken.SessionId);
+            await StudioSession.EndAsync(dataContext, token => token.Id == id || (session != null && token.SessionId == session), cancellationToken);
             
             logger.Log(LogLevel.Debug, "RefreshTokenRevoked Event Published.");
         }
