@@ -342,8 +342,7 @@ public sealed class AppCatalogUpdateService(
     internal async Task<string?> StoredTokenAsync(Guid appId, CancellationToken cancellationToken)
     {
         if (secrets is null) return null;
-        var resolved = await secrets.ResolveForDispatchAsync(appId, cancellationToken);
-        return resolved.Values.TryGetValue(AppCatalogInstallService.TokenSecretName, out var value) && value.Length > 0 ? value : null;
+        return await secrets.ReadAppSecretAsync(appId, AppCatalogInstallService.TokenSecretName, cancellationToken);
     }
 
     private static AppCatalogUpdateModel None(string? commit) => new(false, commit, null, null, false, [], [], []);

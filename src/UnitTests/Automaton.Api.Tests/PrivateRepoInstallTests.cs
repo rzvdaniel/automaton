@@ -125,6 +125,44 @@ public class PrivateRepoInstallTests
         Assert.ThrowsAsync<InvalidOperationException>(() => update.CurrentTargetAsync(installed, Commit, null, default));
     }
 
+    [TestCase(true, false, false, TestName = "TheRepositoryToken_OfAGitInstall_IsNotGivenToTheRunningApp")]
+    [TestCase(true, true, true, TestName = "TheRepositoryToken_IsGiven_WhenTheAppDeclaresIt")]
+    [TestCase(false, false, true, TestName = "TheSameName_OnAnUploadedApp_IsAnOrdinarySecret")]
+    public async Task TokenDelivery(bool fromGit, bool declared, bool expected)
+    {
+        var (db, secrets, user, appId) = Seeded();
+        var app = await db.WebApps.SingleAsync(x => x.Id == appId);
+        if (fromGit) app.InstalledFromRepo = "acme/priv";
+        app.ApplicationContractJson = JsonSerializer.Serialize(new { secrets = declared ? new[] { new { name = AppCatalogInstallService.TokenSecretName } } : [] });
+        await db.SaveChangesAsync();
+        await secrets.SetAsync(appId, user, AppCatalogInstallService.TokenSecretName, Token, default);
+        await secrets.SetAsync(appId, user, "OTHER_KEY", "other", default);
+
+        var resolved = await secrets.ResolveForDispatchAsync(appId, default);
+
+        Assert.That(resolved.Values.ContainsKey(AppCatalogInstallService.TokenSecretName), Is.EqualTo(expected));
+        Assert.That(resolved.Delivered.Any(entry => entry.Name == AppCatalogInstallService.TokenSecretName), Is.EqualTo(expected));
+        Assert.That(resolved.Values["OTHER_KEY"], Is.EqualTo("other"));
+        Assert.That(await secrets.ReadAppSecretAsync(appId, AppCatalogInstallService.TokenSecretName, default), Is.EqualTo(Token));
+    }
+
+    [Test]
+    public async Task ARepositoryOver50MiB_Downloads_AndOneOver100MiB_SaysTheLimit_AndLeavesNoTempFile()
+    {
+        static int TempFiles() => Directory.GetFiles(Path.GetTempPath(), "automaton-git-*.zip").Length;
+        var before = TempFiles();
+        var bytes = Zip(60);
+        var installer = Installer(new Stub(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) }));
+
+        using (var package = await installer.DownloadAsync(new("acme/pub", "", Commit), default))
+            Assert.That(package.Entries, Has.Count.EqualTo(2));
+        bytes = Zip(101);
+        var failure = Assert.ThrowsAsync<ArgumentException>(() => installer.DownloadAsync(new("acme/pub", "", Commit), default));
+
+        Assert.That(failure!.Message, Does.Contain("100 MiB").And.Contain("export-ignore"));
+        Assert.That(TempFiles(), Is.EqualTo(before));
+    }
+
     [Test]
     public async Task TheToken_IsStoredAsASecretByNameOnly_NeverInListingsOrTheAuditTrail()
     {
@@ -177,12 +215,20 @@ public class PrivateRepoInstallTests
 
     private static HttpResponseMessage Text(string value) => new(HttpStatusCode.OK) { Content = new StringContent(value) };
 
-    private static byte[] Zip()
+    private static byte[] Zip(int paddingMiB = 0)
     {
         using var stream = new MemoryStream();
         using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
-        using (var writer = new StreamWriter(archive.CreateEntry("acme-" + Commit + "/automaton.json").Open()))
-            writer.Write("{\"name\":\"App\"}");
+        {
+            using (var writer = new StreamWriter(archive.CreateEntry("acme-" + Commit + "/automaton.json").Open()))
+                writer.Write("{\"name\":\"App\"}");
+            if (paddingMiB > 0)
+            {
+                using var padding = archive.CreateEntry("acme-" + Commit + "/models.bin", CompressionLevel.NoCompression).Open();
+                var block = new byte[1024 * 1024];
+                for (var i = 0; i < paddingMiB; i++) padding.Write(block);
+            }
+        }
         return stream.ToArray();
     }
 

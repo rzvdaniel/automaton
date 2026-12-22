@@ -16,8 +16,8 @@ public sealed class DeploymentPackageStore(
 
     public async Task<string> StoreAsync(Guid operationId, IFormFile file, CancellationToken cancellationToken)
     {
-        if (file.Length > AppArchiveStorageBounds.MaximumUploadBytes)
-            throw new InvalidDataException($"Deployment package exceeds the {AppArchiveStorageBounds.MaximumUploadBytes}-byte upload limit.");
+        if (file.Length > DeployPackageLimits.MaximumPackageBytes)
+            throw new InvalidDataException($"Deployment package exceeds the {DeployPackageLimits.MaximumPackageBytes / 1024 / 1024} MiB limit.");
 
         var directory = GetPackageDirectory();
         Directory.CreateDirectory(directory);
@@ -262,7 +262,7 @@ public sealed class DeploymentPackageStore(
             input,
             package,
             file.Length,
-            AppArchiveStorageBounds.MaximumUploadBytes,
+            DeployPackageLimits.MaximumPackageBytes,
             cancellationToken);
         await package.FlushAsync(cancellationToken);
     }

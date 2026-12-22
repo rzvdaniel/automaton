@@ -217,8 +217,14 @@ public sealed class AppSecretService(
         var vaults = await VaultsAsync(appId, token);
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
         var delivered = new List<SecretDelivery>();
+        var contract = await ContractAsync(appId, token);
+        // The server reads a private repository with this token; the app's own code must not get it unless it asks by name.
+        var withheld = await db.WebApps.AnyAsync(app => app.Id == appId && app.InstalledFromRepo != null, token)
+            && !(contract.Secrets ?? []).Any(declaration => declaration.Name == AppCatalogInstallService.TokenSecretName)
+                ? AppCatalogInstallService.TokenSecretName : null;
         foreach (var secret in await CurrentAsync(vaults.App, null, token))
         {
+            if (secret.Name == withheld) continue;
             values[secret.Name] = protector.Unprotect(secret.ProtectedValue);
             delivered.Add(new(secret.Name, AppSecretScopes.App, secret.Version));
         }
@@ -229,7 +235,6 @@ public sealed class AppSecretService(
             values[AppPermissionApproval.CredentialVariable] = protector.Unprotect(credential.ProtectedKey);
             delivered.Add(new(AppPermissionApproval.CredentialVariable, "permission", null, credential.Permission));
         }
-        var contract = await ContractAsync(appId, token);
         await ApplySettingsAsync(appId, contract, values, delivered, token);
         // Lets an app keep per-install data apart (for example a storage prefix); AUTOMATON_ names cannot be declared.
         values["AUTOMATON_APP_ID"] = appId.ToString();
@@ -422,9 +427,15 @@ public sealed class AppSecretService(
     }
 
     /// <summary>The caller's own user-vault secret by name, or null; the value stays on the server.</summary>
-    internal async Task<string?> ReadUserSecretAsync(Guid userId, string name, CancellationToken token)
+    internal Task<string?> ReadUserSecretAsync(Guid userId, string name, CancellationToken token)
+        => ReadOneAsync(new SecretOwner(SecretOwnerTypes.User, userId), name, token);
+
+    internal Task<string?> ReadAppSecretAsync(Guid appId, string name, CancellationToken token)
+        => ReadOneAsync(new SecretOwner(SecretOwnerTypes.App, appId), name, token);
+
+    private async Task<string?> ReadOneAsync(SecretOwner owner, string name, CancellationToken token)
     {
-        var current = await CurrentAsync(new SecretOwner(SecretOwnerTypes.User, userId), [name], token);
+        var current = await CurrentAsync(owner, [name], token);
         return current.Count == 0 ? null : protector.Unprotect(current[0].ProtectedValue);
     }
 
