@@ -13,7 +13,7 @@ internal sealed class RunnerApplicationDeploymentExecutor(
     RunnerDeploymentResultJournal resultJournal,
     MachineWorkloadDiskAdmission diskAdmission)
 {
-    private const long MaximumPackageBytes = 100L * 1024 * 1024;
+    private const long MaximumPackageBytes = Automaton.Core.Models.DeployPackageLimits.MaximumPackageBytes;
     private readonly ILogger logger = Log.ForContext<RunnerApplicationDeploymentExecutor>();
     private readonly RunnerDeploymentWorkspace deploymentWorkspace = new(workspace);
 

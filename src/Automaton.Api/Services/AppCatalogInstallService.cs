@@ -30,6 +30,10 @@ public sealed partial class AppCatalogInstallService(
     AppSecretService? secrets = null) : IGitAppInstaller
 {
     public const string TokenSecretName = "GIT_ACCESS_TOKEN";
+
+    internal static readonly string TooLargeMessage =
+        $"That repository's GitHub archive is larger than the {DeployPackageLimits.MaximumPackageBytes / 1024 / 1024} MiB limit. "
+        + "Leave out files the app does not need by marking them export-ignore in .gitattributes.";
     public const string ClientName = "github-source";
     private const string NotFoundMessage = "GitHub could not find that repository, branch or commit: not found, or the token has no read access.";
 
@@ -225,24 +229,31 @@ public sealed partial class AppCatalogInstallService(
         using var response = await SendAsync(url, null, token, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         if (!response.IsSuccessStatusCode) throw new ArgumentException(NotFoundMessage);
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        var buffer = new MemoryStream();
-        var chunk = new byte[64 * 1024];
-        int read;
-        while ((read = await stream.ReadAsync(chunk, cancellationToken)) > 0)
+        var file = new FileStreamOptions
         {
-            buffer.Write(chunk, 0, read);
-            if (buffer.Length > AppArchiveStorageBounds.MaximumUploadBytes)
-                throw new ArgumentException("That repository is too large to install.");
-        }
-        buffer.Position = 0;
+            Mode = FileMode.CreateNew, Access = FileAccess.ReadWrite, Share = FileShare.None, BufferSize = 128 * 1024,
+            Options = FileOptions.Asynchronous | FileOptions.DeleteOnClose
+        };
+        if (!OperatingSystem.IsWindows()) file.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        var buffer = new FileStream(Path.Combine(Path.GetTempPath(), $"automaton-git-{Guid.NewGuid():N}.zip"), file);
         try
         {
+            var chunk = new byte[64 * 1024];
+            int read;
+            while ((read = await stream.ReadAsync(chunk, cancellationToken)) > 0)
+            {
+                if (buffer.Length + read > DeployPackageLimits.MaximumPackageBytes) throw new ArgumentException(TooLargeMessage);
+                await buffer.WriteAsync(chunk.AsMemory(0, read), cancellationToken);
+            }
+            buffer.Position = 0;
             var archive = new ZipArchive(buffer, ZipArchiveMode.Read);
             AppArchiveStorageBounds.Validate(archive);
             return archive;
         }
-        catch (InvalidDataException exception)
+        catch (Exception exception)
         {
+            await buffer.DisposeAsync();
+            if (exception is not InvalidDataException) throw;
             throw new ArgumentException("GitHub returned an archive that cannot be read: " + exception.Message);
         }
     }
