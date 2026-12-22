@@ -113,6 +113,24 @@ public class CatalogSourcesCommandTests
         });
     }
 
+    [TestCase(null, false)]
+    [TestCase("a459e311", true)]
+    public async Task ReadingAVersion_NamesTheApp_SoTheServerCanUseItsToken(string? appId, bool named)
+    {
+        var url = "";
+        using var http = new HttpClient(new Stub(request =>
+        {
+            url = request.RequestUri!.PathAndQuery;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}", Encoding.UTF8, "application/json") });
+        })) { BaseAddress = new Uri("https://api.example.test/") };
+        using var client = new AutomatonApiClient(http, "ak_x");
+
+        await client.GetCatalogInstallSourceAsync("acme/priv", "", "abc", appId);
+
+        Assert.That(url, Does.StartWith("/api/catalog/install-source?repo=acme%2Fpriv&commit=abc"));
+        Assert.That(url.EndsWith("&appId=a459e311", StringComparison.Ordinal), Is.EqualTo(named));
+    }
+
     private sealed class Stub(Func<HttpRequestMessage, Task<HttpResponseMessage>> respond) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => respond(request);

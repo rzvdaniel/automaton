@@ -376,6 +376,14 @@ public sealed partial class AppCatalogUpdateService(
         return await secrets.ReadAppSecretAsync(appId, AppCatalogInstallService.TokenSecretName, cancellationToken);
     }
 
+    /// <summary>The app's saved token, only for someone who may update the app and only for the repository it was installed from; else null.</summary>
+    public async Task<string?> TokenForOwnRepositoryAsync(Guid appId, string repo, CancellationToken cancellationToken)
+    {
+        if (!await authorizationService.CanUpdateAppAsync(appId, userContextService.GetUserId(), cancellationToken)) return null;
+        var own = await dbContext.WebApps.AsNoTracking().Where(app => app.Id == appId).Select(app => app.InstalledFromRepo).FirstOrDefaultAsync(cancellationToken);
+        return string.Equals(own, repo, StringComparison.OrdinalIgnoreCase) ? await StoredTokenAsync(appId, cancellationToken) : null;
+    }
+
     private static AppCatalogUpdateModel None(string? commit) => new(false, commit, null, null, false, [], [], []);
 
     internal static IReadOnlyList<string> Added(IEnumerable<string> before, IEnumerable<string> after) =>

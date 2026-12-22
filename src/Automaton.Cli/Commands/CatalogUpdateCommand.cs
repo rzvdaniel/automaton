@@ -148,7 +148,7 @@ public static class CatalogUpdateCommand
     /// <summary>The new version's contract (for its required secrets and schedules).</summary>
     private static async Task<JsonElement> ContractAsync(AutomatonApiClient client, JsonElement app, string commit)
     {
-        var source = await client.GetCatalogInstallSourceAsync(CatalogInstallCommand.Text(app, "installedFromRepo"), CatalogInstallCommand.Text(app, "installedFromFolder"), commit);
+        var source = await client.GetCatalogInstallSourceAsync(CatalogInstallCommand.Text(app, "installedFromRepo"), CatalogInstallCommand.Text(app, "installedFromFolder"), commit, CatalogInstallCommand.Text(app, "id"));
         return source.TryGetProperty("application", out var contract) ? contract : default;
     }
 
@@ -161,7 +161,7 @@ public static class CatalogUpdateCommand
         var all = CatalogSchedules.Select(application, false, []);
         var installed = CatalogInstallCommand.Text(update, "installedCommit");
         var previous = installed == CatalogInstallCommand.Text(update, "latestCommit") ? all
-            : await CatalogScheduleSync.ReadDeclaredAsync(client, CatalogInstallCommand.Text(app, "installedFromRepo"), CatalogInstallCommand.Text(app, "installedFromFolder"), installed);
+            : await CatalogScheduleSync.ReadDeclaredAsync(client, CatalogInstallCommand.Text(app, "installedFromRepo"), CatalogInstallCommand.Text(app, "installedFromFolder"), installed, CatalogInstallCommand.Text(app, "id"));
         var have = CatalogScheduleSync.ForApp(await client.ListActionSchedulesAsync(), CatalogInstallCommand.Text(app, "id"));
         return (CatalogScheduleSync.Plan(name, have, previous, chosen, all, scheduleNames.Length == 0), chosen);
     }

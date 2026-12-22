@@ -27,9 +27,15 @@ public class CatalogController(AppCatalogService catalog, AppCatalogInstallServi
 
     [HttpGet("install-source")]
     public async Task<ActionResult<CatalogInstallSourceModel>> InstallSource(
-        [FromQuery] string repo, [FromQuery] string commit, [FromQuery] string? folder, [FromQuery] string? tokenSecret, CancellationToken cancellationToken)
+        [FromQuery] string repo, [FromQuery] string commit, [FromQuery] string? folder, [FromQuery] string? tokenSecret, CancellationToken cancellationToken, [FromQuery] Guid? appId = null)
     {
-        try { return Ok(await installer.GetSourceAsync(AppCatalogInstallService.Validate(repo, folder, commit), cancellationToken, TokenHeader() ?? await installer.PersonalTokenAsync(tokenSecret, cancellationToken))); }
+        try
+        {
+            var source = AppCatalogInstallService.Validate(repo, folder, commit);
+            var token = TokenHeader() ?? await installer.PersonalTokenAsync(tokenSecret, cancellationToken);
+            if (token is null && appId is { } app) token = await updater.TokenForOwnRepositoryAsync(app, source.Repo, cancellationToken);
+            return Ok(await installer.GetSourceAsync(source, cancellationToken, token));
+        }
         catch (ArgumentException exception) { return BadRequest(new { message = exception.Message }); }
     }
 
