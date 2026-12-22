@@ -18,17 +18,17 @@ public class CatalogController(AppCatalogService catalog, AppCatalogInstallServi
     private string? TokenHeader() => Request.Headers["X-Git-Access-Token"].FirstOrDefault() is { Length: > 0 } value ? value.Trim() : null;
 
     [HttpGet("resolve")]
-    public async Task<ActionResult<GitAppSource>> Resolve([FromQuery] string url, CancellationToken cancellationToken)
+    public async Task<ActionResult<GitAppSource>> Resolve([FromQuery] string url, [FromQuery] string? tokenSecret, CancellationToken cancellationToken)
     {
-        try { return Ok(await installer.ResolveUrlAsync(url, cancellationToken, TokenHeader())); }
+        try { return Ok(await installer.ResolveUrlAsync(url, cancellationToken, TokenHeader() ?? await installer.PersonalTokenAsync(tokenSecret, cancellationToken))); }
         catch (ArgumentException exception) { return BadRequest(new { message = exception.Message }); }
     }
 
     [HttpGet("install-source")]
     public async Task<ActionResult<CatalogInstallSourceModel>> InstallSource(
-        [FromQuery] string repo, [FromQuery] string commit, [FromQuery] string? folder, CancellationToken cancellationToken)
+        [FromQuery] string repo, [FromQuery] string commit, [FromQuery] string? folder, [FromQuery] string? tokenSecret, CancellationToken cancellationToken)
     {
-        try { return Ok(await installer.GetSourceAsync(AppCatalogInstallService.Validate(repo, folder, commit), cancellationToken, TokenHeader())); }
+        try { return Ok(await installer.GetSourceAsync(AppCatalogInstallService.Validate(repo, folder, commit), cancellationToken, TokenHeader() ?? await installer.PersonalTokenAsync(tokenSecret, cancellationToken))); }
         catch (ArgumentException exception) { return BadRequest(new { message = exception.Message }); }
     }
 

@@ -455,15 +455,15 @@ class AppsService {
   }
 
   /** Pins a pasted GitHub address to a commit. */
-  async resolveGitUrl(url: string): Promise<GitAppSource> {
-    const { data } = await apiClient.get<GitAppSource>('/api/catalog/resolve', { params: { url } })
+  async resolveGitUrl(url: string, tokenSecret?: string): Promise<GitAppSource> {
+    const { data } = await apiClient.get<GitAppSource>('/api/catalog/resolve', { params: { url, tokenSecret } })
     return data
   }
 
   /** What an app at a pinned commit needs from an installer (read from its automaton.json). */
   async getGitInstallSource(source: GitAppSource): Promise<InstallSource> {
     const { data } = await apiClient.get<InstallSource & { repo: string; folder: string; commit: string }>('/api/catalog/install-source', {
-      params: { repo: source.repo, folder: source.folder || undefined, commit: source.commit },
+      params: { repo: source.repo, folder: source.folder || undefined, commit: source.commit, tokenSecret: source.tokenSecret },
     })
     return { ...data, id: '', git: { repo: data.repo, folder: data.folder, commit: data.commit } }
   }

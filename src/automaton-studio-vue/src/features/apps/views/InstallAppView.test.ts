@@ -168,6 +168,22 @@ describe('InstallAppView', () => {
     expect(push).toHaveBeenCalledWith({ name: 'app-editor', params: { id: 'new-4' } })
   })
 
+  it('installs a private Git source with the saved token by name and says so', async () => {
+    const commit = 'a'.repeat(40)
+    routeState.route = { params: {}, query: { repo: 'o/priv', commit, private: '1' } }
+    vi.mocked(appsService.getGitInstallSource).mockResolvedValue({ id: '', name: 'Game', git: { repo: 'o/priv', folder: '', commit }, application: {} })
+    vi.mocked(appsService.installFromGit).mockResolvedValue({ id: 'new-3' } as never)
+    vi.mocked(appsService.deployStoredSource).mockResolvedValue({ operationId: 'op', status: 'Pending' })
+    const wrapper = mount(InstallAppView, { global: { plugins: [PrimeVue], stubs: { RouterLink: true } } })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="install-private"]').text()).toContain('GIT_ACCESS_TOKEN')
+    await wrapper.findAll('button').find((b) => b.text().startsWith('Install'))!.trigger('click')
+    await flushPromises()
+    expect(appsService.installFromGit).toHaveBeenCalledWith({ repo: 'o/priv', folder: '', commit, tokenSecret: 'GIT_ACCESS_TOKEN' }, 'Game', 'r1')
+    routeState.route = { params: { sourceAppId: 'src-1' }, query: {} }
+  })
+
   it('installs from a pinned Git source, shows where it comes from and never calls the store install', async () => {
     const commit = 'a'.repeat(40)
     routeState.route = { params: {}, query: { repo: 'o/apps', folder: 'm/backup', commit } }

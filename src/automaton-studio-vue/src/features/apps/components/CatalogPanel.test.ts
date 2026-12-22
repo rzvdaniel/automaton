@@ -13,6 +13,8 @@ const routeQuery = vi.hoisted(() => ({ value: {} as Record<string, string> }))
 const roles = vi.hoisted(() => ({ value: [] as string[] }))
 vi.mock('@/features/auth/stores/auth.store', () => ({ useAuthStore: () => ({ user: { roles: roles.value } }) }))
 vi.mock('../services/apps.service', () => ({ appsService: { getCatalogSources: (...a: unknown[]) => getCatalogSources(...a), getCatalog: (...a: unknown[]) => getCatalog(...a), resolveGitUrl: (...a: unknown[]) => resolveGitUrl(...a), getCatalogUpdate: (...a: unknown[]) => getCatalogUpdate(...a), applyCatalogUpdate: (...a: unknown[]) => applyCatalogUpdate(...a) } }))
+const listSecrets = vi.hoisted(() => vi.fn())
+vi.mock('@/features/settings/services/personalSecrets.service', () => ({ personalSecretsService: { list: () => listSecrets() } }))
 vi.mock('vue-router', async () => ({ ...(await vi.importActual<object>('vue-router')), useRouter: () => ({ push, replace }), useRoute: () => ({ query: routeQuery.value }) }))
 
 import source from './CatalogPanel.vue?raw'
@@ -131,6 +133,45 @@ describe('CatalogPanel', () => {
     await flushPromises()
     expect(resolveGitUrl).toHaveBeenCalledWith('https://github.com/o/r')
     expect(push).toHaveBeenCalledWith({ name: 'app-install-source', query: { repo: 'o/r', folder: undefined, commit: 'a'.repeat(40), branch: 'dev' } })
+    wrapper.unmount()
+  })
+
+  async function submitAddress(url: string) {
+    roles.value = ['SysAdmin']
+    getCatalog.mockResolvedValue({ apps: [], fetchedAt: null, stale: false, unavailable: false, message: null })
+    const wrapper = mountPanel()
+    await flushPromises()
+    button('Install from URL')!.click()
+    await flushPromises()
+    const input = document.body.querySelector<HTMLInputElement>('input[aria-label="Git address"]')!
+    input.value = url
+    input.dispatchEvent(new Event('input'))
+    await flushPromises()
+    document.body.querySelector('form')!.dispatchEvent(new Event('submit'))
+    await flushPromises()
+    return wrapper
+  }
+
+  it('reads a private repository with the saved token, only after reading it without one failed', async () => {
+    resolveGitUrl.mockReset()
+    push.mockClear()
+    resolveGitUrl.mockRejectedValueOnce(new Error('not found')).mockResolvedValueOnce({ repo: 'o/priv', folder: '', commit: 'a'.repeat(40) })
+    listSecrets.mockResolvedValue([{ name: 'GIT_ACCESS_TOKEN' }])
+    const wrapper = await submitAddress('https://github.com/o/priv')
+    expect(resolveGitUrl.mock.calls).toEqual([['https://github.com/o/priv'], ['https://github.com/o/priv', 'GIT_ACCESS_TOKEN']])
+    expect(push).toHaveBeenCalledWith({ name: 'app-install-source', query: { repo: 'o/priv', folder: undefined, commit: 'a'.repeat(40), branch: undefined, private: '1' } })
+    wrapper.unmount()
+  })
+
+  it('shows the first error when no token is saved', async () => {
+    resolveGitUrl.mockReset()
+    push.mockClear()
+    resolveGitUrl.mockRejectedValue(new Error('not found'))
+    listSecrets.mockResolvedValue([{ name: 'OTHER' }])
+    const wrapper = await submitAddress('https://github.com/o/priv')
+    expect(resolveGitUrl).toHaveBeenCalledTimes(1)
+    expect(document.body.textContent).toContain('That address could not be used.')
+    expect(push).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 
