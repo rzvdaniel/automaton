@@ -164,6 +164,25 @@ public class PrivateRepoInstallTests
     }
 
     [Test]
+    public async Task AStoredSourcePackageOver50MiB_IsKeptForTheRunner_AndOneOver100MiB_IsRefused()
+    {
+        var root = Directory.CreateTempSubdirectory("automaton-package-store-");
+        try
+        {
+            var store = new DeploymentPackageStore(new TestWebHostEnvironment { ContentRootPath = root.FullName },
+                Microsoft.Extensions.Options.Options.Create(new Automaton.Api.Config.DeploymentPackageStorageOptions()));
+            static FormFile File(int mebibytes) => new(new MemoryStream(new byte[mebibytes * 1024 * 1024]), 0, mebibytes * 1024L * 1024, "file", "deploy-package.zip");
+
+            var path = await store.StoreAsync(Guid.NewGuid(), File(60), default);
+            var failure = Assert.ThrowsAsync<InvalidDataException>(() => store.StoreAsync(Guid.NewGuid(), File(101), default));
+
+            Assert.That(new FileInfo(path).Length, Is.EqualTo(60L * 1024 * 1024));
+            Assert.That(failure!.Message, Does.Contain("100 MiB"));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Test]
     public async Task TheToken_IsStoredAsASecretByNameOnly_NeverInListingsOrTheAuditTrail()
     {
         var (db, secrets, user, appId) = Seeded();
