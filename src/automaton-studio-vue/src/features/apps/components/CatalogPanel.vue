@@ -15,6 +15,8 @@ import AppRow from './AppRow.vue'
 import PublisherBadge from './PublisherBadge.vue'
 import CatalogSources from './CatalogSources.vue'
 import { appsService } from '../services/apps.service'
+import { personalSecretsService } from '@/features/settings/services/personalSecrets.service'
+import { GIT_TOKEN_SECRET } from '../types/apps.types'
 import { getStudioApplicationUrl } from '../utils/public-app-url'
 import { catalogName } from '../utils/app-list-display'
 import { applyCatalogUpdate, isRetryOnly, shortReason } from '../utils/catalog-update'
@@ -160,12 +162,24 @@ watch(query, () => load())
 watch(() => route.query.q, (q) => { search.value = one(q) })
 onBeforeUnmount(() => clearTimeout(searchTimer))
 
+/** Uses the saved token only when GitHub does not find the repository without it, so a public repository never gets one saved with its app. */
+async function resolveGit(url: string) {
+  try {
+    return { source: await appsService.resolveGitUrl(url), isPrivate: false }
+  } catch (failure) {
+    if (!isAxiosError(failure) || failure.response?.status !== 404) throw failure
+    const saved = await personalSecretsService.list().catch(() => [])
+    if (!saved.some((secret) => secret.name === GIT_TOKEN_SECRET)) throw failure
+    return { source: await appsService.resolveGitUrl(url, GIT_TOKEN_SECRET), isPrivate: true }
+  }
+}
+
 async function installFromUrl() {
   gitError.value = null
   resolving.value = true
   try {
-    const source = await appsService.resolveGitUrl(gitUrl.value.trim())
-    await router.push({ name: 'app-install-source', query: { repo: source.repo, folder: source.folder || undefined, commit: source.commit, branch: source.branch || undefined } })
+    const { source, isPrivate } = await resolveGit(gitUrl.value.trim())
+    await router.push({ name: 'app-install-source', query: { repo: source.repo, folder: source.folder || undefined, commit: source.commit, branch: source.branch || undefined, private: isPrivate ? '1' : undefined } })
   } catch (failure) {
     gitError.value = isAxiosError(failure) ? failure.response?.data?.message ?? 'That address could not be used.' : 'That address could not be used.'
   } finally {
@@ -296,7 +310,8 @@ async function installFromUrl() {
     <Dialog v-if="isSystemAdministrator" v-model:visible="showGit" modal header="Install from a Git address" :style="{ width: '32rem', maxWidth: '100vw' }" @hide="gitError = null; gitUrl = ''">
       <div class="flex flex-column gap-2">
         <small class="text-color-secondary">
-          A public GitHub repository (or <code>/tree/branch/folder</code>) with an <code>automaton.json</code>. It is pinned to its current commit and shown to you before anything is created.
+          A GitHub repository (or <code>/tree/branch/folder</code>) with an <code>automaton.json</code>. It is pinned to its current commit and shown to you before anything is created.
+          For a private repository, first save a read-only token as <code>GIT_ACCESS_TOKEN</code> under <RouterLink :to="{ path: '/settings', hash: '#secrets' }">Settings → Personal secrets</RouterLink>.
         </small>
         <form class="flex gap-2" @submit.prevent="installFromUrl">
           <InputText v-model="gitUrl" class="flex-1" placeholder="https://github.com/owner/name" aria-label="Git address" />

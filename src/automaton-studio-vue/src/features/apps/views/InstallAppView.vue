@@ -18,7 +18,7 @@ import { getDeploymentTargetRunnerOptions } from '../utils/deployment-target-run
 import { renderMarkdown } from '@/shared/utils/markdown'
 import { describeCron } from '../utils/app-overview'
 import { useAuthStore } from '@/features/auth/stores/auth.store'
-import type { InstallManifest, InstallSource } from '../types/apps.types'
+import { GIT_TOKEN_SECRET, type InstallManifest, type InstallSource } from '../types/apps.types'
 
 const route = useRoute()
 const router = useRouter()
@@ -27,7 +27,7 @@ const toast = useToast()
 const sourceId = String(route.params.sourceAppId ?? '')
 // A catalog entry or a pasted Git address arrives as repo, folder and commit in the address.
 const gitSource = route.query.repo
-  ? { repo: String(route.query.repo), folder: String(route.query.folder ?? ''), commit: String(route.query.commit ?? ''), branch: route.query.branch ? String(route.query.branch) : undefined }
+  ? { repo: String(route.query.repo), folder: String(route.query.folder ?? ''), commit: String(route.query.commit ?? ''), branch: route.query.branch ? String(route.query.branch) : undefined, tokenSecret: route.query.private ? GIT_TOKEN_SECRET : undefined }
   : null
 
 const source = ref<InstallSource | null>(null)
@@ -392,6 +392,7 @@ const scheduleSummary = (item: { cron?: string | null; timeZone?: string | null;
             <dl v-if="source.git" class="install-source">
               <div v-if="docsUrl" class="kv first"><dt>Docs</dt><dd><a :href="docsUrl" target="_blank" rel="noopener" data-testid="install-docs-about">{{ docsAboutLabel }}</a></dd></div>
               <div class="kv" :class="{ first: !docsUrl }"><dt>Source</dt><dd><a :href="`https://github.com/${source.git.repo}`" target="_blank" rel="noopener">{{ source.git.repo }}</a><template v-if="source.git.folder"> / {{ source.git.folder }}</template></dd></div>
+              <div v-if="gitSource?.tokenSecret" class="kv"><dt>Private</dt><dd data-testid="install-private">Read with your saved <code>{{ gitSource.tokenSecret }}</code>, which is also saved with the app for updates</dd></div>
               <div class="kv"><dt>Pinned commit</dt><dd><a :href="`https://github.com/${source.git.repo}/tree/${source.git.commit}/${source.git.folder}`" target="_blank" rel="noopener"><code>{{ source.git.commit.slice(0, 12) }}</code></a></dd></div>
               <div class="kv"><dt>Permissions</dt><dd>{{ permissions.length ? `${permissions.length} requested` : 'None requested' }}</dd></div>
             </dl>

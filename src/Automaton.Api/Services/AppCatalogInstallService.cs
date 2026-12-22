@@ -202,13 +202,7 @@ public sealed partial class AppCatalogInstallService(
     internal async Task<(GitAppSource Source, string? Token)> SourceAndTokenAsync(CatalogInstallRequest request, CancellationToken cancellationToken)
     {
         var token = string.IsNullOrWhiteSpace(request.Token) ? null : request.Token.Trim();
-        if (token is null && !string.IsNullOrWhiteSpace(request.TokenSecret))
-        {
-            var name = request.TokenSecret.Trim();
-            if (!ApplicationSecretNames.IsValidName(name)) throw new ArgumentException($"'{name}' is not a valid secret name.");
-            token = secrets is null ? null : await secrets.ReadUserSecretAsync(UserId, name, cancellationToken);
-            if (token is null) throw new ArgumentException($"Your personal vault has no secret named {name}. Save the read-only token there first (Studio: Settings → Personal secrets, or automaton secrets set {name} --user).");
-        }
+        token ??= await PersonalTokenAsync(request.TokenSecret, cancellationToken);
         if (token is not null && secrets is null) throw new InvalidOperationException("Secrets are not available.");
         var commit = request.Commit;
         if (string.IsNullOrWhiteSpace(commit) && !string.IsNullOrWhiteSpace(request.Branch))
@@ -222,6 +216,16 @@ public sealed partial class AppCatalogInstallService(
         reference = reference?.Trim();
         if (string.IsNullOrEmpty(reference) || reference == "HEAD" || (reference.Length >= 7 && commit.StartsWith(reference, StringComparison.OrdinalIgnoreCase))) return null;
         return reference.Length <= 255 ? reference : throw new ArgumentException("That branch name is too long.");
+    }
+
+    /// <summary>The token saved under this name in the caller's own vault; null when no name is given.</summary>
+    public async Task<string?> PersonalTokenAsync(string? secretName, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(secretName)) return null;
+        var name = secretName.Trim();
+        if (!ApplicationSecretNames.IsValidName(name)) throw new ArgumentException($"'{name}' is not a valid secret name.");
+        return (secrets is null ? null : await secrets.ReadUserSecretAsync(UserId, name, cancellationToken))
+            ?? throw new ArgumentException($"Your personal vault has no secret named {name}. Save the read-only token there first (Studio: Settings → Personal secrets, or automaton secrets set {name} --user).");
     }
 
     private static GitAppSource Validated(string repo, string? folder, string commit)

@@ -558,12 +558,17 @@ export interface InstallSource {
   git?: GitAppSource
 }
 
-/** A public GitHub repository folder pinned to one commit. */
+/** The personal secret that holds the read-only token for private repositories. */
+export const GIT_TOKEN_SECRET = 'GIT_ACCESS_TOKEN'
+
+/** A GitHub repository folder pinned to one commit. */
 export interface GitAppSource {
   repo: string
   folder: string
   commit: string
   branch?: string | null
+  /** Name of the personal secret whose token reads a private repository. */
+  tokenSecret?: string
 }
 
 /** Who made a catalog app. `verified` is set by the server: Automaton's own apps in the official catalog. */
