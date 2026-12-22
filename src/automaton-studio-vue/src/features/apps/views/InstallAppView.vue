@@ -63,17 +63,17 @@ const missingRequired = computed(() => [
 onMounted(async () => {
   try {
     source.value = gitSource ? await appsService.getGitInstallSource(gitSource) : await appsService.getInstallSource(sourceId)
+    name.value = source.value.name
+    for (const item of manifest.value.settings ?? []) settings[item.name] = item.default ?? ''
+    for (const item of manifest.value.schedules ?? []) schedules[item.name] = true
+    if (!manifest.value.settings?.length && manifest.value.secrets?.length) tab.value = 'secrets'
+    else if (!manifest.value.settings?.length && !manifest.value.secrets?.length && ((manifest.value.permissions?.length ?? 0) > 0 || (manifest.value.schedules?.length ?? 0) > 0)) tab.value = 'access'
     try {
       runnerOptions.value = getDeploymentTargetRunnerOptions(await runnersService.list())
       runnerId.value = runnerOptions.value.find((option) => !option.disabled)?.value ?? null
     } catch {
       runnerOptions.value = []
     }
-    name.value = source.value.name
-    for (const item of manifest.value.settings ?? []) settings[item.name] = item.default ?? ''
-    for (const item of manifest.value.schedules ?? []) schedules[item.name] = true
-    if (!manifest.value.settings?.length && manifest.value.secrets?.length) tab.value = 'secrets'
-    else if (!manifest.value.settings?.length && !manifest.value.secrets?.length && ((manifest.value.permissions?.length ?? 0) > 0 || (manifest.value.schedules?.length ?? 0) > 0)) tab.value = 'access'
   } catch (failure) {
     loadError.value = message(failure, gitSource ? 'This app cannot be installed from that source.' : 'This app cannot be installed: it is not published, not forkable, or has no source.')
   }
@@ -392,7 +392,7 @@ const scheduleSummary = (item: { cron?: string | null; timeZone?: string | null;
             <dl v-if="source.git" class="install-source">
               <div v-if="docsUrl" class="kv first"><dt>Docs</dt><dd><a :href="docsUrl" target="_blank" rel="noopener" data-testid="install-docs-about">{{ docsAboutLabel }}</a></dd></div>
               <div class="kv" :class="{ first: !docsUrl }"><dt>Source</dt><dd><a :href="`https://github.com/${source.git.repo}`" target="_blank" rel="noopener">{{ source.git.repo }}</a><template v-if="source.git.folder"> / {{ source.git.folder }}</template></dd></div>
-              <div v-if="gitSource?.tokenSecret" class="kv"><dt>Private</dt><dd data-testid="install-private">Read with your saved <code>{{ gitSource.tokenSecret }}</code>, which is also saved with the app for updates</dd></div>
+              <div v-if="gitSource?.tokenSecret" class="kv"><dt>Private</dt><dd data-testid="install-private">If GitHub asks for it, read with your saved <code>{{ gitSource.tokenSecret }}</code>, which is then also saved with the app for updates</dd></div>
               <div class="kv"><dt>Pinned commit</dt><dd><a :href="`https://github.com/${source.git.repo}/tree/${source.git.commit}/${source.git.folder}`" target="_blank" rel="noopener"><code>{{ source.git.commit.slice(0, 12) }}</code></a></dd></div>
               <div class="kv"><dt>Permissions</dt><dd>{{ permissions.length ? `${permissions.length} requested` : 'None requested' }}</dd></div>
             </dl>

@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import InstallAppView from './InstallAppView.vue'
 import AppFilterBar from '../components/AppFilterBar.vue'
 import { appsService } from '../services/apps.service'
+import { runnersService } from '@/features/runners/services/runners.service'
 import { actionSchedulesService } from '../services/action-schedules.service'
 import { adminAppsService } from '@/features/admin/services/adminAppsService'
 
@@ -90,6 +91,25 @@ describe('InstallAppView', () => {
     await wrapper.get('#settings-GHOST_URL').setValue('https://blog.example.com')
     expect(wrapper.get('[data-testid="install-status"]').text()).toContain('Required 2 of 2 filled')
     expect(install().attributes('disabled')).toBeUndefined()
+  })
+
+  it('keeps a name and a setting typed while the runners are still loading', async () => {
+    let loaded!: (runners: never[]) => void
+    vi.mocked(runnersService.list).mockReturnValueOnce(new Promise((resolve) => { loaded = resolve as never }))
+    vi.mocked(appsService.getInstallSource).mockResolvedValue({ id: 'src-1', name: 'From the manifest', application: { settings: [{ name: 'COLOUR', default: 'blue' }] } })
+    vi.mocked(appsService.install).mockResolvedValue({ id: 'new-2' } as never)
+    vi.mocked(appsService.deployStoredSource).mockResolvedValue({ operationId: 'op', status: 'Pending' } as never)
+    const wrapper = mount(InstallAppView, { global: { plugins: [PrimeVue], stubs: { RouterLink: true } } })
+    await flushPromises()
+    await wrapper.get('#install-name').setValue('My game')
+    await wrapper.get('#settings-COLOUR').setValue('green')
+    loaded([])
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().startsWith('Install'))!.trigger('click')
+    await flushPromises()
+
+    expect(appsService.install).toHaveBeenCalledWith('src-1', 'My game', 'r1')
+    expect(appsService.setSecret).toHaveBeenCalledWith('new-2', 'COLOUR', 'green')
   })
 
   it('installs, locks the form, starts the deploy without waiting and opens the app', async () => {

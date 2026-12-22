@@ -82,13 +82,18 @@ public sealed partial class AppCatalogInstallService(
         using var response = await SendAsync(
             $"{Base("Catalog:ApiBaseUrl", "https://api.github.com")}/repos/{repo}/commits/{Uri.EscapeDataString(reference)}",
             "application/vnd.github.sha", token, HttpCompletionOption.ResponseContentRead, cancellationToken);
-        if (response.StatusCode == System.Net.HttpStatusCode.NotFound) throw new GitRepositoryNotFoundException(NotFoundMessage);
-        if ((int)response.StatusCode is 403 or 429 or >= 500)
-            throw new ArgumentException($"GitHub did not answer the question (status {(int)response.StatusCode}, perhaps its hourly limit). Try again later.");
-        if (!response.IsSuccessStatusCode) throw new ArgumentException(NotFoundMessage);
+        RequireAnswer(response);
         var commit = (await response.Content.ReadAsStringAsync(cancellationToken)).Trim();
         if (!CommitPattern().IsMatch(commit)) throw new ArgumentException("GitHub did not return a commit for that address.");
         return commit;
+    }
+
+    private static void RequireAnswer(HttpResponseMessage response)
+    {
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound) throw new GitRepositoryNotFoundException(NotFoundMessage);
+        if ((int)response.StatusCode is 403 or 429 or >= 500)
+            throw new ArgumentException($"GitHub did not answer the question (status {(int)response.StatusCode}, perhaps its hourly limit, or a token without permission for this repository). Try again later, or check the token.");
+        if (!response.IsSuccessStatusCode) throw new ArgumentException(NotFoundMessage);
     }
 
     public async Task<CatalogInstallSourceModel> GetSourceAsync(GitAppSource source, CancellationToken cancellationToken, string? token = null)
@@ -121,8 +126,8 @@ public sealed partial class AppCatalogInstallService(
 
     public async Task<AppModel> InstallAsync(CatalogInstallRequest request, CancellationToken cancellationToken)
     {
-        var (source, token) = await SourceAndTokenAsync(request, cancellationToken);
-        using var package = await DownloadAsync(source, cancellationToken, token);
+        var (source, token, package) = await ReadAsync(request, cancellationToken);
+        using var _ = package;
         var manifest = ReadManifest(package, source);
         var name = string.IsNullOrWhiteSpace(request.Name) ? manifest.Name : request.Name.Trim();
         if (name.Length > 200) name = name[..200];
@@ -199,6 +204,21 @@ public sealed partial class AppCatalogInstallService(
         return model;
     }
 
+    /// <summary>The token is used, and saved with the app, only when GitHub does not find the repository without it, never after a rate limit or an outage.</summary>
+    private async Task<(GitAppSource Source, string? Token, ZipArchive Package)> ReadAsync(CatalogInstallRequest request, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var (open, _) = await SourceAndTokenAsync(new() { Repo = request.Repo, Folder = request.Folder, Commit = request.Commit, Branch = request.Branch }, cancellationToken);
+            return (open, null, await DownloadAsync(open, cancellationToken));
+        }
+        catch (GitRepositoryNotFoundException) when (!string.IsNullOrWhiteSpace(request.Token) || !string.IsNullOrWhiteSpace(request.TokenSecret))
+        {
+            var (source, token) = await SourceAndTokenAsync(request, cancellationToken);
+            return (source, token, await DownloadAsync(source, cancellationToken, token));
+        }
+    }
+
     internal async Task<(GitAppSource Source, string? Token)> SourceAndTokenAsync(CatalogInstallRequest request, CancellationToken cancellationToken)
     {
         var token = string.IsNullOrWhiteSpace(request.Token) ? null : request.Token.Trim();
@@ -246,7 +266,7 @@ public sealed partial class AppCatalogInstallService(
             ? $"{Base("Catalog:ArchiveBaseUrl", "https://codeload.github.com")}/{source.Repo}/zip/{source.Commit}"
             : $"{Base("Catalog:ApiBaseUrl", "https://api.github.com")}/repos/{source.Repo}/zipball/{source.Commit}";
         using var response = await SendAsync(url, null, token, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        if (!response.IsSuccessStatusCode) throw new ArgumentException(NotFoundMessage);
+        RequireAnswer(response);
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
         var file = new FileStreamOptions
         {

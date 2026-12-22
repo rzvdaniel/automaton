@@ -106,14 +106,14 @@ public class AppMcpGitToolsTests
     }
 
     [Test]
-    public async Task InstallFromGit_WithTheUserSecret_UsesItAgainstGitHub_AndNeverReturnsIt()
+    public async Task InstallFromGit_UsesTheUserSecretAfterNotFound_AndNeverReturnsIt()
     {
         var seen = new List<string?>();
         var (manager, _, db) = Build(request => { seen.Add(request.Headers.Authorization?.ToString()); return new HttpResponseMessage(System.Net.HttpStatusCode.NotFound); }, withSecret: true);
 
         var failure = Assert.ThrowsAsync<McpUserException>(() => manager.InstallFromGitAsync("acme/priv", null, null, null, null, default));
 
-        Assert.That(seen, Is.Not.Empty.And.All.EqualTo("Bearer " + Token));
+        Assert.That(seen, Is.EqualTo(new[] { null, "Bearer " + Token }));
         Assert.That(failure!.Message, Does.Not.Contain(Token));
         Assert.That(System.Text.Json.JsonSerializer.Serialize(db.AuditEvents.ToList()), Does.Not.Contain(Token));
     }
