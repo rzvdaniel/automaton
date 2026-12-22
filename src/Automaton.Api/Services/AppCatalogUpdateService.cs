@@ -94,7 +94,7 @@ public sealed class AppCatalogUpdateService(
         var running = app.DeployedFromCommit;
         var pinned = await catalog.PinnedAsync(source.Repo, source.Folder, cancellationToken, refresh);
         var token = pinned is null ? await StoredTokenAsync(appId, cancellationToken) : null;
-        var latest = pinned?.Commit ?? (token is null ? null : await installer.ResolveCommitAsync(source.Repo, "HEAD", token, cancellationToken));
+        var latest = pinned?.Commit ?? (token is null ? null : await NewestAsync(source, token, cancellationToken));
         // The last deploy failed: the app still runs the previous version, so it is not up to date, and an update retries the deploy.
         if (latest is null || latest == source.Commit)
             return failure is null ? None(source.Commit) with { RunningCommit = running, HasPreviousVersion = hasDeployed }
@@ -157,8 +157,17 @@ public sealed class AppCatalogUpdateService(
     {
         var pinned = await catalog.PinnedAsync(installed.Repo, installed.Folder, cancellationToken);
         if (pinned is null && token is not null)
-            return new GitAppSource(installed.Repo, installed.Folder, await installer.ResolveCommitAsync(installed.Repo, "HEAD", token, cancellationToken));
+            return new GitAppSource(installed.Repo, installed.Folder, await NewestAsync(installed, token, cancellationToken));
         return pinned?.Commit == expectedCommit ? Target(pinned) : throw new InvalidOperationException("The catalog changed while updating. Try again.");
+    }
+
+    private async Task<string> NewestAsync(GitAppSource source, string token, CancellationToken cancellationToken)
+    {
+        try { return await installer.ResolveCommitAsync(source.Repo, source.Branch ?? "HEAD", token, cancellationToken); }
+        catch (ArgumentException exception) when (source.Branch is not null)
+        {
+            throw new ArgumentException($"{exception.Message} This app follows the branch '{source.Branch}'; if that branch is gone, install the app again from another one.", exception);
+        }
     }
 
     private async Task<AppCatalogUpdateModel> CompareAsync(WebApp app, Guid ownerId, GitAppSource source, GitAppSource target, string? token, CancellationToken cancellationToken)
@@ -335,7 +344,7 @@ public sealed class AppCatalogUpdateService(
             app = await dbContext.WebApps.AsNoTracking().FirstAsync(x => x.Id == appId, cancellationToken);
         var valid = app.InstalledFromRepo is { Length: > 0 } && app.InstalledFromCommit is { Length: > 0 }
             && AppCatalogInstallService.IsValidSource(app.InstalledFromRepo, (app.InstalledFromFolder ?? "").Trim('/'), app.InstalledFromCommit);
-        return (app, ownerId, valid ? new GitAppSource(app.InstalledFromRepo!, (app.InstalledFromFolder ?? "").Trim('/'), app.InstalledFromCommit!) : null);
+        return (app, ownerId, valid ? new GitAppSource(app.InstalledFromRepo!, (app.InstalledFromFolder ?? "").Trim('/'), app.InstalledFromCommit!, app.InstalledFromBranch) : null);
     }
 
     /// <summary>The read token saved as the app's own secret at install, or null for an app without one.</summary>

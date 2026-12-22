@@ -64,7 +64,7 @@ public sealed record CatalogResponse(
     IReadOnlyList<CatalogFacet>? Sources = null);
 
 /// <summary>A source pinned to one commit: repository (owner/name), folder inside it (empty for the root) and the commit.</summary>
-public sealed record GitAppSource(string Repo, string Folder, string Commit);
+public sealed record GitAppSource(string Repo, string Folder, string Commit, string? Branch = null);
 
 /// <summary>What an install page needs to show before anything is created.</summary>
 public sealed class CatalogInstallSourceModel
@@ -87,7 +87,7 @@ public sealed class CatalogInstallRequest
     public string Commit { get; set; } = string.Empty;
     public string? Name { get; set; }
     public Guid? RunnerId { get; set; }
-    /// <summary>A branch to install the newest commit of, when no commit is given.</summary>
+    /// <summary>The branch updates follow (none: the default branch); also the one to install the newest commit of, when no commit is given.</summary>
     public string? Branch { get; set; }
     /// <summary>A read-only GitHub token for a private repository; stored as the app's secret GIT_ACCESS_TOKEN, never returned.</summary>
     public string? Token { get; set; }

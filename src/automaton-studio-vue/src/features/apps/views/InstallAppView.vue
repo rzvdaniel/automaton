@@ -27,7 +27,7 @@ const toast = useToast()
 const sourceId = String(route.params.sourceAppId ?? '')
 // A catalog entry or a pasted Git address arrives as repo, folder and commit in the address.
 const gitSource = route.query.repo
-  ? { repo: String(route.query.repo), folder: String(route.query.folder ?? ''), commit: String(route.query.commit ?? '') }
+  ? { repo: String(route.query.repo), folder: String(route.query.folder ?? ''), commit: String(route.query.commit ?? ''), branch: route.query.branch ? String(route.query.branch) : undefined }
   : null
 
 const source = ref<InstallSource | null>(null)

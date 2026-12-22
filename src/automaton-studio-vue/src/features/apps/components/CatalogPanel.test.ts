@@ -117,7 +117,7 @@ describe('CatalogPanel', () => {
   it('keeps the Git address form out of the list until Install from URL is opened, then pins it', async () => {
     roles.value = ['SysAdmin']
     getCatalog.mockResolvedValue({ apps: [], fetchedAt: null, stale: false, unavailable: false, message: null })
-    resolveGitUrl.mockResolvedValue({ repo: 'o/r', folder: '', commit: 'a'.repeat(40) })
+    resolveGitUrl.mockResolvedValue({ repo: 'o/r', folder: '', commit: 'a'.repeat(40), branch: 'dev' })
     const wrapper = mountPanel()
     await flushPromises()
     expect(document.body.querySelector('input[aria-label="Git address"]')).toBeNull()
@@ -130,7 +130,7 @@ describe('CatalogPanel', () => {
     document.body.querySelector('form')!.dispatchEvent(new Event('submit'))
     await flushPromises()
     expect(resolveGitUrl).toHaveBeenCalledWith('https://github.com/o/r')
-    expect(push).toHaveBeenCalledWith({ name: 'app-install-source', query: { repo: 'o/r', folder: undefined, commit: 'a'.repeat(40) } })
+    expect(push).toHaveBeenCalledWith({ name: 'app-install-source', query: { repo: 'o/r', folder: undefined, commit: 'a'.repeat(40), branch: 'dev' } })
     wrapper.unmount()
   })
 

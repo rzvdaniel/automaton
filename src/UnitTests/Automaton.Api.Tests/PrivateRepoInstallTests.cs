@@ -1,5 +1,7 @@
 using Automaton.Api.Models;
 using System.IO.Compression;
+using Automaton.Api.Config;
+using Automaton.Core.Enums;
 using System.Net;
 using System.Text.Json;
 using Automaton.Api.Entities;
@@ -123,6 +125,88 @@ public class PrivateRepoInstallTests
         Assert.That(target, Is.EqualTo(new GitAppSource("acme/priv", "", Commit)));
         Assert.That(resolved, Is.EqualTo(new[] { "Bearer " + Token }));
         Assert.ThrowsAsync<InvalidOperationException>(() => update.CurrentTargetAsync(installed, Commit, null, default));
+    }
+
+    [TestCase("dev", "/commits/dev")]
+    [TestCase(null, "/commits/HEAD")]
+    public async Task Update_FollowsTheInstalledBranch(string? branch, string expected)
+    {
+        var paths = new List<string>();
+        var installer = Installer(new Stub(request => { paths.Add(request.RequestUri!.AbsolutePath); return Text(Commit); }));
+        var (db, secrets, _, _) = Seeded();
+
+        await Updater(db, installer, secrets).CurrentTargetAsync(new("acme/priv", "", new string('a', 40), branch), Commit, Token, default);
+
+        Assert.That(paths.Single(), Does.EndWith(expected));
+    }
+
+    [TestCase("dev", "dev", "/commits/dev")]
+    [TestCase("HEAD", null, "/commits/HEAD")]
+    public async Task AnInstallKeepsItsBranch_AndTheUpdateCheckAsksForIt(string branch, string? stored, string expected)
+    {
+        var root = Directory.CreateTempSubdirectory("automaton-branch-").FullName;
+        try
+        {
+            var (db, secrets, user, _) = Seeded();
+            var runner = new Runner
+            {
+                Id = Guid.NewGuid(), Name = "main", Purpose = RunnerPurposes.Managed, ApplicationProfile = RunnerApplicationProfiles.MachineManagement,
+                CapabilitiesJson = RunnerCapabilities.Serialize(RunnerCapabilities.DefaultsForPurpose(RunnerPurposes.Managed), RunnerPurposes.Managed), Status = "Online"
+            };
+            db.Runners.Add(runner);
+            db.RunnerUsers.Add(new RunnerUser { RunnerId = runner.Id, UserId = user });
+            await db.SaveChangesAsync();
+            var asked = new List<string>();
+            var factory = new Factory(new Stub(request =>
+            {
+                var path = request.RequestUri!.AbsolutePath;
+                if (!path.Contains("/commits/")) return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Zip()) };
+                asked.Add(path);
+                return Text(Commit);
+            }));
+            var config = new ConfigurationBuilder().Build();
+            var users = AppAuthorizationTestData.CreateUserContextService(user);
+            var authorization = new ResourceAuthorizationService(db, users);
+            var storage = new AppFileStorageService(new TestWebHostEnvironment { ContentRootPath = root, WebRootPath = root }, Microsoft.Extensions.Options.Options.Create(new AppFileRuleBaselineOptions()));
+            var catalog = new AppCatalogService(db, new Factory(new Stub(_ => new HttpResponseMessage(HttpStatusCode.NotFound))), config, NullLogger<AppCatalogService>.Instance, new CatalogSourceStore(db, null!));
+            var installer = new AppCatalogInstallService(db, users, storage, new AppRunnerAssignmentPolicy(db, new AppRunnerAuthorizationPolicy(db, authorization), null!),
+                new RecentActivityService(db, users), new AuditEventService(db, users, new HttpContextAccessor()), factory, config, catalog, secrets);
+            var cache = new MemoryCache(new MemoryCacheOptions());
+            var http = new DefaultHttpContext { User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity([new(System.Security.Claims.ClaimTypes.NameIdentifier, user.ToString())], "Test")) };
+            var updater = new AppCatalogUpdateService(db, UserAppsTestServices.CreateAppsService(db, http), users, authorization, storage, catalog, installer,
+                new AppCatalogBackfillService(db, catalog, installer, storage, cache, NullLogger<AppCatalogBackfillService>.Instance), null!, null!, null!,
+                NullLogger<AppCatalogUpdateService>.Instance, null!, cache, secrets);
+
+            var app = await installer.InstallAsync(new CatalogInstallRequest { Repo = "acme/priv", Branch = branch, Token = Token }, default);
+            var update = await updater.GetAsync(app.Id, default);
+
+            Assert.That((await db.WebApps.SingleAsync(x => x.InstalledFromRepo == "acme/priv")).InstalledFromBranch, Is.EqualTo(stored));
+            Assert.That(update.Available, Is.False);
+            Assert.That(asked, Has.Count.EqualTo(2).And.All.EndsWith(expected));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Test]
+    public void AnUpdateFromADeletedBranch_NamesTheBranch()
+    {
+        var (db, secrets, _, _) = Seeded();
+        var update = Updater(db, Installer(new Stub(_ => new HttpResponseMessage(HttpStatusCode.NotFound))), secrets);
+
+        var failure = Assert.ThrowsAsync<ArgumentException>(() => update.CurrentTargetAsync(new("acme/priv", "", Commit, "gone"), Commit, Token, default));
+
+        Assert.That(failure!.Message, Does.Contain("'gone'").And.Not.Contain(Token));
+    }
+
+    [TestCase("https://github.com/acme/pub/tree/dev", "dev")]
+    [TestCase("https://github.com/acme/pub/tree/0123456", null)]
+    [TestCase("https://github.com/acme/pub", null)]
+    [TestCase("https://github.com/acme/pub/tree/" + Commit, null)]
+    public async Task APastedAddress_KeepsItsBranch(string url, string? branch)
+    {
+        var source = await Installer(new Stub(_ => Text(Commit))).ResolveUrlAsync(url, default);
+
+        Assert.That(source, Is.EqualTo(new GitAppSource("acme/pub", "", Commit, branch)));
     }
 
     [TestCase(true, false, false, TestName = "TheRepositoryToken_OfAGitInstall_IsNotGivenToTheRunningApp")]

@@ -69,7 +69,8 @@ public sealed partial class AppCatalogInstallService(
         var folder = match.Groups[4].Success ? match.Groups[4].Value : "";
         if (!IsValidFolder(folder)) throw new ArgumentException("That folder name is not valid.");
         var reference = match.Groups[3].Success ? match.Groups[3].Value : "HEAD";
-        return new GitAppSource(repo, folder, await ResolveCommitAsync(repo, reference, token, cancellationToken));
+        var commit = await ResolveCommitAsync(repo, reference, token, cancellationToken);
+        return new GitAppSource(repo, folder, commit, BranchToFollow(reference, commit));
     }
 
     /// <summary>The commit a branch, tag or HEAD points to now.</summary>
@@ -140,6 +141,7 @@ public sealed partial class AppCatalogInstallService(
             InstalledFromRepo = source.Repo,
             InstalledFromFolder = source.Folder,
             InstalledFromCommit = source.Commit,
+            InstalledFromBranch = source.Branch,
             Category = string.IsNullOrWhiteSpace(category) ? null : category.Trim(),
             Created = now,
             Updated = now
@@ -206,7 +208,15 @@ public sealed partial class AppCatalogInstallService(
         var commit = request.Commit;
         if (string.IsNullOrWhiteSpace(commit) && !string.IsNullOrWhiteSpace(request.Branch))
             commit = await ResolveCommitAsync(request.Repo, request.Branch.Trim(), token, cancellationToken);
-        return (Validated(request.Repo, request.Folder, commit), token);
+        return (Validated(request.Repo, request.Folder, commit) with { Branch = BranchToFollow(request.Branch, commit) }, token);
+    }
+
+    /// <summary>Null means the default branch, also for an exact commit, which has nothing newer to follow.</summary>
+    internal static string? BranchToFollow(string? reference, string commit)
+    {
+        reference = reference?.Trim();
+        if (string.IsNullOrEmpty(reference) || reference == "HEAD" || (reference.Length >= 7 && commit.StartsWith(reference, StringComparison.OrdinalIgnoreCase))) return null;
+        return reference.Length <= 255 ? reference : throw new ArgumentException("That branch name is too long.");
     }
 
     private static GitAppSource Validated(string repo, string? folder, string commit)
