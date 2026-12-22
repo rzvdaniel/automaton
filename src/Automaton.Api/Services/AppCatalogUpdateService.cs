@@ -51,7 +51,7 @@ public sealed class AppCatalogPauseRequest
 /// The files are replaced and the app is redeployed the way "Deploy" does, so the data folder, setting values, secrets,
 /// sharing and schedules stay as they are, and a permission the new version adds waits for administrator approval.
 /// </summary>
-public sealed class AppCatalogUpdateService(
+public sealed partial class AppCatalogUpdateService(
     ApplicationDbContext dbContext,
     AppsService appsService,
     UserContextService userContextService,
@@ -94,7 +94,7 @@ public sealed class AppCatalogUpdateService(
         var running = app.DeployedFromCommit;
         var pinned = await catalog.PinnedAsync(source.Repo, source.Folder, cancellationToken, refresh);
         var token = pinned is null ? await StoredTokenAsync(appId, cancellationToken) : null;
-        var latest = pinned?.Commit ?? (token is null ? null : await NewestAsync(source, token, cancellationToken));
+        var latest = pinned?.Commit ?? await NewestAsync(source, token, cancellationToken, fresh || refresh);
         // The last deploy failed: the app still runs the previous version, so it is not up to date, and an update retries the deploy.
         if (latest is null || latest == source.Commit)
             return failure is null ? None(source.Commit) with { RunningCommit = running, HasPreviousVersion = hasDeployed }
@@ -156,15 +156,26 @@ public sealed class AppCatalogUpdateService(
     internal async Task<GitAppSource> CurrentTargetAsync(GitAppSource installed, string expectedCommit, string? token, CancellationToken cancellationToken)
     {
         var pinned = await catalog.PinnedAsync(installed.Repo, installed.Folder, cancellationToken);
-        if (pinned is null && token is not null)
-            return new GitAppSource(installed.Repo, installed.Folder, await NewestAsync(installed, token, cancellationToken));
+        if (pinned is null && await NewestAsync(installed, token, cancellationToken, refresh: true) is { } newest)
+            return new GitAppSource(installed.Repo, installed.Folder, newest);
         return pinned?.Commit == expectedCommit ? Target(pinned) : throw new InvalidOperationException("The catalog changed while updating. Try again.");
     }
 
-    private async Task<string> NewestAsync(GitAppSource source, string token, CancellationToken cancellationToken)
+    /// <summary>Null when the app has neither a token nor a branch: it came from a catalog that is gone or unreachable, so nothing newer is known.</summary>
+    private async Task<string?> NewestAsync(GitAppSource source, string? token, CancellationToken cancellationToken, bool refresh)
     {
-        try { return await installer.ResolveCommitAsync(source.Repo, source.Branch ?? "HEAD", token, cancellationToken); }
-        catch (ArgumentException exception) when (source.Branch is not null)
+        if (token is null && source.Branch is null) return null;
+        var branch = source.Branch ?? "HEAD";
+        // Without a token GitHub allows 60 questions an hour for the whole server.
+        var key = $"git-newest:{source.Repo}:{branch}";
+        if (token is null && !refresh && cache.TryGetValue(key, out string? known)) return known;
+        try
+        {
+            var newest = await installer.ResolveCommitAsync(source.Repo, branch, token, cancellationToken);
+            if (token is null) cache.Set(key, newest, CacheFor);
+            return newest;
+        }
+        catch (ArgumentException exception) when (source.Branch is not (null or "HEAD"))
         {
             throw new ArgumentException($"{exception.Message} This app follows the branch '{source.Branch}'; if that branch is gone, install the app again from another one.", exception);
         }
@@ -229,26 +240,7 @@ public sealed class AppCatalogUpdateService(
         using (var package = await installer.DownloadAsync(target, cancellationToken, token))
         {
             declared = AppCatalogInstallService.ReadManifest(package, target).Application.Schedules;
-            // Extract next to the app first and swap only when that worked, so a failed download or extract leaves the
-            // installed files as they were.
-            var directory = Path.GetFullPath(fileStorageService.GetAppSourceDirectoryPath(ownerId, appId)).TrimEnd(Path.DirectorySeparatorChar);
-            var staging = $"{directory}.update-{Guid.NewGuid():N}";
-            var previous = $"{directory}.previous-{Guid.NewGuid():N}";
-            try
-            {
-                Directory.CreateDirectory(staging);
-                await AppCatalogInstallService.ExtractAsync(package, target, staging, cancellationToken);
-                KeepServerWrittenFiles(directory, staging);
-                if (Directory.Exists(directory)) Directory.Move(directory, previous);
-                Directory.Move(staging, directory);
-            }
-            catch
-            {
-                if (!Directory.Exists(directory) && Directory.Exists(previous)) Directory.Move(previous, directory);
-                if (Directory.Exists(staging)) Directory.Delete(staging, true);
-                throw;
-            }
-            if (Directory.Exists(previous)) Directory.Delete(previous, true);
+            await ReplaceFilesAsync(appId, ownerId, target, package, cancellationToken);
         }
 
         var entity = await dbContext.WebApps.FirstAsync(x => x.Id == appId, cancellationToken);
@@ -273,6 +265,30 @@ public sealed class AppCatalogUpdateService(
         });
         if (request.CreateSchedules) await CreateMissingSchedulesAsync(entity, declared, userId, cancellationToken);
         return await deployment.AcceptAsync(appId, userId, ownerId, null, false, cancellationToken);
+    }
+
+    private async Task ReplaceFilesAsync(Guid appId, Guid ownerId, GitAppSource target, System.IO.Compression.ZipArchive package, CancellationToken cancellationToken, bool keepIgnoreFile = true)
+    {
+        // Extract next to the app first and swap only when that worked, so a failed download or extract leaves the
+        // installed files as they were.
+        var directory = Path.GetFullPath(fileStorageService.GetAppSourceDirectoryPath(ownerId, appId)).TrimEnd(Path.DirectorySeparatorChar);
+        var staging = $"{directory}.update-{Guid.NewGuid():N}";
+        var previous = $"{directory}.previous-{Guid.NewGuid():N}";
+        try
+        {
+            Directory.CreateDirectory(staging);
+            await AppCatalogInstallService.ExtractAsync(package, target, staging, cancellationToken);
+            KeepServerWrittenFiles(directory, staging, keepIgnoreFile);
+            if (Directory.Exists(directory)) Directory.Move(directory, previous);
+            Directory.Move(staging, directory);
+        }
+        catch
+        {
+            if (!Directory.Exists(directory) && Directory.Exists(previous)) Directory.Move(previous, directory);
+            if (Directory.Exists(staging)) Directory.Delete(staging, true);
+            throw;
+        }
+        if (Directory.Exists(previous)) Directory.Delete(previous, true);
     }
 
     private static void RequireUpdate(AppCatalogUpdateModel update, GitAppSource? source, AppCatalogUpdateRequest request)
@@ -462,11 +478,11 @@ public sealed class AppCatalogUpdateService(
     }
 
     /// <summary>Carries the name, slug and other publish fields of the installed manifest, and .automatonignore, into the freshly extracted files.</summary>
-    internal static void KeepServerWrittenFiles(string installedDirectory, string stagingDirectory)
+    internal static void KeepServerWrittenFiles(string installedDirectory, string stagingDirectory, bool keepIgnoreFile = true)
     {
         var oldIgnore = Path.Combine(installedDirectory, IgnoreFile);
         var newIgnore = Path.Combine(stagingDirectory, IgnoreFile);
-        if (File.Exists(oldIgnore) && !File.Exists(newIgnore)) File.Copy(oldIgnore, newIgnore);
+        if (keepIgnoreFile && File.Exists(oldIgnore) && !File.Exists(newIgnore)) File.Copy(oldIgnore, newIgnore);
 
         var oldPath = Path.Combine(installedDirectory, ManifestFile);
         var newPath = Path.Combine(stagingDirectory, ManifestFile);

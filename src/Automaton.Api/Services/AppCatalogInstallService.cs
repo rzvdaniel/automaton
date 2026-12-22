@@ -194,7 +194,7 @@ public sealed partial class AppCatalogInstallService(
         return model;
     }
 
-    private async Task<(GitAppSource Source, string? Token)> SourceAndTokenAsync(CatalogInstallRequest request, CancellationToken cancellationToken)
+    internal async Task<(GitAppSource Source, string? Token)> SourceAndTokenAsync(CatalogInstallRequest request, CancellationToken cancellationToken)
     {
         var token = string.IsNullOrWhiteSpace(request.Token) ? null : request.Token.Trim();
         if (token is null && !string.IsNullOrWhiteSpace(request.TokenSecret))
