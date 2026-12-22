@@ -44,7 +44,7 @@ const RETRY_WAITS_MS = [1000, 3000]
 let refreshing: Promise<{ accessToken: string }> | null = null
 
 const tokenUrl = (action: string) =>
-  `${(import.meta.env.VITE_API_BASE_URL || window.location.origin).replace(/\/$/, '')}/api/Token/${action}`
+  `${(import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')}/api/Token/${action}`
 const statusOf = (error: unknown) => (error as AxiosError | undefined)?.response?.status
 /** Only the API's own refusal ends a sign-in; no network, a restart of the server or a rate limit does not. */
 const isRefused = (error: unknown) => statusOf(error) === 401 || statusOf(error) === 403
