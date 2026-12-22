@@ -17,10 +17,6 @@ import type {
 } from '../types/auth.types'
 
 class AuthService {
-  private getApiBaseUrl(): string {
-    return (import.meta.env.VITE_API_BASE_URL || window.location.origin).replace(/\/$/, '')
-  }
-
   /**
    * Login user with email and password
    * POST /api/Account/LoginUser

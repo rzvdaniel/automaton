@@ -70,6 +70,8 @@ public class BackendRouteConfigServiceTests
             Assert.That(content, Does.Contain("service: \"api-live-edge\""));
             Assert.That(content, Does.Contain($"private-{appId:N}-auth-headers"));
             Assert.That(content, Does.Contain("forwardAuth:"));
+            foreach (var header in new[] { "Cookie", "Accept", "Content-Type", "Sec-Fetch-Mode" })
+                Assert.That(content, Does.Contain($"          - {header}\n").Or.Contain($"          - {header}\r\n"), "the sign-in check reads it");
             Assert.That(content, Does.Contain($"private-{appId:N}-auth-strip"));
             Assert.That(content, Does.Contain("https://api.test/internal/runtime/auth"));
             Assert.That(content, Does.Contain("authResponseHeaders:"));

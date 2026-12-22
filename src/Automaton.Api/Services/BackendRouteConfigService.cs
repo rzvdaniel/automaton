@@ -472,6 +472,8 @@ public class BackendRouteConfigService
         builder.AppendLine("        authRequestHeaders:");
         builder.AppendLine("          - Cookie");
         builder.AppendLine("          - Accept");
+        builder.AppendLine("          - Content-Type");
+        builder.AppendLine("          - Sec-Fetch-Mode");
         builder.AppendLine("          - X-App-Id");
         builder.AppendLine("          - X-Automaton-Runtime-Auth");
         builder.AppendLine("        authResponseHeaders:");

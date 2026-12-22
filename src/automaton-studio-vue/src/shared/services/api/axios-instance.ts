@@ -43,6 +43,8 @@ const REFRESH_LOCK = 'automaton-studio-session-refresh'
 const RETRY_WAITS_MS = [1000, 3000]
 let refreshing: Promise<{ accessToken: string }> | null = null
 
+const tokenUrl = (action: string) =>
+  `${(import.meta.env.VITE_API_BASE_URL || window.location.origin).replace(/\/$/, '')}/api/Token/${action}`
 const statusOf = (error: unknown) => (error as AxiosError | undefined)?.response?.status
 /** Only the API's own refusal ends a sign-in; no network, a restart of the server or a rate limit does not. */
 const isRefused = (error: unknown) => statusOf(error) === 401 || statusOf(error) === 403
@@ -51,7 +53,7 @@ async function requestRefresh(): Promise<{ accessToken: string }> {
   for (let attempt = 0; ; attempt++) {
     try {
       const { data } = await axios.post(
-        `${import.meta.env.VITE_API_BASE_URL}/api/Token/RefreshAccessToken`,
+        tokenUrl('RefreshAccessToken'),
         {},
         { withCredentials: true, headers: { 'Content-Type': 'application/json' }, timeout: 30000 },
       )
@@ -74,7 +76,7 @@ async function inTurn(): Promise<{ accessToken: string }> {
 /** Signs out after a renewal in any tab has finished, so the sign-in that ends is the current one. */
 export async function endSession(): Promise<void> {
   const signOut = async () => {
-    await axios.post(`${import.meta.env.VITE_API_BASE_URL}/api/Token/Logout`, {}, { withCredentials: true })
+    await axios.post(tokenUrl('Logout'), {}, { withCredentials: true })
   }
   if (!navigator.locks) return signOut()
   let started = false
