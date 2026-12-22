@@ -8,10 +8,6 @@
 #   AUTOMATON_TEST_ACCOUNTS (default: ~/.config/automaton-test/accounts.env)
 #   UPGRADE_CURL            (default: curl)
 #   UPGRADE_CANDIDATE       (true: install the not yet promoted candidate image server-vX.Y.Z-candidate, #1906)
-#   UPGRADE_UPDATER         (default: /opt/automaton-server/update.sh; checked for candidate support)
-#   UPGRADE_FINAL_CHECK_CMD (default: docker manifest inspect <public image>:server-vX.Y.Z; succeeds once promoted)
-#     It is word-split and run as a command, so treat it as trusted input: set it only from your own environment, never from issue text or other untrusted data.
-#   UPGRADE_PROMOTE_WAIT    (default: 6000 seconds an updater without candidate support waits for the promotion)
 #   UPGRADE_RUNNER_TIMEOUT  (default: 600)
 #   UPGRADE_POLL_INTERVAL   (default: 10)
 #   UPGRADE_RECONNECT_WAIT  (default: 30)
@@ -48,19 +44,7 @@ else
   fi
   update_version=$tag
   if [[ "${UPGRADE_CANDIDATE:-false}" == true ]]; then
-    if grep -q -- '-candidate' "${UPGRADE_UPDATER:-/opt/automaton-server/update.sh}" 2>/dev/null; then
-      update_version="$tag-candidate"
-    else
-      # The installed updater predates candidate releases: wait until the install check passed and the release is promoted.
-      echo "The installed updater cannot install a candidate; waiting for $tag to be promoted."
-      image="ghcr.io/${GITHUB_REPOSITORY:-rzvdaniel/automaton}"
-      final_check=${UPGRADE_FINAL_CHECK_CMD:-docker manifest inspect ${image,,}-server-distribution:$tag}
-      promote_deadline=$((SECONDS + ${UPGRADE_PROMOTE_WAIT:-6000}))
-      until $final_check > /dev/null 2>&1; do
-        [[ "$SECONDS" -lt "$promote_deadline" ]] || { echo "$tag was not promoted in time (install check failed or still running)." >&2; exit 1; }
-        sleep "${UPGRADE_PROMOTE_POLL:-60}"
-      done
-    fi
+    update_version="$tag-candidate"
   fi
   "${update_cmd[@]}" --version "$update_version"
   installed=$(read_version)

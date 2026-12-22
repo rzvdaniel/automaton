@@ -260,7 +260,7 @@ fi
 
 [[ "$DEPTH" == quick || "$DEPTH" == full ]] || fail "DEPTH must be quick or full, not '$DEPTH'"
 if ! depth_is_full; then
-    summary "- Depth quick: skipped $SKIPPED_BY_DEPTH; the nightly full run covers them."
+    summary "- Depth quick: skipped $SKIPPED_BY_DEPTH; the weekly full run covers them."
 fi
 
 zone_name="${CI_DOMAIN:-automatontest.fyi}"
@@ -476,8 +476,7 @@ else
     first_installer=$(curl -fsSL "https://github.com/rzvdaniel/automaton/releases/download/$tag/install-automaton.sh" || true)
 fi
 if [[ -n "${CI_TLS_CERT:-}" && -n "${CI_TLS_KEY:-}" && "$first_installer" == *--cert-file* ]]; then
-    # The runs are one at a time (workflow concurrency group), so the fixed names never collide.
-    domain="ci.$zone_name"
+    domain="${CI_SUB:-ci}.$zone_name"
     tls_args='--tls-mode custom --cert-file /root/ci-cert.pem --key-file /root/ci-key.pem'
     # The certificate is for this throwaway server only; user data of a server in the CI project dies with it.
     write_files=$(printf 'write_files:\n  - path: /root/ci-cert.pem\n    permissions: "0644"\n    encoding: b64\n    content: %s\n  - path: /root/ci-key.pem\n    permissions: "0600"\n    encoding: b64\n    content: %s\n' \
@@ -547,7 +546,7 @@ server_type=''; location=''
 for t in $types; do
     for l in $locations; do
         if out=$(hcloud server create --name "automaton-ci-$run_id-$mode" --type "$t" --location "$l" --image ubuntu-24.04 \
-                --ssh-key "$ssh_key_id" --user-data-from-file "$work/user-data" --label "$label" --label "run=$run_id" -o json 2>"$work/err"); then
+                --ssh-key "$ssh_key_id" --user-data-from-file "$work/user-data" --label "$label" --label "run=$run_id" --label "part=$mode" -o json 2>"$work/err"); then
             server_id=$(jq -r '.server.id' <<< "$out"); ip=$(jq -r '.server.public_net.ipv4.ip' <<< "$out")
             server_type="$t"; location="$l"; break 2
         fi
@@ -1528,7 +1527,7 @@ if [[ "$mode" == fullscan ]]; then
     exit 0
 fi
 scan "$mode" "$([[ "$mode" == fresh ]] && echo api)"
-if [[ "$mode" == fresh || "$mode" == upgrade ]]; then
+if [[ "$mode" == fresh ]] || { [[ "$mode" == upgrade ]] && depth_is_full; }; then
     check_email_delivery
     check_schedule_and_secret
     check_restore_check

@@ -1,6 +1,6 @@
 name: CI certificate
-# Issues the wildcard certificate the release install check installs with (--tls-mode custom): *.ci.<zone> and
-# *.apps.ci.<zone>, by Let's Encrypt DNS-01 through the Cloudflare token of the install check. Monthly, so the 90-day
+# Issues the wildcard certificate the release install check installs with (--tls-mode custom): *.ci, *.apps.ci,
+# *.ci2 and *.apps.ci2 under <zone> (two servers per release check), by Let's Encrypt DNS-01 through the Cloudflare token of the install check. Monthly, so the 90-day
 # certificate is always at least 60 days from expiry. Stores it as the repository secrets CI_TLS_CERT and CI_TLS_KEY and
 # its end date as the repository variable CI_TLS_NOT_AFTER.
 #
@@ -44,9 +44,9 @@ jobs:
           printf 'dns_cloudflare_api_token = %s\n' "$CLOUDFLARE_DNS_TOKEN" > "$dir/cloudflare.ini"
           sudo certbot certonly --non-interactive --agree-tos --register-unsafely-without-email \
             --dns-cloudflare --dns-cloudflare-credentials "$dir/cloudflare.ini" --dns-cloudflare-propagation-seconds 30 \
-            --cert-name automaton-ci -d "*.ci.$ZONE" -d "*.apps.ci.$ZONE" >/dev/null
+            --cert-name automaton-ci -d "*.ci.$ZONE" -d "*.apps.ci.$ZONE" -d "*.ci2.$ZONE" -d "*.apps.ci2.$ZONE" >/dev/null
           live=/etc/letsencrypt/live/automaton-ci
-          sudo openssl x509 -in "$live/fullchain.pem" -noout -ext subjectAltName | grep -q "DNS:\*.apps.ci.$ZONE"
+          sudo openssl x509 -in "$live/fullchain.pem" -noout -ext subjectAltName | grep -q "DNS:\*.apps.ci2.$ZONE"
           not_after=$(sudo openssl x509 -in "$live/fullchain.pem" -noout -enddate | cut -d= -f2)
           sudo cat "$live/fullchain.pem" | gh secret set CI_TLS_CERT
           sudo cat "$live/privkey.pem" | gh secret set CI_TLS_KEY
