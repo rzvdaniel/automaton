@@ -59,6 +59,24 @@ public class PrivateRepoInstallTests
         Assert.That(withToken!.Message, Does.Contain("not found, or the token has no read access").And.Not.Contain(Token));
     }
 
+    [TestCase(HttpStatusCode.NotFound, 404)]
+    [TestCase(HttpStatusCode.Forbidden, 400)]
+    public async Task Resolve_TellsNotFoundFromNoAnswer_AndReadsTheCallersTokenByName(HttpStatusCode withoutToken, int expected)
+    {
+        var (db, secrets, user, _) = Seeded();
+        await secrets.SetPersonalAsync(user, AppCatalogInstallService.TokenSecretName, Token, null, default);
+        var handler = new Stub(request => request.Headers.Authorization?.Parameter == Token ? Text(Commit) : new HttpResponseMessage(withoutToken));
+        var controller = new Controllers.CatalogController(null!, Installer(handler, db, secrets, user), null!) { ControllerContext = new() { HttpContext = new DefaultHttpContext() } };
+
+        var anonymous = (await controller.Resolve("https://github.com/acme/priv", null, default)).Result;
+        var named = (await controller.Resolve("https://github.com/acme/priv", AppCatalogInstallService.TokenSecretName, default)).Result;
+        var missing = (await controller.Resolve("https://github.com/acme/priv", "NOT_SAVED", default)).Result;
+
+        Assert.That(((Microsoft.AspNetCore.Mvc.ObjectResult)anonymous!).StatusCode, Is.EqualTo(expected));
+        Assert.That(((Microsoft.AspNetCore.Mvc.ObjectResult)named!).Value, Is.EqualTo(new GitAppSource("acme/priv", "", Commit)));
+        Assert.That(((Microsoft.AspNetCore.Mvc.ObjectResult)missing!).StatusCode, Is.EqualTo(400));
+    }
+
     [Test]
     public async Task ARedirectToAnotherHost_IsFollowedWithoutTheToken()
     {
@@ -321,12 +339,12 @@ public class PrivateRepoInstallTests
             NullLogger<AppCatalogUpdateService>.Instance, null!, new MemoryCache(new MemoryCacheOptions()), secrets);
     }
 
-    private static AppCatalogInstallService Installer(HttpMessageHandler handler, ApplicationDbContext db)
+    private static AppCatalogInstallService Installer(HttpMessageHandler handler, ApplicationDbContext db, AppSecretService? secrets = null, Guid user = default)
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Catalog:MinimumRefreshSeconds"] = "0" }).Build();
         var factory = new Factory(handler);
         var catalog = new AppCatalogService(db, factory, config, NullLogger<AppCatalogService>.Instance, new CatalogSourceStore(db, null!));
-        return new AppCatalogInstallService(db, null!, null!, null!, null!, null!, factory, config, catalog);
+        return new AppCatalogInstallService(db, secrets is null ? null! : AppAuthorizationTestData.CreateUserContextService(user), null!, null!, null!, null!, factory, config, catalog, secrets);
     }
 
     private static AppCatalogInstallService Installer(HttpMessageHandler handler)
