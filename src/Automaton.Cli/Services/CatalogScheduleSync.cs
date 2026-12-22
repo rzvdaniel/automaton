@@ -131,11 +131,11 @@ public static class CatalogScheduleSync
     }
 
     /// <summary>The manifest's schedules for the app, or null when that version's manifest cannot be read.</summary>
-    public static async Task<List<JsonElement>?> ReadDeclaredAsync(AutomatonApiClient client, string repo, string folder, string commit)
+    public static async Task<List<JsonElement>?> ReadDeclaredAsync(AutomatonApiClient client, string repo, string folder, string commit, string appId)
     {
         try
         {
-            var source = await client.GetCatalogInstallSourceAsync(repo, folder, commit);
+            var source = await client.GetCatalogInstallSourceAsync(repo, folder, commit, appId);
             return CatalogSchedules.Select(source.TryGetProperty("application", out var contract) ? contract : default, false, []);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException) { return null; }

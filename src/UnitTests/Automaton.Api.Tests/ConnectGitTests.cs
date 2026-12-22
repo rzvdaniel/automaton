@@ -135,6 +135,26 @@ public class ConnectGitTests
     }
 
     [Test]
+    public async Task ReadingANewVersion_UsesTheAppsToken_OnlyForWhoMayUpdateIt_AndItsOwnRepository()
+    {
+        await using var rig = await Rig.CreateAsync();
+        await rig.Secrets.SetPersonalAsync(rig.Owner, "GIT_ACCESS_TOKEN", Token, null, default);
+        await rig.Updater.ConnectAsync(rig.AppId, new() { Repo = "acme/priv", TokenSecret = "GIT_ACCESS_TOKEN", ConfirmReplace = true }, default);
+        async Task<Microsoft.AspNetCore.Mvc.IActionResult?> Read(Guid user, string repo, Guid? app)
+        {
+            var controller = new Controllers.CatalogController(null!, rig.InstallerFor(user), rig.UpdaterFor(user)) { ControllerContext = new() { HttpContext = new DefaultHttpContext() } };
+            return (await controller.InstallSource(repo, First, null, null, default, app)).Result;
+        }
+
+        Assert.That(await Read(rig.Owner, "acme/priv", rig.AppId), Is.InstanceOf<Microsoft.AspNetCore.Mvc.OkObjectResult>());
+        Assert.That(await Read(rig.Owner, "acme/priv", null), Is.InstanceOf<Microsoft.AspNetCore.Mvc.BadRequestObjectResult>());
+        Assert.That(await Read(Guid.NewGuid(), "acme/priv", rig.AppId), Is.InstanceOf<Microsoft.AspNetCore.Mvc.BadRequestObjectResult>());
+        Assert.That(await Read(rig.Owner, "other/priv", rig.AppId), Is.InstanceOf<Microsoft.AspNetCore.Mvc.BadRequestObjectResult>());
+        Assert.That(await rig.UpdaterFor(rig.Owner).TokenForOwnRepositoryAsync(rig.AppId, "other/priv", default), Is.Null);
+        Assert.That(await rig.UpdaterFor(Guid.NewGuid()).TokenForOwnRepositoryAsync(rig.AppId, "acme/priv", default), Is.Null);
+    }
+
+    [Test]
     public async Task AnAppThatDeclaresTheTokenName_IsRefused()
     {
         await using var rig = await Rig.CreateAsync();
@@ -194,6 +214,15 @@ public class ConnectGitTests
             return rig;
         }
 
+        public AppCatalogInstallService InstallerFor(Guid user)
+        {
+            var users = AppAuthorizationTestData.CreateUserContextService(user);
+            var config = new ConfigurationBuilder().Build();
+            var catalog = new AppCatalogService(Db, new Factory(_ => new HttpResponseMessage(HttpStatusCode.NotFound)), config, NullLogger<AppCatalogService>.Instance, new CatalogSourceStore(Db, null!));
+            return new AppCatalogInstallService(Db, users, DeploymentFixtureServiceFactory.CreateStorage(Db, new TestWebHostEnvironment { ContentRootPath = fixture.RootPath }),
+                null!, null!, new AuditEventService(Db, users, new HttpContextAccessor()), new Factory(Answer), config, catalog, Secrets);
+        }
+
         public AppCatalogUpdateService UpdaterFor(Guid user)
         {
             var users = AppAuthorizationTestData.CreateUserContextService(user);
@@ -202,7 +231,7 @@ public class ConnectGitTests
             var config = new ConfigurationBuilder().Build();
             var audit = new AuditEventService(Db, users, new HttpContextAccessor());
             var catalog = new AppCatalogService(Db, new Factory(_ => new HttpResponseMessage(HttpStatusCode.NotFound)), config, NullLogger<AppCatalogService>.Instance, new CatalogSourceStore(Db, null!));
-            var installer = new AppCatalogInstallService(Db, users, storage, null!, null!, audit, new Factory(Answer), config, catalog, Secrets);
+            var installer = InstallerFor(user);
             var cache = new MemoryCache(new MemoryCacheOptions());
             var operations = DeploymentAcceptanceServiceFactory.Create(fixture).Operations;
             return new AppCatalogUpdateService(Db, UserAppsTestServices.CreateAppsService(Db, ActAs(user)), users, authorization, storage, catalog, installer,
