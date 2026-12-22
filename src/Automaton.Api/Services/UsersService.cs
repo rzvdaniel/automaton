@@ -1,3 +1,4 @@
+using Automaton.Api.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using System.Text.RegularExpressions;
@@ -118,25 +119,8 @@ public class UsersService
         }, CancellationToken.None);
     }
 
-    public async Task RevokeAllRefreshTokensAsync(Guid userId, CancellationToken cancellationToken = default)
-    {
-        var refreshTokens = await _db.RefreshTokens
-            .Where(x => x.UserId == userId && x.RevokedAt == null)
-            .ToListAsync(cancellationToken);
-
-        if (refreshTokens.Count == 0)
-        {
-            return;
-        }
-
-        foreach (var refreshToken in refreshTokens)
-        {
-            refreshToken.Revoke();
-        }
-
-        _db.RefreshTokens.UpdateRange(refreshTokens);
-        await _db.SaveChangesAsync(cancellationToken);
-    }
+    public Task RevokeAllRefreshTokensAsync(Guid userId, CancellationToken cancellationToken = default) =>
+        StudioSession.EndAsync(_db, token => token.UserId == userId, cancellationToken);
 
     public async Task UpdateProfile(UserProfile userProfile)
     {

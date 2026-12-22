@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Security.Authentication;
 using System.Security.Claims;
 using Automaton.Api.Data;
@@ -24,6 +25,25 @@ public static class StudioSession
     /// <summary>Null for an API key, and for an access token from before sessions had an id.</summary>
     public static Guid? Of(ClaimsPrincipal principal) =>
         Guid.TryParse(principal.FindFirst(ClaimType)?.Value, out var id) ? id : null;
+
+    /// <summary>Ends these sign-ins, also one that is renewed at the same moment: then its new token is read and revoked too.</summary>
+    public static async Task EndAsync(ApplicationDbContext db, Expression<Func<RefreshToken, bool>> which, CancellationToken cancellationToken)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            var tokens = await db.RefreshTokens.Where(which).Where(token => token.RevokedAt == null).ToListAsync(cancellationToken);
+            foreach (var token in tokens.Where(token => !token.Revoked)) token.Revoke();
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+                return;
+            }
+            catch (DbUpdateConcurrencyException exception) when (attempt < 5 && exception.Entries.All(entry => entry.Entity is RefreshToken))
+            {
+                foreach (var entry in db.ChangeTracker.Entries<RefreshToken>().ToList()) entry.State = EntityState.Detached;
+            }
+        }
+    }
 
     public static Task<bool> IsAliveAsync(ApplicationDbContext db, Guid sessionId, Guid userId, CancellationToken cancellationToken) =>
         db.RefreshTokens.AnyAsync(token => token.SessionId == sessionId && token.UserId == userId
