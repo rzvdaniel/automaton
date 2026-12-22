@@ -182,7 +182,7 @@ else
   else
     why="the run ended without an agent/$number- pull request (implement job: ${RESULT:-unknown})."
   fi
-  gh issue comment "$number" -R "$repo" --body "Agent run ${RUN_URL:-}: not merged. Moved to Inbox, it needs the owner (@rzvdaniel): $why Comment here and move the card to Ready for agents to let it run again." >/dev/null || true
+  gh issue comment "$number" -R "$repo" --body "Agent run ${RUN_URL:-}: not merged. Moved to Inbox, it needs the owner: $why Comment here and move the card to Ready for agents to let it run again. @rzvdaniel" >/dev/null || true
   move_card Inbox || true
 fi
 # Start Agent Keeper's Pick up now (#1953); the 10-minute timer stays as the safety net.

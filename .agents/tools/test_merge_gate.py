@@ -106,6 +106,13 @@ class HardToUndo(unittest.TestCase):
             self.assertEqual(gate.path_tier([path], REAL), "medium", path)
             self.assertTrue(any(gate.matches(path, p) for p in gate.security_patterns(real)), path)
 
+    def test_runner_access_and_secret_carrying_workflows_need_the_second_review(self):
+        for path in ("src/Automaton.Runner/Services/RunnerGatewayAccess.cs", "src/Automaton.Runner/Services/HostExecService.cs",
+                     ".github/workflows/merge-gate.yml", ".github/workflows/restore-drill.yml", ".github/workflows/website-image.yml"):
+            self.assertEqual(gate.path_tier([path], REAL), "high", path)
+        for line in REAL:
+            self.assertTrue(os.path.exists(os.path.join(os.path.dirname(__file__), "..", "..", line.lstrip("/"))), line)
+
     def test_a_large_removal_needs_no_second_review_but_a_secret_file_does(self):
         big = [file("src/Automaton.Api/a.cs", deletions=501)]
         def security_rows(paths):

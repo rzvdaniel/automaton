@@ -236,7 +236,7 @@ def stop_in_inbox(repo: str, issue_num: str | None, pr_num: str, msg: str, run_c
     if issue_num:
         board_rc, _ = run_cmd(["bash", str(tools_dir / "agent-board.sh"), "move", repo, issue_num, "Inbox"])
         if board_rc == 0:
-            msg += f"Moved #{issue_num} to Inbox."
+            msg += f"Moved #{issue_num} to Inbox. @rzvdaniel"
         else:
             msg += f"Failed to move #{issue_num} to Inbox (exit {board_rc})."
         run_cmd(["gh", "issue", "comment", issue_num, "-R", repo, "--body", msg])

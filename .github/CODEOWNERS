@@ -63,11 +63,18 @@
 /src/Automaton.Infrastructure/Entities/ExecutionSecretGrant.cs  @rzvdaniel
 /src/Automaton.Infrastructure/Entities/SecretDefinition.cs      @rzvdaniel
 /src/Automaton.Infrastructure/Entities/SecretVersion.cs         @rzvdaniel
-# Workflows that release or deploy with production secrets
+# Workflows that release, deploy, run the reviews, or hold production or repository secrets
 /.github/workflows/deploy-production.yml                       @rzvdaniel
 /.github/workflows/deploy-website.yml                          @rzvdaniel
 /.github/workflows/server-release.yml                          @rzvdaniel
 /.github/workflows/nuget.yml                                   @rzvdaniel
+/.github/workflows/website-image.yml                            @rzvdaniel
+/.github/workflows/merge-gate.yml                               @rzvdaniel
+/.github/workflows/agent-issue.yml                              @rzvdaniel
+/.github/workflows/ci-certificate.yml                           @rzvdaniel
+/.github/workflows/restore-drill.yml                            @rzvdaniel
+/.github/workflows/runner-image.yml                             @rzvdaniel
+/scripts/ci/restore-drill.sh                                    @rzvdaniel
 # How a Runner signs in and receives secrets
 /src/Automaton.Runner/Models/ClientAuthConfig.cs               @rzvdaniel
 /src/Automaton.Runner/Models/RunnerEnrollmentModels.cs         @rzvdaniel
@@ -76,7 +83,21 @@
 /src/Automaton.Runner/Services/RunnerCredentialValidationResult.cs @rzvdaniel
 /src/Automaton.Runner/Services/RunnerEnrollmentWorkflow.cs     @rzvdaniel
 /src/Automaton.Runner/Services/RunnerRuntimeSecretSource.cs    @rzvdaniel
-/chars].cs                                                      @rzvdaniel
+/src/Automaton.Runner/Services/RunnerGatewayAccess.cs           @rzvdaniel
+/src/Automaton.Runner/Services/RunnerRuntimeGatewayService.cs   @rzvdaniel
+/src/Automaton.Runner/Services/RunnerRuntimeGatewayProxy.cs     @rzvdaniel
+/src/Automaton.Runner/Services/RunnerRuntimeContainerManager.cs @rzvdaniel
+/src/Automaton.Runner/Services/AppActionProcessExecutor.cs      @rzvdaniel
+/src/Automaton.Runner/Services/HostExecService.cs               @rzvdaniel
+/src/Automaton.Runner/Services/RunnerTunnel.cs                  @rzvdaniel
+/src/Automaton.Runner/Services/HubConnectionFactory.cs          @rzvdaniel
+/src/Automaton.Runner/Services/RunnerBrokerConnectionFactory.cs @rzvdaniel
+/src/Automaton.Runner/Services/RunnerRegistrationWorkflow.cs    @rzvdaniel
+/src/Automaton.Runner/Services/RunnerExecutionApiClient.cs      @rzvdaniel
+/src/Automaton.Runner/Services/RunnerHostService.cs             @rzvdaniel
+/src/Automaton.Runner/Services/HostContainerExecutionService.Compose.cs @rzvdaniel
+/src/Automaton.Runner/Services/HostContainerExecutionService.Runtime.cs @rzvdaniel
+/src/Automaton.Runner/Services/HostContainerExecutionService.cs @rzvdaniel
 /src/Automaton.Runner/Services/HostBackupService.Drill.cs       @rzvdaniel
 /src/Automaton.Runner/Services/HostBackupService.Restore.cs     @rzvdaniel
 /src/Automaton.Runner/Services/HostBackupService.cs             @rzvdaniel
