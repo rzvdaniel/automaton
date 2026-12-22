@@ -119,8 +119,14 @@ public class UsersService
         }, CancellationToken.None);
     }
 
-    public Task RevokeAllRefreshTokensAsync(Guid userId, CancellationToken cancellationToken = default) =>
-        StudioSession.EndAsync(_db, token => token.UserId == userId, cancellationToken);
+    /// <summary>Disabled by an administrator; a lock after wrong passwords lasts minutes and must not end sign-ins.</summary>
+    public static bool IsDisabled(ApplicationUser user) => user.LockoutEnd > DateTimeOffset.UtcNow.AddYears(1);
+
+    public async Task RevokeAllRefreshTokensAsync(Guid userId, CancellationToken cancellationToken = default)
+    {
+        await _db.LoginChallenges.Where(challenge => challenge.UserId == userId).ExecuteDeleteAsync(cancellationToken);
+        await StudioSession.EndAsync(_db, token => token.UserId == userId, cancellationToken);
+    }
 
     public async Task UpdateProfile(UserProfile userProfile)
     {

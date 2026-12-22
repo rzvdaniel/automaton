@@ -16,7 +16,7 @@ public sealed class AuthTokenSessionIssuer(
     public async Task<SessionGrant> IssueAsync(Guid userId, CancellationToken cancellationToken)
     {
         var user = await userManager.FindByIdAsync(userId.ToString());
-        if (user is null || user.IsDeleted)
+        if (user is null || user.IsDeleted || UsersService.IsDisabled(user))
             throw new InvalidCredentialsException();
 
         await users.MarkSuccessfulLoginAsync(user);
