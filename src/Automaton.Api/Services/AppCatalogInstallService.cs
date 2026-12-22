@@ -12,6 +12,8 @@ using Microsoft.Extensions.FileSystemGlobbing;
 
 namespace Automaton.Api.Services;
 
+public sealed class GitRepositoryNotFoundException(string message) : ArgumentException(message);
+
 /// <summary>
 /// Installs an app from a GitHub repository (public, or private with the owner's read-only token) at one pinned commit: a catalog entry or a pasted Git URL.
 /// The files are fetched on the server (never on the browser), only from github.com, and written as the installing
@@ -80,6 +82,9 @@ public sealed partial class AppCatalogInstallService(
         using var response = await SendAsync(
             $"{Base("Catalog:ApiBaseUrl", "https://api.github.com")}/repos/{repo}/commits/{Uri.EscapeDataString(reference)}",
             "application/vnd.github.sha", token, HttpCompletionOption.ResponseContentRead, cancellationToken);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound) throw new GitRepositoryNotFoundException(NotFoundMessage);
+        if ((int)response.StatusCode is 403 or 429 or >= 500)
+            throw new ArgumentException($"GitHub did not answer the question (status {(int)response.StatusCode}, perhaps its hourly limit). Try again later.");
         if (!response.IsSuccessStatusCode) throw new ArgumentException(NotFoundMessage);
         var commit = (await response.Content.ReadAsStringAsync(cancellationToken)).Trim();
         if (!CommitPattern().IsMatch(commit)) throw new ArgumentException("GitHub did not return a commit for that address.");
@@ -194,7 +199,7 @@ public sealed partial class AppCatalogInstallService(
         return model;
     }
 
-    private async Task<(GitAppSource Source, string? Token)> SourceAndTokenAsync(CatalogInstallRequest request, CancellationToken cancellationToken)
+    internal async Task<(GitAppSource Source, string? Token)> SourceAndTokenAsync(CatalogInstallRequest request, CancellationToken cancellationToken)
     {
         var token = string.IsNullOrWhiteSpace(request.Token) ? null : request.Token.Trim();
         if (token is null && !string.IsNullOrWhiteSpace(request.TokenSecret))

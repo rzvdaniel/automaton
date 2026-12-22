@@ -95,6 +95,16 @@ public sealed class CatalogInstallRequest
     public string? TokenSecret { get; set; }
 }
 
+public sealed class AppGitConnectRequest
+{
+    public string Repo { get; set; } = string.Empty;
+    public string? Folder { get; set; }
+    public string? Branch { get; set; }
+    /// <summary>The name of a secret in the caller's own vault with a read-only token, for a private repository.</summary>
+    public string? TokenSecret { get; set; }
+    public bool ConfirmReplace { get; set; }
+}
+
 /// <summary>A catalog source as an administrator sees it. The token is never returned, only whether one is saved.</summary>
 public sealed record CatalogSourceDto(string Id, string Name, string Repo, string Branch, bool Official, bool Enabled, bool HasToken, int? AppCount = null);
 

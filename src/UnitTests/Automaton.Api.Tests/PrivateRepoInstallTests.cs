@@ -52,8 +52,8 @@ public class PrivateRepoInstallTests
     {
         var installer = Installer(new Stub(_ => new HttpResponseMessage(HttpStatusCode.NotFound)));
 
-        var withoutToken = Assert.ThrowsAsync<ArgumentException>(() => installer.ResolveUrlAsync("https://github.com/acme/priv", default));
-        var withToken = Assert.ThrowsAsync<ArgumentException>(() => installer.DownloadAsync(new("acme/priv", "", Commit), default, Token));
+        var withoutToken = Assert.CatchAsync<ArgumentException>(() => installer.ResolveUrlAsync("https://github.com/acme/priv", default));
+        var withToken = Assert.CatchAsync<ArgumentException>(() => installer.DownloadAsync(new("acme/priv", "", Commit), default, Token));
 
         Assert.That(withoutToken!.Message, Does.Contain("not found, or the token has no read access"));
         Assert.That(withToken!.Message, Does.Contain("not found, or the token has no read access").And.Not.Contain(Token));

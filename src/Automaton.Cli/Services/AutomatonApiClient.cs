@@ -985,6 +985,14 @@ public class AutomatonApiClient : IDisposable
         return await ReadJsonAsync(resp, ct);
     }
 
+    public async Task<JsonElement> ConnectGitAsync(string appId, string repo, string? folder, string? branch, string? tokenSecret, bool confirmReplace, bool wait, CancellationToken ct = default)
+    {
+        using var resp = await PostJsonAsync($"api/catalog/apps/{Uri.EscapeDataString(appId)}/connect", JsonSerializer.Serialize(new { repo, folder, branch, tokenSecret, confirmReplace }, JsonOptions), ct);
+        if (wait) return await WaitForDeploymentResultAsync(appId, resp, ct);
+        await EnsureSuccessAsync(resp);
+        return await ReadJsonAsync(resp, ct);
+    }
+
     public async Task<List<JsonElement>> ListActionSchedulesAsync(CancellationToken ct = default)
     {
         using var resp = await _http.GetAsync("api/action-schedules", ct);

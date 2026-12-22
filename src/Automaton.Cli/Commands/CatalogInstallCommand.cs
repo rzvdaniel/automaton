@@ -111,6 +111,43 @@ public static class CatalogInstallCommand
         return command;
     }
 
+    public static Command BuildConnectGit(ConfigService config)
+    {
+        var app = new Argument<string>("app", "App id or slug of an app you uploaded");
+        var repo = new Argument<string>("repo", "GitHub repository as owner/name");
+        var folder = new Option<string?>("--folder", "Folder inside the repository (default: the repository root)");
+        var branch = new Option<string?>("--branch", "Branch the app follows (default: the repository's default branch)");
+        var tokenSecret = new Option<string?>("--token-secret", "Name of the secret in your personal vault that holds a read-only token for a private repository (default: GIT_ACCESS_TOKEN when it exists)");
+        var confirm = new Option<bool>("--confirm-replace", "Allow the repository's files to replace the app's current files; without it, only check and report");
+        var wait = new Option<bool>("--wait", "Wait until the deployment has finished and report whether it succeeded");
+        var json = new Option<bool>("--json", "Print the result as JSON (for agents)");
+        var command = new Command("connect-git",
+            "Make an app you uploaded get its files and updates from a GitHub repository, and deploy it. It stays the same app: address, data, settings and secrets stay, and the current files are saved as a version.\n" +
+            "Example: automaton catalog connect-git my-game acme/game --confirm-replace --wait\n" +
+            "Later updates: automaton catalog update my-game")
+        { app, repo, folder, branch, tokenSecret, confirm, wait, json };
+        command.SetHandler(async context =>
+        {
+            var parsed = context.ParseResult;
+            var asJson = parsed.GetValueForOption(json);
+            await RunAsync(asJson, async () =>
+            {
+                using var client = Connect(config);
+                var found = await client.GetAppByIdOrSlugAsync(parsed.GetValueForArgument(app));
+                var (appId, name, repository) = (Text(found, "id"), Text(found, "name"), parsed.GetValueForArgument(repo));
+                var secret = parsed.GetValueForOption(tokenSecret);
+                if (secret is null) secret = await HasPersonalSecretAsync(client, "GIT_ACCESS_TOKEN") ? "GIT_ACCESS_TOKEN" : null;
+                var waitFor = parsed.GetValueForOption(wait);
+                var deployment = await client.ConnectGitAsync(appId, repository, parsed.GetValueForOption(folder), parsed.GetValueForOption(branch), secret, parsed.GetValueForOption(confirm), waitFor);
+                var failure = waitFor ? DeploymentFailure(deployment) : null;
+                if (failure is not null) throw new InvalidOperationException($"{failure}\n{name} is connected to {repository}, but this deploy failed. Fix the problem in the repository, then run: automaton catalog update {appId}");
+                if (asJson) CliJson.Write(new { success = true, appId, name, repo = repository, deployed = waitFor });
+                else Console.WriteLine(waitFor ? $"Connected {name} to {repository} and deployed it." : $"Connected {name} to {repository}; deployment started. Check it with: automaton apps show {appId}");
+            });
+        });
+        return command;
+    }
+
     private static async Task<bool> HasPersonalSecretAsync(AutomatonApiClient client, string name)
         => (await client.ListPersonalSecretsAsync()).EnumerateArray().Any(item => Text(item, "name") == name);
 

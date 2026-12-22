@@ -31,6 +31,15 @@ public sealed class StoredSourceDeploymentService(
         return await deploymentOperationService.AcceptAsync(appId, userId, targetSlug, file, clean, cancellationToken);
     }
 
+    /// <summary>The checks a deploy of these files goes through, without deploying them.</summary>
+    internal static async Task CheckAsync(Guid appId, string sourceDirectory, CancellationToken cancellationToken)
+    {
+        await using var package = CreatePackage(appId, sourceDirectory);
+        if (package.Length > DeployPackageLimits.MaximumPackageBytes)
+            throw new InvalidDataException($"Deployment package exceeds the {DeployPackageLimits.MaximumPackageBytes / 1024 / 1024} MiB limit.");
+        await DeployPackageContractService.ReadAsync(new FormFile(package, 0, package.Length, "file", "deploy-package.zip"), appId, cancellationToken);
+    }
+
     internal static Stream CreatePackage(Guid appId, string sourceDirectory)
     {
         var configPath = Path.Combine(sourceDirectory, "automaton.json");

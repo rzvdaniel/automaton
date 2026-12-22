@@ -63,6 +63,18 @@ public class CatalogController(AppCatalogService catalog, AppCatalogInstallServi
         { return BadRequest(new { message = exception.Message }); }
     }
 
+    /// <summary>Makes an uploaded app get its files and updates from a Git repository; the app, its data, settings and secrets stay.</summary>
+    [HttpPost("apps/{appId:guid}/connect")]
+    public async Task<ActionResult<DeploymentOperationResponse>> Connect(Guid appId, [FromBody] AppGitConnectRequest request, CancellationToken cancellationToken)
+    {
+        try { return Accepted(await updater.ConnectAsync(appId, request, cancellationToken)); }
+        catch (KeyNotFoundException) { return NotFound(); }
+        catch (HttpRequestException) { return StatusCode(StatusCodes.Status502BadGateway, new { message = "GitHub could not be reached. Nothing was changed. Try again." }); }
+        catch (UnauthorizedAccessException exception) { return StatusCode(StatusCodes.Status403Forbidden, new { message = exception.Message }); }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or InvalidDataException)
+        { return BadRequest(new { message = exception.Message }); }
+    }
+
     /// <summary>Keeps the owner's version (no update is offered) or resumes catalog updates.</summary>
     [HttpPost("apps/{appId:guid}/update/pause")]
     public async Task<IActionResult> PauseUpdates(Guid appId, [FromBody] AppCatalogPauseRequest request, CancellationToken cancellationToken)
