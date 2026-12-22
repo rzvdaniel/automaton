@@ -186,7 +186,7 @@ function confirmToggleLock() {
   const disable = !target.isLocked
   confirm.require({
     message: disable
-      ? `Disable ${target.name}? They will not be able to sign in and existing sessions are revoked. Apps, runners and data stay intact.`
+      ? `Disable ${target.name}? They will not be able to sign in, existing sessions are revoked, and their API keys, CLI and AI connections stop until you enable them again. Apps, runners and data stay intact.`
       : `Enable ${target.name}? They will be able to sign in again.`,
     header: disable ? 'Disable User' : 'Enable User',
     icon: disable ? 'pi pi-ban' : 'pi pi-lock-open',

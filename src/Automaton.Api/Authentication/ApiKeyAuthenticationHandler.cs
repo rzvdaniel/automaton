@@ -139,6 +139,12 @@ public class ApiKeyAuthenticationHandler : AuthenticationHandler<ApiKeyAuthentic
         Guid userId,
         ApplicationUser user)
     {
+        if (RunnerKey.IsStoppedByItsOwner(apiKeyEntity.Scope, user, Request))
+        {
+            Logger.LogWarning("API key {ApiKeyId} refused: its owner {UserId} is disabled", apiKeyEntity.Id, userId);
+            return AuthenticateResult.Fail("The owner of this API key is disabled.");
+        }
+
         var claims = new List<Claim>
         {
             new(ClaimTypes.NameIdentifier, userId.ToString()),

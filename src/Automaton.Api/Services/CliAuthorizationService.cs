@@ -148,9 +148,9 @@ public class CliAuthorizationService
             return CliAuthorizationPollResult.Completed;
         }
 
-        if (request.RequestedScope == ApiKeyScope.PermissionsAdmin && !await IsActiveAdministratorAsync(request.UserId.Value))
+        if (await HasLostAccessAsync(request.RequestedScope, request.UserId.Value, cancellationToken))
         {
-            // The approver lost the role (or was locked out) between approval and the CLI's poll: no key.
+            // The approver lost the role (or was locked out or disabled) between approval and the CLI's poll: no key.
             request.CancelledAt = DateTime.UtcNow;
             await dbContext.SaveChangesAsync(cancellationToken);
             await WriteRefusedAuditAsync(request, request.UserId.Value, false, cancellationToken);
@@ -165,6 +165,13 @@ public class CliAuthorizationService
 
         logger.LogInformation("CLI authorization completed for user {UserId} on device {DeviceName}", request.UserId, request.DeviceName);
         return new CliAuthorizationPollResult(rawKey, request.UserId.Value);
+    }
+
+    private async Task<bool> HasLostAccessAsync(ApiKeyScope scope, Guid userId, CancellationToken cancellationToken)
+    {
+        if (scope == ApiKeyScope.PermissionsAdmin) return !await IsActiveAdministratorAsync(userId);
+        var user = await dbContext.Users.AsNoTracking().SingleOrDefaultAsync(item => item.Id == userId, cancellationToken);
+        return user is not null && UsersService.IsDisabled(user);
     }
 
     // The key is created only when the CLI polls after explicit browser approval.
@@ -255,7 +262,9 @@ public class CliAuthorizationService
             EntityType = AuditEntityTypes.ApiKey,
             EntityId = request.Id,
             EventType = AuditEventTypes.ApiKeyCreated,
-            Message = "Approval of an admin CLI key was refused",
+            Message = request.RequestedScope == ApiKeyScope.PermissionsAdmin
+                ? "Approval of an admin CLI key was refused"
+                : "A CLI key was refused: the person is disabled",
             Outcome = AuditOutcomes.Denied,
             ActorUserId = userId,
             Metadata = new { RequestId = request.Id, request.DeviceName, request.RemoteIp, Scope = request.RequestedScope, ViaApiKey = viaApiKey }

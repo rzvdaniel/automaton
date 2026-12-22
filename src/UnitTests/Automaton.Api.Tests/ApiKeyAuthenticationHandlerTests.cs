@@ -1,14 +1,20 @@
+using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Automaton.Api.Authentication;
+using Automaton.Api.Controllers;
 using Automaton.Api.Data;
 using Automaton.Api.Entities;
+using Automaton.Api.Hubs;
 using Automaton.Api.Models;
 using Automaton.Api.Services;
 using Automaton.Api.Services.Interfaces;
 using Automaton.Core.Enums;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -41,6 +47,87 @@ public sealed class ApiKeyAuthenticationHandlerTests
         Assert.That(result.Succeeded, Is.True);
         Assert.That(result.Principal!.IsInRole("Admin"), Is.False);
         Assert.That(result.Principal.IsInRole("SysAdmin"), Is.False);
+    }
+
+    [TestCase(ApiKeyScope.Developer, ApiKeySource.Manual, "/api/apps", false)]
+    [TestCase(ApiKeyScope.Developer, ApiKeySource.CliAuthorization, "/api/apps", false)]
+    [TestCase(ApiKeyScope.Developer, ApiKeySource.McpConnector, "/mcp", false)]
+    [TestCase(ApiKeyScope.FullAccess, ApiKeySource.Manual, "/api/apps", false)]
+    [TestCase(ApiKeyScope.Developer, ApiKeySource.Manual, "/api/runner-executions/configuration", false)]
+    [TestCase(ApiKeyScope.Runner, ApiKeySource.RunnerProvisioning, "/api/apps", false)]
+    [TestCase(ApiKeyScope.Runner, ApiKeySource.RunnerProvisioning, "/api/apps/6b7b591e-6283-453a-a24c-dcdb6d582b73/secrets/NAME", false)]
+    [TestCase(ApiKeyScope.Runner, ApiKeySource.RunnerProvisioning, "/api/runner-executions/configuration", true)]
+    [TestCase(ApiKeyScope.Runner, ApiKeySource.RunnerProvisioning, "/api/workflow/hub", true)]
+    public async Task ADisabledPersonsKey_IsRefusedUntilTheyAreEnabled_ExceptOnRunnerRoutes(ApiKeyScope scope, ApiKeySource source, string path, bool worksWhileDisabled)
+    {
+        await using var setup = await AuthenticationSetup.CreateAsync("User", scope, source: source);
+
+        await setup.LockOwnerAsync(DateTimeOffset.MaxValue);
+        Assert.That((await setup.AuthenticateAsync(path)).Succeeded, Is.EqualTo(worksWhileDisabled));
+
+        await setup.LockOwnerAsync(null);
+        Assert.That((await setup.AuthenticateAsync(path)).Succeeded, Is.True);
+    }
+
+    [TestCase("GET", "/api/runner-runtime/apps/6b7b591e-6283-453a-a24c-dcdb6d582b73/targets/6b7b591e-6283-453a-a24c-dcdb6d582b73/secrets", true)]
+    [TestCase("POST", "/api/runner-storage/machine", true)]
+    [TestCase("POST", "/api/runner-health/machine", true)]
+    [TestCase("GET", "/api/runner-tunnel/connect", true)]
+    [TestCase("POST", "/api/host-container-executions", true)]
+    [TestCase("POST", "/api/workflow/hub/negotiate", true)]
+    [TestCase("GET", "/api/runners", true)]
+    [TestCase("GET", "/api/runners/by-name/my%20box", true)]
+    [TestCase("PUT", "/api/runners/6b7b591e-6283-453a-a24c-dcdb6d582b73", true)]
+    [TestCase("POST", "/api/runners", false)]
+    [TestCase("POST", "/api/runners/6b7b591e-6283-453a-a24c-dcdb6d582b73/upgrade-command", false)]
+    [TestCase("GET", "/api/runner-enrollments/x", false)]
+    [TestCase("GET", "/api/workflow/hubs", false)]
+    [TestCase("PUT", "/api/apps/6b7b591e-6283-453a-a24c-dcdb6d582b73/secrets/NAME", false)]
+    [TestCase("GET", "/mcp", false)]
+    public void RunnerRoutes_AreOnlyTheOnesARunnerCalls(string method, string path, bool expected)
+        => Assert.That(RunnerKey.IsRunnerRoute(method, path), Is.EqualTo(expected));
+
+    [TestCase(ApiKeyScope.FullAccess, typeof(UnauthorizedObjectResult))]
+    [TestCase(ApiKeyScope.Runner, typeof(OkObjectResult))]
+    public async Task TheKeyCheck_AcceptsOnlyTheRunnerKeyOfADisabledPerson(ApiKeyScope scope, Type whileDisabled)
+    {
+        await using var setup = await AuthenticationSetup.CreateAsync("User", scope);
+        Assert.That(await setup.ValidateAsync(), Is.TypeOf<OkObjectResult>());
+
+        await setup.LockOwnerAsync(DateTimeOffset.MaxValue);
+
+        Assert.That(await setup.ValidateAsync(), Is.TypeOf(whileDisabled));
+    }
+
+    [Test]
+    public void ARunnerKey_WithoutRunnerHeaders_CannotFollowAppLogs()
+    {
+        var hub = new AutomatonHub(null!, null!, null!, NullLogger<AutomatonHub>.Instance, null!, null!) { Context = new RunnerKeyConnection() };
+
+        var refused = Assert.ThrowsAsync<HubException>(() => hub.JoinAppRuntimeLogs(Guid.NewGuid(), Guid.NewGuid()));
+
+        Assert.That(refused!.Message, Does.StartWith("Runner connections cannot"));
+    }
+
+    private sealed class RunnerKeyConnection : HubCallerContext
+    {
+        public override string ConnectionId => "connection";
+        public override string? UserIdentifier => null;
+        public override ClaimsPrincipal User { get; } = new(new ClaimsIdentity([new Claim("api_key_scope", nameof(ApiKeyScope.Runner))], "ApiKey"));
+        public override IDictionary<object, object?> Items { get; } = new Dictionary<object, object?>();
+        public override IFeatureCollection Features { get; } = new FeatureCollection();
+        public override CancellationToken ConnectionAborted => default;
+        public override void Abort() { }
+    }
+
+    [Test]
+    public async Task AKey_KeepsWorkingWhileItsOwnerIsLockedAfterWrongPasswords()
+    {
+        await using var setup = await AuthenticationSetup.CreateAsync("User");
+
+        await setup.LockOwnerAsync(DateTimeOffset.UtcNow.AddMinutes(15));
+
+        Assert.That((await setup.AuthenticateAsync()).Succeeded, Is.True);
     }
 
     private static readonly string AppId = Guid.NewGuid().ToString();
@@ -144,14 +231,15 @@ public sealed class ApiKeyAuthenticationHandlerTests
             this.apiKey = apiKey;
         }
 
-        public static async Task<AuthenticationSetup> CreateAsync(string role, ApiKeyScope scope = ApiKeyScope.Developer, DateTime? expiresAt = null)
+        public static async Task<AuthenticationSetup> CreateAsync(string role, ApiKeyScope scope = ApiKeyScope.Developer, DateTime? expiresAt = null,
+            ApiKeySource source = ApiKeySource.Manual)
         {
             var provider = CreateServiceProvider();
             var db = provider.GetRequiredService<ApplicationDbContext>();
             var userManager = provider.GetRequiredService<UserManager<ApplicationUser>>();
             var roleManager = provider.GetRequiredService<RoleManager<ApplicationRole>>();
             var user = await CreateUserAsync(userManager, roleManager, role);
-            var (apiKeyService, apiKey) = await CreateApiKeyAsync(db, user.Id, scope, expiresAt);
+            var (apiKeyService, apiKey) = await CreateApiKeyAsync(db, user.Id, scope, expiresAt, source);
             return new AuthenticationSetup(provider, db, apiKeyService, apiKey);
         }
 
@@ -188,15 +276,25 @@ public sealed class ApiKeyAuthenticationHandlerTests
             ApplicationDbContext db,
             Guid userId,
             ApiKeyScope scope,
-            DateTime? expiresAt)
+            DateTime? expiresAt,
+            ApiKeySource source)
         {
             var apiKeyService = new ApiKeyService(
                 db,
                 NullLogger<ApiKeyService>.Instance,
                 authorizationService: null!,
                 new NoOpAuditEventService());
-            var created = await apiKeyService.CreateApiKeyAsync(userId, "test", scope, expiresAt: expiresAt);
+            var created = await apiKeyService.CreateApiKeyAsync(userId, "test", scope, expiresAt: expiresAt, source: source);
             return (apiKeyService, created.apiKey);
+        }
+
+        public Task<IActionResult> ValidateAsync() =>
+            new ApiKeysController(apiKeyService, null!, db, null!).ValidateApiKey(new ValidateApiKeyRequest { ApiKey = apiKey });
+
+        public async Task LockOwnerAsync(DateTimeOffset? until)
+        {
+            (await db.Users.SingleAsync()).LockoutEnd = until;
+            await db.SaveChangesAsync();
         }
 
         public IHeaderDictionary LastResponseHeaders { get; private set; } = new HeaderDictionary();

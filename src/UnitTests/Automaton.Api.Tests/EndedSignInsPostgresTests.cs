@@ -77,6 +77,15 @@ public sealed class EndedSignInsPostgresTests
     }
 
     [Test]
+    public async Task DisablingBetweenThePasswordCheckAndTheQuestion_LeavesNoQuestionToAnswerLater()
+    {
+        await EnrolAsync();
+        await using var services = Services(() => EndAsync("disable"));
+
+        Assert.ThrowsAsync<InvalidCredentialsException>(() => services.GetRequiredService<PasswordSignInService>().SignInAsync(Email, Password, default));
+    }
+
+    [Test]
     public async Task ARenewal_IsRefusedForADisabledPerson_ButNotAfterWrongPasswords()
     {
         await using var services = Services();
