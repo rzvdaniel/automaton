@@ -17,16 +17,16 @@ public sealed partial class AppCatalogUpdateService
             throw new UnauthorizedAccessException("You do not have permission to update this app.");
         if (source is not null) throw new InvalidOperationException($"This app already gets its updates from {source.Repo}. Nothing was changed.");
 
-        var (target, token) = await installer.SourceAndTokenAsync(
-            new CatalogInstallRequest { Repo = request.Repo, Folder = request.Folder, Branch = string.IsNullOrWhiteSpace(request.Branch) ? "HEAD" : request.Branch, TokenSecret = request.TokenSecret }, cancellationToken);
+        var current = ApplicationContractSerialization.Deserialize(app.ApplicationContractJson);
+        var (target, token) = await RepositoryAsync(request, cancellationToken);
         if (await catalog.PinnedAsync(target.Repo, target.Folder, cancellationToken) is not null)
             throw new InvalidOperationException("A catalog on this server lists that app, so install it from the catalog. Nothing was changed.");
-        if (await StoredTokenAsync(appId, cancellationToken) is not null)
-            throw new InvalidOperationException($"This app already has its own secret {AppCatalogInstallService.TokenSecretName}, and a connected app keeps its repository token under that name. Remove or rename it first. Nothing was changed.");
+        if (current.Secrets.Any(secret => secret.Name == AppCatalogInstallService.TokenSecretName) || await StoredTokenAsync(appId, cancellationToken) is not null)
+            throw new InvalidOperationException($"This app already uses its own secret {AppCatalogInstallService.TokenSecretName}, and a connected app keeps its repository token under that name. Remove or rename it first. Nothing was changed.");
 
         using var package = await installer.DownloadAsync(target, cancellationToken, token);
         var next = AppCatalogInstallService.ReadManifest(package, target).Application;
-        RequireSameStorage(ApplicationContractSerialization.Deserialize(app.ApplicationContractJson), next);
+        RequireSameStorage(current, next);
         await CheckDeployAsync(appId, ownerId, target, package, cancellationToken);
         if (!request.ConfirmReplace)
             throw new InvalidOperationException($"Connecting replaces the files of '{app.Name}' with {target.Repo} at {target.Commit[..7]} and deploys them. The current files are saved as a version; the address, data, settings and secrets stay. Confirm to go on. Nothing was changed.");
@@ -56,6 +56,18 @@ public sealed partial class AppCatalogUpdateService
             Metadata = new { target.Repo, target.Folder, target.Commit, Branch = target.Branch ?? "HEAD" }
         });
         return await deployment.AcceptAsync(appId, userId, ownerId, null, false, cancellationToken);
+    }
+
+    /// <summary>The token is used, and later saved with the app, only when the repository cannot be read without it: others who deploy the app could read it there.</summary>
+    private async Task<(GitAppSource Source, string? Token)> RepositoryAsync(AppGitConnectRequest request, CancellationToken cancellationToken)
+    {
+        var source = new CatalogInstallRequest { Repo = request.Repo, Folder = request.Folder, Branch = string.IsNullOrWhiteSpace(request.Branch) ? "HEAD" : request.Branch };
+        try { return await installer.SourceAndTokenAsync(source, cancellationToken); }
+        catch (ArgumentException) when (!string.IsNullOrWhiteSpace(request.TokenSecret))
+        {
+            source.TokenSecret = request.TokenSecret;
+            return await installer.SourceAndTokenAsync(source, cancellationToken);
+        }
     }
 
     /// <summary>A repository the server would refuse to deploy is refused here, before anything of the app changes.</summary>

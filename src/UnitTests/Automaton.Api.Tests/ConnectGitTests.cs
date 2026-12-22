@@ -51,12 +51,14 @@ public class ConnectGitTests
     public async Task APublicRepository_NeedsNoToken_AndAsksGitHubOnceForRepeatedChecks()
     {
         await using var rig = await Rig.CreateAsync();
-        await rig.Updater.ConnectAsync(rig.AppId, new() { Repo = "acme/pub", ConfirmReplace = true }, default);
+        await rig.Secrets.SetPersonalAsync(rig.Owner, "GIT_ACCESS_TOKEN", Token, null, default);
+        await rig.Updater.ConnectAsync(rig.AppId, new() { Repo = "acme/pub", TokenSecret = "GIT_ACCESS_TOKEN", ConfirmReplace = true }, default);
+        Assert.That(await rig.Secrets.ReadAppSecretAsync(rig.AppId, "GIT_ACCESS_TOKEN", default), Is.Null, "a public repository must not leave the personal token on the app");
         rig.Commit = Second;
         rig.Asked.Clear();
 
         var update = await rig.Updater.GetAsync(rig.AppId, default);
-        await rig.Updater.GetAsync(rig.AppId, default);
+        await rig.Updater.GetAsync(rig.AppId, default, refresh: true);
 
         Assert.That((update.Available, update.LatestCommit), Is.EqualTo((true, Second)));
         Assert.That(rig.Asked, Is.EqualTo(new[] { "/repos/acme/pub/commits/HEAD" }));
@@ -115,6 +117,17 @@ public class ConnectGitTests
 
         Assert.That(again!.Message, Does.Contain("already gets its updates from acme/pub"));
         Assert.That((await rig.AppAsync()).InstalledFromRepo, Is.EqualTo("acme/pub"));
+    }
+
+    [Test]
+    public async Task AnAppThatDeclaresTheTokenName_IsRefused()
+    {
+        await using var rig = await Rig.CreateAsync();
+        (await rig.Db.WebApps.SingleAsync(x => x.Id == rig.AppId)).ApplicationContractJson = """{"secrets":[{"name":"GIT_ACCESS_TOKEN"}]}""";
+        await rig.Db.SaveChangesAsync();
+
+        Assert.ThrowsAsync<InvalidOperationException>(() => rig.Updater.ConnectAsync(rig.AppId, new() { Repo = "acme/pub", ConfirmReplace = true }, default));
+        await rig.AssertUnchangedAsync();
     }
 
     [Test]

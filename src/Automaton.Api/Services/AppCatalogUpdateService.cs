@@ -168,16 +168,17 @@ public sealed partial class AppCatalogUpdateService(
         var branch = source.Branch ?? "HEAD";
         // Without a token GitHub allows 60 questions an hour for the whole server.
         var key = $"git-newest:{source.Repo}:{branch}";
-        if (token is null && !refresh && cache.TryGetValue(key, out string? known)) return known;
+        if (token is null && cache.TryGetValue(key, out (string? Commit, DateTime At) known)
+            && (!refresh || (known.Commit is not null && known.At > DateTime.UtcNow.AddMinutes(-1)))) return known.Commit;
         try
         {
             var newest = await installer.ResolveCommitAsync(source.Repo, branch, token, cancellationToken);
-            if (token is null) cache.Set(key, newest, CacheFor);
+            if (token is null) cache.Set(key, ((string?)newest, DateTime.UtcNow), CacheFor);
             return newest;
         }
         catch (Exception exception) when (token is null && !refresh && exception is (ArgumentException or HttpRequestException))
         {
-            cache.Set(key, (string?)null, CacheFor);
+            cache.Set(key, ((string?)null, DateTime.UtcNow), CacheFor);
             return null;
         }
         catch (ArgumentException exception) when (source.Branch is not (null or "HEAD"))
