@@ -103,7 +103,7 @@ jobs:
         run: |
           set -euo pipefail
           git fetch --tags --force --quiet
-          previous=$(git tag --list 'server-v*' --sort=-creatordate | grep -vx "server-v$VERSION" | head -1)
+          previous=$(git tag --list 'server-v*' --sort=-creatordate | awk -v this="server-v$VERSION" '$0 != this && !found { print; found = 1 }')
           python3 .agents/tools/release-report.py --from "$previous" --to "$GITHUB_SHA" --title "Automaton Server $VERSION" \
             --apps-repo rzvdaniel/automaton-apps --out release-report.md
           git diff "$previous" "$GITHUB_SHA" --stat > release-diffstat.txt
@@ -314,10 +314,47 @@ jobs:
             docker --config "$public_config" pull "$reference"
           # A new GHCR package starts private; make it public, then rerun, if this fails for a release image.
           done < <(cat server.image worker.image studio.image age.image)
-      - name: Smoke test isolated installation
+      - name: Package candidate bundle
         run: |
+          tar -czf automaton-server.tar.gz automaton-server
+          sha256sum automaton-server.tar.gz > automaton-server.tar.gz.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate-bundle
+          path: |
+            automaton-server.tar.gz
+            automaton-server.tar.gz.sha256
+          retention-days: 3
+
+  # Tests the candidate bundle on the build machine, beside the install check (#2554). `publish` waits for both parts,
+  # so nothing reaches the test server or a release without them.
+  bundle-checks:
+    name: bundle-checks (${{ matrix.part }})
+    needs: bundle
+    if: ${{ !cancelled() && needs.bundle.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        part: [install, restore]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate-bundle
+      - name: Unpack the candidate bundle
+        run: |
+          sha256sum -c automaton-server.tar.gz.sha256
+          tar -xzf automaton-server.tar.gz
           sudo apt-get update
           sudo apt-get install -y python3-cryptography
+      - name: Smoke test isolated installation
+        if: matrix.part == 'install'
+        run: |
           sudo python3 scripts/tests/server-installer-config-test.py
           sudo python3 scripts/tests/server-updater-test.py
           python3 scripts/tests/server-update-request-test.py
@@ -330,19 +367,9 @@ jobs:
           bash -n automaton-server/os-update-from-request.sh
           sudo env AUTOMATON_RUN_INSTALL_SMOKE=1 bash scripts/tests/server-install-smoke.sh "$PWD/automaton-server"
       - name: Backup and restore round trip
+        if: matrix.part == 'restore'
         # A release must prove its own backup restores: back up, wipe containers and volumes, restore, check the data.
         run: sudo env AUTOMATON_RUN_INSTALL_SMOKE=1 bash scripts/tests/server-restore-smoke.sh "$PWD/automaton-server"
-      - name: Package candidate bundle
-        run: |
-          tar -czf automaton-server.tar.gz automaton-server
-          sha256sum automaton-server.tar.gz > automaton-server.tar.gz.sha256
-      - uses: actions/upload-artifact@v4
-        with:
-          name: candidate-bundle
-          path: |
-            automaton-server.tar.gz
-            automaton-server.tar.gz.sha256
-          retention-days: 3
 
   # The CLI binaries for all five platforms (self-contained, no .NET needed). Each is built on its own platform, must answer
   # --help and --version, and is kept as the run artifact cli-<rid>. The install check installs linux-x64 and `promote`
@@ -461,8 +488,8 @@ jobs:
   # stable tag and creates the GitHub release only after the install check passed; `withdraw` removes the candidate
   # when it failed.
   publish:
-    needs: [validate, bundle, cli-build]
-    if: ${{ !cancelled() && needs.bundle.result == 'success' && needs.cli-build.result == 'success' }}
+    needs: [validate, bundle, bundle-checks, cli-build]
+    if: ${{ !cancelled() && needs.bundle.result == 'success' && needs.bundle-checks.result == 'success' && needs.cli-build.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
