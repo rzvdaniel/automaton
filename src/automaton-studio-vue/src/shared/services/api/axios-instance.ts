@@ -66,9 +66,32 @@ async function requestRefresh(): Promise<{ accessToken: string }> {
   }
 }
 
+async function inTurn(): Promise<{ accessToken: string }> {
+  if (!navigator.locks) return requestRefresh()
+  return await navigator.locks.request(REFRESH_LOCK, async () => await requestRefresh())
+}
+
+/** Signs out after a renewal in any tab has finished, so the sign-in that ends is the current one. */
+export async function endSession(): Promise<void> {
+  const signOut = async () => {
+    await axios.post(`${import.meta.env.VITE_API_BASE_URL}/api/Token/Logout`, {}, { withCredentials: true })
+  }
+  if (!navigator.locks) return signOut()
+  let started = false
+  try {
+    await navigator.locks.request(REFRESH_LOCK, { signal: AbortSignal.timeout(5000) }, async () => {
+      started = true
+      await signOut()
+    })
+  } catch (error) {
+    if (started) throw error
+    await signOut()
+  }
+}
+
 /** Renews the Studio sign-in; every caller in this tab shares one request, and tabs take turns. */
 export function refreshSession(): Promise<{ accessToken: string }> {
-  refreshing ??= (navigator.locks ? navigator.locks.request(REFRESH_LOCK, requestRefresh) : requestRefresh()).finally(() => {
+  refreshing ??= inTurn().finally(() => {
     refreshing = null
   })
   return refreshing

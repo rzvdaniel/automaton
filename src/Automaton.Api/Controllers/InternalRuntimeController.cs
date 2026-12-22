@@ -82,7 +82,7 @@ public class InternalRuntimeController : ControllerBase
             logger.LogDebug("Runtime auth failed for app {AppId}: invalid cookie.", appId);
             return SignInRequired(appId);
         }
-        if (validation.IsRenewalDue && IsPageLoad()) return SignInRequired(appId);
+        if (validation.IsRenewalDue && IsPageLoad() && IsPlainNavigation()) return SignInRequired(appId);
 
         // Keyed by the cookie's hash, so one visitor's answer is never another's; only a full success is kept.
         var cacheKey = $"runtime-auth:{RuntimeAccessVersion.Current}:{appId:N}:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(cookie)))}";
@@ -148,6 +148,10 @@ public class InternalRuntimeController : ControllerBase
         return (method.Length == 0 || string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase))
             && Request.Headers.Accept.ToString().Contains("text/html", StringComparison.OrdinalIgnoreCase);
     }
+
+    // A form that is being sent would lose its data on the way through Studio; its method may have been stripped, its content type is not.
+    private bool IsPlainNavigation() =>
+        Request.Headers["Sec-Fetch-Mode"] == "navigate" && string.IsNullOrEmpty(Request.ContentType);
 
     private bool IsAuthorizedProxyRequest(string? providedValue)
     {

@@ -84,7 +84,7 @@ function openInNewTab() {
   window.open(applicationUrl.value, '_blank', 'noopener')
 }
 
-// The app session cookie lives 10 minutes; renew it while the app is shown and the Studio session is valid.
+// The app stays open as long as the Studio session, so that session is renewed while the app is shown.
 // A hidden tab's timers are throttled or frozen, so a renewal also runs when the tab becomes visible or focused.
 const RUNTIME_RENEW_MS = 4 * 60 * 1000
 const REFRESHED_AT_KEY = 'automaton-studio-session-refreshed-at'

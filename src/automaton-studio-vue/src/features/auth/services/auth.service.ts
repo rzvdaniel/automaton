@@ -2,8 +2,7 @@
  * Auth service for API calls
  * Connects to ASP.NET backend endpoints
  */
-import apiClient, { refreshSession, tokenStorage } from '@/shared/services/api/axios-instance'
-import axios from 'axios'
+import apiClient, { endSession, refreshSession, tokenStorage } from '@/shared/services/api/axios-instance'
 import type {
   LoginRequest,
   RegisterRequest,
@@ -108,7 +107,7 @@ class AuthService {
    */
   async logout(): Promise<void> {
     try {
-      await axios.post(`${this.getApiBaseUrl()}/api/Token/Logout`, {}, { withCredentials: true })
+      await endSession()
     } catch {
       // Best effort - still clear local auth state even if revocation request fails.
     }

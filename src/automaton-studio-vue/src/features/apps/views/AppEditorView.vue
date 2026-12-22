@@ -44,7 +44,6 @@ import { approvalWaitCount, noWaits, type ApprovalWaits } from '../utils/approva
 import { adminAppsService, type AdminAppPermissionStatus } from '@/features/admin/services/adminAppsService'
 import { notifyWaitingChanged } from '@/features/admin/composables/waitingApprovals'
 import { useAuthStore } from '@/features/auth/stores/auth.store'
-import { tokenStorage } from '@/shared/services/api/axios-instance'
 
 const route = useRoute()
 const router = useRouter()
@@ -287,7 +286,6 @@ onMounted(async () => {
     editorStore.addBackendRuntimeLogEntry(event)
   })
 
-  window.addEventListener('message', handleApplicationMessage)
 
   try {
     await editorStore.loadApp(appId.value)
@@ -314,7 +312,6 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
-  window.removeEventListener('message', handleApplicationMessage)
   document.querySelector('.app-main')?.classList.remove('app-main--fullscreen')
   if (poll) clearInterval(poll)
   if (deployPoll) clearInterval(deployPoll)
@@ -375,47 +372,6 @@ async function runNow(actionKey?: string) {
 function toggleRunMenu(event: Event) {
   if (actions.value.length > 1) actionMenu.value?.toggle(event)
   else void runNow()
-}
-
-function handleApplicationMessage(event: MessageEvent) {
-  if (event.data?.type === 'requestToken') void handleTokenRequest(event)
-}
-
-async function handleTokenRequest(event: MessageEvent) {
-  const { requestId } = event.data
-  let token = tokenStorage.getAccessToken() ?? ''
-
-  if (isTokenExpired(token)) {
-    try {
-      const response = await fetch(`${import.meta.env.VITE_API_BASE_URL}/api/Token/RefreshAccessToken`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
-      })
-      if (response.ok) {
-        const data = await response.json()
-        tokenStorage.setAccessToken(data.accessToken)
-        token = data.accessToken
-      }
-    } catch {
-      // Keep using the current token if refresh fails.
-    }
-  }
-
-  ;(event.source as WindowProxy)?.postMessage({ type: 'tokenResponse', requestId, token }, '*')
-}
-
-function isTokenExpired(token: string): boolean {
-  if (!token) return true
-  try {
-    const encodedPayload = token.split('.')[1]
-    if (!encodedPayload) return true
-    const payload = JSON.parse(atob(encodedPayload)) as { exp?: number }
-    return typeof payload.exp !== 'number' || payload.exp * 1000 < Date.now() + 30_000
-  } catch {
-    return true
-  }
 }
 
 function handleNavigation(view: AppViewKey) {

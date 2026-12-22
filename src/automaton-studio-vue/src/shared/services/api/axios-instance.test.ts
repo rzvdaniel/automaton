@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import axios, { type AxiosAdapter, type AxiosError } from 'axios'
-import apiClient, { refreshSession, setUnauthorizedCallback } from './axios-instance'
+import apiClient, { endSession, refreshSession, setUnauthorizedCallback } from './axios-instance'
 
 describe('apiClient two-factor routes', () => {
   it('rejects a wrong code with 401 without refreshing or retrying', async () => {
@@ -47,6 +47,18 @@ describe('renewing the Studio sign-in', () => {
     expect([first.data, second.data]).toEqual(['ok', 'ok'])
     expect(post).toHaveBeenCalledTimes(1)
     expect(request).toHaveBeenCalledWith('automaton-studio-session-refresh', expect.any(Function))
+  })
+
+  it('signs out in turn with renewals, and also when the lock stays taken', async () => {
+    const request = vi.fn((_name: string, _options: unknown, run: () => Promise<unknown>) => run())
+    vi.stubGlobal('navigator', { locks: { request } })
+    post.mockResolvedValue({})
+    await endSession()
+    expect(post).toHaveBeenCalledTimes(1)
+    request.mockRejectedValueOnce(new DOMException('took too long', 'TimeoutError'))
+    await endSession()
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(post.mock.calls[1]?.[0]).toContain('/api/Token/Logout')
   })
 
   it('stays signed in when another tab replaced the cookie first', async () => {

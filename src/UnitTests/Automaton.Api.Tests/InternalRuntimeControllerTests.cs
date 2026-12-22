@@ -244,12 +244,17 @@ public class InternalRuntimeControllerTests
         var key = headers[RuntimeCookieConstants.ProxyAuthHeader].ToArray();
 
         headers.Accept = "text/html";
+        headers["Sec-Fetch-Mode"] = "navigate";
         var page = await controller.AuthorizeRuntimeRequest(ids, key, CancellationToken.None);
-        headers.Accept = "*/*";
+        headers["Sec-Fetch-Mode"] = "cors";
         var data = await controller.AuthorizeRuntimeRequest(ids, key, CancellationToken.None);
+        headers["Sec-Fetch-Mode"] = "navigate";
+        headers.ContentType = "application/x-www-form-urlencoded";
+        var form = await controller.AuthorizeRuntimeRequest(ids, key, CancellationToken.None);
 
         Assert.That(page is RedirectResult, Is.EqualTo(viaStudio));
         Assert.That(data, Is.InstanceOf<NoContentResult>());
+        Assert.That(form, Is.InstanceOf<NoContentResult>());
     }
 
     private static ApplicationDbContext CreateDbContext()
