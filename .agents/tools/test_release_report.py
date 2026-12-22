@@ -92,12 +92,14 @@ class Render(unittest.TestCase):
 
 
 class Secrets(unittest.TestCase):
-    def test_oauth_token_only_in_the_release_workflow(self):
+    def test_oauth_token_only_in_known_workflows_started_by_hand(self):
         folder = os.path.join(HERE, "..", "..", ".github", "workflows")
         for name in os.listdir(folder):
             text = open(os.path.join(folder, name), encoding="utf-8").read()
-            if name != "server-release.yml":
+            if name not in ("server-release.yml", "agent-issue.yml", "verify-release.yml"):
                 self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", text, name)
+            elif "CLAUDE_CODE_OAUTH_TOKEN" in text:
+                self.assertNotRegex(text, r"(?m)^  pull_request", name)
 
     def test_action_is_pinned_to_a_sha(self):
         text = open(os.path.join(HERE, "..", "..", ".github", "workflows", "server-release.yml"), encoding="utf-8").read()

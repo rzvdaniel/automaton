@@ -25,6 +25,9 @@ jobs:
   other:
     steps:
       - run: echo other-job-step
+  scripts-2:
+    steps:
+      - run: echo second-job-step
 YML
 printf 'scripts/foo.sh\n' >"$tmp/changed"
 export PRE_PR_WORKFLOW=$tmp/tests.yml
@@ -32,6 +35,7 @@ export PRE_PR_WORKFLOW=$tmp/tests.yml
 expect "scripts change runs the listed steps" 0 bash "$script" --changed "$tmp/changed"
 has "first step ran" "PASS  echo first-step"
 has "block step ran" "PASS  echo block-step"
+has "second job ran" "PASS  echo second-job-step"
 grep -q "other-job-step" "$tmp/out" && { echo "FAIL steps of other jobs ran"; failures=1; } || echo "ok   other jobs not run"
 
 printf '      - run: echo added-step\n' >>"$tmp/tests.yml.add"

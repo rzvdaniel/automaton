@@ -28,7 +28,7 @@ failed=0
 fail() { echo "FAIL  $1"; failed=1; }
 
 if grep -Eq '^(docker/|scripts/|\.github/workflows/)' <<<"$changed"; then
-  echo "== Migration script tests (steps of the 'scripts' job in $workflow)"
+  echo "== Migration script tests (steps of the 'scripts' jobs in $workflow)"
   steps=$(python3 - "$workflow" <<'PY'
 import re, sys
 lines = open(sys.argv[1]).read().splitlines()
@@ -36,10 +36,8 @@ in_job = False
 i = 0
 while i < len(lines):
     line = lines[i]
-    if re.match(r"^  scripts:\s*$", line):
-        in_job = True
-    elif in_job and re.match(r"^  \S", line):
-        break
+    if re.match(r"^  \S", line):
+        in_job = re.match(r"^  scripts(-2)?:\s*$", line) is not None
     elif in_job:
         m = re.match(r"^\s+- run:\s*(.*)$", line)
         if m:

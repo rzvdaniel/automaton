@@ -69,6 +69,7 @@ jobs:
       - run: python3 scripts/tests/server-install-dns-test.py
       - run: python3 scripts/tests/server-install-certificate-test.py
       - run: python3 scripts/tests/server-install-config-test.py
+      - run: python3 scripts/tests/server-install-unattended-test.py
       - run: bash -n docker/install/fail2ban.sh
       - run: python3 scripts/tests/server-watchdog-test.py
       - run: python3 scripts/tests/server-host-security-test.py
@@ -87,6 +88,16 @@ jobs:
       - run: bash scripts/tests/website-image-test.sh
       - run: bash scripts/tests/agent-studio-check-test.sh
       - run: bash scripts/tests/verify-release-website-test.sh
+      - run: |
+          sudo apt-get install -y python3-cryptography
+          sudo python3 scripts/tests/server-updater-test.py
+
+  scripts-2:
+    # Every test script must be named in a workflow: scripts/tests/every-test-runs-test.py.
+    name: Backup and release script tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
       - run: bash -n docker/install/backup.sh docker/install/restore.sh docker/install/restore-check.sh
       - run: bash scripts/tests/restore-check-test.sh
       - run: bash -n docker/install/reset-two-factor.sh
@@ -118,9 +129,7 @@ jobs:
       - run: bash scripts/tests/audit-compare-test.sh
       - run: bash -n scripts/ci/pre-pr-check.sh
       - run: bash scripts/tests/pre-pr-check-test.sh
-      - run: |
-          sudo apt-get install -y python3-cryptography
-          sudo python3 scripts/tests/server-updater-test.py
+      - run: python3 scripts/tests/every-test-runs-test.py
 
   updater-previous-release:
     # #2020: the updater's guards (manifest, image, service, volume) against the real latest published release, not fixtures.
@@ -159,6 +168,10 @@ jobs:
       - run: python3 .agents/tools/test_issue_check.py
       - run: python3 .agents/tools/test_release_summary.py
       - run: python3 .agents/tools/test_release_card.py
+      - run: python3 .agents/tools/test_release_report.py
+      - run: python3 .agents/tools/test_autodeploy_check.py
+      - run: python3 .agents/tools/test_close_released_issues.py
+      - run: python3 .agents/tools/test_return_failed_verification.py
       - run: python3 scripts/tests/server-release-no-full-check-test.py
       - run: python3 .agents/tools/test_daily_report.py
       - run: python3 .agents/tools/test_pr_sweeper.py
