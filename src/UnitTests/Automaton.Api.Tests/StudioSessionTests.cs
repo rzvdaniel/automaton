@@ -1,4 +1,6 @@
 using System.IdentityModel.Tokens.Jwt;
+using System.Net;
+using System.Security.Claims;
 using System.Text;
 using Automaton.Api.Application.Commands;
 using Automaton.Api.Application.Commands.Handlers;
@@ -7,9 +9,17 @@ using Automaton.Api.Application.Queries.Handlers;
 using Automaton.Api.Authentication;
 using Automaton.Api.Data;
 using Automaton.Api.Entities;
+using Automaton.Api.Extensions;
 using Automaton.Api.Services;
 using Automaton.Tests.Shared;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
@@ -69,6 +79,82 @@ public sealed class StudioSessionTests
         Assert.That(await AliveAsync(), Is.Zero, "renewed after the ending read the token");
     }
 
+    [Test]
+    public async Task AnAccessToken_StopsWithItsSignIn_AndOneThatNamesNoneWithItsPerson()
+    {
+        var name = Guid.NewGuid().ToString("N");
+        await using var db = InMemory(name);
+        var user = await AddUserAsync(db);
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton(Jwt);
+        builder.Services.AddScoped(_ => InMemory(name));
+        builder.Services.AddJwtAuthentication(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["AuthenticationSettings:HMacSettings:SecretKey"] = Key, ["JwtOptions:ValidateIssuer"] = "false", ["JwtOptions:ValidateAudience"] = "false"
+        }).Build());
+        builder.Services.AddAuthorization();
+        await using var app = builder.Build();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapGet("/me", () => "ok").RequireAuthorization();
+        await app.StartAsync();
+        async Task<HttpStatusCode> CallAsync(string token)
+        {
+            using var client = app.GetTestClient();
+            client.DefaultRequestHeaders.Authorization = new("Bearer", token);
+            return (await client.GetAsync("/me")).StatusCode;
+        }
+
+        var signedIn = (await Services(db).Login.IssueForUserAsync(user, 4, default)).AccessToken;
+        var unnamed = new JwtService(Jwt, NullLogger<JwtService>.Instance).GenerateToken(user.Id.ToString(), user.Email!).AccessToken;
+        Assert.That(await CallAsync(signedIn), Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(await CallAsync(unnamed), Is.EqualTo(HttpStatusCode.OK));
+
+        await StudioSession.EndAsync(db, token => token.UserId == user.Id, default);
+        Assert.That(await CallAsync(signedIn), Is.EqualTo(HttpStatusCode.Unauthorized));
+        Assert.That(await CallAsync(unnamed), Is.EqualTo(HttpStatusCode.OK));
+
+        user.LockoutEnd = DateTimeOffset.MaxValue;
+        await db.SaveChangesAsync();
+        Assert.That(await CallAsync(unnamed), Is.EqualTo(HttpStatusCode.Unauthorized));
+    }
+
+    [Test]
+    public async Task ACookieSignIn_StopsWhenItsPersonIsDisabled()
+    {
+        var name = Guid.NewGuid().ToString("N");
+        await using var db = InMemory(name);
+        var user = await AddUserAsync(db);
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddScoped(_ => InMemory(name));
+        builder.Services.AddAuthentication(IdentityConstants.ApplicationScheme).AddCookie(IdentityConstants.ApplicationScheme);
+        builder.Services.AddApiCookieAuthentication();
+        builder.Services.AddAuthorization();
+        await using var app = builder.Build();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapGet("/sign-in", (HttpContext context) => context.SignInAsync(IdentityConstants.ApplicationScheme,
+            new(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, user.Id.ToString())], "test"))));
+        app.MapGet("/api/me", () => "ok").RequireAuthorization();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Add("Cookie", (await client.GetAsync("/sign-in")).Headers.GetValues("Set-Cookie").Single().Split(';')[0]);
+
+        Assert.That((await client.GetAsync("/api/me")).StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        user.LockoutEnd = DateTimeOffset.MaxValue;
+        await db.SaveChangesAsync();
+        Assert.That((await client.GetAsync("/api/me")).StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+    }
+
+    private static readonly string Key = new('k', 64);
+    private static readonly JwtOptions Jwt = new()
+    {
+        ValidateIssuer = false, ValidateAudience = false,
+        SigningCredentials = new(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(Key)), SecurityAlgorithms.HmacSha256)
+    };
+
     private static ApplicationDbContext InMemory(string name) => new(new DbContextOptionsBuilder<ApplicationDbContext>()
         .UseInMemoryDatabase(name).ConfigureWarnings(w => w.Ignore(InMemoryEventId.TransactionIgnoredWarning)).Options);
 
@@ -87,7 +173,7 @@ public sealed class StudioSessionTests
                 IdentityUserLogin<Guid>, IdentityUserToken<Guid>, IdentityRoleClaim<Guid>>(db),
             null!, null!, [], [], new UpperInvariantLookupNormalizer(), new IdentityErrorDescriber(), null!, NullLogger<UserManager<ApplicationUser>>.Instance);
         var users = new UsersService(manager, null!, db, null!, null!, null!);
-        var jwt = new JwtService(new JwtOptions { SigningCredentials = new(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(new string('k', 64))), SecurityAlgorithms.HmacSha256) }, NullLogger<JwtService>.Instance);
+        var jwt = new JwtService(Jwt, NullLogger<JwtService>.Instance);
         return (new AuthTokenService(db, jwt, users), new RefreshAccessTokenQueryHandler(db, jwt, users, NullLogger<RefreshAccessTokenQueryHandler>.Instance));
     }
 

@@ -79,7 +79,7 @@ namespace Automaton.Api.Authentication
         private static JwtBearerEvents CreateBearerEvents()
             => new()
             {
-                OnTokenValidated = _ => Task.CompletedTask,
+                OnTokenValidated = StudioSession.RefuseEndedAsync,
                 OnMessageReceived = SetAccessTokenFromQuery,
                 OnAuthenticationFailed = SetExpiredTokenHeader
             };

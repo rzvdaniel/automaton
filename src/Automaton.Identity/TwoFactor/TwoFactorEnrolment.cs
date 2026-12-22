@@ -69,7 +69,7 @@ public sealed class TwoFactorEnrolment(
         return codes;
     }
 
-    public async Task<bool> DisableAsync(Guid userId, string code, CancellationToken cancellationToken)
+    public async Task<bool> DisableAsync(Guid userId, string code, string? keepRefreshToken, CancellationToken cancellationToken)
     {
         await using (var transaction = await db.Database.BeginTransactionAsync(cancellationToken))
         {
@@ -79,7 +79,7 @@ public sealed class TwoFactorEnrolment(
             await transaction.CommitAsync(cancellationToken);
         }
 
-        await sessions.RevokeRefreshTokensAsync(userId, null, cancellationToken);
+        await sessions.RevokeRefreshTokensAsync(userId, keepRefreshToken, cancellationToken);
         await audit.RecordAsync("two-factor.disabled", userId, userId, cancellationToken);
         return true;
     }

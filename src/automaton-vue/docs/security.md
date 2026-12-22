@@ -44,7 +44,7 @@ A Machine Management Runner has access to the host's Docker socket to manage bou
 
 ## How long a sign-in lasts
 
-Studio signs you out after 4 days without use. A private app you open stays signed in as long as Studio does, also in its own tab; signing out of Studio in that browser, a password reset or removing the share ends it within seconds.
+Studio signs you out after 4 days without use. A private app you open stays signed in as long as Studio does, also in its own tab; signing out of Studio in that browser, a password reset or removing the share ends it within seconds. Changing your password signs you out everywhere. Disabling a person ends their sign-ins, keys and webhooks at once; their apps, schedules and Runners keep running.
 
 ## Two-factor sign-in
 

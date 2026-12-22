@@ -184,6 +184,12 @@ internal static class ApiCookieRegistration
     {
         services.ConfigureApplicationCookie(options =>
         {
+            var validate = options.Events.OnValidatePrincipal;
+            options.Events.OnValidatePrincipal = async context =>
+            {
+                await validate(context);
+                await StudioSession.RefuseEndedAsync(context);
+            };
             options.Events.OnRedirectToLogin = context =>
             {
                 // For API requests (including SSE), return 401 instead of redirecting

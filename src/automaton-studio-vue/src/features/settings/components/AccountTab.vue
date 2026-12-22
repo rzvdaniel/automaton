@@ -6,6 +6,7 @@ import Password from 'primevue/password'
 import Dialog from 'primevue/dialog'
 import Message from 'primevue/message'
 import { useToast } from 'primevue/usetoast'
+import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/features/auth/stores/auth.store'
 import { authService } from '@/features/auth/services/auth.service'
 import TwoFactorSection from './TwoFactorSection.vue'
@@ -13,6 +14,7 @@ import { getPublicStoreUrl } from '@/shared/utils/public-store-url'
 import type { ChangePasswordFormErrors } from '@/features/auth/types/auth.types'
 
 const authStore = useAuthStore()
+const router = useRouter()
 const toast = useToast()
 
 const passwordRule = 'At least 8 characters, with an uppercase letter, a lowercase letter and a number.'
@@ -110,7 +112,6 @@ const newPassword = ref('')
 const confirmPassword = ref('')
 const passwordSaving = ref(false)
 const passwordError = ref<ChangePasswordFormErrors | null>(null)
-const passwordSuccess = ref(false)
 
 function openPasswordDialog() {
   showPasswordDialog.value = true
@@ -118,7 +119,6 @@ function openPasswordDialog() {
   newPassword.value = ''
   confirmPassword.value = ''
   passwordError.value = null
-  passwordSuccess.value = false
 }
 
 /** Same rule as sign-up and password reset. */
@@ -128,7 +128,6 @@ function meetsPasswordRule(value: string): boolean {
 
 async function handlePasswordSubmit() {
   passwordError.value = null
-  passwordSuccess.value = false
   const errors: ChangePasswordFormErrors = {}
   if (!oldPassword.value) errors.oldPassword = 'Current password is required'
   if (!meetsPasswordRule(newPassword.value)) errors.newPassword = passwordRule
@@ -140,9 +139,8 @@ async function handlePasswordSubmit() {
   passwordSaving.value = true
   try {
     await authService.changePassword({ oldPassword: oldPassword.value, newPassword: newPassword.value })
-    passwordSuccess.value = true
-    toast.add({ severity: 'success', summary: 'Password Changed', detail: 'Your password has been updated successfully.', life: 3000 })
-    setTimeout(() => { showPasswordDialog.value = false }, 1500)
+    await authStore.logout()
+    await router.replace({ path: '/login', query: { passwordChanged: 'true' } })
   } catch (err: any) {
     const response = err?.response?.data
     passwordError.value = response?.errors ? response.errors : { oldPassword: response?.message || 'Failed to change password' }
@@ -207,8 +205,7 @@ function hasPasswordError(field: keyof ChangePasswordFormErrors): boolean {
       :closable="!passwordLoading"
       :style="{ width: '400px', maxWidth: '95vw' }"
     >
-      <Message v-if="passwordSuccess" severity="success" :closable="false">Password changed successfully!</Message>
-      <form v-else class="flex flex-column gap-4" @submit.prevent="handlePasswordSubmit">
+      <form class="flex flex-column gap-4" @submit.prevent="handlePasswordSubmit">
         <p class="studio-muted m-0">{{ passwordRule }}</p>
         <div class="flex flex-column gap-2">
           <label for="oldPassword" class="font-medium">Current password</label>
@@ -227,10 +224,8 @@ function hasPasswordError(field: keyof ChangePasswordFormErrors): boolean {
         </div>
       </form>
       <template #footer>
-        <template v-if="!passwordSuccess">
-          <Button label="Cancel" text :disabled="passwordLoading" @click="showPasswordDialog = false" />
-          <Button label="Change password" :loading="passwordLoading" :disabled="passwordLoading" @click="handlePasswordSubmit" />
-        </template>
+        <Button label="Cancel" text :disabled="passwordLoading" @click="showPasswordDialog = false" />
+        <Button label="Change password" :loading="passwordLoading" :disabled="passwordLoading" @click="handlePasswordSubmit" />
       </template>
     </Dialog>
   </div>

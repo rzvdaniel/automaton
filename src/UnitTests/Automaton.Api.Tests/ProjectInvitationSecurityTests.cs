@@ -78,8 +78,6 @@ public class ProjectInvitationSecurityTests
             new InvitationTokenService(dbContext),
             dbContext,
             new TestUserManager(invitedUser),
-            null!,
-            null!,
             null!);
 
         return (controller, token);

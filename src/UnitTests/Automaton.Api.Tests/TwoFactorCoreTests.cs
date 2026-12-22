@@ -248,12 +248,13 @@ public sealed class TwoFactorCoreTests
     public async Task Disable_NeedsAFreshCodeAndRevokesTokens()
     {
         await Enrol();
-        Assert.That(await Run(c => c.Enrolment.DisableAsync(userId, "000000", default)), Is.False);
-        Assert.That(await Run(c => c.Enrolment.DisableAsync(userId, CurrentCode(), default)), Is.True);
+        Assert.That(await Run(c => c.Enrolment.DisableAsync(userId, "000000", "keep", default)), Is.False);
+        Assert.That(await Run(c => c.Enrolment.DisableAsync(userId, CurrentCode(), "keep", default)), Is.True);
 
         await using var db = new ApplicationDbContext(options);
         Assert.That(await db.UserTwoFactors.CountAsync(), Is.EqualTo(0));
         Assert.That(sessions.Revoked, Is.EqualTo(2));
+        Assert.That(sessions.Kept, Is.EqualTo("keep"));
     }
 
     [Test]
@@ -334,6 +335,7 @@ public sealed class TwoFactorCoreTests
     {
         public int Issued { get; private set; }
         public int Revoked { get; private set; }
+        public string? Kept { get; private set; }
         public bool Fail { get; set; }
 
         public Task<SessionGrant> IssueAsync(Guid userId, CancellationToken cancellationToken)
@@ -346,6 +348,7 @@ public sealed class TwoFactorCoreTests
         public Task RevokeRefreshTokensAsync(Guid userId, string? keepRefreshToken, CancellationToken cancellationToken)
         {
             Revoked++;
+            Kept = keepRefreshToken;
             return Task.CompletedTask;
         }
     }
