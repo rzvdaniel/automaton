@@ -42,6 +42,10 @@ A Machine Management Runner has access to the host's Docker socket to manage bou
 - Secrets reach an app's Actions and runtime containers as environment variables. A Runner fetches them with its own credential, only for targets assigned to it. Secret values are redacted from Action logs and results.
 - Static sites cannot use secrets, because everything they ship reaches the browser.
 
+## How long a sign-in lasts
+
+Studio signs you out after 4 days without use. A private app you open stays signed in as long as Studio does, also in its own tab; signing out of Studio in that browser, a password reset or removing the share ends it within seconds.
+
 ## Two-factor sign-in
 
 While two-factor is off, Home shows a banner that suggests it. **Set up** opens that section; **Dismiss** hides the banner in this browser for that person.
