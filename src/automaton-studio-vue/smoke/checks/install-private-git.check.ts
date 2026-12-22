@@ -17,7 +17,7 @@ test('Install window reads a private repository with the saved token', async ({ 
   await goTo(page, '/apps/catalog')
   mkdirSync(dir, { recursive: true })
   await page.getByRole('button', { name: 'Install from URL' }).click()
-  await page.getByLabel('Git address').fill('https://github.com/acme/private-game')
+  await page.getByRole('textbox', { name: 'Git address' }).fill('https://github.com/acme/private-game')
   await page.screenshot({ path: join(dir, 'git-window.png') })
   await page.getByRole('button', { name: 'Continue' }).click()
   await expect(page.getByTestId('install-private')).toBeVisible()
