@@ -17,24 +17,18 @@ public class InvitationsController : ControllerBase
     private readonly InvitationTokenService invitationService;
     private readonly ApplicationDbContext db;
     private readonly UserManager<ApplicationUser> userManager;
-    private readonly SignInManager<ApplicationUser> signInManager;
     private readonly UserContextService userContextService;
-    private readonly UsersService usersService;
 
     public InvitationsController(
         InvitationTokenService invitationService,
         ApplicationDbContext db,
         UserManager<ApplicationUser> userManager,
-        SignInManager<ApplicationUser> signInManager,
-        UserContextService userContextService,
-        UsersService usersService)
+        UserContextService userContextService)
     {
         this.invitationService = invitationService;
         this.db = db;
         this.userManager = userManager;
-        this.signInManager = signInManager;
         this.userContextService = userContextService;
-        this.usersService = usersService;
     }
 
     [HttpGet("validate/{token}")]
@@ -142,10 +136,7 @@ public class InvitationsController : ControllerBase
 
         await invitationService.ConsumeInvitationToken(token);
 
-        await usersService.MarkSuccessfulLoginAsync(user);
-        await signInManager.SignInAsync(user, isPersistent: false);
-
-        return Ok(new { message = "Invitation accepted and account setup complete", redirect = "/projects" });
+        return Ok(new { message = "Invitation accepted and account setup complete", redirect = "/login" });
     }
 
     private async Task<InviteePreparationResult> PrepareInviteeAsync(

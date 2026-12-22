@@ -82,11 +82,10 @@ public class TwoFactorController(
         if (!userLimiter.TryAcquire(GetUserId()))
             return TooManyRequests();
 
-        if (!await enrolment.DisableAsync(GetUserId(), request.Code, cancellationToken))
-            return BadRequest(new { message = NotAccepted });
-
-        RefreshTokenCookieService.ClearRefreshToken(HttpContext);
-        return NoContent();
+        var keep = RefreshTokenCookieService.GetRefreshToken(HttpContext);
+        return await enrolment.DisableAsync(GetUserId(), request.Code, keep, cancellationToken)
+            ? NoContent()
+            : BadRequest(new { message = NotAccepted });
     }
 
     private ObjectResult TooManyRequests()

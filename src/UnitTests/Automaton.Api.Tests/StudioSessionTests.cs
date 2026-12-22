@@ -9,14 +9,14 @@ using Automaton.Api.Application.Queries.Handlers;
 using Automaton.Api.Authentication;
 using Automaton.Api.Data;
 using Automaton.Api.Entities;
-using Automaton.Api.Hubs;
+using Automaton.Api.Extensions;
 using Automaton.Api.Services;
 using Automaton.Tests.Shared;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -121,39 +121,31 @@ public sealed class StudioSessionTests
     }
 
     [Test]
-    public async Task AnOpenLogConnection_ClosesWhenItsSignInEnded_AndOthersStay()
+    public async Task ACookieSignIn_StopsWhenItsPersonIsDisabled()
     {
         var name = Guid.NewGuid().ToString("N");
         await using var db = InMemory(name);
         var user = await AddUserAsync(db);
-        await Services(db).Login.IssueForUserAsync(user, 4, default);
-        await Services(db).Login.IssueForUserAsync(user, 4, default);
-        var sessions = await db.RefreshTokens.Select(token => token.SessionId!.Value).ToListAsync();
-        await using var provider = new ServiceCollection().AddScoped(_ => InMemory(name)).BuildServiceProvider();
-        using var viewers = new AppLogViewers(provider.GetRequiredService<IServiceScopeFactory>(), NullLogger<AppLogViewers>.Instance);
-        var connections = sessions.Select(session => new Viewer(user.Id, session)).ToList();
-        connections.ForEach(viewers.Add);
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddScoped(_ => InMemory(name));
+        builder.Services.AddAuthentication(IdentityConstants.ApplicationScheme).AddCookie(IdentityConstants.ApplicationScheme);
+        builder.Services.AddApiCookieAuthentication();
+        builder.Services.AddAuthorization();
+        await using var app = builder.Build();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapGet("/sign-in", (HttpContext context) => context.SignInAsync(IdentityConstants.ApplicationScheme,
+            new(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, user.Id.ToString())], "test"))));
+        app.MapGet("/api/me", () => "ok").RequireAuthorization();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Add("Cookie", (await client.GetAsync("/sign-in")).Headers.GetValues("Set-Cookie").Single().Split(';')[0]);
 
-        await viewers.CloseEndedAsync(default);
-        Assert.That(connections.Select(connection => connection.Closed), Is.EqualTo(new[] { false, false }));
-
-        var ended = sessions[0];
-        await StudioSession.EndAsync(db, token => token.SessionId == ended, default);
-        await viewers.CloseEndedAsync(default);
-        Assert.That(connections.Select(connection => connection.Closed), Is.EqualTo(new[] { true, false }));
-    }
-
-    private sealed class Viewer(Guid userId, Guid session) : HubCallerContext
-    {
-        public bool Closed { get; private set; }
-        public override string ConnectionId { get; } = Guid.NewGuid().ToString("N");
-        public override string? UserIdentifier => null;
-        public override ClaimsPrincipal User { get; } = new(new ClaimsIdentity(
-            [new Claim(ClaimTypes.NameIdentifier, userId.ToString()), new Claim(StudioSession.ClaimType, session.ToString("N"))], "test"));
-        public override IDictionary<object, object?> Items { get; } = new Dictionary<object, object?>();
-        public override IFeatureCollection Features { get; } = new FeatureCollection();
-        public override CancellationToken ConnectionAborted => default;
-        public override void Abort() => Closed = true;
+        Assert.That((await client.GetAsync("/api/me")).StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        user.LockoutEnd = DateTimeOffset.MaxValue;
+        await db.SaveChangesAsync();
+        Assert.That((await client.GetAsync("/api/me")).StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
     }
 
     private static readonly string Key = new('k', 64);

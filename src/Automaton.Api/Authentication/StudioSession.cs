@@ -4,6 +4,7 @@ using System.Security.Claims;
 using Automaton.Api.Data;
 using Automaton.Api.Entities;
 using Automaton.Api.Services;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 
@@ -64,5 +65,12 @@ public static class StudioSession
         var services = context.HttpContext.RequestServices;
         if (!await MayContinueAsync(services.GetRequiredService<ApplicationDbContext>(), context.Principal!, context.HttpContext.RequestAborted))
             context.Fail("This sign-in has ended.");
+    }
+
+    public static async Task RefuseEndedAsync(CookieValidatePrincipalContext context)
+    {
+        var services = context.HttpContext.RequestServices;
+        if (context.Principal is { } caller && !await MayContinueAsync(services.GetRequiredService<ApplicationDbContext>(), caller, context.HttpContext.RequestAborted))
+            context.RejectPrincipal();
     }
 }

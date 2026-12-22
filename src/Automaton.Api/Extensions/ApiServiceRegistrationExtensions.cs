@@ -184,6 +184,12 @@ internal static class ApiCookieRegistration
     {
         services.ConfigureApplicationCookie(options =>
         {
+            var validate = options.Events.OnValidatePrincipal;
+            options.Events.OnValidatePrincipal = async context =>
+            {
+                await validate(context);
+                await StudioSession.RefuseEndedAsync(context);
+            };
             options.Events.OnRedirectToLogin = context =>
             {
                 // For API requests (including SSE), return 401 instead of redirecting
@@ -376,8 +382,6 @@ internal static class ApiMessagingRegistration
         Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddSingleton(services, TimeProvider.System);
         services.AddHttpClient(BackupWebhookService.ClientName, client => client.Timeout = TimeSpan.FromSeconds(10));
         services.AddHostedService<BackupAlertMonitor>();
-        services.AddSingleton<AppLogViewers>();
-        services.AddHostedService(provider => provider.GetRequiredService<AppLogViewers>());
         services.AddSupervisedHostedService<HostExecSweepService>();
         services.AddScoped<ServerMaintenanceHistory>();
         services.AddSupervisedHostedService<ServerMaintenanceHistoryRecorder>();
