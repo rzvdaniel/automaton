@@ -563,6 +563,8 @@ export interface GitAppSource {
   repo: string
   folder: string
   commit: string
+  /** The branch updates follow; none for the default branch. */
+  branch?: string | null
 }
 
 /** Who made a catalog app. `verified` is set by the server: Automaton's own apps in the official catalog. */

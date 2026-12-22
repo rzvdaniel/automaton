@@ -165,7 +165,7 @@ async function installFromUrl() {
   resolving.value = true
   try {
     const source = await appsService.resolveGitUrl(gitUrl.value.trim())
-    await router.push({ name: 'app-install-source', query: { repo: source.repo, folder: source.folder || undefined, commit: source.commit } })
+    await router.push({ name: 'app-install-source', query: { repo: source.repo, folder: source.folder || undefined, commit: source.commit, branch: source.branch || undefined } })
   } catch (failure) {
     gitError.value = isAxiosError(failure) ? failure.response?.data?.message ?? 'That address could not be used.' : 'That address could not be used.'
   } finally {

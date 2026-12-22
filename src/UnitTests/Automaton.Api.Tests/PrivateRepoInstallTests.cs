@@ -125,6 +125,29 @@ public class PrivateRepoInstallTests
         Assert.ThrowsAsync<InvalidOperationException>(() => update.CurrentTargetAsync(installed, Commit, null, default));
     }
 
+    [TestCase("dev", "/commits/dev")]
+    [TestCase(null, "/commits/HEAD")]
+    public async Task Update_FollowsTheInstalledBranch(string? branch, string expected)
+    {
+        var paths = new List<string>();
+        var installer = Installer(new Stub(request => { paths.Add(request.RequestUri!.AbsolutePath); return Text(Commit); }));
+        var (db, secrets, _, _) = Seeded();
+
+        await Updater(db, installer, secrets).CurrentTargetAsync(new("acme/priv", "", new string('a', 40), branch), Commit, Token, default);
+
+        Assert.That(paths.Single(), Does.EndWith(expected));
+    }
+
+    [TestCase("https://github.com/acme/pub/tree/dev", "dev")]
+    [TestCase("https://github.com/acme/pub", null)]
+    [TestCase("https://github.com/acme/pub/tree/" + Commit, null)]
+    public async Task APastedAddress_KeepsItsBranch(string url, string? branch)
+    {
+        var source = await Installer(new Stub(_ => Text(Commit))).ResolveUrlAsync(url, default);
+
+        Assert.That(source, Is.EqualTo(new GitAppSource("acme/pub", "", Commit, branch)));
+    }
+
     [TestCase(true, false, false, TestName = "TheRepositoryToken_OfAGitInstall_IsNotGivenToTheRunningApp")]
     [TestCase(true, true, true, TestName = "TheRepositoryToken_IsGiven_WhenTheAppDeclaresIt")]
     [TestCase(false, false, true, TestName = "TheSameName_OnAnUploadedApp_IsAnOrdinarySecret")]

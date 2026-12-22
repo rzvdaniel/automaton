@@ -69,6 +69,8 @@ internal static class SchedulingModelConfiguration
                     .HasMaxLength(300);
                 entity.Property(e => e.InstalledFromCommit)
                     .HasMaxLength(40);
+                entity.Property(e => e.InstalledFromBranch)
+                    .HasMaxLength(255);
                 entity.Property(e => e.DeployedFromCommit)
                     .HasMaxLength(40);
 

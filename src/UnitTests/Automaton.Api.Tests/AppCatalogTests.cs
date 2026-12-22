@@ -460,7 +460,7 @@ public sealed class AppCatalogTests
 
         var source = await CreateInstaller(handler).ResolveUrlAsync("https://github.com/owner/apps.git/tree/dev/tools/backup", default);
 
-        Assert.That(source, Is.EqualTo(new Automaton.Api.Models.GitAppSource("owner/apps", "tools/backup", Commit)));
+        Assert.That(source, Is.EqualTo(new Automaton.Api.Models.GitAppSource("owner/apps", "tools/backup", Commit, "dev")));
     }
 
     [TestCase("http://github.com/owner/apps")]

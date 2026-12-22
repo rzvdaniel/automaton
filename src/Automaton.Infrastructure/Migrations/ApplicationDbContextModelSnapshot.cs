@@ -17,7 +17,7 @@ namespace Automaton.Infrastructure.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.14")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.HasPostgresExtension(modelBuilder, "citext");
@@ -4000,6 +4000,10 @@ namespace Automaton.Infrastructure.Migrations
 
                     b.Property<Guid?>("ForkedFromAuthorUserId")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("InstalledFromBranch")
+                        .HasMaxLength(255)
+                        .HasColumnType("citext");
 
                     b.Property<string>("InstalledFromCommit")
                         .HasMaxLength(40)
