@@ -41,7 +41,7 @@ It runs `sudo /usr/bin/bash /opt/automaton-server/update.sh --version server-v<v
      **Test server website (#2056).** The `upgrade-test-server` job in `server-release.yml` runs `automaton-build-website <version>` after the upgrade and checks `/catalog` returns 200, so release verification opens website pages on the test server. The host needs a `website-green` container on its own network and DNS name, and `AUTOMATON_WEBSITE_API_URL` / `AUTOMATON_WEBSITE_SITE_URL` in `/opt/automaton/.env` (its own API and site URLs; empty on production). The test server builds instead of pulling because it bakes its own URLs into the site; production never builds. Check it with `bash scripts/tests/build-website-test.sh`. The job fails if the script is missing.
    - `PROD_SSH_KNOWN_HOSTS`: the server's host key line, from `ssh-keyscan -t ed25519 <host>` checked against the real server.
 5. Known limit: an agent working on your machine under your own GitHub login (not the bot) can start and approve a run as you. Only approve runs you started or asked for, and check the version and the actor on the run page.
-6. Keep agent accounts without admin rights, so they cannot edit environments or secrets. Changes to `.github/workflows/` are High tier and listed as risky in the release report you read before approving a deploy.
+6. Keep agent accounts without admin rights, so they cannot edit environments or secrets. Changes to the release and deploy workflows are High tier and listed as risky in the release report you read before approving a deploy.
 
 ## Run it
 

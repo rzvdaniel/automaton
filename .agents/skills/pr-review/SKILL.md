@@ -13,8 +13,8 @@ The change sets how much review it gets, not its author.
 | Tier | The change | Before merge |
 | --- | --- | --- |
 | Low | Only documentation for people: Markdown under `docs/`, the root `README.md`. Skills, `AGENTS.md`, templates and guidance shipped to users' agents steer agents and are medium. | Green CI. The author re-reads the diff against the code it describes. |
-| Medium | Everything else | Green CI and one independent review. Paths below the "security pass" marker in [`.github/CODEOWNERS`](../../../.github/CODEOWNERS) (workflows, install and update scripts) also need a security pass. |
-| High | Touches a path above that marker (sign-in, tokens, authorization, secrets, the review rules, EF migrations, the Runner, RuntimeHost and Messaging projects), deletes more than 500 lines of `src/` or removes a project (`merge-gate.py` checks this), or the reviewer finds that it drops or rewrites data, lets more people do something, changes how people sign in, or touches production | Green CI, the review and a separate security pass. The merge gate lets it merge; the release report lists it as risky for the owner. |
+| Medium | Everything else | Green CI and one independent review. Paths below the "security pass" marker in [`.github/CODEOWNERS`](../../../.github/CODEOWNERS) (other workflows, migrations, install and update scripts) also need a security pass. |
+| High | Touches a path above that marker (sign-in, tokens, authorization, secrets, backups, the review rules, the Runner, the workflows that release, deploy or run the reviews or hold production or backup keys), or the reviewer finds that it drops or rewrites data, lets more people do something, changes how people sign in, or touches production. Deleting more than 500 lines of `src/` or a project is also high in the release report, but needs no second review | Green CI, the review and a separate security pass. The merge gate lets it merge; the release report lists it as risky for the owner. |
 
 The reviewer may raise the tier, never lower it. No tier waits for the owner before merge: the safety stop is the
 production deploy, which needs the owner's approval (environment `production`). Every release carries a report
@@ -45,7 +45,7 @@ file path or shell command built from input, or anything an app or anonymous vis
 
 Both kinds of record come from the same login. The gate checks the kind and the commit of each record, not that two different reviewers or sessions wrote them; running them as separate fresh sessions is up to the finish script or whoever starts the reviews.
 
-The gate reads the latest record of each kind on the final commit, never one from the PR's author; a new commit invalidates both. High tier needs both approving; other tiers need the main record, which covers security. A `changes` record of either kind blocks at every tier. A dismissed request for changes still blocks. An edited `rzvdaniel-warden` review is rejected: on the final commit it fails the gate until a new commit is pushed, and it raises the tier to high. Same path for `claude` and `agy`.
+The gate reads the latest record of each kind on the final commit, never one from the PR's author; a new commit invalidates both. High tier needs both approving, except when only a large removal makes it high; other tiers need the main record, which covers security. A `changes` record of either kind blocks at every tier. A dismissed request for changes still blocks. An edited `rzvdaniel-warden` review is rejected: on the final commit it fails the gate until a new commit is pushed, and it raises the tier to high. Same path for `claude` and `agy`.
 
 GitHub's branch rule looks only at a reviewer's latest review, so a security approval posted after a main request for changes makes GitHub show the PR as approved. The merge gate still blocks it; that is why agents merge only through the gate.
 
