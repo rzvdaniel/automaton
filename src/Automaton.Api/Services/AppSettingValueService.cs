@@ -99,6 +99,8 @@ public sealed class AppSettingValueService(
     {
         var contract = await secrets.ContractAsync(appId, token);
         var declaredSecrets = (contract.Secrets ?? []).Select(secret => secret.Name).ToHashSet(StringComparer.Ordinal);
+        // Otherwise a repository could declare its own read token as a setting and have it moved into readable values.
+        if (await secrets.IsGitInstallAsync(appId, token)) declaredSecrets.Add(AppCatalogInstallService.TokenSecretName);
         return (contract.Settings ?? []).Select(setting => setting.Name).Where(name => !declaredSecrets.Contains(name)).ToHashSet(StringComparer.Ordinal);
     }
 

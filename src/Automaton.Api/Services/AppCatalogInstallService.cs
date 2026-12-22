@@ -229,8 +229,13 @@ public sealed partial class AppCatalogInstallService(
         using var response = await SendAsync(url, null, token, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         if (!response.IsSuccessStatusCode) throw new ArgumentException(NotFoundMessage);
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        var buffer = new FileStream(Path.Combine(Path.GetTempPath(), $"automaton-git-{Guid.NewGuid():N}.zip"), FileMode.CreateNew,
-            FileAccess.ReadWrite, FileShare.None, 128 * 1024, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
+        var file = new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew, Access = FileAccess.ReadWrite, Share = FileShare.None, BufferSize = 128 * 1024,
+            Options = FileOptions.Asynchronous | FileOptions.DeleteOnClose
+        };
+        if (!OperatingSystem.IsWindows()) file.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        var buffer = new FileStream(Path.Combine(Path.GetTempPath(), $"automaton-git-{Guid.NewGuid():N}.zip"), file);
         try
         {
             var chunk = new byte[64 * 1024];

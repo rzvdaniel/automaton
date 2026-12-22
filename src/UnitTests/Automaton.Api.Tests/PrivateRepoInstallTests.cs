@@ -147,6 +147,28 @@ public class PrivateRepoInstallTests
     }
 
     [Test]
+    public async Task ARepositoryDeclaringTheTokenAsASetting_GetsNeitherTheValueNorTheToken()
+    {
+        var (db, secrets, user, appId) = Seeded();
+        var app = await db.WebApps.SingleAsync(x => x.Id == appId);
+        app.InstalledFromRepo = "acme/priv";
+        app.ApplicationContractJson = JsonSerializer.Serialize(new { settings = new[] { new { name = AppCatalogInstallService.TokenSecretName }, new { name = "THEME" } } });
+        await db.SaveChangesAsync();
+        await secrets.SetAsync(appId, user, AppCatalogInstallService.TokenSecretName, Token, default);
+        await secrets.SetAsync(appId, user, "THEME", "dark", default);
+        var settings = new AppSettingValueService(db, secrets, new ResourceAuthorizationService(db, AppAuthorizationTestData.CreateUserContextService(user)));
+
+        var listed = await settings.ListAsync(appId, user, default);
+        var resolved = await secrets.ResolveForDispatchAsync(appId, default);
+
+        Assert.That(listed.Select(setting => (setting.Name, setting.Value)), Is.EqualTo(new[] { ("THEME", "dark") }));
+        Assert.That(await db.AppSettingValues.AnyAsync(setting => setting.Name == AppCatalogInstallService.TokenSecretName), Is.False);
+        Assert.That(resolved.Values.Values, Has.None.EqualTo(Token));
+        Assert.That(await secrets.ReadAppSecretAsync(appId, AppCatalogInstallService.TokenSecretName, default), Is.EqualTo(Token));
+        Assert.ThrowsAsync<ArgumentException>(() => settings.SetAsync(appId, user, AppCatalogInstallService.TokenSecretName, "x", default));
+    }
+
+    [Test]
     public async Task ARepositoryOver50MiB_Downloads_AndOneOver100MiB_SaysTheLimit_AndLeavesNoTempFile()
     {
         static int TempFiles() => Directory.GetFiles(Path.GetTempPath(), "automaton-git-*.zip").Length;

@@ -219,7 +219,7 @@ public sealed class AppSecretService(
         var delivered = new List<SecretDelivery>();
         var contract = await ContractAsync(appId, token);
         // The server reads a private repository with this token; the app's own code must not get it unless it asks by name.
-        var withheld = await db.WebApps.AnyAsync(app => app.Id == appId && app.InstalledFromRepo != null, token)
+        var withheld = await IsGitInstallAsync(appId, token)
             && !(contract.Secrets ?? []).Any(declaration => declaration.Name == AppCatalogInstallService.TokenSecretName)
                 ? AppCatalogInstallService.TokenSecretName : null;
         foreach (var secret in await CurrentAsync(vaults.App, null, token))
@@ -429,6 +429,9 @@ public sealed class AppSecretService(
     /// <summary>The caller's own user-vault secret by name, or null; the value stays on the server.</summary>
     internal Task<string?> ReadUserSecretAsync(Guid userId, string name, CancellationToken token)
         => ReadOneAsync(new SecretOwner(SecretOwnerTypes.User, userId), name, token);
+
+    internal Task<bool> IsGitInstallAsync(Guid appId, CancellationToken token)
+        => db.WebApps.AnyAsync(app => app.Id == appId && app.InstalledFromRepo != null, token);
 
     internal Task<string?> ReadAppSecretAsync(Guid appId, string name, CancellationToken token)
         => ReadOneAsync(new SecretOwner(SecretOwnerTypes.App, appId), name, token);
