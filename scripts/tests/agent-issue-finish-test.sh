@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Test .agents/tools/agent-issue-finish.sh with fake gh, merge-gate, agent-run and board:
 # merged PR -> Done; failing gate -> Inbox with the failing gate lines in the comment; no PR -> Inbox; review-only gap starts reviewers;
-# a failing non-review row gets one fix run first; still failing -> Inbox, no second fix.
+# a failing non-review row gets one fix run first; still failing after two fix rounds -> Inbox.
 set -euo pipefail
 # The caller's agent settings must not leak into the script under test.
 for v in $(compgen -e AGENT_) STEP NUMBER RUN_URL RESULT REVIEW_RESULT_FILE; do unset "$v"; done
@@ -106,11 +106,12 @@ run FAKE_OPEN=11 GATE_OK=11 FAKE_MERGED=11 FAKE_CLOSED=
 grep -q '^move o/r 5 Done' "$t/board" || fail "1: card not Done"
 [ ! -f "$t/comments" ] || fail "1: unexpected comment"
 
-# 2. CI still red after the one fix round: exactly one fix run, no reviews, no second fix, card to Inbox with the failing row.
+# 2. CI still red: exactly two fix runs, no reviews, card to Inbox with the failing row.
 run FAKE_OPEN=13 FAKE_MERGED= FAKE_CLOSED=
-[ "$(sort "$t/started")" = "fix-pr.md claude sonnet 13" ] || fail "2: expected exactly one fix run, got: $(sort "$t/started")"
+[ "$(sort "$t/started")" = "$(printf 'fix-pr.md claude sonnet 13\nfix-pr.md claude sonnet 13')" ] || fail "2: expected exactly two fix runs, got: $(sort "$t/started")"
 grep -q '^move o/r 5 Inbox' "$t/board" || fail "2: card not Inbox"
 grep -q 'FAIL  ci: not green: unit-tests' "$t/comments" || fail "2: comment lacks the failing gate line"
+grep -q '@rzvdaniel' "$t/comments" || fail "2: the owner is not notified"
 
 # 3. A review-only gap starts one run per missing review (no fix run); if the gate still fails the card goes to Inbox.
 run FAKE_OPEN=12 FAKE_MERGED= FAKE_CLOSED=
@@ -175,9 +176,9 @@ grep -q 'unit-tests' "$t/fixfile51" && grep -q 'a.cs:7 breaks on null' "$t/fixfi
 grep -q 'a.cs' "$t/prev51" && grep -q 'commit=aaaaaaaa' "$t/prev51" || fail "3h: re-review input: $(cat "$t/prev51")"
 grep -Eq 'head=[0-9a-f]{8,}' "$t/prev51" || fail "3h: re-review lacks the commit under review: $(cat "$t/prev51")"
 grep -q '^51$' "$t/merged" || fail "3h: not merged"
-# 3i. A second failure after the one fix round: no second fix run, card to Inbox.
+# 3i. Still failing after two fix rounds: no third, card to Inbox.
 run FAKE_OPEN=52 FAKE_MERGED= FAKE_CLOSED=
-[ "$(grep -c '^fix-pr.md' "$t/started")" = 1 ] || fail "3i: fix runs: $(sort "$t/started")"
+[ "$(grep -c '^fix-pr.md' "$t/started")" = 2 ] || fail "3i: fix runs: $(sort "$t/started")"
 grep -q '^move o/r 5 Inbox' "$t/board" || fail "3i: card not Inbox"
 
 # 4. No PR at all: Inbox with a reason. A PR closed unmerged: Inbox too.

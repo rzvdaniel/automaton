@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Last step of agent-issue.yml (#2034). For each open agent/<N>- PR of the issue (#2120): start the main and security reviews at once, without waiting for CI, and wait for both
-# and CI; if a row other than review/security fails or a review has Important findings, run one fix round (fix-pr.md) that gets both; review the new commits
+# and CI; if a row other than review/security fails or a review has Important findings, run a fix round (fix-pr.md, at most two) that gets both; review the new commits
 # again (the reviewers get the earlier findings and commit), merge through the gate. Then settle the card: it follows its own PR
 # only (a merged PR older than an open or closed one is an earlier round, #2317). Merged -> Done. Anything else (open, closed unmerged, no PR) -> Inbox with a comment naming the failing gate lines.
 # A branch install check of the PR head that is still queued or running (#2134): reviews only, no fix round, merge or Inbox; the PR gets a
@@ -126,7 +126,7 @@ start_piece() { # <pr> <review|security>
   echo "agent-issue-finish: PR $1 lacks $2; starting a reviewer"
   review_piece "$job" "$kind" "$1" &
 }
-# One pipeline for every tool (#2116, #2120): reviews and CI together, then at most one fix round for the failing gate rows and the review
+# One pipeline for every tool (#2116, #2120): reviews and CI together, then at most two fix rounds for the failing gate rows and the review
 # findings together, then the reviews again for the new commits, then merge, or Inbox with the reason.
 for pr in $(prs_json open); do
   if [ "$(branch_check "$pr")" != pending ]; then
@@ -134,19 +134,17 @@ for pr in $(prs_json open); do
   fi
   review_and_check "$pr"
   defer "$pr" && continue
-  rows=$(non_review_rows "$out"); findings=$(important_findings "$pr")
-  # A failed branch check gets no fix round and is never run again (#2016): Inbox with the reason.
-  if [ "$(branch_check "$pr")" != failed ] && { [ -n "$rows" ] || [ -n "$findings" ]; }; then
-    echo "agent-issue-finish: PR $pr has failing rows or review findings; one fix round"
+  for round in 1 2; do
+    rows=$(non_review_rows "$out"); findings=$(important_findings "$pr")
+    [ -n "$rows" ] || [ -n "$findings" ] || break
+    # A failed branch check gets no fix round and is never run again (#2016): Inbox with the reason.
+    [ "$(branch_check "$pr")" != failed ] || break
+    echo "agent-issue-finish: PR $pr has failing rows or review findings; fix round $round"
     printf 'Failing gate rows:\n%s\n\nReview findings (Important):\n%s\n' "$rows" "$findings" > "$work/$pr.fix"
     FIX_FINDINGS_FILE="$work/$pr.fix" run_job fix-pr.md "${AGENT_CLI:-${AGENT_REVIEW_CLI:-claude}}" "${AGENT_MODEL:-${AGENT_REVIEW_MODEL:-sonnet}}" "$pr"
     review_and_check "$pr"
-    defer "$pr" && continue
-    if [ -n "$(non_review_rows "$out")" ]; then
-      gate_lines+="PR #$pr: $(grep -E '^(FAIL|WAIT) ' <<<"$out" | head -10 | tr '\n' ';')"$'\n'
-      continue
-    fi
-  fi
+    defer "$pr" && continue 2
+  done
   out=$(python3 "$tools/merge-gate.py" "$pr" --repo "$repo" --merge 2>&1) || gate_lines+="PR #$pr: $(grep -E '^(FAIL|WAIT) ' <<<"$out" | head -10 | tr '\n' ';')"$'\n'
 done
 fi
@@ -184,7 +182,7 @@ else
   else
     why="the run ended without an agent/$number- pull request (implement job: ${RESULT:-unknown})."
   fi
-  gh issue comment "$number" -R "$repo" --body "Agent run ${RUN_URL:-}: not merged. Moved to Inbox, it needs the owner: $why Comment here and move the card to Ready for agents to let it run again." >/dev/null || true
+  gh issue comment "$number" -R "$repo" --body "Agent run ${RUN_URL:-}: not merged. Moved to Inbox, it needs the owner (@rzvdaniel): $why Comment here and move the card to Ready for agents to let it run again." >/dev/null || true
   move_card Inbox || true
 fi
 # Start Agent Keeper's Pick up now (#1953); the 10-minute timer stays as the safety net.

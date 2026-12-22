@@ -375,13 +375,15 @@ def check(pr: dict, patterns: list[str], security: list[str] = (), skip_ci: bool
     # A tier a reviewer raised stays raised: a later, shorter review cannot lower it.
     tier = path_tier(paths, patterns)
     big = removal(pr.get("files", []))
-    if big:
-        tier = "high"
     raised = {item["tier"] for item in records}
     if "high" in raised or edited:  # an edited review's tier cannot be trusted
         tier = "high"
     elif "medium" in raised and tier == "low":
         tier = "medium"
+
+    second_review = tier == "high"  # a large removal is high for the report, but one review is enough
+    if big:
+        tier = "high"
 
     # The gate's own check never counts: it would otherwise wait for itself, or for its own old failures.
     newest = {}
@@ -402,8 +404,8 @@ def check(pr: dict, patterns: list[str], security: list[str] = (), skip_ci: bool
     else:
         rows.append(("PASS", "ci", f"{len(checks)} checks green"))
 
-    needs_security = tier == "high" or any(matches(path, pattern) for path in paths for pattern in security)
-    rows += review_rows(tier, records, head, needs_security)
+    needs_security = second_review or any(matches(path, pattern) for path in paths for pattern in security)
+    rows += review_rows("medium" if big and not second_review else tier, records, head, needs_security)
 
     if big:
         rows.append(("PASS", "removal", big + "; high tier"))

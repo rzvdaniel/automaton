@@ -99,10 +99,19 @@ def file(path, status="modified", deletions=0):
 
 
 class HardToUndo(unittest.TestCase):
-    def test_migrations_and_runner_are_high(self):
+    def test_migrations_runner_and_ci_need_one_review_with_a_security_part(self):
+        real = open(os.path.join(os.path.dirname(__file__), "..", "..", ".github", "CODEOWNERS")).read()
         for path in ("src/Automaton.Infrastructure/Migrations/2026_X.cs", "src/Automaton.Runner/Program.cs",
-                     "src/Automaton.RuntimeHost/a.cs", "src/Automaton.Messaging/a.cs"):
-            self.assertEqual(gate.path_tier([path], REAL), "high", path)
+                     "src/Automaton.RuntimeHost/a.cs", "src/Automaton.Messaging/a.cs", ".github/workflows/tests.yml"):
+            self.assertEqual(gate.path_tier([path], REAL), "medium", path)
+            self.assertTrue(any(gate.matches(path, p) for p in gate.security_patterns(real)), path)
+
+    def test_a_large_removal_needs_no_second_review_but_a_secret_file_does(self):
+        big = [file("src/Automaton.Api/a.cs", deletions=501)]
+        def security_rows(paths):
+            return [r for r in gate.check(dict(pr(paths), files=big), REAL)[1] if r[1] == "security"]
+        self.assertEqual(security_rows(["src/Automaton.Api/a.cs"]), [])
+        self.assertEqual(security_rows(["src/Automaton.Api/Services/SecretStore.cs"])[0][0], "WAIT")
 
     def test_studio_and_api_services_stay_medium(self):
         for path in ("src/automaton-studio-vue/src/a.vue", "src/Automaton.Api/Services/AppService.cs",

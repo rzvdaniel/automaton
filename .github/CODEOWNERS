@@ -1,15 +1,14 @@
 # Two lists for .agents/tools/merge-gate.py (tiers in .agents/skills/pr-review/SKILL.md). Keep each pattern a rooted
 # folder (ending in /) or a rooted file. Loosen or extend either list only in a pull request.
 #
-# High tier, above the "security pass" marker: these changes need a security pass and show as risky in the release report.
+# High tier, above the "security pass" marker (secrets, sign-in, permissions): these changes need a second, separate
+# security review and show as risky in the release report.
 
 /.github/CODEOWNERS                                            @rzvdaniel
 # The review rules themselves
 /REVIEW.md                                                     @rzvdaniel
 /.agents/skills/pr-review/                                     @rzvdaniel
 /.agents/tools/merge-gate.py                                   @rzvdaniel
-# Workflows: they hold the production deploy and can reach its secrets
-/.github/workflows/                                            @rzvdaniel
 # Sign-in, tokens, authorization, secrets
 /src/Automaton.Identity/                                       @rzvdaniel
 /src/Automaton.Api/Authentication/                             @rzvdaniel
@@ -64,13 +63,30 @@
 /src/Automaton.Infrastructure/Entities/ExecutionSecretGrant.cs  @rzvdaniel
 /src/Automaton.Infrastructure/Entities/SecretDefinition.cs      @rzvdaniel
 /src/Automaton.Infrastructure/Entities/SecretVersion.cs         @rzvdaniel
-# Hard to undo: a revert does not remove the schema, and Runners that already upgraded keep the behavior
+# Workflows that release or deploy with production secrets
+/.github/workflows/deploy-production.yml                       @rzvdaniel
+/.github/workflows/deploy-website.yml                          @rzvdaniel
+/.github/workflows/server-release.yml                          @rzvdaniel
+/.github/workflows/nuget.yml                                   @rzvdaniel
+# How a Runner signs in and receives secrets
+/src/Automaton.Runner/Models/ClientAuthConfig.cs               @rzvdaniel
+/src/Automaton.Runner/Models/RunnerEnrollmentModels.cs         @rzvdaniel
+/src/Automaton.Runner/Services/ApiKeyAuthenticationService.cs  @rzvdaniel
+/src/Automaton.Runner/Services/HostContainerRunnerAuthorization.cs @rzvdaniel
+/src/Automaton.Runner/Services/RunnerCredentialValidationResult.cs @rzvdaniel
+/src/Automaton.Runner/Services/RunnerEnrollmentWorkflow.cs     @rzvdaniel
+/src/Automaton.Runner/Services/RunnerRuntimeSecretSource.cs    @rzvdaniel
+/chars].cs                                                      @rzvdaniel
+/src/Automaton.Runner/Services/HostBackupService.Drill.cs       @rzvdaniel
+/src/Automaton.Runner/Services/HostBackupService.Restore.cs     @rzvdaniel
+/src/Automaton.Runner/Services/HostBackupService.cs             @rzvdaniel
+# --- security pass ---
+# Below this marker: medium tier, but the review must include a security pass (a "Security:" section).
+/.github/workflows/                                            @rzvdaniel
 /src/Automaton.Infrastructure/Migrations/                      @rzvdaniel
 /src/Automaton.Runner/                                         @rzvdaniel
 /src/Automaton.RuntimeHost/                                    @rzvdaniel
 /src/Automaton.Messaging/                                      @rzvdaniel
-# --- security pass ---
-# Below this marker: medium tier, but the review must include a security pass (a "Security:" section).
 # Release scripts that people run as root or pipe into a shell.
 /scripts/cli/                                                  @rzvdaniel
 /docker/install/                                               @rzvdaniel
