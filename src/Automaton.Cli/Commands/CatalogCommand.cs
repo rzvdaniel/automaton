@@ -14,6 +14,7 @@ public static class CatalogCommand
             BuildBuild(),
             CatalogInstallCommand.BuildList(config),
             CatalogInstallCommand.BuildInstall(config),
+            CatalogInstallCommand.BuildInstallGit(config),
             CatalogUpdateCommand.Build(config),
             CatalogSourcesCommand.Build(config)
         };

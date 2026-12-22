@@ -20,10 +20,40 @@ public class AppMcpGitToolsTests
     {
         var tool = typeof(AppMcpManageTools).GetMethod(method)!;
 
-        Assert.That(tool.GetParameters().Where(p => p.ParameterType != typeof(CancellationToken)).Select(p => p.Name!.ToLowerInvariant()), Has.None.Contain("token").And.None.Contain("secret").And.None.Contain("password"));
+        Assert.That(tool.GetParameters().Where(p => p.ParameterType != typeof(CancellationToken)).Select(p => p.Name!.ToLowerInvariant()).Where(n => n != "tokensecret"), Has.None.Contain("token").And.None.Contain("secret").And.None.Contain("password"));
         var description = tool.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()!.Description;
         Assert.That(description, Does.Contain("GIT_ACCESS_TOKEN"));
         Assert.That(tool.GetCustomAttribute<McpServerToolAttribute>()!.Name, Is.EqualTo(method == "InstallFromGit" ? "install_from_git" : "update_from_git"));
+    }
+
+    [Test]
+    public void TheOnlyTokenRelatedArgument_IsTheNameOfAPersonalSecret_NeverAValue()
+    {
+        var parameter = typeof(AppMcpManageTools).GetMethod("InstallFromGit")!.GetParameters().Single(p => p.Name == "tokenSecret");
+        var description = parameter.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()!.Description;
+        Assert.That(description, Does.StartWith("Name of the secret"));
+    }
+
+    [Test]
+    public async Task ThePersonalVault_NeedsNoApp_IsPerUser_AndNeverReturnsTheValue()
+    {
+        var db = AppAuthorizationTestData.CreateDbContext();
+        var user = Guid.NewGuid();
+        var protector = new DataProtectionSecretProtector(new EphemeralDataProtectionProvider());
+        var users = AppAuthorizationTestData.CreateUserContextService(user);
+        var audit = new SecretAuditLog(new AuditEventService(db, users, new Microsoft.AspNetCore.Http.HttpContextAccessor()), db);
+        var secrets = new AppSecretService(db, new SecretStore(db, protector), protector, new ResourceAuthorizationService(db, users), audit);
+
+        await secrets.SetPersonalAsync(user, "REPO_B_TOKEN", Token, "repo b", default);
+
+        var listed = await secrets.ListPersonalAsync(user, default);
+        Assert.That(listed.Select(s => s.Name), Is.EqualTo(new[] { "REPO_B_TOKEN" }));
+        Assert.That(System.Text.Json.JsonSerializer.Serialize(listed), Does.Not.Contain(Token));
+        Assert.That(await secrets.ListPersonalAsync(Guid.NewGuid(), default), Is.Empty);
+        Assert.That(await secrets.ReadUserSecretAsync(user, "REPO_B_TOKEN", default), Is.EqualTo(Token));
+        Assert.That(await secrets.DeletePersonalAsync(user, "REPO_B_TOKEN", default), Is.True);
+        Assert.That(await secrets.DeletePersonalAsync(user, "REPO_B_TOKEN", default), Is.False);
+        Assert.That(System.Text.Json.JsonSerializer.Serialize(db.AuditEvents.ToList()), Does.Not.Contain(Token));
     }
 
     [Test]
@@ -69,7 +99,7 @@ public class AppMcpGitToolsTests
         var seen = new List<string?>();
         var (manager, _, _) = Build(request => { seen.Add(request.Headers.Authorization?.ToString()); return new HttpResponseMessage(System.Net.HttpStatusCode.NotFound); }, withSecret: false);
 
-        var failure = Assert.ThrowsAsync<McpUserException>(() => manager.InstallFromGitAsync("acme/priv", null, null, null, default));
+        var failure = Assert.ThrowsAsync<McpUserException>(() => manager.InstallFromGitAsync("acme/priv", null, null, null, null, default));
 
         Assert.That(failure!.Message, Does.Contain("GIT_ACCESS_TOKEN").And.Not.Contain(Token));
         Assert.That(seen, Is.Not.Empty.And.All.Null);
@@ -81,7 +111,7 @@ public class AppMcpGitToolsTests
         var seen = new List<string?>();
         var (manager, _, db) = Build(request => { seen.Add(request.Headers.Authorization?.ToString()); return new HttpResponseMessage(System.Net.HttpStatusCode.NotFound); }, withSecret: true);
 
-        var failure = Assert.ThrowsAsync<McpUserException>(() => manager.InstallFromGitAsync("acme/priv", null, null, null, default));
+        var failure = Assert.ThrowsAsync<McpUserException>(() => manager.InstallFromGitAsync("acme/priv", null, null, null, null, default));
 
         Assert.That(seen, Is.Not.Empty.And.All.EqualTo("Bearer " + Token));
         Assert.That(failure!.Message, Does.Not.Contain(Token));
@@ -94,7 +124,7 @@ public class AppMcpGitToolsTests
     {
         var f = BuildWithFakes(declareToken: true);
 
-        var result = await f.Manager.InstallFromGitAsync("acme/priv", "apps/x", "main", null, default);
+        var result = await f.Manager.InstallFromGitAsync("acme/priv", "apps/x", "main", null, null, default);
 
         var json = System.Text.Json.JsonSerializer.Serialize(result);
         Assert.That(f.Installer.Requests.Single(), Has.Property("Repo").EqualTo("acme/priv").And.Property("Branch").EqualTo("main").And.Property("Token").EqualTo(Token));

@@ -50,6 +50,18 @@ public sealed class AppSecretService(
     public const int MaxSecretsPerVault = 200;
     public const int MaxValueLength = 16 * 1024;
 
+    /// <summary>The caller's personal vault, addressed without an app: names and versions only.</summary>
+    public async Task<IReadOnlyList<AppSecretSummary>> ListPersonalAsync(Guid userId, CancellationToken token)
+        => await Definitions(new SecretOwner(SecretOwnerTypes.User, userId)).OrderBy(secret => secret.Name)
+            .Select(secret => new AppSecretSummary(secret.Name, secret.CurrentVersion, secret.UpdatedAtUtc, AppSecretScopes.User, secret.Description))
+            .ToListAsync(token);
+
+    public Task<AppSecretSummary> SetPersonalAsync(Guid userId, string name, string value, string? description, CancellationToken token)
+        => SetForOwnerAsync(new SecretOwner(SecretOwnerTypes.User, userId), Guid.Empty, userId, AppSecretScopes.User, name, value, description, token);
+
+    public Task<bool> DeletePersonalAsync(Guid userId, string name, CancellationToken token)
+        => DeleteForOwnerAsync(new SecretOwner(SecretOwnerTypes.User, userId), Guid.Empty, userId, AppSecretScopes.User, name, token);
+
     public Task<IReadOnlyList<AppSecretSummary>> ListAsync(Guid appId, Guid userId, CancellationToken token)
         => ListAsync(appId, userId, AppSecretScopes.App, token);
 
@@ -69,6 +81,12 @@ public sealed class AppSecretService(
         string? description, CancellationToken token)
     {
         var owner = await OwnerForManagementAsync(appId, userId, scope, write: true, token);
+        return await SetForOwnerAsync(owner, appId, userId, scope, name, value, description, token);
+    }
+
+    private async Task<AppSecretSummary> SetForOwnerAsync(SecretOwner owner, Guid appId, Guid userId, string scope, string name, string value,
+        string? description, CancellationToken token)
+    {
         description = ValidateInput(name, value, description);
         var limit = scope == AppSecretScopes.App ? MaxSecretsPerApp : MaxSecretsPerVault;
         var exists = await Definitions(owner).AnyAsync(secret => secret.Name == name, token);
@@ -110,6 +128,11 @@ public sealed class AppSecretService(
     public async Task<bool> DeleteAsync(Guid appId, Guid userId, string scope, string name, CancellationToken token)
     {
         var owner = await OwnerForManagementAsync(appId, userId, scope, write: true, token);
+        return await DeleteForOwnerAsync(owner, appId, userId, scope, name, token);
+    }
+
+    private async Task<bool> DeleteForOwnerAsync(SecretOwner owner, Guid appId, Guid userId, string scope, string name, CancellationToken token)
+    {
         var definition = await Definitions(owner).Include(secret => secret.Versions).SingleOrDefaultAsync(secret => secret.Name == name, token);
         if (definition is null) return false;
         db.SecretVersions.RemoveRange(definition.Versions);

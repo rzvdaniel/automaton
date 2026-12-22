@@ -25,7 +25,7 @@ public static class SecretsCommand
 
     private static Option<bool> JsonOption() => new("--json", "Print the result as JSON");
     private static Option<bool> ProjectOption() => new("--project", "Use the app's project vault, shared by the project's apps");
-    private static Option<bool> UserOption() => new("--user", "Use your personal vault, shared by your personal apps");
+    private static Option<bool> UserOption() => new("--user", "Use your personal vault: it needs no app, works from any folder, and an AI can use its tokens to install from a private repository");
 
     private static Command BuildStatus(ConfigService config)
     {
@@ -76,10 +76,10 @@ public static class SecretsCommand
         command.SetHandler((bool inProject, bool inUser, bool asJson) => RunAsync(asJson, async () =>
         {
             var scope = Scope(inProject, inUser);
-            var (client, appId, _) = Connect(config);
+            var (client, appId, _) = inUser ? ConnectPersonal(config) : Connect(config);
             using (client)
             {
-                var secrets = await client.ListSecretsAsync(appId, scope);
+                var secrets = inUser ? await client.ListPersonalSecretsAsync() : await client.ListSecretsAsync(appId, scope);
                 if (asJson)
                 {
                     CliJson.Write(new { success = true, scope, secrets });
@@ -114,10 +114,10 @@ public static class SecretsCommand
         {
             var scope = Scope(inProject, inUser);
             var value = ReadValue(secretName, asJson);
-            var (client, appId, _) = Connect(config);
+            var (client, appId, _) = inUser ? ConnectPersonal(config) : Connect(config);
             using (client)
             {
-                var saved = await client.SetSecretAsync(appId, scope, secretName, value, text);
+                var saved = inUser ? await client.SetPersonalSecretAsync(secretName, value, text) : await client.SetSecretAsync(appId, scope, secretName, value, text);
                 Report(asJson, new { success = true, scope, secret = saved },
                     $"Saved {secretName} in the {scope} scope (version {Text(saved, "version")}). Running apps use it after their next start; redeploy to apply now.");
             }
@@ -135,10 +135,10 @@ public static class SecretsCommand
         command.SetHandler((string secretName, bool inProject, bool inUser, bool asJson) => RunAsync(asJson, async () =>
         {
             var scope = Scope(inProject, inUser);
-            var (client, appId, _) = Connect(config);
+            var (client, appId, _) = inUser ? ConnectPersonal(config) : Connect(config);
             using (client)
             {
-                var deleted = await client.DeleteSecretAsync(appId, scope, secretName);
+                var deleted = inUser ? await client.DeletePersonalSecretAsync(secretName) : await client.DeleteSecretAsync(appId, scope, secretName);
                 if (!deleted) throw new InvalidOperationException($"{secretName} does not exist in the {scope} scope.");
                 Report(asJson, new { success = true, scope, deleted = secretName }, $"Deleted {secretName} from the {scope} scope.");
             }
@@ -182,6 +182,13 @@ public static class SecretsCommand
         if (string.IsNullOrWhiteSpace(resolved.Server) || string.IsNullOrWhiteSpace(resolved.ApiKey))
             throw new InvalidOperationException("Automaton server credentials are not configured.");
         return (new AutomatonApiClient(resolved.Server, resolved.ApiKey), resolved.AppId, project.Application.Secrets ?? []);
+    }
+
+    /// <summary>Your personal vault needs no app, so it works from any folder once you are signed in.</summary>
+    private static (AutomatonApiClient Client, string AppId, IReadOnlyList<ApplicationSecretDeclaration> Declarations) ConnectPersonal(ConfigService config)
+    {
+        var (server, apiKey) = config.RequireCredentials(directory: Directory.GetCurrentDirectory());
+        return (new AutomatonApiClient(server, apiKey), "", []);
     }
 
     private static async Task RunAsync(bool asJson, Func<Task> action)

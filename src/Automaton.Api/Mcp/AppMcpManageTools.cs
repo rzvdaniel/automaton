@@ -52,14 +52,15 @@ public sealed class AppMcpManageTools(AppMcpManager manager)
         CancellationToken token = default)
         => Run(() => manager.InstallFromCatalogAsync(repo, folder, commit, name, token));
 
-    [McpServerTool(Name = "install_from_git", Destructive = false), Description("Install an app from a GitHub repository (public, or private with a read-only token), at the newest commit of a branch, then deploy it. There is no token argument: for a private repository the owner saves the token as the secret GIT_ACCESS_TOKEN under Settings → Secrets in Studio first; the result names any missing secret and the Studio link. Secret values never pass through MCP.")]
+    [McpServerTool(Name = "install_from_git", Destructive = false), Description("Install an app from a GitHub repository (public, or private with a read-only token), at the newest commit of a branch, then deploy it. There is no token argument: for a private repository the owner first saves a read-only token in their personal vault (Studio: Settings → Personal secrets, or the CLI: automaton secrets set GIT_ACCESS_TOKEN --user), under the name GIT_ACCESS_TOKEN or the name given as tokenSecret. The token is then kept as the new app's own secret GIT_ACCESS_TOKEN for updates. The result names any missing secret and the Studio link. Secret values never pass through MCP.")]
     public Task<object> InstallFromGit(
         [Description("Repository (owner/name)")] string repo,
         [Description("Folder inside the repository; empty for the root")] string? folder = null,
         [Description("Branch or tag; the default branch when empty")] string? reference = null,
         [Description("A different name for the new app")] string? name = null,
+        [Description("Name of the secret in the owner's personal vault that holds the repository token; GIT_ACCESS_TOKEN when empty. Use it when different repositories need different tokens")] string? tokenSecret = null,
         CancellationToken token = default)
-        => Run(() => manager.InstallFromGitAsync(repo, folder, reference, name, token));
+        => Run(() => manager.InstallFromGitAsync(repo, folder, reference, name, tokenSecret, token));
 
     [McpServerTool(Name = "update_from_git", Destructive = false), Description("Update an app installed from Git to the newest commit and redeploy it, using the token secret GIT_ACCESS_TOKEN already saved on the app. The token is never passed or returned.")]
     public Task<object> UpdateFromGit([Description("The app id")] Guid appId, CancellationToken token = default)

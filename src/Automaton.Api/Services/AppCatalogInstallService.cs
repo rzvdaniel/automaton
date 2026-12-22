@@ -191,6 +191,13 @@ public sealed partial class AppCatalogInstallService(
     private async Task<(GitAppSource Source, string? Token)> SourceAndTokenAsync(CatalogInstallRequest request, CancellationToken cancellationToken)
     {
         var token = string.IsNullOrWhiteSpace(request.Token) ? null : request.Token.Trim();
+        if (token is null && !string.IsNullOrWhiteSpace(request.TokenSecret))
+        {
+            var name = request.TokenSecret.Trim();
+            if (!ApplicationSecretNames.IsValidName(name)) throw new ArgumentException($"'{name}' is not a valid secret name.");
+            token = secrets is null ? null : await secrets.ReadUserSecretAsync(UserId, name, cancellationToken);
+            if (token is null) throw new ArgumentException($"Your personal vault has no secret named {name}. Save the read-only token there first (Studio: Settings → Personal secrets, or automaton secrets set {name} --user).");
+        }
         if (token is not null && secrets is null) throw new InvalidOperationException("Secrets are not available.");
         var commit = request.Commit;
         if (string.IsNullOrWhiteSpace(commit) && !string.IsNullOrWhiteSpace(request.Branch))

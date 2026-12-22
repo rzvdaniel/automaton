@@ -150,19 +150,21 @@ public class AppMcpManager(
         catch (ArgumentException ex) { throw new McpUserException(ex.Message); }
     }
 
-    public async Task<object> InstallFromGitAsync(string repo, string? folder, string? reference, string? name, CancellationToken token)
+    public async Task<object> InstallFromGitAsync(string repo, string? folder, string? reference, string? name, string? tokenSecret, CancellationToken token)
     {
         await RequireConfirmedEmailAsync(token);
         var userId = users.GetUserId();
         var request = new CatalogInstallRequest { Repo = repo, Folder = folder, Branch = string.IsNullOrWhiteSpace(reference) ? "HEAD" : reference, Name = name };
-        request.Token = await secrets.ReadUserSecretAsync(userId, AppCatalogInstallService.TokenSecretName, token);
+        // A named personal secret is required; without one the default is used when it exists, so a public repository needs none.
+        if (string.IsNullOrWhiteSpace(tokenSecret)) request.Token = await secrets.ReadUserSecretAsync(userId, AppCatalogInstallService.TokenSecretName, token);
+        else request.TokenSecret = tokenSecret;
         try
         {
             var app = await installer.InstallAsync(request, token);
             await AuditAsync("install_from_git", app.Id, $"App '{app.Name}' was installed from {repo} through MCP", token);
             return await AfterInstallAsync(app.Id, app.Name, token);
         }
-        catch (ArgumentException ex) { throw new McpUserException(ex.Message + $" For a private repository, save a read-only token as the secret {AppCatalogInstallService.TokenSecretName} under Settings → Secrets in Studio, then call again. The token never passes through MCP."); }
+        catch (ArgumentException ex) { throw new McpUserException(ex.Message + $" For a private repository, save a read-only token in your personal vault (Studio: Settings → Personal secrets, or: automaton secrets set {tokenSecret ?? AppCatalogInstallService.TokenSecretName} --user), then call again. The token never passes through MCP."); }
     }
 
     public async Task<object> UpdateFromGitAsync(Guid appId, CancellationToken token)
@@ -191,7 +193,7 @@ public class AppMcpManager(
             {
                 appId, name, studio = StudioLink(appId), deployed = false,
                 missingSecrets = missing.Select(m => m.Name).ToList(),
-                next = "Installed, not deployed: it waits for these required secrets. Secret values never pass through MCP, so open the Studio link, save them under Settings → Secrets, then press Deploy on the app's page.",
+                next = "Installed, not deployed: it waits for these required secrets. Secret values never pass through MCP, so open the Studio link, save them on the app's Secrets tab, then press Deploy on the app's page.",
             };
         return await DeployInstalledAsync(appId, userId, token);
     }
