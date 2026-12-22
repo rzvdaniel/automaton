@@ -31,6 +31,15 @@ public sealed class StoredSourceDeploymentService(
         return await deploymentOperationService.AcceptAsync(appId, userId, targetSlug, file, clean, cancellationToken);
     }
 
+    /// <summary>The checks a deploy of these files goes through, without deploying them.</summary>
+    internal static async Task CheckAsync(Guid appId, string sourceDirectory, CancellationToken cancellationToken)
+    {
+        await using var package = CreatePackage(appId, sourceDirectory);
+        if (package.Length > DeployPackageLimits.MaximumPackageBytes)
+            throw new InvalidDataException($"Deployment package exceeds the {DeployPackageLimits.MaximumPackageBytes / 1024 / 1024} MiB limit.");
+        await DeployPackageContractService.ReadAsync(new FormFile(package, 0, package.Length, "file", "deploy-package.zip"), appId, cancellationToken);
+    }
+
     internal static Stream CreatePackage(Guid appId, string sourceDirectory)
     {
         var configPath = Path.Combine(sourceDirectory, "automaton.json");
@@ -58,15 +67,11 @@ public sealed class StoredSourceDeploymentService(
             ? scopeElement.Deserialize<DeployScopeConfig>(new JsonSerializerOptions(JsonSerializerDefaults.Web))
             : null;
 
-        RequireStorable(application);
-        return ZipService.CreateDeployPackageZip(sourceDirectory, appId.ToString(), application, scope);
-    }
-
-    internal static void RequireStorable(ApplicationContract application)
-    {
         if (application.Runtime.Command is not null && application.Build.Command is null
             && !string.IsNullOrWhiteSpace(application.Build.OutputDirectory))
             throw new InvalidDataException(
                 "This app deploys a prebuilt artifact that the server does not store. Deploy it with the CLI.");
+
+        return ZipService.CreateDeployPackageZip(sourceDirectory, appId.ToString(), application, scope);
     }
 }

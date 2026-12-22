@@ -175,6 +175,11 @@ public sealed partial class AppCatalogUpdateService(
             if (token is null) cache.Set(key, newest, CacheFor);
             return newest;
         }
+        catch (Exception exception) when (token is null && !refresh && exception is (ArgumentException or HttpRequestException))
+        {
+            cache.Set(key, (string?)null, CacheFor);
+            return null;
+        }
         catch (ArgumentException exception) when (source.Branch is not (null or "HEAD"))
         {
             throw new ArgumentException($"{exception.Message} This app follows the branch '{source.Branch}'; if that branch is gone, install the app again from another one.", exception);

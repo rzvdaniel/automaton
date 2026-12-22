@@ -65,6 +65,7 @@ public class ConnectGitTests
     [TestCase("""{"storage":{"dataDirectory":"state"}}""", true, "does not keep this app's data", TestName = "AnotherDataFolder_IsRefused")]
     [TestCase("""{"storage":{"dataDirectory":"data"}}""", false, "Confirm to go on", TestName = "WithoutConfirmation_NothingChanges")]
     [TestCase("""{"storage":{"dataDirectory":"data"},"build":{"outputDirectory":"dist"},"runtime":{"image":"node:22","command":{"executable":"node"}}}""", true, "prebuilt", TestName = "ARepositoryTheServerCannotBuild_IsRefused")]
+    [TestCase("""{"storage":{"dataDirectory":"data"},"runtime":{"command":{"executable":"node"}}}""", true, "", TestName = "ARepositoryADeployWouldRefuse_IsRefusedFirst")]
     public async Task ARefusal_ChangesNothing(string application, bool confirm, string reason)
     {
         await using var rig = await Rig.CreateAsync();
@@ -77,13 +78,26 @@ public class ConnectGitTests
     }
 
     [Test]
-    public async Task TheAppsOwnSecretOfThatName_IsNotOverwritten()
+    public async Task WhenTheTokenCannotBeSaved_NothingChanges()
+    {
+        await using var rig = await Rig.CreateAsync();
+        for (var i = 0; i < AppSecretService.MaxSecretsPerApp; i++) await rig.Secrets.SetAsync(rig.AppId, rig.Owner, $"KEY_{i}", "x", default);
+        await rig.Secrets.SetPersonalAsync(rig.Owner, "GIT_ACCESS_TOKEN", Token, null, default);
+
+        Assert.CatchAsync<ArgumentException>(() => rig.Updater.ConnectAsync(rig.AppId, new() { Repo = "acme/priv", TokenSecret = "GIT_ACCESS_TOKEN", ConfirmReplace = true }, default));
+
+        await rig.AssertUnchangedAsync();
+    }
+
+    [TestCase("acme/priv", "GIT_ACCESS_TOKEN")]
+    [TestCase("acme/pub", null)]
+    public async Task TheAppsOwnSecretOfThatName_IsNotOverwritten(string repo, string? tokenSecret)
     {
         await using var rig = await Rig.CreateAsync();
         await rig.Secrets.SetAsync(rig.AppId, rig.Owner, "GIT_ACCESS_TOKEN", "the app's own", default);
         await rig.Secrets.SetPersonalAsync(rig.Owner, "GIT_ACCESS_TOKEN", Token, null, default);
 
-        Assert.ThrowsAsync<InvalidOperationException>(() => rig.Updater.ConnectAsync(rig.AppId, new() { Repo = "acme/priv", TokenSecret = "GIT_ACCESS_TOKEN", ConfirmReplace = true }, default));
+        Assert.ThrowsAsync<InvalidOperationException>(() => rig.Updater.ConnectAsync(rig.AppId, new() { Repo = repo, TokenSecret = tokenSecret, ConfirmReplace = true }, default));
 
         Assert.That(await rig.Secrets.ReadAppSecretAsync(rig.AppId, "GIT_ACCESS_TOKEN", default), Is.EqualTo("the app's own"));
         await rig.AssertUnchangedAsync();
@@ -109,6 +123,9 @@ public class ConnectGitTests
         var current = new ApplicationContract { Storage = new() { Mounts = [new() { Name = "saves", RelativePath = "saves" }] } };
         Assert.That(Assert.Throws<InvalidOperationException>(() => AppCatalogUpdateService.RequireSameStorage(current, new()))!.Message, Does.Contain("mount saves"));
         Assert.That(Assert.Throws<InvalidOperationException>(() => AppCatalogUpdateService.RequireSameStorage(new() { Compose = new() { Volumes = ["db"] } }, new() { Compose = new() }))!.Message, Does.Contain("volume db"));
+        static ApplicationContract Db(string target) => new() { Compose = new() { Volumes = ["db"], Services = [new() { Name = "db", Mounts = [new() { Name = "db", Target = target }] }] } };
+        Assert.That(Assert.Throws<InvalidOperationException>(() => AppCatalogUpdateService.RequireSameStorage(Db("/data"), Db("/elsewhere")))!.Message, Does.Contain("volume db at /data"));
+        Assert.DoesNotThrow(() => AppCatalogUpdateService.RequireSameStorage(Db("/data"), Db("/data")));
         Assert.DoesNotThrow(() => AppCatalogUpdateService.RequireSameStorage(new(), current));
     }
 
