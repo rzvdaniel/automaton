@@ -563,7 +563,6 @@ export interface GitAppSource {
   repo: string
   folder: string
   commit: string
-  /** The branch updates follow; none for the default branch. */
   branch?: string | null
 }
 

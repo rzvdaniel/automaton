@@ -161,8 +161,14 @@ public sealed class AppCatalogUpdateService(
         return pinned?.Commit == expectedCommit ? Target(pinned) : throw new InvalidOperationException("The catalog changed while updating. Try again.");
     }
 
-    private Task<string> NewestAsync(GitAppSource source, string token, CancellationToken cancellationToken) =>
-        installer.ResolveCommitAsync(source.Repo, source.Branch ?? "HEAD", token, cancellationToken);
+    private async Task<string> NewestAsync(GitAppSource source, string token, CancellationToken cancellationToken)
+    {
+        try { return await installer.ResolveCommitAsync(source.Repo, source.Branch ?? "HEAD", token, cancellationToken); }
+        catch (ArgumentException exception) when (source.Branch is not null)
+        {
+            throw new ArgumentException($"{exception.Message} This app follows the branch '{source.Branch}'; if that branch is gone, install the app again from another one.", exception);
+        }
+    }
 
     private async Task<AppCatalogUpdateModel> CompareAsync(WebApp app, Guid ownerId, GitAppSource source, GitAppSource target, string? token, CancellationToken cancellationToken)
     {
