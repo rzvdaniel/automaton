@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Automaton.Api.Authentication;
 using Automaton.Api.Config;
 using Automaton.Api.Controllers;
 using Automaton.Api.Data;
@@ -187,6 +188,68 @@ public class InternalRuntimeControllerTests
         dbContext.WebAppUsers.RemoveRange(dbContext.WebAppUsers);
         await dbContext.SaveChangesAsync();
         Assert.That(await Ask(), Is.Not.InstanceOf<NoContentResult>());
+    }
+
+    [Test]
+    public async Task ACookieOfAStudioSignIn_WorksUntilThatSignInEnds_AlsoAfterTheTokenIsReplaced()
+    {
+        var (appId, userId) = (Guid.NewGuid(), Guid.NewGuid());
+        await using var dbContext = CreateDbContext();
+        await SeedRestrictedAppAsync(dbContext, appId, userId);
+        var first = new RefreshToken(userId);
+        dbContext.RefreshTokens.Add(first);
+        await dbContext.SaveChangesAsync();
+        var request = CreateAuthorizedRequest(appId, userId);
+        request.HttpContext.Request.Headers.Cookie = $"{RuntimeCookieConstants.GetCookieName(appId)}={request.CookieService.CreateRuntimeCookie(appId, userId, sessionId: first.SessionId)}";
+
+        var signedIn = await AskAsync();
+        dbContext.RefreshTokens.Remove(first);
+        var second = new RefreshToken(userId, 4, first.SessionId);
+        dbContext.RefreshTokens.Add(second);
+        await dbContext.SaveChangesAsync();
+        var replaced = await AskAsync();
+        second.Revoke();
+        await dbContext.SaveChangesAsync();
+        var signedOut = await AskAsync();
+        dbContext.RefreshTokens.Add(new RefreshToken(userId));
+        await dbContext.SaveChangesAsync();
+        var otherSignIn = await AskAsync();
+
+        Assert.That(signedIn, Is.InstanceOf<NoContentResult>());
+        Assert.That(replaced, Is.InstanceOf<NoContentResult>());
+        Assert.That(signedOut, Is.InstanceOf<UnauthorizedResult>());
+        Assert.That(otherSignIn, Is.InstanceOf<UnauthorizedResult>());
+
+        // A new controller has an empty cache, as after the ten seconds an answer is kept.
+        Task<IActionResult> AskAsync() => CreateController(dbContext, request.HttpContext, request.CookieService).AuthorizeRuntimeRequest(
+            request.HttpContext.Request.Headers[RuntimeCookieConstants.AppIdHeader].ToArray(),
+            request.HttpContext.Request.Headers[RuntimeCookieConstants.ProxyAuthHeader].ToArray(), CancellationToken.None);
+    }
+
+    [TestCase(29.9, false)]
+    [TestCase(28.0, true)]
+    public async Task APageLoad_PassesThroughStudioOnceADay_AndOtherRequestsNever(double daysLeft, bool viaStudio)
+    {
+        var (appId, userId) = (Guid.NewGuid(), Guid.NewGuid());
+        await using var dbContext = CreateDbContext();
+        await SeedRestrictedAppAsync(dbContext, appId, userId);
+        var token = new RefreshToken(userId);
+        dbContext.RefreshTokens.Add(token);
+        await dbContext.SaveChangesAsync();
+        var request = CreateAuthorizedRequest(appId, userId);
+        var headers = request.HttpContext.Request.Headers;
+        headers.Cookie = $"{RuntimeCookieConstants.GetCookieName(appId)}={request.CookieService.CreateRuntimeCookie(appId, userId, DateTimeOffset.UtcNow.AddDays(daysLeft), token.SessionId)}";
+        var controller = CreateController(dbContext, request.HttpContext, request.CookieService);
+        var ids = headers[RuntimeCookieConstants.AppIdHeader].ToArray();
+        var key = headers[RuntimeCookieConstants.ProxyAuthHeader].ToArray();
+
+        headers.Accept = "text/html";
+        var page = await controller.AuthorizeRuntimeRequest(ids, key, CancellationToken.None);
+        headers.Accept = "*/*";
+        var data = await controller.AuthorizeRuntimeRequest(ids, key, CancellationToken.None);
+
+        Assert.That(page is RedirectResult, Is.EqualTo(viaStudio));
+        Assert.That(data, Is.InstanceOf<NoContentResult>());
     }
 
     private static ApplicationDbContext CreateDbContext()

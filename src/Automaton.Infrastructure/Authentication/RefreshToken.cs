@@ -7,6 +7,9 @@ namespace Automaton.Api.Authentication
     {
         public Guid Id { get; private set; }
         public Guid UserId { get; private set; }
+
+        /// <summary>The sign-in this token belongs to; it stays the same when the token is replaced. Null for tokens from before 0.2.253.</summary>
+        public Guid? SessionId { get; private set; }
         public string Token { get; private set; } = string.Empty;
         public DateTime CreatedAt { get; private set; }
         public DateTime? RevokedAt { get; private set; }
@@ -19,9 +22,10 @@ namespace Automaton.Api.Authentication
         {
         }
 
-        public RefreshToken(Guid userId, long dayToExpire = 4)
+        public RefreshToken(Guid userId, long dayToExpire = 4, Guid? sessionId = null)
         {
             Id = Guid.NewGuid();
+            SessionId = sessionId ?? Guid.NewGuid();
             UserId = userId;
             CreatedAt = DateTime.UtcNow;
             Token = GenerateToken();

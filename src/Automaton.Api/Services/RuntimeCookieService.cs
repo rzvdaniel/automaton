@@ -18,8 +18,10 @@ public static class RuntimeCookieConstants
 
 public sealed class RuntimeCookieValidationResult
 {
-    private RuntimeCookieValidationResult(bool isValid, Guid userId, Guid appId, DateTimeOffset expiresAtUtc)
+    private RuntimeCookieValidationResult(bool isValid, Guid userId, Guid appId, DateTimeOffset expiresAtUtc, Guid? sessionId = null, bool isRenewalDue = false)
     {
+        SessionId = sessionId;
+        IsRenewalDue = isRenewalDue;
         IsValid = isValid;
         UserId = userId;
         AppId = appId;
@@ -31,8 +33,14 @@ public sealed class RuntimeCookieValidationResult
     public Guid AppId { get; }
     public DateTimeOffset ExpiresAtUtc { get; }
 
-    public static RuntimeCookieValidationResult Valid(Guid userId, Guid appId, DateTimeOffset expiresAtUtc) =>
-        new(true, userId, appId, expiresAtUtc);
+    /// <summary>The Studio sign-in the cookie ends with; the caller checks that it is still alive.</summary>
+    public Guid? SessionId { get; }
+
+    /// <summary>The next page load should pass through Studio, which renews the sign-in for people who only use the app.</summary>
+    public bool IsRenewalDue { get; }
+
+    public static RuntimeCookieValidationResult Valid(Guid userId, Guid appId, DateTimeOffset expiresAtUtc, Guid? sessionId = null, bool isRenewalDue = false) =>
+        new(true, userId, appId, expiresAtUtc, sessionId, isRenewalDue);
 
     public static RuntimeCookieValidationResult Invalid() =>
         new(false, Guid.Empty, Guid.Empty, DateTimeOffset.MinValue);
@@ -43,11 +51,16 @@ internal sealed record RuntimeCookiePayload(
     Guid AppId,
     string AccessScope,
     DateTimeOffset ExpiresAtUtc,
-    string TokenVersion);
+    string TokenVersion,
+    Guid? SessionId = null);
 
 public class RuntimeCookieService
 {
     private static readonly TimeSpan RuntimeCookieLifetime = TimeSpan.FromMinutes(10);
+
+    // The cookie itself outlives the sign-in; whether that is still alive is asked on every check.
+    private static readonly TimeSpan SessionCookieLifetime = TimeSpan.FromDays(30);
+    private static readonly TimeSpan RenewAfter = TimeSpan.FromDays(1);
     private const string CurrentTokenVersion = "1";
 
     private readonly IDataProtector dataProtector;
@@ -61,17 +74,19 @@ public class RuntimeCookieService
         this.publishedAppsConfig = publishedAppsConfig.Value;
     }
 
-    public static DateTimeOffset GetDefaultExpiry() => DateTimeOffset.UtcNow.Add(RuntimeCookieLifetime);
+    /// <summary>Without a Studio sign-in to end with, such as for an API key, the cookie is short.</summary>
+    public static DateTimeOffset GetDefaultExpiry(Guid? sessionId = null) => DateTimeOffset.UtcNow.Add(sessionId is null ? RuntimeCookieLifetime : SessionCookieLifetime);
 
-    public string CreateRuntimeCookie(Guid appId, Guid userId, DateTimeOffset? expiry = null)
+    public string CreateRuntimeCookie(Guid appId, Guid userId, DateTimeOffset? expiry = null, Guid? sessionId = null)
     {
-        var expiresAtUtc = expiry ?? DateTimeOffset.UtcNow.Add(RuntimeCookieLifetime);
+        var expiresAtUtc = expiry ?? GetDefaultExpiry(sessionId);
         var payload = new RuntimeCookiePayload(
             userId,
             appId,
             RuntimeCookieConstants.AccessScope,
             expiresAtUtc,
-            CurrentTokenVersion);
+            CurrentTokenVersion,
+            sessionId);
 
         return dataProtector.Protect(JsonSerializer.Serialize(payload));
     }
@@ -97,7 +112,8 @@ public class RuntimeCookieService
                 return RuntimeCookieValidationResult.Invalid();
             }
 
-            return RuntimeCookieValidationResult.Valid(payload.UserId, payload.AppId, payload.ExpiresAtUtc);
+            return RuntimeCookieValidationResult.Valid(payload.UserId, payload.AppId, payload.ExpiresAtUtc, payload.SessionId,
+                payload.SessionId is not null && payload.ExpiresAtUtc - DateTimeOffset.UtcNow < SessionCookieLifetime - RenewAfter);
         }
         catch (Exception ex) when (IsInvalidRuntimeCookieException(ex))
         {

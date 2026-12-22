@@ -139,6 +139,23 @@ public sealed class TokenControllerRefreshTests
     }
 
     [Test]
+    public async Task ATokenAnotherTabHasReplaced_LeavesTheNewCookieAlone_AndAnExpiredOneIsCleared()
+    {
+        async Task<bool> ClearsCookieAsync(string token)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/Token/RefreshAccessToken") { Content = new StringContent("{}", Encoding.UTF8, "application/json") };
+            request.Headers.Add("Cookie", $"automaton_refresh_token={Uri.EscapeDataString(token)}");
+            var response = await client.SendAsync(request);
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+            return response.Headers.Contains("Set-Cookie");
+        }
+
+        Assert.That(await ClearsCookieAsync(Convert.ToBase64String(new byte[32])), Is.False);
+        Assert.That(await ClearsCookieAsync(expiredTokenValue), Is.True);
+        Assert.That(await ClearsCookieAsync(revokedTokenValue), Is.True);
+    }
+
+    [Test]
     public async Task RefreshAccessToken_RevokedToken_Returns401WithoutInternalDetails()
     {
         using var content = new StringContent($"{{\"token\":\"{revokedTokenValue}\"}}", Encoding.UTF8, "application/json");

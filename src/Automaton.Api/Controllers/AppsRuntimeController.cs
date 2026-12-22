@@ -1,3 +1,4 @@
+using Automaton.Api.Authentication;
 using Automaton.Api.Config;
 using Automaton.Api.Constants;
 using Automaton.Api.Services;
@@ -69,8 +70,9 @@ public sealed class AppsRuntimeController(
     private void AppendRuntimeCookie(Guid appId)
     {
         var userId = userContextService.GetUserId();
-        var expiresAtUtc = RuntimeCookieService.GetDefaultExpiry();
-        var runtimeCookie = runtimeCookieService.CreateRuntimeCookie(appId, userId, expiresAtUtc);
+        var sessionId = StudioSession.Of(User);
+        var expiresAtUtc = RuntimeCookieService.GetDefaultExpiry(sessionId);
+        var runtimeCookie = runtimeCookieService.CreateRuntimeCookie(appId, userId, expiresAtUtc, sessionId);
         Response.Cookies.Append(
             RuntimeCookieConstants.GetCookieName(appId),
             runtimeCookie,

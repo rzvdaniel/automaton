@@ -2,7 +2,7 @@
  * Auth service for API calls
  * Connects to ASP.NET backend endpoints
  */
-import apiClient, { tokenStorage } from '@/shared/services/api/axios-instance'
+import apiClient, { refreshSession, tokenStorage } from '@/shared/services/api/axios-instance'
 import axios from 'axios'
 import type {
   LoginRequest,
@@ -86,12 +86,8 @@ class AuthService {
    * POST /api/Token/RefreshAccessToken
    */
   async refreshToken(): Promise<JsonWebToken> {
-    const { data } = await apiClient.post<JsonWebToken>('/api/Token/RefreshAccessToken', {})
-
-    // Store access token in memory only. Refresh token is rotated in an HttpOnly cookie.
-    tokenStorage.setAccessToken(data.accessToken)
-
-    return data
+    // The access token stays in memory only. The refresh token is rotated in an HttpOnly cookie.
+    return (await refreshSession()) as JsonWebToken
   }
 
   /**
