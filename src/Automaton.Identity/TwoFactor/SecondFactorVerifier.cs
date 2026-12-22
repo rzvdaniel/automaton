@@ -39,7 +39,12 @@ public sealed class SecondFactorVerifier(
             var enabled = await db.UserTwoFactors.AsNoTracking()
                 .AnyAsync(t => t.UserId == userId && t.State == UserTwoFactorState.Enabled, cancellationToken);
             if (!enabled)
-                return new SignInResult(SignInStatus.SignedIn, await sessions.IssueAsync(userId, cancellationToken));
+            {
+                await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+                var grant = await sessions.IssueAsync(userId, cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+                return new SignInResult(SignInStatus.SignedIn, grant);
+            }
 
             var token = await challenges.IssueAsync(userId, cancellationToken);
             return new SignInResult(SignInStatus.Challenge, ChallengeToken: token);
@@ -77,10 +82,9 @@ public sealed class SecondFactorVerifier(
         if (kind == TotpKind && row.DelayUntil > now)
             return SignInResult.Refused;
 
-        var outcome = await TryAcceptAsync(challenge, row, kind, code, cancellationToken);
+        var (outcome, grant) = await TryAcceptAsync(challenge, row, kind, code, cancellationToken);
         if (outcome == CodeCheck.Accepted)
         {
-            var grant = await sessions.IssueAsync(row.UserId, cancellationToken);
             await audit.RecordAsync(kind == RecoveryKind ? "two-factor.recovery-code-used" : "two-factor.sign-in", row.UserId, null, cancellationToken);
             return new SignInResult(SignInStatus.SignedIn, grant);
         }
@@ -89,22 +93,24 @@ public sealed class SecondFactorVerifier(
         return SignInResult.Refused;
     }
 
-    private async Task<CodeCheck?> TryAcceptAsync(LoginChallenge challenge, UserTwoFactor row, string kind, string code, CancellationToken cancellationToken)
+    // The sign-in is made in the transaction that uses up the challenge, so ending all sign-ins sees either one or the other.
+    private async Task<(CodeCheck? Outcome, SessionGrant? Grant)> TryAcceptAsync(LoginChallenge challenge, UserTwoFactor row, string kind, string code, CancellationToken cancellationToken)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         if (!await challenges.TryConsumeAsync(challenge.Id, cancellationToken))
-            return null;
+            return (null, null);
 
         var outcome = kind == RecoveryKind
             ? await UseRecoveryCodeAsync(row.UserId, code, cancellationToken)
             : await checker.CheckAsync(row, code, cancellationToken);
         if (outcome != CodeCheck.Accepted)
-            return outcome;
+            return (outcome, null);
 
         await db.UserTwoFactors.Where(t => t.UserId == row.UserId)
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.FailedAttempts, 0).SetProperty(t => t.DelayUntil, (DateTime?)null), cancellationToken);
+        var grant = await sessions.IssueAsync(row.UserId, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return CodeCheck.Accepted;
+        return (outcome, grant);
     }
 
     private async Task<CodeCheck> UseRecoveryCodeAsync(Guid userId, string code, CancellationToken cancellationToken)

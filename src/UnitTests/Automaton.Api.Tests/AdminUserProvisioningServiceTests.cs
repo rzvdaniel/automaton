@@ -532,7 +532,7 @@ public sealed class AdminUserProvisioningServiceTests
 
         public static async Task<Fixture> CreateAsync(bool emailWorks = true, bool emailThrows = false)
         {
-            var db = AppAuthorizationTestData.CreateDbContext();
+            var db = UsersServiceAuditTests.CreateDbContext();
             db.Roles.Add(new ApplicationRole { Id = Guid.NewGuid(), Name = UserRole.Administrator, NormalizedName = UserRole.Administrator.ToUpperInvariant() });
             db.Roles.Add(new ApplicationRole { Id = Guid.NewGuid(), Name = UserRole.SystemAdministrator, NormalizedName = UserRole.SystemAdministrator.ToUpperInvariant() });
             await db.SaveChangesAsync();

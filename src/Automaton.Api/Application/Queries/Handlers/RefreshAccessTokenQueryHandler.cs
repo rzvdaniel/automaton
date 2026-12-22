@@ -50,6 +50,11 @@ namespace Automaton.Api.Application.Queries.Handlers
                 throw new AuthenticationException($"User: '{refreshToken.UserId}' not found.");
             }
 
+            if (UsersService.IsDisabled(user))
+            {
+                throw new AuthenticationException($"User: '{user.Id}' is disabled.");
+            }
+
             var newRefreshToken = new RefreshToken(user.Id, request.RefreshTokenExpirationDays, refreshToken.SessionId);
 
             await ReplaceRefreshTokenAsync(refreshToken, newRefreshToken, user.Id, cancellationToken);

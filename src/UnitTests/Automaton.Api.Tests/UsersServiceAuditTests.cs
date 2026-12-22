@@ -7,6 +7,7 @@ using Automaton.Api.Services;
 using Automaton.Api.Services.Interfaces;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -67,13 +68,13 @@ public class UsersServiceAuditTests
         });
     }
 
-    private static ApplicationDbContext CreateDbContext()
+    internal static ApplicationDbContext CreateDbContext()
     {
-        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
-            .Options;
-
-        return new ApplicationDbContext(options);
+        var connection = new SqliteConnection("Data Source=:memory:");
+        connection.Open();
+        var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(connection).Options);
+        db.Database.EnsureCreated();
+        return db;
     }
 
     private static UsersService CreateService(
