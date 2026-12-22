@@ -9,6 +9,7 @@ import AccountTab from '../components/AccountTab.vue'
 import AppearanceTab from '../components/AppearanceTab.vue'
 import ConnectAiSection from '../components/ConnectAiSection.vue'
 import ApiKeysSection from '../components/ApiKeysSection.vue'
+import PersonalSecretsSection from '../components/PersonalSecretsSection.vue'
 import { settingsTabs, resolveSettingsTab, type SettingsTabKey } from '../settings-tabs'
 
 const authStore = useAuthStore()
@@ -41,7 +42,7 @@ function open(key: SettingsTabKey) {
 
 <template>
   <div class="settings-view studio-page">
-    <PageHead title="Settings" :line="isSysAdmin ? 'Your account, your AI connections and keys, and this server’s email.' : 'Your account, your AI connections and keys.'" />
+    <PageHead title="Settings" :line="isSysAdmin ? 'Your account, your AI connections, keys and personal secrets, and this server’s email.' : 'Your account, your AI connections, keys and personal secrets.'" />
 
     <div class="tabs" role="tablist" aria-label="Settings sections">
       <button
@@ -64,6 +65,7 @@ function open(key: SettingsTabKey) {
       <AppearanceTab v-else-if="active === 'appearance'" />
       <ConnectAiSection v-else-if="active === 'connect'" @open-keys="open('keys')" />
       <section v-else-if="active === 'keys'" class="studio-card"><ApiKeysSection /></section>
+      <section v-else-if="active === 'secrets'" class="studio-card"><PersonalSecretsSection /></section>
       <section v-else class="studio-card" data-testid="email-tab" aria-label="Email">
         <p v-if="emailMissing" class="studio-muted notset" data-testid="email-not-set-up">
           Email is not set up on this server, so password reset emails and invitations will not reach anyone.

@@ -1,4 +1,4 @@
-export type SettingsTabKey = 'account' | 'appearance' | 'connect' | 'keys' | 'email'
+export type SettingsTabKey = 'account' | 'appearance' | 'connect' | 'keys' | 'secrets' | 'email'
 
 export interface SettingsTab { key: SettingsTabKey; label: string; badge?: string }
 
@@ -9,6 +9,7 @@ export function settingsTabs(isSystemAdministrator: boolean, emailMissing: boole
     { key: 'appearance', label: 'Appearance' },
     { key: 'connect', label: 'Connect your AI' },
     { key: 'keys', label: 'API keys' },
+    { key: 'secrets', label: 'Personal secrets' },
   ]
   if (isSystemAdministrator) tabs.push({ key: 'email', label: 'Email', badge: emailMissing ? '!' : undefined })
   return tabs
@@ -16,7 +17,7 @@ export function settingsTabs(isSystemAdministrator: boolean, emailMissing: boole
 
 /** Older links (#agents, #server) still open the tab that now holds their content. */
 const aliases: Record<string, SettingsTabKey> = {
-  account: 'account', appearance: 'appearance', connect: 'connect', keys: 'keys', email: 'email', agents: 'connect', server: 'email',
+  account: 'account', appearance: 'appearance', connect: 'connect', keys: 'keys', secrets: 'secrets', email: 'email', agents: 'connect', server: 'email',
 }
 
 /** The tab a URL hash opens; an unknown hash, or Email for a non-administrator, opens Account. */

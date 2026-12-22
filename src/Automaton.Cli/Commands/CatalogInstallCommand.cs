@@ -71,6 +71,49 @@ public static class CatalogInstallCommand
         return command;
     }
 
+    public static Command BuildInstallGit(ConfigService config)
+    {
+        var repo = new Argument<string>("repo", "GitHub repository as owner/name");
+        var folder = new Option<string?>("--folder", "Folder inside the repository (default: the repository root)");
+        var branch = new Option<string?>("--branch", "Branch or tag (default: the repository's default branch)");
+        var name = new Option<string?>("--name", "Name of the new app");
+        var runner = new Option<string?>("--runner", "Runner id or name (default: the first online Runner you can use)");
+        var tokenSecret = new Option<string?>("--token-secret", "Name of the secret in your personal vault that holds a read-only token for a private repository (default: GIT_ACCESS_TOKEN when it exists)");
+        var wait = new Option<bool>("--wait", "Wait until the deployment has finished and report whether it succeeded");
+        var json = new Option<bool>("--json", "Print the result as JSON (for agents)");
+        var command = new Command("install-git",
+            "Install an app straight from a GitHub repository at the newest commit of a branch, and deploy it.\n" +
+            "For a private repository, first save a read-only token in your vault: printf '%s' \"$TOKEN\" | automaton secrets set GIT_ACCESS_TOKEN --user\n" +
+            "Example: automaton catalog install-git acme/game --branch main --wait")
+        { repo, folder, branch, name, runner, tokenSecret, wait, json };
+        command.SetHandler(async context =>
+        {
+            var parsed = context.ParseResult;
+            var asJson = parsed.GetValueForOption(json);
+            await RunAsync(asJson, async () =>
+            {
+                using var client = Connect(config);
+                var runnerReference = parsed.GetValueForOption(runner);
+                var runnerId = runnerReference is null ? null : RunnerReferenceResolver.Pick(await client.ListRunnersAsync(null), runnerReference, "id", "name");
+                var secret = parsed.GetValueForOption(tokenSecret);
+                if (secret is null) secret = await HasPersonalSecretAsync(client, "GIT_ACCESS_TOKEN") ? "GIT_ACCESS_TOKEN" : null;
+                var app = await client.InstallFromGitAsync(parsed.GetValueForArgument(repo), parsed.GetValueForOption(folder) ?? "", parsed.GetValueForOption(branch) ?? "HEAD", parsed.GetValueForOption(name), runnerId, secret);
+                var appId = Text(app, "id");
+                if (NoRunner(app) is { } noRunner) throw new InvalidOperationException($"{noRunner}\nThe app was created (app id {appId}) but was not deployed; assign a Runner in Studio, then deploy it.");
+                var waitFor = parsed.GetValueForOption(wait);
+                var deployment = await client.DeployStoredSourceAsync(appId, waitFor);
+                var failure = waitFor ? DeploymentFailure(deployment) : null;
+                if (failure is not null) throw new InvalidOperationException($"{failure}\nThe app was created (app id {appId}); fix the problem in Studio, then deploy again.");
+                if (asJson) CliJson.Write(new { success = true, appId, name = Text(app, "name"), deployed = waitFor });
+                else Console.WriteLine(waitFor ? $"Installed and deployed {Text(app, "name")} (app id {appId})." : $"Installed {Text(app, "name")} (app id {appId}); deployment started. Check it with: automaton apps");
+            });
+        });
+        return command;
+    }
+
+    private static async Task<bool> HasPersonalSecretAsync(AutomatonApiClient client, string name)
+        => (await client.ListPersonalSecretsAsync()).EnumerateArray().Any(item => Text(item, "name") == name);
+
     private static async Task InstallAsync(ConfigService config, string id, string? sourceId, string? name, string? runnerReference,
         string[] settingArguments, string? secretsFile, bool secretsStdin, string[] secretFiles, bool wait, bool asJson, bool noSchedules, string[] scheduleNames)
     {

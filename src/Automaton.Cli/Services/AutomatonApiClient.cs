@@ -441,6 +441,30 @@ public class AutomatonApiClient : IDisposable
         return await ReadJsonAsync(resp, ct);
     }
 
+    public async Task<JsonElement> ListPersonalSecretsAsync(CancellationToken ct = default)
+    {
+        using var resp = await _http.GetAsync("api/user/secrets", ct);
+        await EnsureSuccessAsync(resp);
+        return await ReadJsonAsync(resp, ct);
+    }
+
+    public async Task<JsonElement> SetPersonalSecretAsync(string name, string value, string? description, CancellationToken ct = default)
+    {
+        var payload = JsonSerializer.Serialize(new { value, description }, JsonOptions);
+        using var content = new StringContent(payload, System.Text.Encoding.UTF8, "application/json");
+        using var resp = await _http.PutAsync($"api/user/secrets/{Uri.EscapeDataString(name)}", content, ct);
+        await EnsureSuccessAsync(resp);
+        return await ReadJsonAsync(resp, ct);
+    }
+
+    public async Task<bool> DeletePersonalSecretAsync(string name, CancellationToken ct = default)
+    {
+        using var resp = await _http.DeleteAsync($"api/user/secrets/{Uri.EscapeDataString(name)}", ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.NotFound) return false;
+        await EnsureSuccessAsync(resp);
+        return true;
+    }
+
     public async Task<JsonElement> SetSecretAsync(string appId, string scope, string name, string value, string? description, CancellationToken ct = default)
     {
         var payload = JsonSerializer.Serialize(new { value, description }, JsonOptions);
@@ -915,6 +939,14 @@ public class AutomatonApiClient : IDisposable
     {
         using var resp = await _http.GetAsync(
             $"api/catalog/install-source?repo={Uri.EscapeDataString(repo)}&commit={Uri.EscapeDataString(commit)}&folder={Uri.EscapeDataString(folder)}", ct);
+        await EnsureSuccessAsync(resp);
+        return await ReadJsonAsync(resp, ct);
+    }
+
+    public async Task<JsonElement> InstallFromGitAsync(string repo, string folder, string branch, string? name, string? runnerId, string? tokenSecret, CancellationToken ct = default)
+    {
+        var payload = JsonSerializer.Serialize(new { repo, folder, commit = "", branch, name, runnerId, tokenSecret }, JsonOptions);
+        using var resp = await PostJsonAsync("api/catalog/install", payload, ct);
         await EnsureSuccessAsync(resp);
         return await ReadJsonAsync(resp, ct);
     }

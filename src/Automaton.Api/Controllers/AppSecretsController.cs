@@ -50,3 +50,24 @@ public sealed class AppSecretsController(AppSecretService secrets, UserContextSe
         catch (ArgumentException exception) { return BadRequest(new { message = exception.Message }); }
     }
 }
+
+/// <summary>The caller's personal vault, without an app: for example the read-only token an AI uses to install from a private repository. Values are write-only.</summary>
+[ApiController]
+[Authorize(Policy = "AllowApiKey")]
+[Route("api/user/secrets")]
+public sealed class PersonalSecretsController(AppSecretService secrets, UserContextService users) : ControllerBase
+{
+    [HttpGet]
+    public async Task<IActionResult> List(CancellationToken token) => Ok(await secrets.ListPersonalAsync(users.GetUserId(), token));
+
+    [HttpPut("{name}")]
+    public async Task<IActionResult> Set(string name, [FromBody] SetAppSecretRequest request, CancellationToken token)
+    {
+        try { return Ok(await secrets.SetPersonalAsync(users.GetUserId(), name, request.Value, request.Description, token)); }
+        catch (ArgumentException exception) { return BadRequest(new { message = exception.Message }); }
+    }
+
+    [HttpDelete("{name}")]
+    public async Task<IActionResult> Delete(string name, CancellationToken token)
+        => await secrets.DeletePersonalAsync(users.GetUserId(), name, token) ? NoContent() : NotFound();
+}

@@ -91,6 +91,8 @@ public sealed class CatalogInstallRequest
     public string? Branch { get; set; }
     /// <summary>A read-only GitHub token for a private repository; stored as the app's secret GIT_ACCESS_TOKEN, never returned.</summary>
     public string? Token { get; set; }
+    /// <summary>The name of a secret in the caller's own vault to read the token from, when no token is sent (the token itself stays on the server).</summary>
+    public string? TokenSecret { get; set; }
 }
 
 /// <summary>A catalog source as an administrator sees it. The token is never returned, only whether one is saved.</summary>
