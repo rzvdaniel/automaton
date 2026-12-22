@@ -1,14 +1,14 @@
 name: Release install check
-run-name: Release install check ${{ inputs.version || 'latest' }} ${{ inputs.depth || 'quick' }}
+run-name: Release install check ${{ inputs.version || 'latest' }} ${{ inputs.depth || github.event.schedule == '0 2 * * 3' && 'full' || 'quick' }}
 # Installs each published server release on a throwaway Hetzner server (separate project "automaton-ci"), checks it by
-# script, installs the previous release and upgrades it, restores a backup of one install onto a fresh install of the
-# same server (rebuilt, so one server per run), then deletes it. Needs the repository secrets
+# script, installs the previous release and upgrades it, then deletes it. A quick run does the upgrade and the fresh install
+# at the same time on two servers; a full run uses one server, rebuilt, because the restore needs the first install's backup. Needs the repository secrets
 # HCLOUD_TOKEN and CLOUDFLARE_DNS_TOKEN; without them the run fails at the first step.
 on:
-  # Weekly Sunday Let's Encrypt certificate check (fresh mode only, quick depth). The nightly full check (#2090) is
-  # dispatched with depth full by Agent Keeper, not scheduled here.
+  # Sunday: Let's Encrypt certificate check (fresh mode, quick depth). Wednesday: the full check of the newest release.
   schedule:
     - cron: '17 22 * * 0'
+    - cron: '0 2 * * 3'
   workflow_dispatch:
     inputs:
       version:
@@ -27,12 +27,12 @@ on:
         description: 'Locations to try in order'
         default: 'nbg1 fsn1 hel1'
       depth:
-        description: 'quick skips the ZAP scans and the destructive checks (release runs, about 15 minutes); full runs everything (nightly)'
+        description: 'quick skips the ZAP scans and the destructive checks (release runs); full runs everything (weekly)'
         type: choice
         options: [quick, full]
         default: quick
       mode:
-        description: 'What to run: all (one server, rebuilt between steps), or fresh, upgrade or restore alone'
+        description: 'What to run: all, or fresh, upgrade or restore alone'
         type: choice
         options: [all, fresh, upgrade, restore]
         default: all
@@ -87,11 +87,21 @@ jobs:
       version: ${{ steps.versions.outputs.version }}
       is_candidate: ${{ steps.versions.outputs.is_candidate }}
       branch_cli: ${{ steps.branch_cli.outputs.built }}
+      depth: ${{ steps.plan.outputs.depth }}
+      parts: ${{ steps.plan.outputs.parts }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
+      - name: Pick the depth and the servers
+        id: plan
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+          MODE: ${{ inputs.mode || 'all' }}
+          DEPTH: ${{ inputs.depth || 'quick' }}
+          WRONG_KEY: ${{ inputs.restore_wrong_key }}
+        run: bash scripts/ci/install-check-plan.sh >> "$GITHUB_OUTPUT"
       - name: Pick the release
         id: versions
         env:
@@ -183,6 +193,10 @@ jobs:
           retention-days: 3
   check:
     needs: openapi
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.openapi.outputs.parts) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 210
     permissions:
@@ -208,6 +222,8 @@ jobs:
       SERVER_TYPES: ${{ inputs.server_types || 'cx23 cpx12' }}
       LOCATIONS: ${{ inputs.locations || 'nbg1 fsn1 hel1' }}
       RUN_ID: ${{ github.run_id }}
+      PART: ${{ matrix.part }}
+      CI_SUB: ${{ matrix.part == 'upgrade' && 'ci2' || 'ci' }}
     steps:
       # On workflow_dispatch (--ref branch), run that branch's commit so PR changes to the check are tested; other triggers use the default branch.
       - uses: actions/checkout@v4
@@ -289,8 +305,7 @@ jobs:
           gh run download "$src_run" --repo "$GH_REPO" -n cli-linux-x64 -D "$RUNNER_TEMP/candidate-cli"
           chmod +x "$RUNNER_TEMP/candidate-cli/automaton-linux-x64"
           echo "CLI_BINARY=$RUNNER_TEMP/candidate-cli/automaton-linux-x64" >> "$GITHUB_ENV"
-      # One server for the run: upgrade and scan, back up, rebuild, fresh install and scan, restore, delete.
-      - name: Upgrade, fresh install and restore on one rebuilt server
+      - name: Install and check the release (${{ matrix.part }})
         env:
           VERSION: ${{ steps.versions.outputs.version }}
           PREVIOUS: ${{ steps.versions.outputs.previous }}
@@ -299,19 +314,16 @@ jobs:
           STUDIO_SMOKE_BREAK_APPS: ${{ inputs.smoke_break_apps && '1' || '' }}
           UPGRADE_REMOVE_MARKER: ${{ inputs.upgrade_remove_marker && '1' || '' }}
           API_CHECKS_BREAK: ${{ inputs.api_checks_break || '' }}
-          # The weekly run is fresh only: the upgrade and restore paths do not depend on the certificate.
-          MODE: ${{ github.event.schedule == '17 22 * * 0' && 'fresh' || inputs.mode || 'all' }}
-          # The weekly certificate check and a dispatch without depth run quick; Agent Keeper dispatches full nightly.
-          DEPTH: ${{ inputs.depth || 'quick' }}
+          DEPTH: ${{ needs.openapi.outputs.depth }}
           TIMING_FILE: ${{ runner.temp }}/install-check-timing.json
           TLS_MODE: ${{ (github.event.schedule == '17 22 * * 0' || inputs.tls == 'letsencrypt') && 'letsencrypt' || 'custom' }}
-        run: bash scripts/ci/release-install-check.sh "$MODE"
+        run: bash scripts/ci/release-install-check.sh "$PART"
       # A passing run on the default branch only (#2295): its durations feed later comparisons.
       - name: Upload the step timings
         if: github.ref_name == github.event.repository.default_branch
         uses: actions/upload-artifact@v4
         with:
-          name: install-check-timing-${{ inputs.depth || 'quick' }}-${{ github.event.schedule == '17 22 * * 0' && 'fresh' || inputs.mode || 'all' }}
+          name: install-check-timing-${{ needs.openapi.outputs.depth }}-${{ matrix.part }}
           path: ${{ runner.temp }}/install-check-timing.json
           retention-days: 90
           if-no-files-found: ignore
@@ -319,7 +331,7 @@ jobs:
         if: github.ref_name == github.event.repository.default_branch
         continue-on-error: true
         env:
-          ARTIFACT_NAME: install-check-timing-${{ inputs.depth || 'quick' }}-${{ github.event.schedule == '17 22 * * 0' && 'fresh' || inputs.mode || 'all' }}
+          ARTIFACT_NAME: install-check-timing-${{ needs.openapi.outputs.depth }}-${{ matrix.part }}
           REPORT: '1'
           REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -336,20 +348,20 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: studio-smoke-screenshots
+          name: studio-smoke-screenshots-${{ matrix.part }}
           path: ${{ runner.temp }}/studio-smoke
           retention-days: 7
           if-no-files-found: ignore
       # The scripts delete what they create; this also covers a cancelled run.
-      - name: Delete leftover servers of this run
+      - name: Delete leftover servers of this part
         if: always()
         run: |
-          for id in $(hcloud server list -l "automaton-ci=true,run=$RUN_ID" -o json | jq -r '.[].id'); do hcloud server delete "$id"; done
-          for id in $(hcloud ssh-key list -l automaton-ci=true -o json | jq -r --arg r "automaton-ci-$RUN_ID-" '.[] | select(.name | startswith($r)) | .id'); do hcloud ssh-key delete "$id"; done
-  # A failed nightly run files or comments on one issue labelled nightly-check, in Inbox on board 17.
+          for id in $(hcloud server list -l "automaton-ci=true,run=$RUN_ID,part=$PART" -o json | jq -r '.[].id'); do hcloud server delete "$id"; done
+          for id in $(hcloud ssh-key list -l automaton-ci=true -o json | jq -r --arg r "automaton-ci-$RUN_ID-$PART" '.[] | select(.name == $r) | .id'); do hcloud ssh-key delete "$id"; done
+  # A failed full run files or comments on one issue labelled nightly-check, in Inbox on board 17.
   report-nightly:
     needs: [openapi, check]
-    if: always() && inputs.depth == 'full' && inputs.candidate_run_id == '' && contains(needs.*.result, 'failure')
+    if: always() && needs.openapi.outputs.depth == 'full' && inputs.candidate_run_id == '' && contains(needs.*.result, 'failure')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -360,7 +372,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Report the failed nightly check
+      - name: Report the failed full check
         env:
           REPO: ${{ github.repository }}
           COMMIT_SHA: ${{ github.sha }}
@@ -380,7 +392,7 @@ jobs:
   # Refreshes the posted summary with the full check result (#2310).
   update-release-summary:
     needs: [openapi, check]
-    if: always() && inputs.depth == 'full' && inputs.candidate_run_id == '' && needs.openapi.outputs.version != ''
+    if: always() && needs.openapi.outputs.depth == 'full' && inputs.candidate_run_id == '' && needs.openapi.outputs.version != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

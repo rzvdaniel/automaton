@@ -31,13 +31,21 @@ grep -q 'DEPTH must be quick or full' "$script" || fail_test 'an unknown depth m
 grep -q 'Depth quick: skipped \$SKIPPED_BY_DEPTH' "$script" || fail_test 'quick must list the skipped parts in the summary'
 [[ "$SKIPPED_BY_DEPTH" == *ZAP*destructive* ]] || fail_test 'the skipped list must name the ZAP scans and the destructive checks'
 
-# 4. Workflows: depth input, release dispatch is quick, the weekly cron stays, no nightly cron (Agent Keeper dispatches full).
+# 4. Workflows: depth input, release dispatch is quick, both weekly crons, two parallel servers for a quick run.
 grep -q "^      depth:" "$workflow" || fail_test 'workflow_dispatch input depth missing'
 grep -q "options: \[quick, full\]" "$workflow" || fail_test 'depth options must be quick and full'
 grep -q "cron: '17 22 \* \* 0'" "$workflow" || fail_test 'the weekly Let'"'"'s Encrypt schedule must stay'
-! grep -q "cron: '0 2 " "$workflow" || fail_test 'the nightly trigger is Agent Keeper (dispatch with depth full), not a cron here'
-grep -qF "DEPTH: \${{ inputs.depth || 'quick' }}" "$workflow" || fail_test 'a dispatch without depth must run quick'
-grep -qF "inputs.depth == 'full'" "$workflow" || fail_test 'a failed dispatched full run must be reported'
+grep -q "cron: '0 2 \* \* 3'" "$workflow" || fail_test 'the weekly full schedule must stay'
+plan() { env -u SCHEDULE -u MODE -u DEPTH -u WRONG_KEY "$@" bash "$repo/scripts/ci/install-check-plan.sh" | tr '\n' ' '; }
+[[ $(plan A=1) == 'depth=quick parts=["upgrade","fresh"] ' ]] || fail_test 'a run without inputs must be quick, on two servers'
+[[ $(plan DEPTH=full) == 'depth=full parts=["all"] ' ]] || fail_test 'a full run must stay on one server (the restore needs the first install)'
+[[ $(plan WRONG_KEY=true) == 'depth=quick parts=["all"] ' ]] || fail_test 'the wrong-key test must reach the restore'
+[[ $(plan MODE=upgrade) == 'depth=quick parts=["upgrade"] ' ]] || fail_test 'a single mode must run alone'
+[[ $(plan SCHEDULE='17 22 * * 0') == 'depth=quick parts=["fresh"] ' ]] || fail_test 'the Sunday run is a quick fresh install'
+[[ $(plan SCHEDULE='0 2 * * 3') == 'depth=full parts=["all"] ' ]] || fail_test 'the Wednesday run is the full check'
+grep -qF "CI_SUB: \${{ matrix.part == 'upgrade' && 'ci2' || 'ci' }}" "$workflow" || fail_test 'the two servers must use different names'
+grep -qF 'run=$RUN_ID,part=$PART' "$workflow" || fail_test 'the cleanup must delete only the server of its own part'
+grep -qF "needs.openapi.outputs.depth == 'full'" "$workflow" || fail_test 'a failed full run must be reported'
 grep -q "ISSUE_LABEL: nightly-check" "$workflow" || fail_test 'a failed nightly run must report under the nightly-check label'
 grep -q 'depth=quick' "$repo/.github/workflows/server-release.yml" || fail_test 'server-release must dispatch the install check with depth=quick'
 
@@ -80,8 +88,8 @@ code=$(source <(sed -n '/^totp() {/,/^}/p' "$two_factor"); totp GEZDGNBVGY3TQOJQ
 [[ "$code" =~ ^[0-9]{6}$ ]] || fail_test 'totp must print six digits'
 
 # 4. A full run names its depth in the run title and refreshes the release summary when it ends (#2310).
-grep -q "^run-name: .*inputs.depth || 'quick'" "$workflow" || fail_test 'the run title must carry the depth'
+grep -q "^run-name: .*inputs.depth || .*'quick'" "$workflow" || fail_test 'the run title must carry the depth'
 grep -q 'release-summary.py --version "\$VERSION" --update-existing' "$workflow" || fail_test 'a full run must refresh the release summary'
-[[ $(sed -n '/^  update-release-summary:/,$p' "$workflow") == *"inputs.depth == 'full'"* ]] || fail_test 'only a full run refreshes the summary'
+[[ $(sed -n '/^  update-release-summary:/,$p' "$workflow") == *"outputs.depth == 'full'"* ]] || fail_test 'only a full run refreshes the summary'
 
 echo 'install-check-depth-test: ok'

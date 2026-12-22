@@ -13,7 +13,7 @@ set -euo pipefail
 echo "update $*" >> "$FAKE_LOG"
 while [[ $# -gt 0 ]]; do
   if [[ "$1" == "--version" ]]; then
-    echo "$2" > "$UPGRADE_VERSION_FILE"
+    echo "${2%-candidate}" > "$UPGRADE_VERSION_FILE"
     shift 2
   else
     shift
@@ -111,6 +111,13 @@ bash "$d/upgrade-test-server.sh" "0.2.200" >/dev/null
 grep -qx "update --version server-v0.2.200" "$FAKE_LOG" || { echo "FAIL: update.sh not called"; exit 1; }
 grep -qx "POST https://api.example.test/api/runners/r-1/upgrade" "$FAKE_LOG" || { echo "FAIL: runner upgrade not started"; exit 1; }
 ! grep -q "r-2" "$FAKE_LOG" || { echo "FAIL: offline runner should not be upgraded"; exit 1; }
+
+# 2b. A release that is not promoted yet installs its candidate at once.
+echo "server-v0.2.199" > "$t/version"
+: > "$FAKE_LOG"
+rm -f "$FAKE_POLL_COUNT"
+UPGRADE_CANDIDATE=true bash "$d/upgrade-test-server.sh" "0.2.200" >/dev/null
+grep -qx "update --version server-v0.2.200-candidate" "$FAKE_LOG" || { echo "FAIL: the candidate was not installed"; exit 1; }
 
 # 3. Already on version skips update.sh and exits 0 when runners are current.
 echo '[{"id":"r-1","name":"runner-01","status":"Online","upgradeAvailable":false}]' > "$FAKE_RUNNERS_JSON"
