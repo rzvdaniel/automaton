@@ -217,8 +217,8 @@ jobs:
       HEAD_COUNTER_TOKEN: ${{ secrets.HEAD_COUNTER_TOKEN }}
       # The shared wildcard from ci-certificate.yml: installs with --tls-mode custom, no Let's Encrypt request per run.
       # A scheduled run and tls=letsencrypt leave them empty: the install then asks Let's Encrypt (the default path).
-      CI_TLS_CERT: ${{ (github.event.schedule == '17 22 * * 0' || inputs.tls == 'letsencrypt') && '' || secrets.CI_TLS_CERT }}
-      CI_TLS_KEY: ${{ (github.event.schedule == '17 22 * * 0' || inputs.tls == 'letsencrypt') && '' || secrets.CI_TLS_KEY }}
+      CI_TLS_CERT: ${{ !(github.event.schedule == '17 22 * * 0' || inputs.tls == 'letsencrypt') && secrets.CI_TLS_CERT || '' }}
+      CI_TLS_KEY: ${{ !(github.event.schedule == '17 22 * * 0' || inputs.tls == 'letsencrypt') && secrets.CI_TLS_KEY || '' }}
       SERVER_TYPES: ${{ inputs.server_types || 'cx23 cpx12' }}
       LOCATIONS: ${{ inputs.locations || 'nbg1 fsn1 hel1' }}
       RUN_ID: ${{ github.run_id }}
