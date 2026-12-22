@@ -87,10 +87,13 @@ internal static class ApiApplicationPipelineExtensions
         app.MapFallbackToPage("/_Host");
     }
 
-    /// <summary>Any unmatched /api request, for every method, answers 404 with a JSON problem body instead of the Studio page.</summary>
-    internal static void MapApiNotFound(this IEndpointRouteBuilder routes) =>
+    /// <summary>Any unmatched /api request, for every method, answers 404 with a JSON problem body instead of the Studio page; an unmatched app tunnel address an empty 404.</summary>
+    internal static void MapApiNotFound(this IEndpointRouteBuilder routes)
+    {
+        routes.MapFallback("/runtime-tunnel/{**path}", () => Results.StatusCode(StatusCodes.Status404NotFound));
         routes.MapFallback("/api/{**path}", () =>
             Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Not found", detail: "No API endpoint matches this request."));
+    }
 
     /// <summary>
     /// Scanner paths such as /.git/config or /.env.bak answer an empty 404 instead of the Studio page. Only unmatched paths

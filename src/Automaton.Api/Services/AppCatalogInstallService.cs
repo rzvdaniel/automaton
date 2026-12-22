@@ -360,8 +360,10 @@ public sealed partial class AppCatalogInstallService(
                 rules.Add((Of(negation ? line[1..].Trim() : line), negation));
             }
         }
+        var neverStored = Of(".automaton/");
         return path =>
         {
+            if (neverStored.Match(path).HasMatches) return true;
             var skipped = false;
             foreach (var (matcher, negation) in rules)
                 if (matcher.Match(path).HasMatches) skipped = !negation;
