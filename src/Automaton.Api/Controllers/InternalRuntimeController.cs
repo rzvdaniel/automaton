@@ -1,3 +1,4 @@
+using Automaton.Api.Authentication;
 using Automaton.Api.Config;
 using Automaton.Api.Data;
 using Automaton.Api.Enums;
@@ -81,25 +82,13 @@ public class InternalRuntimeController : ControllerBase
             logger.LogDebug("Runtime auth failed for app {AppId}: invalid cookie.", appId);
             return SignInRequired(appId);
         }
+        if (validation.IsRenewalDue && IsPageLoad() && IsPlainNavigation()) return SignInRequired(appId);
 
         // Keyed by the cookie's hash, so one visitor's answer is never another's; only a full success is kept.
         var cacheKey = $"runtime-auth:{RuntimeAccessVersion.Current}:{appId:N}:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(cookie)))}";
         if (!cache.TryGetValue(cacheKey, out bool isAdministrator))
         {
-            var appExists = await dbContext.WebApps
-                .AnyAsync(a => a.Id == appId && a.AccessStatus == AppAccessStatuses.Active
-                    && a.DeletionClaimId == null, cancellationToken);
-            if (!appExists)
-            {
-                logger.LogDebug("Runtime auth failed for app {AppId}: app unavailable.", appId);
-                return Unauthorized();
-            }
-
-            if (!await authorizationService.CanUseAppRuntimeAsync(appId, validation.UserId, cancellationToken))
-            {
-                logger.LogDebug("Runtime auth forbidden for app {AppId} and user {UserId}.", appId, validation.UserId);
-                return StatusCode(StatusCodes.Status403Forbidden);
-            }
+            if (await DenyAsync(appId, validation, cancellationToken) is { } denied) return denied;
 
             isAdministrator = await authorizationService.IsSystemAdministratorAsync(validation.UserId, cancellationToken);
             cache.Set(cacheKey, isAdministrator, AuthCacheLifetime);
@@ -112,23 +101,57 @@ public class InternalRuntimeController : ControllerBase
         return NoContent();
     }
 
+    /// <summary>Null when the cookie's person may use the app now: still signed in to Studio, the app available and shared with them.</summary>
+    private async Task<IActionResult?> DenyAsync(Guid appId, RuntimeCookieValidationResult validation, CancellationToken cancellationToken)
+    {
+        if (validation.SessionId is { } sessionId && !await StudioSession.IsAliveAsync(dbContext, sessionId, validation.UserId, cancellationToken))
+        {
+            logger.LogDebug("Runtime auth failed for app {AppId}: the Studio sign-in ended.", appId);
+            return SignInRequired(appId);
+        }
+
+        var appExists = await dbContext.WebApps
+            .AnyAsync(a => a.Id == appId && a.AccessStatus == AppAccessStatuses.Active
+                && a.DeletionClaimId == null, cancellationToken);
+        if (!appExists)
+        {
+            logger.LogDebug("Runtime auth failed for app {AppId}: app unavailable.", appId);
+            return Unauthorized();
+        }
+
+        if (!await authorizationService.CanUseAppRuntimeAsync(appId, validation.UserId, cancellationToken))
+        {
+            logger.LogDebug("Runtime auth forbidden for app {AppId} and user {UserId}.", appId, validation.UserId);
+            return StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        return null;
+    }
+
     /// <summary>A browser opening a page goes to Studio to sign in and come back; anything else gets 401.</summary>
     private IActionResult SignInRequired(Guid appId)
     {
-        var method = Request.Headers["X-Forwarded-Method"].ToString();
-        var accept = Request.Headers.Accept.ToString();
         var uri = Request.Headers["X-Forwarded-Uri"].ToString();
-        // Traefik's own hop to the API strips X-Forwarded-Method/Uri on installations where the API is reached through
-        // the proxy again, so an absent method counts as GET and an absent URI sends the visitor to the app's start page.
-        var isPageLoad = (method.Length == 0 || string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase))
-            && accept.Contains("text/html", StringComparison.OrdinalIgnoreCase);
-        if (!isPageLoad) return Unauthorized();
+        if (!IsPageLoad()) return Unauthorized();
 
         var returnTo = uri.StartsWith('/') && !uri.StartsWith("//", StringComparison.Ordinal)
             && !uri.Any(character => character == '\\' || char.IsControl(character)) ? uri : "/";
         var studio = configurationService.WebsiteUrl.TrimEnd('/');
         return Redirect($"{studio}/apps/{appId}/launch?to={Uri.EscapeDataString(returnTo)}");
     }
+
+    // Traefik's own hop to the API strips X-Forwarded-Method/Uri on installations where the API is reached through
+    // the proxy again, so an absent method counts as GET and an absent URI sends the visitor to the app's start page.
+    private bool IsPageLoad()
+    {
+        var method = Request.Headers["X-Forwarded-Method"].ToString();
+        return (method.Length == 0 || string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase))
+            && Request.Headers.Accept.ToString().Contains("text/html", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // A form that is being sent would lose its data on the way through Studio; its method may have been stripped, its content type is not.
+    private bool IsPlainNavigation() =>
+        Request.Headers["Sec-Fetch-Mode"] == "navigate" && string.IsNullOrEmpty(Request.ContentType);
 
     private bool IsAuthorizedProxyRequest(string? providedValue)
     {

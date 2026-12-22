@@ -38,7 +38,7 @@ namespace Automaton.Api.Application.Queries.Handlers
 
             if (refreshToken == null)
             {
-                throw new AuthenticationException("Refresh token not found.");
+                throw new RefreshTokenReplacedException("Refresh token not found.");
             }
 
             refreshToken.ValidateRefreshToken();
@@ -50,11 +50,11 @@ namespace Automaton.Api.Application.Queries.Handlers
                 throw new AuthenticationException($"User: '{refreshToken.UserId}' not found.");
             }
 
-            var newRefreshToken = new RefreshToken(user.Id, request.RefreshTokenExpirationDays);
+            var newRefreshToken = new RefreshToken(user.Id, request.RefreshTokenExpirationDays, refreshToken.SessionId);
 
             await ReplaceRefreshTokenAsync(refreshToken, newRefreshToken, user.Id, cancellationToken);
 
-            var claims = PasswordChangeRequirement.ClaimsFor(user);
+            var claims = StudioSession.ClaimsFor(user, newRefreshToken);
             var roles = (await userManagerService.GetRoles(user.Id)).ToImmutableList();
             var userName = user.UserName
                 ?? throw new InvalidOperationException($"User {user.Id} has no username for token issuance.");
@@ -87,7 +87,7 @@ namespace Automaton.Api.Application.Queries.Handlers
                     ex,
                     "Concurrency issue refreshing token for user {UserId}. The token may have been already refreshed or revoked elsewhere.",
                     userId);
-                throw new AuthenticationException("Refresh token refresh operation failed. Please try again.", ex);
+                throw new RefreshTokenReplacedException("Refresh token refresh operation failed. Please try again.", ex);
             }
             catch
             {

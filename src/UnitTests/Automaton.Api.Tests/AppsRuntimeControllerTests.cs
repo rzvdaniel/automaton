@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Automaton.Api.Authentication;
 using Automaton.Api.Config;
 using Automaton.Api.Controllers;
 using Automaton.Api.Data;
@@ -26,6 +27,25 @@ public sealed class AppsRuntimeControllerTests
         var url = ok.Value!.GetType().GetProperty("runtimeUrl")!.GetValue(ok.Value) as string;
         Assert.That(url, Is.EqualTo($"https://app-{fixture.AppId:N}.apps.automaton.test/"));
         Assert.That(http.Response.Headers.SetCookie.ToString(), Does.Contain(RuntimeCookieConstants.GetCookieName(fixture.AppId)));
+    }
+
+    [TestCase(true, 30 * 24 * 60)]
+    [TestCase(false, 10)]
+    public async Task CreateRuntimeLaunch_LastsWithTheStudioSignIn_AndStaysShortWithoutOne(bool fromStudio, int minutes)
+    {
+        await using var dbContext = CreateDbContext();
+        var fixture = await AssignedRuntimeScenario.SeedAssignedAppAsync(dbContext);
+        var cookies = InternalRuntimeControllerTests.CreateRuntimeCookieService();
+        var (controller, http) = CreateController(dbContext, fixture.UserId, cookies: cookies);
+        var sessionId = Guid.NewGuid();
+        if (fromStudio) ((ClaimsIdentity)http.User.Identity!).AddClaim(new(StudioSession.ClaimType, sessionId.ToString("N")));
+
+        await controller.CreateRuntimeLaunch(fixture.AppId, CancellationToken.None);
+
+        var cookie = Microsoft.Net.Http.Headers.SetCookieHeaderValue.Parse(http.Response.Headers.SetCookie.ToString());
+        var read = cookies.ValidateRuntimeCookie(Uri.UnescapeDataString(cookie.Value.ToString()), fixture.AppId);
+        Assert.That(cookie.MaxAge!.Value.TotalMinutes, Is.EqualTo(minutes).Within(1));
+        Assert.That(read.SessionId, Is.EqualTo(fromStudio ? sessionId : null));
     }
 
     [Test]
@@ -87,7 +107,7 @@ public sealed class AppsRuntimeControllerTests
         new DbContextOptionsBuilder<ApplicationDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString("N")).Options);
 
     private static (AppsRuntimeController, DefaultHttpContext) CreateController(
-        ApplicationDbContext dbContext, Guid userId, AppFramingProbe? probe = null)
+        ApplicationDbContext dbContext, Guid userId, AppFramingProbe? probe = null, RuntimeCookieService? cookies = null)
     {
         var http = new DefaultHttpContext
         {
@@ -100,7 +120,7 @@ public sealed class AppsRuntimeControllerTests
         var controller = new AppsRuntimeController(
             UserAppsTestServices.CreateAppsService(dbContext, http),
             userContext,
-            InternalRuntimeControllerTests.CreateRuntimeCookieService(),
+            cookies ?? InternalRuntimeControllerTests.CreateRuntimeCookieService(),
             probe ?? Forbidding(dbContext),
             authorization,
             Options.Create(new PublishedAppsConfig { PublicBaseUrl = "https://apps.automaton.test" }))

@@ -2,8 +2,7 @@
  * Auth service for API calls
  * Connects to ASP.NET backend endpoints
  */
-import apiClient, { tokenStorage } from '@/shared/services/api/axios-instance'
-import axios from 'axios'
+import apiClient, { endSession, refreshSession, tokenStorage } from '@/shared/services/api/axios-instance'
 import type {
   LoginRequest,
   RegisterRequest,
@@ -18,10 +17,6 @@ import type {
 } from '../types/auth.types'
 
 class AuthService {
-  private getApiBaseUrl(): string {
-    return (import.meta.env.VITE_API_BASE_URL || window.location.origin).replace(/\/$/, '')
-  }
-
   /**
    * Login user with email and password
    * POST /api/Account/LoginUser
@@ -86,12 +81,8 @@ class AuthService {
    * POST /api/Token/RefreshAccessToken
    */
   async refreshToken(): Promise<JsonWebToken> {
-    const { data } = await apiClient.post<JsonWebToken>('/api/Token/RefreshAccessToken', {})
-
-    // Store access token in memory only. Refresh token is rotated in an HttpOnly cookie.
-    tokenStorage.setAccessToken(data.accessToken)
-
-    return data
+    // The access token stays in memory only. The refresh token is rotated in an HttpOnly cookie.
+    return (await refreshSession()) as JsonWebToken
   }
 
   /**
@@ -112,7 +103,7 @@ class AuthService {
    */
   async logout(): Promise<void> {
     try {
-      await axios.post(`${this.getApiBaseUrl()}/api/Token/Logout`, {}, { withCredentials: true })
+      await endSession()
     } catch {
       // Best effort - still clear local auth state even if revocation request fails.
     }

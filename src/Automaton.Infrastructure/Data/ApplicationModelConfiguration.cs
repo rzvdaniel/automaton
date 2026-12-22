@@ -204,6 +204,7 @@ internal static class ApplicationModelConfiguration
                     .ValueGeneratedOnAdd()
                     .HasDefaultValueSql("CURRENT_TIMESTAMP");
                 entity.Property(s => s.Expires).IsRequired();
+                entity.HasIndex(s => s.SessionId);
             });
     }
 

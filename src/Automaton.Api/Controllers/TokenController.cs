@@ -1,3 +1,4 @@
+using Automaton.Api.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -39,6 +40,11 @@ public class TokenController : BaseController
             jwt.RefreshToken = string.Empty;
 
             return Ok(jwt);
+        }
+        catch (RefreshTokenReplacedException)
+        {
+            // The browser may already hold the cookie another tab has just received, and clearing it would sign out every tab.
+            return Unauthorized();
         }
         catch (AuthenticationException)
         {
