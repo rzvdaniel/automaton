@@ -97,6 +97,7 @@ public sealed class ApiRouteAuthorizationTests
         "ANY / - Studio page shell, serves the sign-in page",
         // unmatched paths
         "ANY /api/{**path} - answers 404 for an unknown /api route; no data",
+        "ANY /runtime-tunnel/{**path} - answers an empty 404 for a malformed app address",
         "ANY /{**path:regex(^(.*/)?\\.(?!well-known(/|$)).*$)} - answers an empty 404 for scanner paths",
     ];
 

@@ -189,6 +189,14 @@ public class AppCatalogUpdateTests
     }
 
     [Test]
+    public void IsEdited_IgnoresAutomatonFoldersAtAnyDepth()
+    {
+        var original = new[] { ("automaton.json", "{}"), (".automatonignore", "!deploy/.automaton/\n"), (".automaton/a.json", "x"), ("deploy/.automaton/environment.json", "x"), ("deploy/run.sh", "x") };
+        Assert.That(AppCatalogUpdateService.IsEdited(Archive(original), Source, Folder(("automaton.json", "{}"), (".automatonignore", ""), ("deploy/run.sh", "x"))), Is.False);
+        Assert.That(AppCatalogUpdateService.IsEdited(Archive(original), Source, Folder(("automaton.json", "{}"), (".automatonignore", ""))), Is.True);
+    }
+
+    [Test]
     public void IsEdited_CountsAMissingFileThatANegatedIgnoreLineKeeps()
     {
         var original = new[] { ("automaton.json", "{}"), (".automatonignore", "src/\n!src/server.js\n"), ("src/server.js", "x"), ("src/other.js", "y") };

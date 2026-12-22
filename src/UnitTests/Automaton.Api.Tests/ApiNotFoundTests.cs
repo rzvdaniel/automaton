@@ -72,7 +72,8 @@ public sealed class ApiNotFoundTests
     [TestCase("/.env")]
     [TestCase("/.env.bak")]
     [TestCase("/app/.aws/credentials")]
-    public async Task DotfilePath_Answers404WithEmptyBody(string path)
+    [TestCase("/runtime-tunnel/apps/path/targets/deploymentTargetId/path")]
+    public async Task DotfileOrTunnelPath_Answers404WithEmptyBody(string path)
     {
         var response = await client.GetAsync(path);
 
