@@ -54,8 +54,6 @@ public sealed class ApiKeyAuthenticationHandlerTests
     [TestCase(ApiKeyScope.Developer, ApiKeySource.McpConnector, "/mcp", false)]
     [TestCase(ApiKeyScope.FullAccess, ApiKeySource.Manual, "/api/apps", false)]
     [TestCase(ApiKeyScope.Developer, ApiKeySource.Manual, "/api/runner-executions/configuration", false)]
-    [TestCase(ApiKeyScope.Runner, ApiKeySource.RunnerProvisioning, "/api/apps", false)]
-    [TestCase(ApiKeyScope.Runner, ApiKeySource.RunnerProvisioning, "/api/apps/6b7b591e-6283-453a-a24c-dcdb6d582b73/secrets/NAME", false)]
     [TestCase(ApiKeyScope.Runner, ApiKeySource.RunnerProvisioning, "/api/runner-executions/configuration", true)]
     [TestCase(ApiKeyScope.Runner, ApiKeySource.RunnerProvisioning, "/api/workflow/hub", true)]
     public async Task ADisabledPersonsKey_IsRefusedUntilTheyAreEnabled_ExceptOnRunnerRoutes(ApiKeyScope scope, ApiKeySource source, string path, bool worksWhileDisabled)
@@ -67,6 +65,17 @@ public sealed class ApiKeyAuthenticationHandlerTests
 
         await setup.LockOwnerAsync(null);
         Assert.That((await setup.AuthenticateAsync(path)).Succeeded, Is.True);
+    }
+
+    [TestCase("User")]
+    [TestCase("SysAdmin")]
+    public async Task ARunnerKey_CannotReachItsOwnersApps(string role)
+    {
+        await using var setup = await AuthenticationSetup.CreateAsync(role, ApiKeyScope.Runner, source: ApiKeySource.RunnerProvisioning);
+
+        Assert.That((await setup.AuthenticateAsync("/api/apps")).Succeeded, Is.False);
+        Assert.That((await setup.AuthenticateAsync("/api/apps/6b7b591e-6283-453a-a24c-dcdb6d582b73/secrets/NAME")).Succeeded, Is.False);
+        Assert.That((await setup.AuthenticateAsync("/api/runner-executions/configuration")).Succeeded, Is.True);
     }
 
     [TestCase("GET", "/api/runner-runtime/apps/6b7b591e-6283-453a-a24c-dcdb6d582b73/targets/6b7b591e-6283-453a-a24c-dcdb6d582b73/secrets", true)]
