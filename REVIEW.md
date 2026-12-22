@@ -44,7 +44,10 @@ You post nothing yourself: findings go into the result JSON the finish script re
   name them all in one finding.
 - Needless code (a helper, option, setting or layer the task does not need) is Important when it adds something public
   (an endpoint, a setting, a CLI flag), otherwise a Nit.
-- Drop style, formatting, naming taste and anything CI already reports (analyzers, type-check, CodeQL).
+- Code comments are not recommended; one may stay only when it explains something non-obvious that the code cannot show.
+  Name every added comment that restates the code: a Nit outside the limit of three, Important when there are more than
+  three. A `Comments:` line in the description does not excuse them; ask for removal, never for that line.
+- Drop other style, formatting, naming taste and anything CI already reports (analyzers, type-check, CodeQL).
 - Start with the counts. Say plainly when nothing needs fixing.
 
 ## Skip
