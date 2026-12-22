@@ -92,7 +92,7 @@ public sealed partial class AppCatalogInstallService(
     {
         if (response.StatusCode == System.Net.HttpStatusCode.NotFound) throw new GitRepositoryNotFoundException(NotFoundMessage);
         if ((int)response.StatusCode is 403 or 429 or >= 500)
-            throw new ArgumentException($"GitHub did not answer the question (status {(int)response.StatusCode}, perhaps its hourly limit). Try again later.");
+            throw new ArgumentException($"GitHub did not answer the question (status {(int)response.StatusCode}, perhaps its hourly limit, or a token without permission for this repository). Try again later, or check the token.");
         if (!response.IsSuccessStatusCode) throw new ArgumentException(NotFoundMessage);
     }
 

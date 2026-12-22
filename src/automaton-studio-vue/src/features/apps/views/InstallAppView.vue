@@ -392,7 +392,7 @@ const scheduleSummary = (item: { cron?: string | null; timeZone?: string | null;
             <dl v-if="source.git" class="install-source">
               <div v-if="docsUrl" class="kv first"><dt>Docs</dt><dd><a :href="docsUrl" target="_blank" rel="noopener" data-testid="install-docs-about">{{ docsAboutLabel }}</a></dd></div>
               <div class="kv" :class="{ first: !docsUrl }"><dt>Source</dt><dd><a :href="`https://github.com/${source.git.repo}`" target="_blank" rel="noopener">{{ source.git.repo }}</a><template v-if="source.git.folder"> / {{ source.git.folder }}</template></dd></div>
-              <div v-if="gitSource?.tokenSecret" class="kv"><dt>Private</dt><dd data-testid="install-private">Read with your saved <code>{{ gitSource.tokenSecret }}</code>, which is also saved with the app for updates</dd></div>
+              <div v-if="gitSource?.tokenSecret" class="kv"><dt>Private</dt><dd data-testid="install-private">If GitHub asks for it, read with your saved <code>{{ gitSource.tokenSecret }}</code>, which is then also saved with the app for updates</dd></div>
               <div class="kv"><dt>Pinned commit</dt><dd><a :href="`https://github.com/${source.git.repo}/tree/${source.git.commit}/${source.git.folder}`" target="_blank" rel="noopener"><code>{{ source.git.commit.slice(0, 12) }}</code></a></dd></div>
               <div class="kv"><dt>Permissions</dt><dd>{{ permissions.length ? `${permissions.length} requested` : 'None requested' }}</dd></div>
             </dl>
