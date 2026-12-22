@@ -112,7 +112,6 @@ grep -qx "update --version server-v0.2.200" "$FAKE_LOG" || { echo "FAIL: update.
 grep -qx "POST https://api.example.test/api/runners/r-1/upgrade" "$FAKE_LOG" || { echo "FAIL: runner upgrade not started"; exit 1; }
 ! grep -q "r-2" "$FAKE_LOG" || { echo "FAIL: offline runner should not be upgraded"; exit 1; }
 
-# 2b. A release that is not promoted yet installs its candidate at once.
 echo "server-v0.2.199" > "$t/version"
 : > "$FAKE_LOG"
 rm -f "$FAKE_POLL_COUNT"

@@ -476,7 +476,6 @@ else
     first_installer=$(curl -fsSL "https://github.com/rzvdaniel/automaton/releases/download/$tag/install-automaton.sh" || true)
 fi
 if [[ -n "${CI_TLS_CERT:-}" && -n "${CI_TLS_KEY:-}" && "$first_installer" == *--cert-file* ]]; then
-    # Runs wait for each other; the two servers of one run use different names (CI_SUB).
     domain="${CI_SUB:-ci}.$zone_name"
     tls_args='--tls-mode custom --cert-file /root/ci-cert.pem --key-file /root/ci-key.pem'
     # The certificate is for this throwaway server only; user data of a server in the CI project dies with it.
