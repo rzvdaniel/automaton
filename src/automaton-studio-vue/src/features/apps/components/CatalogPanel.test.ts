@@ -152,10 +152,23 @@ describe('CatalogPanel', () => {
     return wrapper
   }
 
-  it('reads a private repository with the saved token, only after reading it without one failed', async () => {
+  const gitFailure = (status: number) => Object.assign(new Error('failed'), { isAxiosError: true, response: { status, data: { message: `answer ${status}` } } })
+
+  it('does not try the saved token when GitHub gave no answer', async () => {
     resolveGitUrl.mockReset()
     push.mockClear()
-    resolveGitUrl.mockRejectedValueOnce(new Error('not found')).mockResolvedValueOnce({ repo: 'o/priv', folder: '', commit: 'a'.repeat(40) })
+    resolveGitUrl.mockRejectedValue(gitFailure(400))
+    listSecrets.mockResolvedValue([{ name: 'GIT_ACCESS_TOKEN' }])
+    const wrapper = await submitAddress('https://github.com/o/pub')
+    expect(resolveGitUrl).toHaveBeenCalledTimes(1)
+    expect(push).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('reads a private repository with the saved token, only after GitHub did not find it without one', async () => {
+    resolveGitUrl.mockReset()
+    push.mockClear()
+    resolveGitUrl.mockRejectedValueOnce(gitFailure(404)).mockResolvedValueOnce({ repo: 'o/priv', folder: '', commit: 'a'.repeat(40) })
     listSecrets.mockResolvedValue([{ name: 'GIT_ACCESS_TOKEN' }])
     const wrapper = await submitAddress('https://github.com/o/priv')
     expect(resolveGitUrl.mock.calls).toEqual([['https://github.com/o/priv'], ['https://github.com/o/priv', 'GIT_ACCESS_TOKEN']])
@@ -166,11 +179,11 @@ describe('CatalogPanel', () => {
   it('shows the first error when no token is saved', async () => {
     resolveGitUrl.mockReset()
     push.mockClear()
-    resolveGitUrl.mockRejectedValue(new Error('not found'))
+    resolveGitUrl.mockRejectedValue(gitFailure(404))
     listSecrets.mockResolvedValue([{ name: 'OTHER' }])
     const wrapper = await submitAddress('https://github.com/o/priv')
     expect(resolveGitUrl).toHaveBeenCalledTimes(1)
-    expect(document.body.textContent).toContain('That address could not be used.')
+    expect(document.body.textContent).toContain('answer 404')
     expect(push).not.toHaveBeenCalled()
     wrapper.unmount()
   })

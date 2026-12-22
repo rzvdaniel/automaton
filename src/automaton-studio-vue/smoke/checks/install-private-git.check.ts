@@ -12,7 +12,7 @@ test('Install window reads a private repository with the saved token', async ({ 
   await page.route('**/api/user/secrets', (route) => route.fulfill({ json: [{ name: 'GIT_ACCESS_TOKEN', version: 1, updatedAtUtc: '2026-12-22T00:00:00Z' }] }))
   await page.route('**/api/catalog/resolve*', (route) => new URL(route.request().url()).searchParams.get('tokenSecret')
     ? route.fulfill({ json: { repo: 'acme/private-game', folder: '', commit } })
-    : route.fulfill({ status: 400, json: { message: 'not found' } }))
+    : route.fulfill({ status: 404, json: { message: 'not found' } }))
   await page.route('**/api/catalog/install-source*', (route) => route.fulfill({ json: { name: 'Private game', summary: 'An example', repo: 'acme/private-game', folder: '', commit, application: {} } }))
   await goTo(page, '/apps/catalog')
   mkdirSync(dir, { recursive: true })

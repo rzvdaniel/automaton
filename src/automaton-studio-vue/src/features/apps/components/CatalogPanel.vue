@@ -162,11 +162,12 @@ watch(query, () => load())
 watch(() => route.query.q, (q) => { search.value = one(q) })
 onBeforeUnmount(() => clearTimeout(searchTimer))
 
-/** Tries without a token first, so a public repository never gets one saved with its app. */
+/** Uses the saved token only when GitHub does not find the repository without it, so a public repository never gets one saved with its app. */
 async function resolveGit(url: string) {
   try {
     return { source: await appsService.resolveGitUrl(url), isPrivate: false }
   } catch (failure) {
+    if (!isAxiosError(failure) || failure.response?.status !== 404) throw failure
     const saved = await personalSecretsService.list().catch(() => [])
     if (!saved.some((secret) => secret.name === GIT_TOKEN_SECRET)) throw failure
     return { source: await appsService.resolveGitUrl(url, GIT_TOKEN_SECRET), isPrivate: true }

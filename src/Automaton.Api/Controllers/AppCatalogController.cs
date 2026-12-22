@@ -21,6 +21,7 @@ public class CatalogController(AppCatalogService catalog, AppCatalogInstallServi
     public async Task<ActionResult<GitAppSource>> Resolve([FromQuery] string url, [FromQuery] string? tokenSecret, CancellationToken cancellationToken)
     {
         try { return Ok(await installer.ResolveUrlAsync(url, cancellationToken, TokenHeader() ?? await installer.PersonalTokenAsync(tokenSecret, cancellationToken))); }
+        catch (GitRepositoryNotFoundException exception) { return NotFound(new { message = exception.Message }); }
         catch (ArgumentException exception) { return BadRequest(new { message = exception.Message }); }
     }
 
