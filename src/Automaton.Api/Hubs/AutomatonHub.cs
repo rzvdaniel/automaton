@@ -27,25 +27,19 @@ public class AutomatonHub : Hub
     private const string RunnerContainerHealthHeader = "RunnerContainerHealth";
 
     private readonly RunnerService runnerService;
-    private readonly AppsService appsService;
     private readonly ApiInstanceIdentityService apiInstanceIdentityService;
     private readonly ILogger<AutomatonHub> logger;
-    private readonly IAppDeploymentTargetResolver deploymentTargetResolver;
     private readonly RunnerExecutionIdentityService runnerIdentity;
 
     public AutomatonHub(
         RunnerService runnerService,
-        AppsService appsService,
         ApiInstanceIdentityService apiInstanceIdentityService,
         ILogger<AutomatonHub> logger,
-        IAppDeploymentTargetResolver deploymentTargetResolver,
         RunnerExecutionIdentityService runnerIdentity)
     {
         this.runnerService = runnerService;
-        this.appsService = appsService;
         this.apiInstanceIdentityService = apiInstanceIdentityService;
         this.logger = logger;
-        this.deploymentTargetResolver = deploymentTargetResolver;
         this.runnerIdentity = runnerIdentity;
     }
 
@@ -113,47 +107,6 @@ public class AutomatonHub : Hub
 
         await base.OnDisconnectedAsync(exception);
     }
-
-    public async Task JoinAppRuntimeLogs(Guid appId, Guid deploymentTargetId)
-    {
-        if (GetRunnerOrNull() != null || Context.User?.FindFirst("api_key_scope")?.Value == nameof(Automaton.Core.Enums.ApiKeyScope.Runner))
-        {
-            throw new HubException("Runner connections cannot subscribe to app runtime logs.");
-        }
-
-        var userId = GetUserId();
-        var app = await appsService.GetAccessibleAppInfoByIdAsync(appId, userId, CancellationToken.None);
-        if (app == null)
-        {
-            throw new HubException("App not found or access denied.");
-        }
-
-        var target = await deploymentTargetResolver.ResolveByIdAsync(
-            appId,
-            deploymentTargetId,
-            userId,
-            Context.ConnectionAborted);
-        await Groups.AddToGroupAsync(
-            Context.ConnectionId,
-            GetAppRuntimeLogsGroupName(appId, target.Id));
-    }
-
-    public async Task LeaveAppRuntimeLogs(Guid appId, Guid deploymentTargetId)
-    {
-        var target = await deploymentTargetResolver.ResolveByIdAsync(
-            appId,
-            deploymentTargetId,
-            GetUserId(),
-            Context.ConnectionAborted);
-        await Groups.RemoveFromGroupAsync(
-            Context.ConnectionId,
-            GetAppRuntimeLogsGroupName(appId, target.Id));
-    }
-
-    public static string GetAppRuntimeLogsGroupName(
-        Guid appId,
-        Guid deploymentTargetId)
-        => $"app-runtime-logs:{appId:D}:{deploymentTargetId:D}";
 
     /// <summary>
     /// Runner → API: where the reverse proxy can reach this Runner's runtime gateway, and the secret it must send (#1181).

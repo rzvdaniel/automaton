@@ -27,6 +27,7 @@ import type {
   AppSharing,
   AppPauseState,
   AppDiskUsage,
+  AppOutput,
   MyTeam,
   SharingAudience,
   ExportAppResponse,
@@ -343,6 +344,11 @@ class AppsService {
   async getDisk(id: string): Promise<AppDiskUsage | null> {
     const response = await apiClient.get<AppDiskUsage | ''>(`/api/apps/${id}/disk`)
     return response.status === 204 || !response.data ? null : response.data
+  }
+
+  /** GET /api/apps/{id}/output */
+  async getOutput(id: string): Promise<AppOutput> {
+    return (await apiClient.get<AppOutput>(`/api/apps/${id}/output`)).data
   }
 
   /** The app's own domains. GET /api/apps/{id}/domains */

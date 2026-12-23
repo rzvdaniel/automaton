@@ -100,9 +100,10 @@ public sealed class AppMcpReaderTests
         await db.SaveChangesAsync();
         var apps = AppAuthorizationTestServiceFactory.CreateAppsService(db, ownerId, tempRoot.Path, out var storage);
         var users = AppAuthorizationTestData.CreateUserContextService(ownerId);
+        var authorization = new ResourceAuthorizationService(db, users);
         var runner = new FakeRunner(runnerId);
         var reader = new AppMcpReader(apps, AppAuthorizationActionExecutionTestFactory.Create(db, ownerId), new NoEvents(),
-            db, new ResourceAuthorizationService(db, users), users, storage, null, runner);
+            db, authorization, users, storage, null, new AppOutputReader(db, authorization, users, runner));
 
         var json = System.Text.Json.JsonSerializer.Serialize(await reader.LogsAsync(appId, null, 50, default));
 

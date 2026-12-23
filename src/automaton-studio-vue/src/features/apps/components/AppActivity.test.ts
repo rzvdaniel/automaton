@@ -5,11 +5,12 @@ import PrimeVue from 'primevue/config'
 import ToastService from 'primevue/toastservice'
 import AppActivity from './AppActivity.vue'
 import { actionSchedulesService } from '../services/action-schedules.service'
+import { appsService } from '../services/apps.service'
 
 vi.mock('@/shared/services/api/application-events.service', () => ({
   applicationEventsService: { getEvents: vi.fn().mockResolvedValue({ items: [] }) },
 }))
-vi.mock('../services/apps.service', () => ({ appsService: { listSecretHistory: vi.fn().mockResolvedValue([]) } }))
+vi.mock('../services/apps.service', () => ({ appsService: { listSecretHistory: vi.fn().mockResolvedValue([]), getOutput: vi.fn() } }))
 vi.mock('../services/action-schedules.service', () => ({
   actionSchedulesService: { getLogs: vi.fn(), getResult: vi.fn() },
 }))
@@ -24,7 +25,7 @@ describe('AppActivity run output', () => {
     vi.mocked(actionSchedulesService.getLogs).mockResolvedValue([] as never)
     vi.mocked(actionSchedulesService.getResult).mockResolvedValue(null as never)
     const wrapper = mount(AppActivity, {
-      props: { appId: 'a', executions: runs, liveOutputAvailable: false, liveLogs: [] },
+      props: { appId: 'a', executions: runs, liveOutputAvailable: false },
       global: { plugins: [PrimeVue, ToastService] },
     })
     await flushPromises()
@@ -55,7 +56,7 @@ describe('AppActivity copy for AI', () => {
     vi.mocked(actionSchedulesService.getLogs).mockResolvedValue({ available: true, content: 'step 1\nTOKEN=abc12345' } as never)
     vi.mocked(actionSchedulesService.getResult).mockResolvedValue(null as never)
     const wrapper = mount(AppActivity, {
-      props: { appId: 'a', appName: 'Home', version: 'abc1234', executions: runs, liveOutputAvailable: false, liveLogs: [] },
+      props: { appId: 'a', appName: 'Home', version: 'abc1234', executions: runs, liveOutputAvailable: false },
       global: { plugins: [PrimeVue, ToastService] },
     })
     await flushPromises()
@@ -69,5 +70,45 @@ describe('AppActivity copy for AI', () => {
     expect(text).toContain('step 1')
     expect(text).not.toContain('abc12345')
     expect(wrapper.find('[data-testid="run-output-box"]').exists()).toBe(false)
+  })
+})
+
+describe('AppActivity live output', () => {
+  const open = async () => {
+    const wrapper = mount(AppActivity, {
+      props: { appId: 'a', executions: [], liveOutputAvailable: true },
+      global: { plugins: [PrimeVue, ToastService], stubs: { teleport: true } },
+    })
+    await flushPromises()
+    await wrapper.get('[data-testid="live-output"]').trigger('click')
+    await flushPromises()
+    return wrapper
+  }
+  const text = (wrapper: Awaited<ReturnType<typeof open>>) => wrapper.get('[data-testid="live-output-text"]').text()
+
+  it('shows what the app printed before the page was opened, and Refresh shows newer lines', async () => {
+    vi.mocked(appsService.getOutput)
+      .mockResolvedValueOnce({ available: true, lines: ['started'], message: null })
+      .mockResolvedValueOnce({ available: true, lines: ['started', 'later'], message: null })
+    const wrapper = await open()
+    expect(text(wrapper)).toBe('started')
+
+    await wrapper.get('[data-testid="live-output-refresh"]').trigger('click')
+    await flushPromises()
+    expect(text(wrapper)).toBe('started\nlater')
+  })
+
+  it('says why there is nothing to show', async () => {
+    vi.mocked(appsService.getOutput)
+      .mockResolvedValueOnce({ available: true, lines: [], message: null })
+      .mockResolvedValueOnce({ available: false, lines: [], message: 'The app is not running.' })
+      .mockRejectedValueOnce(new Error('offline'))
+    const wrapper = await open()
+    expect(text(wrapper)).toBe('The app has printed nothing yet.')
+    for (const expected of ['The app is not running.', 'could not be loaded']) {
+      await wrapper.get('[data-testid="live-output-refresh"]').trigger('click')
+      await flushPromises()
+      expect(text(wrapper)).toContain(expected)
+    }
   })
 })

@@ -674,6 +674,7 @@ internal static class ApiAppExecutionRegistration
         services.Configure<HostOptions>(o => o.BackgroundServiceExceptionBehavior = BackgroundServiceExceptionBehavior.Ignore);
         services.AddHostedService(sp => sp.GetRequiredService<DeploymentOperationDispatcher>());
         services.AddScoped<AppActionExecutionService>();
+        services.AddScoped<AppOutputReader>();
         services.AddScoped<Automaton.Api.Mcp.AppMcpReader>();
         services.AddScoped<Automaton.Api.Mcp.AppMcpManager>();
         services.AddMcpServer().WithHttpTransport(options => options.Stateless = true).WithTools<Automaton.Api.Mcp.AppMcpTools>().WithTools<Automaton.Api.Mcp.AppMcpManageTools>();

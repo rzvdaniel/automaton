@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import PrimeVue from 'primevue/config'
@@ -9,13 +9,15 @@ import AppEditorView from './AppEditorView.vue'
 import { appsService } from '../services/apps.service'
 import type { AppDeploymentTarget } from '../types/apps.types'
 import AppOverview from '../components/AppOverview.vue'
+import AppActivity from '../components/AppActivity.vue'
 
 vi.mock('primevue/useconfirm', () => ({
   useConfirm: () => ({ require: (options: { accept?: () => void }) => options.accept?.() }),
 }))
 
+const routeQuery = vi.hoisted((): Record<string, string> => ({}))
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ params: { id: 'app-1' }, query: {} }),
+  useRoute: () => ({ params: { id: 'app-1' }, query: routeQuery }),
   useRouter: () => ({ replace: vi.fn().mockResolvedValue(undefined), push: vi.fn().mockResolvedValue(undefined) }),
 }))
 
@@ -69,14 +71,6 @@ vi.mock('../services/action-schedules.service', () => ({
   actionSchedulesService: {
     listActions: vi.fn().mockResolvedValue([]),
     listSchedules: vi.fn().mockResolvedValue([]),
-  },
-}))
-
-vi.mock('../services/backend-runtime-log-client', () => ({
-  backendRuntimeLogClient: {
-    onLog: () => () => {},
-    subscribe: vi.fn().mockResolvedValue(undefined),
-    unsubscribe: vi.fn().mockResolvedValue(undefined),
   },
 }))
 
@@ -208,5 +202,33 @@ describe('AppEditorView shows deploying and deleting as they happen (#2400)', ()
     expect(wrapper.get('[data-testid="app-health"]').text()).toBe('healthy')
     expect(wrapper.get('[data-testid="more-actions"]').attributes('disabled')).toBeUndefined()
     wrapper.unmount()
+  })
+})
+
+describe('AppEditorView live output (#2591)', () => {
+  const mountActivity = async () => {
+    setActivePinia(createPinia())
+    const wrapper = mount(AppEditorView, { global: { plugins: [PrimeVue, ToastService, ConfirmationService], stubs: { RouterLink: true, AppActivity: true } } })
+    await flushPromises()
+    return wrapper.getComponent(AppActivity)
+  }
+
+  beforeEach(() => { routeQuery.view = 'activity' })
+  afterEach(() => {
+    delete routeQuery.view
+    vi.unstubAllGlobals()
+  })
+
+  it('offers it on a running app without opening a live connection', async () => {
+    const connect = vi.fn()
+    for (const name of ['WebSocket', 'EventSource', 'fetch']) vi.stubGlobal(name, connect)
+    expect((await mountActivity()).props('liveOutputAvailable')).toBe(true)
+    expect(connect).not.toHaveBeenCalled()
+  })
+
+  it('hides it from someone who does not manage the app', async () => {
+    const original = await appsService.get('app-1')
+    vi.mocked(appsService.get).mockResolvedValueOnce({ ...original, canUpdate: false })
+    expect((await mountActivity()).props('liveOutputAvailable')).toBe(false)
   })
 })

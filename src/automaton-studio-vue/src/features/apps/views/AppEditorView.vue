@@ -31,7 +31,6 @@ import {
 } from '../app-navigation'
 import { actionSchedulesService, type ActionModule, type ActionSchedule } from '../services/action-schedules.service'
 import { appsService, type AppActionExecution } from '../services/apps.service'
-import { backendRuntimeLogClient } from '../services/backend-runtime-log-client'
 import { useAppEditorStore } from '../stores/app-editor.store'
 import type { AppDeploymentTarget, AppSharing } from '../types/apps.types'
 import { getLiveTarget } from '../utils/deployment-target-actions'
@@ -114,7 +113,6 @@ const savedSecretCount = ref(0)
 const starting = ref(false)
 const activityRefresh = ref(0)
 let poll: ReturnType<typeof setInterval> | null = null
-let unsubscribeBackendRuntimeLogs: (() => void) | null = null
 
 const app = computed(() => editorStore.currentApp)
 const canManage = computed(() => app.value?.canUpdate !== false)
@@ -253,9 +251,7 @@ const runMenu = computed(() => actions.value.map((action) => ({
   label: action.name || action.key,
   command: () => void runNow(action.key),
 })))
-const liveOutputAvailable = computed(() => kind.value !== 'tool' && editorStore.applicationState.status === 'running')
-const runtimeLogs = computed(() => editorStore.consoleEntries.filter((entry) =>
-  entry.type === 'runtime-log' && entry.deploymentTargetId === liveTarget.value?.id))
+const liveOutputAvailable = computed(() => canManage.value && kind.value !== 'tool' && editorStore.applicationState.status === 'running')
 
 function openApp() {
   if (openAppUrl.value) window.open(openAppUrl.value, '_blank', 'noopener')
@@ -279,13 +275,6 @@ onMounted(async () => {
   // ?share=1 (and the old ?view=publishing) open the Share dialog.
   const wantsShare = route.query.share === '1' || route.query.view === 'publishing'
   await router.replace({ query: withoutAuthoringQuery(route.query) })
-
-  unsubscribeBackendRuntimeLogs = backendRuntimeLogClient.onLog((event) => {
-    if (event.appId !== appId.value) return
-    if (liveTarget.value && event.deploymentTargetId !== liveTarget.value.id) return
-    editorStore.addBackendRuntimeLogEntry(event)
-  })
-
 
   try {
     await editorStore.loadApp(appId.value)
@@ -315,8 +304,6 @@ onUnmounted(() => {
   document.querySelector('.app-main')?.classList.remove('app-main--fullscreen')
   if (poll) clearInterval(poll)
   if (deployPoll) clearInterval(deployPoll)
-  void backendRuntimeLogClient.unsubscribe(appId.value)
-  unsubscribeBackendRuntimeLogs?.()
   editorStore.reset()
 })
 
@@ -389,17 +376,7 @@ async function refreshTargets() {
 
 async function handleTargetsChanged(targets: AppDeploymentTarget[]) {
   deploymentTargets.value = targets
-  const live = getLiveTarget(targets)
-  editorStore.setDefaultTarget(live)
-  if (!live?.runner) {
-    await backendRuntimeLogClient.unsubscribe(appId.value).catch(() => undefined)
-    return
-  }
-  try {
-    await backendRuntimeLogClient.subscribe(live.appId, live.id)
-  } catch {
-    // Live output is optional; the rest of the page works without it.
-  }
+  editorStore.setDefaultTarget(getLiveTarget(targets))
 }
 
 async function loadSecretCount() {
@@ -537,7 +514,6 @@ async function handleSharingChanged() {
           :app-id="app.id"
           :executions="executions"
           :live-output-available="liveOutputAvailable"
-          :live-logs="runtimeLogs"
           :refresh-key="activityRefresh"
           :deploy-target="kind === 'tool' ? null : liveTarget"
           :setting-names="(app.application?.settings ?? []).map((item) => item.name)"
