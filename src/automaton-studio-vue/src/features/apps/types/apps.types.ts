@@ -681,6 +681,12 @@ export interface AppDiskUsage {
   hostDiskAvailableBytes?: number | null
 }
 
+export interface AppOutput {
+  available: boolean
+  lines: string[]
+  message: string | null
+}
+
 /** The answer to pausing or resuming an app. */
 export interface AppPauseState {
   appId: string

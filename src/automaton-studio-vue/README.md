@@ -70,7 +70,7 @@ src/
 ├── shared/                # Shared utilities
 │   ├── components/        # Reusable components (AI, layout, UI)
 │   ├── composables/       # Vue composables (AI, theme, etc.)
-│   ├── services/          # API services (HTTP, AI, SignalR)
+│   ├── services/          # API services (HTTP, AI)
 │   ├── stores/            # Pinia stores
 │   ├── types/             # TypeScript types
 │   └── utils/             # Helper functions

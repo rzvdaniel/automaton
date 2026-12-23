@@ -4,17 +4,14 @@ using Automaton.Api.Authentication;
 using Automaton.Api.Controllers;
 using Automaton.Api.Data;
 using Automaton.Api.Entities;
-using Automaton.Api.Hubs;
 using Automaton.Api.Models;
 using Automaton.Api.Services;
 using Automaton.Api.Services.Interfaces;
 using Automaton.Core.Enums;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -106,27 +103,6 @@ public sealed class ApiKeyAuthenticationHandlerTests
         await setup.LockOwnerAsync(DateTimeOffset.MaxValue);
 
         Assert.That(await setup.ValidateAsync(), Is.TypeOf(whileDisabled));
-    }
-
-    [Test]
-    public void ARunnerKey_WithoutRunnerHeaders_CannotFollowAppLogs()
-    {
-        var hub = new AutomatonHub(null!, null!, null!, NullLogger<AutomatonHub>.Instance, null!, null!) { Context = new RunnerKeyConnection() };
-
-        var refused = Assert.ThrowsAsync<HubException>(() => hub.JoinAppRuntimeLogs(Guid.NewGuid(), Guid.NewGuid()));
-
-        Assert.That(refused!.Message, Does.StartWith("Runner connections cannot"));
-    }
-
-    private sealed class RunnerKeyConnection : HubCallerContext
-    {
-        public override string ConnectionId => "connection";
-        public override string? UserIdentifier => null;
-        public override ClaimsPrincipal User { get; } = new(new ClaimsIdentity([new Claim("api_key_scope", nameof(ApiKeyScope.Runner))], "ApiKey"));
-        public override IDictionary<object, object?> Items { get; } = new Dictionary<object, object?>();
-        public override IFeatureCollection Features { get; } = new FeatureCollection();
-        public override CancellationToken ConnectionAborted => default;
-        public override void Abort() { }
     }
 
     [Test]

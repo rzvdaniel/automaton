@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import Button from 'primevue/button'
 import Dialog from 'primevue/dialog'
 import ProgressSpinner from 'primevue/progressspinner'
@@ -8,8 +8,7 @@ import { applicationEventsService } from '@/shared/services/api/application-even
 import type { ApplicationEvent } from '@/shared/types/ai.types'
 import { actionSchedulesService } from '../services/action-schedules.service'
 import { appsService, type AppActionExecution } from '../services/apps.service'
-import type { AppDeploymentTarget, SecretAuditEntry } from '../types/apps.types'
-import type { ConsoleEntry } from '../types/console.types'
+import type { AppDeploymentTarget, AppOutput, SecretAuditEntry } from '../types/apps.types'
 import { buildActivity, type ActivityItem, deployActivity, describeEvery, filterActivity, formatClock, groupActivity, type ActivityFilter } from '../utils/app-activity'
 import { composeExecutionOutput } from '../utils/execution-output'
 import { buildAiReport } from '../utils/ai-report'
@@ -19,7 +18,6 @@ const props = defineProps<{
   executions: ReadonlyArray<AppActionExecution>
   /** Web apps show a Live output link while they run. */
   liveOutputAvailable: boolean
-  liveLogs: ReadonlyArray<ConsoleEntry>
   refreshKey?: number
   deployTarget?: AppDeploymentTarget | null
   /** Names of the app's declared settings, which are saved like secrets but are not secrets. */
@@ -42,6 +40,10 @@ const outputs = ref<Record<string, string>>({})
 const outputErrors = ref<Record<string, boolean>>({})
 const loadingRun = ref<string | null>(null)
 const liveOpen = ref(false)
+const liveOutput = ref<AppOutput | null>(null)
+const liveLoading = ref(false)
+const liveFailed = ref(false)
+const liveBox = ref<HTMLElement | null>(null)
 
 async function load() {
   failed.value = false
@@ -78,7 +80,38 @@ const filters = computed<Array<{ key: ActivityFilter; label: string }>>(() => [
   { key: 'problems', label: problemCount.value > 0 ? `Problems · ${problemCount.value}` : 'Problems' },
 ])
 
-const liveLines = computed(() => props.liveLogs.map((entry) => entry.result?.output ?? '').filter(Boolean).reverse())
+const liveText = computed(() => {
+  if (liveFailed.value) return 'The output could not be loaded. Press Refresh to try again.'
+  if (!liveOutput.value) return 'Loading output…'
+  if (!liveOutput.value.available) return liveOutput.value.message ?? 'There is no output to read.'
+  return liveOutput.value.lines.join('\n') || 'The app has printed nothing yet.'
+})
+
+async function loadLiveOutput() {
+  const id = props.appId
+  liveLoading.value = true
+  try {
+    const output = await appsService.getOutput(id)
+    if (id !== props.appId) return
+    liveOutput.value = output
+    liveFailed.value = false
+  } catch {
+    if (id === props.appId) liveFailed.value = true
+  } finally {
+    if (id === props.appId) liveLoading.value = false
+  }
+  await nextTick()
+  if (liveBox.value) liveBox.value.scrollTop = liveBox.value.scrollHeight
+}
+
+function openLiveOutput() {
+  liveOpen.value = true
+  liveOutput.value = null
+  liveFailed.value = false
+  void loadLiveOutput()
+}
+
+watch(() => props.appId, () => { liveOpen.value = false })
 
 async function toggleRun(executionId: string) {
   if (openRun.value === executionId) {
@@ -159,7 +192,7 @@ async function copyOutput(executionId: string) {
         :aria-pressed="filter === item.key"
         @click="filter = item.key"
       >{{ item.label }}</button>
-      <button v-if="liveOutputAvailable" type="button" class="live" data-testid="live-output" @click="liveOpen = true">Live output</button>
+      <button v-if="liveOutputAvailable" type="button" class="live" data-testid="live-output" @click="openLiveOutput">Live output</button>
     </div>
 
     <section class="card" aria-label="Activity">
@@ -215,7 +248,10 @@ async function copyOutput(executionId: string) {
     </section>
 
     <Dialog v-model:visible="liveOpen" modal header="Live output" :style="{ width: 'min(48rem, 94vw)' }">
-      <pre class="output" data-testid="live-output-text">{{ liveLines.length ? liveLines.join('\n') : 'Nothing printed since you opened this page.' }}</pre>
+      <div class="live-box">
+        <pre ref="liveBox" class="output" data-testid="live-output-text">{{ liveText }}</pre>
+        <Button label="Refresh" icon="pi pi-refresh" size="small" severity="secondary" outlined :loading="liveLoading" data-testid="live-output-refresh" @click="loadLiveOutput" />
+      </div>
     </Dialog>
   </div>
 </template>
@@ -243,6 +279,7 @@ async function copyOutput(executionId: string) {
 .chevron.turned { transform: rotate(90deg); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .output-box { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 10px 6px 14px 42px; border-bottom: 1px solid var(--row-line); }
+.live-box { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .loading { display: flex; align-items: center; gap: 8px; }
 .bad { color: var(--signal-ink); }
 .muted { color: var(--ink-soft); }

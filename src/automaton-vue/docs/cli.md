@@ -58,7 +58,7 @@ Shows ID, name, Runner, status and public address. `automaton status` shows the 
 automaton logs
 ```
 
-It opens the app's runtime logs in Studio and prints the address, so on a server without a browser copy the address into a browser on your computer. In Studio the same view is **Apps**, your app, **Logs**.
+It opens the app's **Activity** page in Studio and prints the address, so on a server without a browser copy the address into a browser on your computer. There, **Live output** shows the last 200 lines a running app printed, with secret values of 8 or more characters hidden; **Refresh** loads newer ones.
 
 ## Set a secret
 
