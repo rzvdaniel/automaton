@@ -20,10 +20,12 @@ public sealed class AppOutputTests
     private sealed class Runner(Func<ReadAppLogsResult> answer) : IRunnerMaintenanceCommands
     {
         public int Asked { get; private set; }
+        public Guid AskedRunner { get; private set; }
 
         public Task<JsonElement> SendAsync(Guid runnerId, Guid actor, AppActionCommand command, TimeSpan timeout, CancellationToken token)
         {
             Asked++;
+            AskedRunner = runnerId;
             return Task.FromResult(JsonSerializer.SerializeToElement(answer()));
         }
     }
@@ -36,7 +38,7 @@ public sealed class AppOutputTests
         db.ProjectMembers.Single(member => member.UserId == MemberId).Role = role;
         var runnerId = Guid.NewGuid();
         db.Runners.Add(new() { Id = runnerId, Name = "runner", RunnerUsers = [] });
-        db.AppDeploymentTargets.Add(new() { Id = Guid.NewGuid(), WebAppId = AppId, Name = "live", Slug = "live", ExecutionRunnerId = runnerId, GenericRuntimeDeployed = true });
+        db.AppDeploymentTargets.Add(new() { Id = Guid.NewGuid(), WebAppId = AppId, Name = "second", Slug = "second", ExecutionRunnerId = runnerId, GenericRuntimeDeployed = true });
         db.SaveChanges();
         return db;
     }
@@ -58,6 +60,24 @@ public sealed class AppOutputTests
 
         Assert.That(output.Available, Is.True);
         Assert.That(output.Lines, Is.EqualTo(new[] { "started", "ready" }));
+    }
+
+    [Test]
+    public async Task AnAppWithTwoEnvironments_ShowsTheDefaultOne()
+    {
+        await using var db = CreateDb(ProjectRole.Developer);
+        var stagingRunner = Guid.NewGuid();
+        db.Runners.Add(new() { Id = stagingRunner, Name = "staging runner", RunnerUsers = [] });
+        var staging = db.AppDeploymentTargets.Single(target => target.IsDefault);
+        var live = db.AppDeploymentTargets.Single(target => !target.IsDefault);
+        (staging.IsDefault, staging.ExecutionRunnerId, staging.GenericRuntimeDeployed) = (false, stagingRunner, true);
+        live.IsDefault = true;
+        await db.SaveChangesAsync();
+        var runner = new Runner(() => Printed("live"));
+
+        await GetAsync(db, MemberId, runner);
+
+        Assert.That(runner.AskedRunner, Is.EqualTo(live.ExecutionRunnerId));
     }
 
     [Test]

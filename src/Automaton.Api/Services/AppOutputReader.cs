@@ -30,6 +30,7 @@ public sealed class AppOutputReader(
     {
         var target = await db.AppDeploymentTargets.AsNoTracking()
             .Where(t => t.WebAppId == appId && t.ExecutionRunnerId != null && t.GenericRuntimeDeployed && !t.CleanupPending)
+            .OrderByDescending(t => t.IsDefault).ThenBy(t => t.Id)
             .Select(t => new { t.Id, t.ExecutionRunnerId }).FirstOrDefaultAsync(token);
         if (target?.ExecutionRunnerId is not { } runnerId) return null;
         try
