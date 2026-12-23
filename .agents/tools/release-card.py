@@ -14,6 +14,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location("release_summary", os.path.join(HERE, "release-summary.py"))
@@ -30,6 +31,8 @@ STEPS = {
 PENDING_NOTE = {"full-check": "waiting for the nightly check"}
 RESULT_STATE = {"success": "passed", "failure": "failed", "cancelled": "cancelled"}
 BOARD_ITEM_URL = "https://github.com/{repo}/issues/{number}"
+BOARD_TRIES = 10
+BOARD_WAIT_SECONDS = 3
 RELEASE_TITLE = re.compile(r"^Release (\d+\.\d+\.\d+)$")
 
 
@@ -130,7 +133,15 @@ class CardClient(rs.SummaryClient):
         owner, num = self.board.split("/", 1)
         url = BOARD_ITEM_URL.format(repo=repo, number=number)
         rs.run_cmd([self.gh_bin, "project", "item-add", num, "--owner", owner, "--url", url])
-        rs.run_cmd(["bash", self.board_tool, "move", repo, str(number), column])
+        # GitHub lists a card that was just added only after a few seconds.
+        for attempt in range(BOARD_TRIES):
+            try:
+                rs.run_cmd(["bash", self.board_tool, "move", repo, str(number), column])
+                return
+            except RuntimeError as error:
+                if "not on board" not in str(error) or attempt == BOARD_TRIES - 1:
+                    raise
+                time.sleep(BOARD_WAIT_SECONDS)
 
 
 def version_tuple(version: str) -> tuple[int, ...]:

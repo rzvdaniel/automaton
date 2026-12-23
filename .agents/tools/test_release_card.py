@@ -5,6 +5,7 @@ import subprocess
 import sys
 import unittest
 from argparse import Namespace
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -161,6 +162,31 @@ class ReleaseCardTests(unittest.TestCase):
         c.issues[c.card("0.2.229")]["state"] = "OPEN"
         go(c, "start", "0.2.230")
         self.assertEqual(len(c.comments), 1)
+
+    def move_with_board_errors(self, *errors):
+        calls, left = [], list(errors)
+
+        def run_cmd(cmd):
+            calls.append(cmd)
+            if cmd[0] == "bash" and left:
+                raise RuntimeError(left.pop(0))
+            return ""
+
+        failed = False
+        with mock.patch.object(rc.rs, "run_cmd", run_cmd), mock.patch("time.sleep"):
+            try:
+                rc.CardClient("gh", "rzvdaniel/17", "agent-board.sh").move(REPO, 5, "Releasing")
+            except RuntimeError:
+                failed = True
+        return failed, sum(cmd[0] == "bash" for cmd in calls)
+
+    def test_a_card_the_board_does_not_list_yet_is_moved_a_little_later(self):
+        missing = f"agent-board.sh move failed: card {REPO}#5 not on board"
+        self.assertEqual(self.move_with_board_errors(missing, missing), (False, 3))
+        self.assertEqual(self.move_with_board_errors(*[missing] * 50), (True, 10))
+
+    def test_other_board_errors_are_not_retried(self):
+        self.assertEqual(self.move_with_board_errors("HTTP 401"), (True, 1))
 
     def test_running_twice_does_not_duplicate_card_or_checklist(self):
         c = FakeClient()
