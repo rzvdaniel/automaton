@@ -935,7 +935,7 @@ public class AutomatonApiClient : IDisposable
     }
 
     /// <summary>The pinned source of a catalog entry with its settings, secrets and permissions, before anything is created. With an app, the server reads that app's private repository with its saved token.</summary>
-    public async Task<JsonElement> GetCatalogInstallSourceAsync(string repo, string folder, string commit, string? appId = null, CancellationToken ct = default)
+    public async Task<JsonElement> GetCatalogInstallSourceAsync(string repo, string folder, string commit, string? appId, CancellationToken ct = default)
     {
         using var resp = await _http.GetAsync(
             $"api/catalog/install-source?repo={Uri.EscapeDataString(repo)}&commit={Uri.EscapeDataString(commit)}&folder={Uri.EscapeDataString(folder)}{(appId is null ? "" : "&appId=" + Uri.EscapeDataString(appId))}", ct);
