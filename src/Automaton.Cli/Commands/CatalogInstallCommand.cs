@@ -163,7 +163,7 @@ public static class CatalogInstallCommand
         if (entry.TryGetProperty("requiresNewerServer", out var newer) && newer.ValueKind == JsonValueKind.True)
             throw new InvalidOperationException($"{Text(entry, "name")} needs a newer server (version {Text(entry, "minServerVersion")} or later). Nothing was installed.");
         var repo = Text(entry, "repo"); var folder = Text(entry, "folder"); var commit = Text(entry, "commit");
-        var installSource = await client.GetCatalogInstallSourceAsync(repo, folder, commit);
+        var installSource = await client.GetCatalogInstallSourceAsync(repo, folder, commit, appId: null);
         var application = installSource.TryGetProperty("application", out var contract) ? contract : default;
 
         var (unknown, missingSettings, missingSecrets) = CatalogInstallValues.Check(application, settings, givenSecrets); // an explicit NAME= is a decision to leave the secret unset
