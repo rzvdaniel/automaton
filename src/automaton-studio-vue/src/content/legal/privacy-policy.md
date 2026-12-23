@@ -27,14 +27,15 @@ Studio contains no advertising or analytics trackers. Apps on this server may in
 # 4. Who Can See It
 
 - **Other people on this server** see the apps you share with them. An app you make public can be opened by anyone.
-- **Administrators** manage accounts and can see security records. Anyone with full access to the server machine can reach the data on it.
+- **Administrators** manage accounts, can see security records and can view every app in Studio, including apps not shared with them. System administrators can also use those apps and read their source files. Saved secret values are not shown to them.
+- **Anyone with full access to the server machine** can reach the data on it.
 - **The operator's providers**, such as the hosting company, email service and backup storage, may process data for the operator.
 
 # 5. Connections to Other Services
 
-- **GitHub:** the server contacts it to load app catalogs, install apps and check for updates.
+- **GitHub and Docker Hub:** the server contacts them to load app catalogs, install and run apps, and check for updates.
 - **Certificate provider:** Let's Encrypt issues the HTTPS certificates, unless the operator uses their own.
-- **Cloudflare Turnstile:** used on account forms, such as password reset, only if the operator turns it on. It then processes data from your browser to tell people from bots.
+- **Cloudflare Turnstile:** account forms, such as password reset, may load this check to tell people from bots. If they do, Cloudflare processes data from your browser.
 - **AI tools:** if you connect an AI assistant or use one to build an app, its provider receives what you share with it and what it reads through your account. Its own privacy policy applies.
 - **Your apps:** an app may send data to other services, depending on how it was built.
 
@@ -42,7 +43,9 @@ These services see the IP address that contacts them. They may process data in o
 
 # 6. How Long Data Is Kept
 
-Your account and apps stay until you or an administrator deletes them. Run records, logs, security records and backups are removed after periods that depend on the server's settings. Deleted data can remain in backups until those backups expire.
+Your apps stay until you or an administrator deletes them. Your account stays until an administrator deletes it; ask your operator. Run records, logs, security records and backups are removed after periods that depend on the server's settings.
+
+After your account is deleted, your name and email address remain in the security records, including the record of the deletion, until those records expire. Deleted data can also remain in backups until those backups expire.
 
 # 7. Cookies and Browser Storage
 
