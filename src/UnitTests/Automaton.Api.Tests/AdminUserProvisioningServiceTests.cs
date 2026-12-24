@@ -57,6 +57,20 @@ public sealed class AdminUserProvisioningServiceTests
     }
 
     [Test]
+    public async Task AnEasyPasswordIsRefusedWithAMessageThePersonSees()
+    {
+        var fixture = await Fixture.CreateAsync();
+
+        var created = Assert.ThrowsAsync<ArgumentException>(() => fixture.Service.CreateAsync(
+            new AdminCreateUserRequest("x@example.com", "Ana Popescu", "AnaPopescu123!"), false, default));
+        var signUp = Assert.ThrowsAsync<PasswordChangeRejectedException>(() => fixture.UsersService.CreateUser(
+            new ApplicationUser { UserName = "y@example.com", Email = "y@example.com", PublicUsername = "y", Name = "Y" }, "Password123!"));
+
+        Assert.That(created!.Message, Does.Contain("easy to guess"));
+        Assert.That(signUp!.Message, Does.StartWith("This password is easy to guess."));
+    }
+
+    [Test]
     public async Task CreatedUserMustChooseANewPasswordBeforeTheClaimIsDropped()
     {
         var fixture = await Fixture.CreateAsync();
@@ -498,7 +512,7 @@ public sealed class AdminUserProvisioningServiceTests
             ProjectId = projectId, UserId = fixture.CallerId, Role = ProjectRole.ProjectAdmin, IsActive = true, JoinedAt = DateTime.UtcNow
         });
         await fixture.Db.SaveChangesAsync();
-        var members = new ProjectMemberService(fixture.Db, fixture.Context, fixture.Users, fixture.Email, null!,
+        var members = new ProjectMemberService(fixture.Db, fixture.Context, fixture.Users, fixture.Email,
             fixture.Configuration, fixture.UsersService, fixture.Audit);
 
 #pragma warning disable CS0618 // older clients still send the ignored flag
@@ -528,14 +542,15 @@ public sealed class AdminUserProvisioningServiceTests
         await fixture.Db.SaveChangesAsync();
         await fixture.Users.CreateAsync(new ApplicationUser { UserName = "kim@example.com", Email = "kim@example.com", PublicUsername = "kim", Name = "Kim" });
         var members = new ProjectMemberService(fixture.Db, fixture.Context, fixture.Users, fixture.Email,
-            new InvitationTokenService(fixture.Db), fixture.Configuration, fixture.UsersService, fixture.Audit);
+            fixture.Configuration, fixture.UsersService, fixture.Audit);
 
         await members.AddMemberAsync(projectId, new AddProjectMemberRequest { Email = "\u212Aim@example.com", Role = ProjectRole.Viewer });
 
         var email = fixture.Email.Sent.Single();
         Assert.That(email.Variables, Does.ContainKey("SetupPasswordUrl"));
         Assert.That(email.To.Single().Email, Is.EqualTo("kim@example.com"));
-        Assert.That((await fixture.Db.Set<InvitationToken>().SingleAsync()).Email, Is.EqualTo("kim@example.com"));
+        Assert.That(email.Variables["StudioUrl"], Is.EqualTo("https://studio.example.com"));
+        Assert.That(await fixture.Db.Set<InvitationToken>().AnyAsync(), Is.False);
     }
 
     [Test]
@@ -670,7 +685,7 @@ public sealed class AdminUserProvisioningServiceTests
                 new UserStore<ApplicationUser, ApplicationRole, ApplicationDbContext, Guid, IdentityUserClaim<Guid>, ApplicationUserRole,
                     IdentityUserLogin<Guid>, IdentityUserToken<Guid>, IdentityRoleClaim<Guid>>(db),
                 Options.Create(identity), new PasswordHasher<ApplicationUser>(),
-                [new UserValidator<ApplicationUser>()], [new PasswordValidator<ApplicationUser>()],
+                [new UserValidator<ApplicationUser>()], [new PasswordValidator<ApplicationUser>(), new Automaton.Api.Security.GuessablePasswordValidator()],
                 new UpperInvariantLookupNormalizer(), new IdentityErrorDescriber(), null!,
                 NullLogger<UserManager<ApplicationUser>>.Instance);
             users.RegisterTokenProvider(TokenOptions.DefaultProvider, new DataProtectorTokenProvider<ApplicationUser>(

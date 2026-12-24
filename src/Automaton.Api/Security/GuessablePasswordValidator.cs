@@ -30,7 +30,7 @@ public sealed class GuessablePasswordValidator : IPasswordValidator<ApplicationU
     // "Password123!" and "P4ssw0rd2026!" both become "password".
     private static string Letters(string? text)
     {
-        var trimmed = (text ?? string.Empty).ToLowerInvariant().TrimEnd('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '!', '?', '.', '#', '$', '@', '*', '-', '_');
+        var trimmed = (text ?? string.Empty).ToLowerInvariant().Trim('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '!', '?', '.', '#', '$', '@', '*', '-', '_');
         return string.Concat(trimmed.Select(c => c switch { '0' => 'o', '1' => 'i', '3' => 'e', '4' or '@' => 'a', '5' or '$' => 's', '7' => 't', _ => c })
             .Where(char.IsLetter));
     }

@@ -137,7 +137,7 @@ async function handlePasswordSubmit() {
     await router.replace({ path: '/login', query: { passwordChanged: 'true' } })
   } catch (err: any) {
     const response = err?.response?.data
-    passwordError.value = response?.errors ? response.errors : { oldPassword: response?.message || 'Failed to change password' }
+    passwordError.value = response?.errors ? response.errors : { [/incorrect password/i.test(response?.message ?? '') ? 'oldPassword' : 'newPassword']: response?.message || 'Failed to change password' }
   } finally {
     passwordSaving.value = false
   }

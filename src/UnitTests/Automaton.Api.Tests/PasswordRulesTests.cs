@@ -12,6 +12,7 @@ public sealed class PasswordRulesTests
     private static readonly ApplicationUser Person = new() { PublicUsername = "ana", Name = "Ana Popescu", Email = "ana.popescu@example.com" };
 
     [TestCase("Password123!")]
+    [TestCase("123Password!")]
     [TestCase("P4ssw0rd2026!")]
     [TestCase("Welcome12345!")]
     [TestCase("Automaton2026!")]

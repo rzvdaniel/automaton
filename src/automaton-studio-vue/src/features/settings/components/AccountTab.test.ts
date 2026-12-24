@@ -39,9 +39,9 @@ it('signs out and asks for the new password after a change', async () => {
 })
 
 it('stays signed in when the password is refused', async () => {
-  changePassword.mockRejectedValue({ response: { data: { message: 'Wrong password' } } })
+  changePassword.mockRejectedValue({ response: { data: { message: 'Incorrect password.' } } })
   await submit()
   expect(changePassword).toHaveBeenCalledOnce()
   expect(logout).not.toHaveBeenCalled()
-  expect(document.body.textContent).toContain('Wrong password')
+  expect(document.body.textContent).toContain('Incorrect password.')
 })

@@ -1,3 +1,5 @@
+using Automaton.Api.Constants;
+using Microsoft.AspNetCore.RateLimiting;
 using Automaton.Api.Models;
 using Automaton.Api.Entities;
 using Automaton.Api.Services;
@@ -262,6 +264,7 @@ public class OrganizationsController : BaseController
     /// </summary>
     [Authorize]
     [HttpPost("invitations/accept")]
+    [EnableRateLimiting(RateLimitPolicyNames.InvitationAccept)]
     public async Task<IActionResult> AcceptInvitation([FromBody] AcceptInvitationRequest request)
     {
         try

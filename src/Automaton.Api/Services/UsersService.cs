@@ -56,10 +56,7 @@ public class UsersService
 
         if (!result.Succeeded)
         {
-            var exceptionText = result.Errors.Aggregate(
-                "User Creation Failed - Identity Exception. Errors were: \n\r\n\r",
-                (current, error) => current + (" - " + error.Description + "\n\r"));
-            throw new InvalidOperationException(exceptionText);
+            throw new PasswordChangeRejectedException(string.Join(" ", result.Errors.Select(error => error.Description)));
         }
     }
 
