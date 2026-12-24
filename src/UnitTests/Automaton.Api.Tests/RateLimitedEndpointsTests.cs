@@ -8,9 +8,7 @@ namespace Automaton.Api.Tests;
 [TestFixture]
 public class RateLimitedEndpointsTests
 {
-    [TestCase(typeof(InvitationsController), "Validate", RateLimitPolicyNames.InvitationAccept)]
-    [TestCase(typeof(InvitationsController), "Accept", RateLimitPolicyNames.InvitationAccept)]
-    [TestCase(typeof(InvitationsController), "Complete", RateLimitPolicyNames.InvitationAccept)]
+    [TestCase(typeof(OrganizationsController), "AcceptInvitation", RateLimitPolicyNames.InvitationAccept)]
     [TestCase(typeof(CliAuthorizationController), "Approve", RateLimitPolicyNames.CliApproval)]
     public void Endpoint_IsLimitedPerAddressByItsPolicy(Type controller, string action, string policy)
     {
