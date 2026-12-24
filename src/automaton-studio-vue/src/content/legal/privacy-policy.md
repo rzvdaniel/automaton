@@ -12,7 +12,7 @@ The Automaton project does not receive your account, your apps or their data fro
 
 # 2. What This Server Stores
 
-- **Your account:** name, email address, a hash of your password, two-factor settings if you turn them on, preferences and the time of your last sign-in.
+- **Your account:** name, username, email address, a hash of your password, two-factor settings if you turn them on, preferences and the time of your last sign-in.
 - **Your work:** apps, files, settings, deployments, schedules, run results and logs.
 - **Secrets and API keys you save:** secret values are stored encrypted, and Studio never shows them again after you save them.
 - **Security records:** who did what and when, and IP addresses in audit records and server logs.
@@ -27,6 +27,7 @@ Studio contains no advertising or analytics trackers. Apps on this server may in
 # 4. Who Can See It
 
 - **Other people on this server** see the apps you share with them. An app you make public can be opened by anyone.
+- **Anyone on the internet**, while this server's app store is on, can see your name and username on apps you list there. They can also open your public profile, with your name, username, bio and picture, even if you have no public apps.
 - **Administrators** manage accounts, can see security records and can view every app in Studio, including apps not shared with them. System administrators can also use those apps and read their source files. Saved secret values are not shown to them.
 - **Anyone with full access to the server machine** can reach the data on it.
 - **The operator's providers**, such as the hosting company, email service and backup storage, may process data for the operator.
@@ -43,7 +44,7 @@ These services see the IP address that contacts them. They may process data in o
 
 # 6. How Long Data Is Kept
 
-Your apps stay until you delete them. Only a system administrator can delete your account, and only once you no longer own any apps or projects; ask your operator. Run records, logs, security records and backups are removed after periods that depend on the server's settings.
+Your apps stay until you delete them. Only a system administrator can delete your account, and only after things tied to it, such as your apps, projects and Runners, are removed. Administrator accounts cannot be deleted. Ask your operator. Run records, logs, security records and backups are removed after a time or number that depends on the server's settings; the latest runs are kept longer.
 
 After your account is deleted, your name and email address remain in the security records, including the record of the deletion, until those records expire. Deleted data can also remain in backups until those backups expire.
 
