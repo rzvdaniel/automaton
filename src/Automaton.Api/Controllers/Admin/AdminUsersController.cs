@@ -80,6 +80,8 @@ public class AdminUsersController : BaseController
         if (userId == GetUserId())
             return BadRequest(new { message = "You cannot reset your own two-factor sign-in here." });
 
+        if (!await MayManageAsync(userId, cancellationToken)) return SystemAdministratorOnly();
+
         return await reset.ResetAsync(userId, GetUserId(), request.Code, cancellationToken)
             ? NoContent()
             : BadRequest(new { message = "Code not accepted." });
@@ -104,10 +106,12 @@ public class AdminUsersController : BaseController
     }
 
     [HttpPut("{userId:guid}")]
-    public Task UpdateUser([FromRoute, NotEmptyGuid] Guid userId, [FromBody] UpdateUserInfoCommand profileUpdateCommand)
+    public async Task<IActionResult> UpdateUser([FromRoute, NotEmptyGuid] Guid userId, [FromBody] UpdateUserInfoCommand profileUpdateCommand, CancellationToken cancellationToken)
     {
+        if (!await MayManageAsync(userId, cancellationToken)) return SystemAdministratorOnly();
         profileUpdateCommand.Id = userId;
-        return Mediator.Send(profileUpdateCommand);
+        await Mediator.Send(profileUpdateCommand, cancellationToken);
+        return Ok();
     }
 
     [HttpGet("{userId:guid}/roles", Name = "Roles")]
@@ -231,6 +235,13 @@ public class AdminUsersController : BaseController
             return BadRequest(new { message = ex.Message });
         }
     }
+
+    private async Task<bool> MayManageAsync(Guid userId, CancellationToken cancellationToken)
+        => User.IsInRole(UserRole.SystemAdministrator)
+           || !await usersService.IsInRoleAsync(userId, UserRole.SystemAdministrator, cancellationToken);
+
+    private ObjectResult SystemAdministratorOnly()
+        => StatusCode(StatusCodes.Status403Forbidden, new { message = "Only a system administrator can change a system administrator's account." });
 
     private async Task SendEmailConfirmationAsync(ApplicationUser user, CancellationToken cancellationToken)
     {
