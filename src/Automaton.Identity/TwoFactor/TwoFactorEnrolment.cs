@@ -50,7 +50,7 @@ public sealed class TwoFactorEnrolment(
         }
 
         await sessions.RevokeRefreshTokensAsync(userId, keepRefreshToken, cancellationToken);
-        await audit.RecordAsync("two-factor.enabled", userId, userId, cancellationToken);
+        await audit.RecordAsync("two-factor.enabled", userId, userId, CancellationToken.None);
         return codes;
     }
 
@@ -80,7 +80,7 @@ public sealed class TwoFactorEnrolment(
         }
 
         await sessions.RevokeRefreshTokensAsync(userId, keepRefreshToken, cancellationToken);
-        await audit.RecordAsync("two-factor.disabled", userId, userId, cancellationToken);
+        await audit.RecordAsync("two-factor.disabled", userId, userId, CancellationToken.None);
         return true;
     }
 

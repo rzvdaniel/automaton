@@ -25,7 +25,7 @@ public sealed class TwoFactorReset(
         }
 
         await sessions.RevokeRefreshTokensAsync(targetUserId, null, cancellationToken);
-        await audit.RecordAsync("two-factor.reset", targetUserId, actingAdministratorId, cancellationToken);
+        await audit.RecordAsync("two-factor.reset", targetUserId, actingAdministratorId, CancellationToken.None);
         return true;
     }
 

@@ -25,5 +25,5 @@ public sealed class AuthTokenSessionIssuer(
     }
 
     public Task RevokeRefreshTokensAsync(Guid userId, string? keepRefreshToken, CancellationToken cancellationToken) =>
-        StudioSession.EndAsync(db, token => token.UserId == userId && token.Token != keepRefreshToken, cancellationToken);
+        StudioSession.EndAsync(db, token => token.UserId == userId && token.Token != keepRefreshToken, CancellationToken.None);
 }

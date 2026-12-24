@@ -75,7 +75,7 @@ public class AccountController : BaseController
             return BadRequest(new { message = error.Message });
         }
 
-        await userManagerService.RevokeAllRefreshTokensAsync(userId, cancellationToken);
+        await userManagerService.RevokeAllRefreshTokensAsync(userId);
         RefreshTokenCookieService.ClearRefreshToken(HttpContext);
 
         await dataContext.SaveChangesAsync(cancellationToken);

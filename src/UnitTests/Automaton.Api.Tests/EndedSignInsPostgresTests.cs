@@ -98,6 +98,17 @@ public sealed class EndedSignInsPostgresTests
         Assert.ThrowsAsync<AuthenticationException>(() => RenewAsync(token));
     }
 
+    [Test]
+    public async Task AnInterruptedDisable_StillEndsTheSignIns()
+    {
+        Assert.That(await LoginAsync(null), Is.True);
+        await using var services = Services();
+
+        await services.GetRequiredService<UsersService>().SetDisabledAsync(userId, true, new CancellationToken(true));
+
+        Assert.That(await AliveAsync(), Is.Zero);
+    }
+
     private async Task<bool> LoginAsync(string? code, Func<Task>? beforeFirstSave = null)
     {
         await using var services = Services(beforeFirstSave);

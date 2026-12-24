@@ -96,6 +96,26 @@ public sealed class TwoFactorResetEntryPointTests
         Assert.That(await TwoFactorRows(targetId), Is.EqualTo(allowed ? 0 : 1));
     }
 
+    [TestCase("two-factor.reset")]
+    [TestCase("two-factor.disabled")]
+    [TestCase("two-factor.enabled")]
+    public async Task AnInterruptedChange_IsStillAudited(string action)
+    {
+        var person = action == "two-factor.enabled" ? await AddUser("new") : adminId;
+        await using var scope = services.CreateAsyncScope();
+        var enrolment = scope.ServiceProvider.GetRequiredService<TwoFactorEnrolment>();
+        var started = action == "two-factor.enabled" ? await enrolment.StartAsync(person, "who", default) : null;
+        using var request = new CancellationTokenSource();
+        sessions.OnRevoke = request.Cancel;
+
+        if (action == "two-factor.reset") await scope.ServiceProvider.GetRequiredService<TwoFactorReset>().ResetAsync(person, null, null, request.Token);
+        else if (action == "two-factor.disabled") await enrolment.DisableAsync(person, AdminCode(), null, request.Token);
+        else await enrolment.ConfirmAsync(person, TotpAlgorithm.Code(TotpAlgorithm.Base32Decode(started!.Secret), TotpAlgorithm.TimeStep(clock.GetUtcNow())), null, request.Token);
+
+        Assert.That(request.IsCancellationRequested, Is.True);
+        Assert.That(audit.Entries.Select(entry => (entry.Action, entry.UserId)), Does.Contain((action, person)));
+    }
+
     [Test]
     public async Task Admin_WrongOwnCode_ChangesNothing()
     {
@@ -291,12 +311,14 @@ public sealed class TwoFactorResetEntryPointTests
     private sealed class Sessions : ISessionIssuer
     {
         public List<Guid> Revoked { get; } = [];
+        public Action? OnRevoke { get; set; }
         public Task<SessionGrant> IssueAsync(Guid userId, CancellationToken cancellationToken)
             => Task.FromResult(new SessionGrant("a", "r", DateTime.UtcNow));
 
         public Task RevokeRefreshTokensAsync(Guid userId, string? keepRefreshToken, CancellationToken cancellationToken)
         {
             Revoked.Add(userId);
+            OnRevoke?.Invoke();
             return Task.CompletedTask;
         }
     }
@@ -307,6 +329,7 @@ public sealed class TwoFactorResetEntryPointTests
 
         public Task RecordAsync(string action, Guid userId, Guid? actorId, CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             Entries.Add((action, userId, actorId));
             return Task.CompletedTask;
         }

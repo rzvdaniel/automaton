@@ -29,9 +29,9 @@ public class GlobalExceptionFilter : IExceptionFilter
             return;
         }
 
-        if (context.Exception is PasswordChangeRejectedException rejected)
+        if (context.Exception is PasswordChangeRejectedException or EmailAddressInUseException)
         {
-            context.Result = new BadRequestObjectResult(new { message = rejected.Message });
+            context.Result = new BadRequestObjectResult(new { message = context.Exception.Message });
             context.ExceptionHandled = true;
             return;
         }
