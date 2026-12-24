@@ -43,7 +43,7 @@ These services see the IP address that contacts them. They may process data in o
 
 # 6. How Long Data Is Kept
 
-Your apps stay until you or an administrator deletes them. Your account stays until an administrator deletes it; ask your operator. Run records, logs, security records and backups are removed after periods that depend on the server's settings.
+Your apps stay until you delete them. Only a system administrator can delete your account, and only once you no longer own any apps or projects; ask your operator. Run records, logs, security records and backups are removed after periods that depend on the server's settings.
 
 After your account is deleted, your name and email address remain in the security records, including the record of the deletion, until those records expire. Deleted data can also remain in backups until those backups expire.
 
