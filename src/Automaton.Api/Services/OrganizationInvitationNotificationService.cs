@@ -138,7 +138,7 @@ public sealed class OrganizationInvitationNotificationService(
                     ? configurationService.EmailConfig.EmailAccount
                     : configurationService.EmailConfig.FromEmail
             },
-            To = new[] { new EmailAccount { Email = request.Email, Name = invitee.Name ?? request.Email } },
+            To = new[] { new EmailAccount { Email = invitee.Email!, Name = invitee.Name ?? invitee.Email! } },
             Variables = variables
         };
     }
