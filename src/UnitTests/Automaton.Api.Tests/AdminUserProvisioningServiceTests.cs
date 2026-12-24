@@ -1,3 +1,5 @@
+using Microsoft.Extensions.DependencyInjection;
+using MediatR;
 using System.Security.Claims;
 using System.Text;
 using Automaton.Api.Application.Commands;
@@ -449,6 +451,28 @@ public sealed class AdminUserProvisioningServiceTests
         Assert.That((await admin.Invite(new AdminInviteUserRequest("b@example.com"), default)).Result, Is.TypeOf<OkObjectResult>());
     }
 
+    [TestCase(UserRole.Administrator, UserRole.SystemAdministrator, false)]
+    [TestCase(UserRole.SystemAdministrator, UserRole.SystemAdministrator, true)]
+    [TestCase(UserRole.Administrator, UserRole.User, true)]
+    public async Task OnlySystemAdministratorsEditASystemAdministrator(string callerRole, string targetRole, bool allowed)
+    {
+        var fixture = await Fixture.CreateAsync();
+        var target = new ApplicationUser { UserName = "target@example.com", Email = "target@example.com", PublicUsername = "target", Name = "Target" };
+        await fixture.Users.CreateAsync(target);
+        var role = await fixture.Db.Roles.FirstOrDefaultAsync(item => item.Name == targetRole);
+        if (role is null) fixture.Db.Roles.Add(role = new ApplicationRole { Id = Guid.NewGuid(), Name = targetRole, NormalizedName = targetRole.ToUpperInvariant() });
+        fixture.Db.UserRoles.Add(new ApplicationUserRole { UserId = target.Id, RoleId = role.Id });
+        await fixture.Db.SaveChangesAsync();
+        var controller = Controller(fixture, callerRole);
+        controller.HttpContext.RequestServices = new ServiceCollection()
+            .AddSingleton<IMediator>(new UpdateMediator(new UpdateUserInfoCommandHandler(fixture.Db, fixture.UsersService))).BuildServiceProvider();
+
+        var result = await controller.UpdateUser(target.Id, new UpdateUserInfoCommand(null, "Changed", "changed@example.com"), default);
+
+        Assert.That((result as ObjectResult)?.StatusCode, Is.EqualTo(allowed ? null : StatusCodes.Status403Forbidden));
+        Assert.That((await fixture.Users.FindByIdAsync(target.Id.ToString()))!.Email, Is.EqualTo(allowed ? "changed@example.com" : "target@example.com"));
+    }
+
     private static AdminUsersController Controller(Fixture fixture, string role) =>
         new(null!, fixture.UsersService, null!, fixture.Email, fixture.Service)
         {
@@ -650,4 +674,17 @@ public sealed class AdminUserProvisioningServiceTests
     {
         public HttpContext? HttpContext { get; set; }
     }
+}
+
+file sealed class UpdateMediator(UpdateUserInfoCommandHandler handler) : IMediator
+{
+    public Task Send<TRequest>(TRequest request, CancellationToken cancellationToken = default) where TRequest : IRequest
+        => handler.Handle((UpdateUserInfoCommand)(object)request, cancellationToken);
+
+    public Task<TResponse> Send<TResponse>(IRequest<TResponse> request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    public Task<object?> Send(object request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    public IAsyncEnumerable<TResponse> CreateStream<TResponse>(IStreamRequest<TResponse> request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    public IAsyncEnumerable<object?> CreateStream(object request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    public Task Publish(object notification, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    public Task Publish<TNotification>(TNotification notification, CancellationToken cancellationToken = default) where TNotification : INotification => throw new NotSupportedException();
 }

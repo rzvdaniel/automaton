@@ -2,8 +2,10 @@ using System.Security.Claims;
 using Automaton.Api.Controllers.Admin;
 using Automaton.Api.Data;
 using Automaton.Api.Entities;
+using Automaton.Api.Enums;
 using Automaton.Api.Extensions;
 using Automaton.Api.Models;
+using Automaton.Api.Services;
 using Automaton.Identity.TwoFactor;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
@@ -73,6 +75,25 @@ public sealed class TwoFactorResetEntryPointTests
         Assert.That(await TwoFactorRows(adminId), Is.EqualTo(1));
         Assert.That(sessions.Revoked, Does.Contain(targetId));
         Assert.That(audit.Entries, Does.Contain(("two-factor.reset", targetId, (Guid?)adminId)));
+    }
+
+    [TestCase(UserRole.Administrator, false)]
+    [TestCase(UserRole.SystemAdministrator, true)]
+    public async Task OnlySystemAdministratorsResetASystemAdministrator(string callerRole, bool allowed)
+    {
+        await using (var scope = services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var role = new ApplicationRole { Id = Guid.NewGuid(), Name = UserRole.SystemAdministrator, NormalizedName = "SYSADMIN" };
+            db.Roles.Add(role);
+            db.UserRoles.Add(new ApplicationUserRole { UserId = targetId, RoleId = role.Id });
+            await db.SaveChangesAsync();
+        }
+
+        var result = await Reset(targetId, adminId, AdminCode(), callerRole);
+
+        Assert.That((result as ObjectResult)?.StatusCode, Is.EqualTo(allowed ? null : StatusCodes.Status403Forbidden));
+        Assert.That(await TwoFactorRows(targetId), Is.EqualTo(allowed ? 0 : 1));
     }
 
     [Test]
@@ -198,16 +219,18 @@ public sealed class TwoFactorResetEntryPointTests
         Assert.That(program.IndexOf("InitializeAutomatonApiAsync", StringComparison.Ordinal), Is.GreaterThan(branch));
     }
 
-    private async Task<IActionResult> Reset(Guid target, Guid actor, string code)
+    private async Task<IActionResult> Reset(Guid target, Guid actor, string code, string role = UserRole.Administrator)
     {
         await using var scope = services.CreateAsyncScope();
-        var controller = new AdminUsersController(null!, null!, null!, null!, null!)
+        var users = new UsersService(scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>(), null!,
+            scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(), null!, null!, null!);
+        var controller = new AdminUsersController(null!, users, null!, null!, null!)
         {
             ControllerContext = new ControllerContext
             {
                 HttpContext = new DefaultHttpContext
                 {
-                    User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, actor.ToString())], "test"))
+                    User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, actor.ToString()), new Claim(ClaimTypes.Role, role)], "test"))
                 }
             }
         };

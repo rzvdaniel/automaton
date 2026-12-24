@@ -64,7 +64,7 @@ Studio shows memory and disk under **Server** (see [A tour of Studio](./studio-t
 
 Someone with two-factor sign-in who has lost both the authenticator and the recovery codes needs a reset. After it they sign in with the password alone and can set up two-factor again.
 
-- **Another administrator:** open the person under People, press **Reset two-factor** and enter your own current authenticator code. You cannot reset your own account. The reset is recorded in the audit log and signs the person out of their other sessions.
+- **Another administrator:** open the person under People, press **Reset two-factor** and enter your own current authenticator code. You cannot reset your own account, and only a system administrator can reset another system administrator. The reset is recorded in the audit log and signs the person out of their other sessions.
 - **The server owner (no other administrator):** on the server run `sudo bash /opt/automaton-server/reset-two-factor.sh me@example.com`. It prints the result and exits with a non-zero status if the email is unknown.
 
 Access tokens already issued stay valid until they expire, a few minutes at most.
