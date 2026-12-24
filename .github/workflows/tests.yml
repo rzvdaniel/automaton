@@ -66,6 +66,7 @@ jobs:
       - run: python3 scripts/tests/postgres-migration-override-test.py
       - run: python3 scripts/tests/acme-responder-test.py
       - run: python3 scripts/tests/release-scan-report-test.py
+      - run: python3 scripts/tests/link-code-test.py
       - run: python3 scripts/tests/server-install-dns-test.py
       - run: python3 scripts/tests/server-install-certificate-test.py
       - run: python3 scripts/tests/server-install-config-test.py

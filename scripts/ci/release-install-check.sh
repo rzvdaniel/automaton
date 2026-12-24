@@ -758,7 +758,7 @@ checks() { # checks LABEL [SMOKE_LABEL]
             sleep 5
         done
         [[ -n "$link" ]] || { on_failure; fail "$1: /root/automaton-admin-link.txt has no link after 5 minutes"; }
-        code_param=$(python3 -I -c 'import sys,urllib.parse as u; print(u.parse_qs(u.urlparse(sys.argv[1]).query).get("code",[""])[0])' "$link")
+        code_param=$(python3 -I "$(dirname "${BASH_SOURCE[0]}")/link-code.py" "$link")
         [[ -n "$code_param" ]] || fail "$1: the admin link has no code"
         password="Aa1!$(openssl rand -base64 24 | tr -d '\n=')"
         status=$(jq -n --arg e "$email" --arg p "$password" --arg c "$code_param" '{email:$e,password:$p,code:$c}' |

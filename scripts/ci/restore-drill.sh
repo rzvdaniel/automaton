@@ -164,7 +164,7 @@ ok "fresh install of $version is healthy"
 # account afterwards, so the sign-in check proves the restored account row and the server's hash verification work.
 psql_remote() { remote "$dc exec -T postgres psql -U automaton -d automaton -At"; }
 link=$(remote "sed -n 's#^\(https://[^ ]*\)\$#\1#p' /root/automaton-admin-link.txt 2>/dev/null | head -1" || true)
-code_param=$(python3 -I -c 'import sys,urllib.parse as u; print(u.parse_qs(u.urlparse(sys.argv[1]).query).get("code",[""])[0])' "$link")
+code_param=$(python3 -I "$(dirname "${BASH_SOURCE[0]}")/link-code.py" "$link")
 [[ -n "$code_param" ]] || fail 'The fresh install wrote no administrator password link'
 drill_password="Aa1!$(openssl rand -base64 24 | tr -d '\n=')"
 status=$(jq -n --arg e "$email" --arg p "$drill_password" --arg c "$code_param" '{email:$e,password:$p,code:$c}' |
