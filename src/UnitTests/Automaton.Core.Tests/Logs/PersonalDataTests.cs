@@ -17,6 +17,10 @@ public sealed class PersonalDataTests
     [TestCase("from ::ffff:203.0.113.7.", "from ::ffff:203.0.113.x.")]
     [TestCase("[2001:db8:1:2::7]:443", "[2001:db8:1::x]:443")]
     [TestCase("2001:db8:1:2:3:4:5:6", "2001:db8:1::x")]
+    [TestCase("from 2001:db8:1:2::7: refused", "from 2001:db8:1::x: refused")]
+    [TestCase("ip:2001:db8:1:2::7", "ip:2001:db8:1::x")]
+    [TestCase("client_203.0.113.7", "client_203.0.113.x")]
+    [TestCase("q=%20203.0.113.7", "q=%20203.0.113.x")]
     public void HidesEmailsAndPublicAddresses(string text, string expected)
         => Assert.That(PersonalData.Mask(text), Is.EqualTo(expected));
 
@@ -27,13 +31,31 @@ public sealed class PersonalDataTests
     public void KeepsLocalAddressesTimesAndVersions(string text)
         => Assert.That(PersonalData.Mask(text), Is.EqualTo(text));
 
+    [TestCase("a", "@")]
+    [TestCase("a'", "@")]
+    [TestCase("%41", "@")]
+    [TestCase("a@", "")]
+    [TestCase("a@b.", "")]
+    [TestCase("a.", "@a")]
+    [TestCase("1.", "")]
+    [TestCase("1:", "")]
+    [TestCase("a:", "")]
+    public void LongTextFromAVisitorStaysFast(string part, string end)
+    {
+        PersonalData.Mask("warm@up.example");
+        var text = string.Concat(Enumerable.Repeat(part, 100_000)) + end;
+        var watch = Stopwatch.StartNew();
+        PersonalData.Mask(text);
+        Assert.That(watch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(2)));
+    }
+
     [Test]
     public void HidesThemInEveryPartOfALogEvent()
     {
         var sink = new CapturingSink();
         using var logger = new LoggerConfiguration().WriteTo.Masked(sinks => sinks.Sink(sink)).CreateLogger();
 
-        logger.ForContext("Nested", new { People = new[] { "ana@example.com" }, By = new Dictionary<string, string> { ["bob@example.com"] = "203.0.113.7" } }, true)
+        logger.ForContext("Nested", new { People = new[] { "ana@example.com" }, By = new Dictionary<string, string> { ["bob@example.com"] = "203.0.113.7", ["eve@example.com"] = "x" } }, true)
             .Error(new InvalidOperationException("no mailbox ana@example.com"), "literal ana@example.com {Count} {Email}", 3, "ana@example.com");
 
         var written = sink.Events.Single();

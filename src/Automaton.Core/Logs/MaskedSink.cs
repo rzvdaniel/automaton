@@ -45,7 +45,8 @@ internal sealed class MaskedSink(ILogEventSink inner) : ILogEventSink
         StructureValue structure => new StructureValue(
             structure.Properties.Select(property => new LogEventProperty(property.Name, Mask(property.Value))), structure.TypeTag),
         DictionaryValue dictionary => new DictionaryValue(
-            dictionary.Elements.Select(element => KeyValuePair.Create((ScalarValue)Mask(element.Key), Mask(element.Value)))),
+            dictionary.Elements.Select(element => KeyValuePair.Create((ScalarValue)Mask(element.Key), Mask(element.Value)))
+                .DistinctBy(element => element.Key)),
         _ => value
     };
 
