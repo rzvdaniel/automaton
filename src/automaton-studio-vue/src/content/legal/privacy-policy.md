@@ -27,7 +27,7 @@ Studio contains no advertising or analytics trackers. Apps on this server may in
 # 4. Who Can See It
 
 - **Other people on this server** see the apps you share with them. An app you make public can be opened by anyone.
-- **Anyone on the internet**, while this server's app store is on, can see your name and username on apps you list there. They can also open your public profile, with your name, username, bio and picture, even if you have no public apps.
+- **Anyone on the internet**, while this server's app store is on, can see your name and username on apps you list there. While you have such an app, they can also open your public profile, with your name, username, bio and picture.
 - **Administrators** manage accounts, can see security records and can view every app in Studio, including apps not shared with them. System administrators can also use those apps and read their source files. Saved secret values are not shown to them.
 - **Anyone with full access to the server machine** can reach the data on it.
 - **The operator's providers**, such as the hosting company, email service and backup storage, may process data for the operator.

@@ -43,6 +43,7 @@ public class PublicAppsService
                         w.ReviewStatus == AppReviewStatuses.Approved &&
                         w.AccessStatus == AppAccessStatuses.Active)
             .CountAsync();
+        if (publicAppCount == 0) return null;
 
         return new PublicUserProfile
         {
