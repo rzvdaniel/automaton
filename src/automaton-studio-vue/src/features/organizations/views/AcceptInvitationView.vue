@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteUpdate, useRoute, useRouter, type RouteLocationNormalizedLoaded } from 'vue-router'
 import { organizationsService } from '../services/organizationsService'
 import { emailedLinkParams } from '@/shared/utils/emailed-link'
 import { useToast } from 'primevue/usetoast'
@@ -15,8 +15,11 @@ const loading = ref(true)
 const error = ref<string | null>(null)
 const success = ref(false)
 
-onMounted(async () => {
-  const token = emailedLinkParams(route).get('token')
+async function accept(from: RouteLocationNormalizedLoaded) {
+  loading.value = true
+  error.value = null
+  success.value = false
+  const token = emailedLinkParams(from).get('token')
 
   if (!token) {
     error.value = 'Invalid invitation link. No token provided.'
@@ -50,7 +53,7 @@ onMounted(async () => {
       // Redirect to login - they can set password after logging in or during registration
       error.value = 'Please log in or create an account to accept this invitation.'
       setTimeout(() => {
-        router.push({ name: 'login', query: { redirect: route.fullPath } })
+        router.push({ name: 'login', query: { redirect: from.fullPath } })
       }, 2000)
     } else {
       error.value = message
@@ -65,7 +68,10 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
-})
+}
+
+onMounted(() => accept(route))
+onBeforeRouteUpdate((to) => { void accept(to) })
 
 function navigateToLogin() {
   router.push({ name: 'login' })

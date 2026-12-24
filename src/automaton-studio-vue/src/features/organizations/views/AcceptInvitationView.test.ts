@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { flushPromises, mount } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
-import { createMemoryHistory, createRouter } from 'vue-router'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import AcceptInvitationView from './AcceptInvitationView.vue'
 
 const acceptInvitation = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
@@ -12,7 +12,11 @@ it.each(['#', '?'])('accepts the invitation of a link with the token after %s', 
   acceptInvitation.mockClear()
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:all(.*)*', component: AcceptInvitationView }] })
   await router.push(`/organizations/invitations/accept${separator}token=abc-123`)
-  mount(AcceptInvitationView, { global: { plugins: [router], stubs: { AuthCard: true } } })
+  mount(RouterView, { global: { plugins: [router], stubs: { AuthCard: true } } })
   await flushPromises()
   expect(acceptInvitation).toHaveBeenCalledWith('abc-123')
+
+  await router.push(`/organizations/invitations/accept${separator}token=second`)
+  await flushPromises()
+  expect(acceptInvitation).toHaveBeenLastCalledWith('second')
 })

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, onMounted } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, ref } from 'vue'
+import { onBeforeRouteUpdate, useRoute, useRouter, type RouteLocationNormalizedLoaded } from 'vue-router'
 import AuthCard from '../components/AuthCard.vue'
 import Password from 'primevue/password'
 import Button from 'primevue/button'
@@ -47,8 +47,8 @@ const linkProblemMessage = computed(() => {
   return 'This link is no longer valid'
 })
 
-onMounted(() => {
-  const link = emailedLinkParams(route)
+function readLink(from: RouteLocationNormalizedLoaded) {
+  const link = emailedLinkParams(from)
   const linkEmail = link.get('email')
   const linkCode = link.get('code')
 
@@ -57,10 +57,19 @@ onMounted(() => {
     code.value = linkCode
     resendEmail.value = linkEmail
     isCreatingPassword.value = link.get('create') === 'true'
+    invalidLink.value = false
   } else {
     invalidLink.value = true
   }
-})
+  linkProblem.value = null
+  error.value = null
+  success.value = false
+  resendSent.value = false
+}
+
+readLink(route)
+// A second link opened in the same tab differs only after the #, so the page is not loaded again.
+onBeforeRouteUpdate(readLink)
 
 // Form validation
 function validateForm(): boolean {
