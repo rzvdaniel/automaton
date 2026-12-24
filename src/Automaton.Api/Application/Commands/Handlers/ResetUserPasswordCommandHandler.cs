@@ -52,7 +52,7 @@ namespace Automaton.Api.Application.Commands.Handlers
                 {
                     throw new InvalidResetLinkException(ClassifyLink(decodedCode));
                 }
-                await UserManagerService.RevokeAllRefreshTokensAsync(user.Id, cancellationToken);
+                await UserManagerService.RevokeAllRefreshTokensAsync(user.Id);
 
                 var userDetails = new EmailData
                 {

@@ -122,18 +122,23 @@ public class UsersService
     /// <summary>Disabled by an administrator; a lock after wrong passwords lasts minutes and must not end sign-ins.</summary>
     public static bool IsDisabled(ApplicationUser user) => user.LockoutEnd > DateTimeOffset.UtcNow.AddYears(1);
 
-    public async Task RevokeAllRefreshTokensAsync(Guid userId, CancellationToken cancellationToken = default)
+    public async Task RevokeAllRefreshTokensAsync(Guid userId)
     {
-        await _db.LoginChallenges.Where(challenge => challenge.UserId == userId).ExecuteDeleteAsync(cancellationToken);
-        await StudioSession.EndAsync(_db, token => token.UserId == userId, cancellationToken);
+        await _db.LoginChallenges.Where(challenge => challenge.UserId == userId).ExecuteDeleteAsync(CancellationToken.None);
+        await StudioSession.EndAsync(_db, token => token.UserId == userId, CancellationToken.None);
     }
 
     public async Task UpdateProfile(UserProfile userProfile)
     {
         var user = await GetUserById(userProfile.Id);
 
+        var normalizedEmail = _userManager.NormalizeEmail(userProfile.Email);
+        if (normalizedEmail != user.NormalizedEmail
+            && await _userManager.Users.AnyAsync(other => other.Id != user.Id && other.NormalizedEmail == normalizedEmail))
+            throw new EmailAddressInUseException();
+
         user.Name = userProfile.Name;
-        user.Email = userProfile.Email;     
+        user.Email = userProfile.Email;
 
         var result = await _userManager.UpdateAsync(user);
 
@@ -455,7 +460,7 @@ public class UsersService
             throw new InvalidOperationException(disabled ? "Failed to disable user." : "Failed to enable user.");
         }
 
-        await RevokeAllRefreshTokensAsync(userId, cancellationToken);
+        await RevokeAllRefreshTokensAsync(userId);
 
         await _auditEventService.WriteAsync(new AuditEventWriteRequest
         {
@@ -475,7 +480,7 @@ public class UsersService
                 user.UserName,
                 LockoutEnd = lockoutEnd
             }
-        }, cancellationToken);
+        }, CancellationToken.None);
     }
 
     public async Task EnsureCanManageUserLockStateAsync(
@@ -822,3 +827,5 @@ public class UsersService
 
 /// <summary>The new password was not accepted (wrong current password, policy, or unchanged); the message is safe to show.</summary>
 public sealed class PasswordChangeRejectedException(string message) : Exception(message);
+
+public sealed class EmailAddressInUseException() : Exception("This email address is already used by another account.");

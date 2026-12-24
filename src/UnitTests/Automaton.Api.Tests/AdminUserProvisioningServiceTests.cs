@@ -578,6 +578,42 @@ public sealed class AdminUserProvisioningServiceTests
     }
 
     [Test]
+    public async Task AnInterruptedResetStillEndsTheOldSignIns()
+    {
+        var fixture = await Fixture.CreateAsync();
+        await fixture.Service.CreateAsync(new AdminCreateUserRequest("kim@example.com", Password: "Given-Pass-123"), false, default);
+        var user = (await fixture.Users.FindByEmailAsync("kim@example.com"))!;
+        fixture.Db.RefreshTokens.Add(new Automaton.Api.Authentication.RefreshToken(user.Id));
+        await fixture.Db.SaveChangesAsync();
+        var code = Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlEncode(
+            System.Text.Encoding.UTF8.GetBytes(await fixture.Users.GeneratePasswordResetTokenAsync(user)));
+
+        await fixture.ResetHandler().Handle(new ResetUserPasswordCommand("kim@example.com", "Own-Pass-456", code), new CancellationToken(true));
+
+        Assert.That((await fixture.Db.RefreshTokens.SingleAsync()).Revoked, Is.True);
+        Assert.That(fixture.Email.Sent.Single().Template, Is.EqualTo("AutomatonResetPasswordConfirmation"));
+    }
+
+    [TestCase("taken@example.com", false)]
+    [TestCase("TAKEN@example.com", false)]
+    [TestCase("KIM@example.com", true)]
+    [TestCase("free@example.com", true)]
+    public async Task AnAddressBelongsToOneAccount(string address, bool accepted)
+    {
+        var fixture = await Fixture.CreateAsync();
+        await fixture.Service.CreateAsync(new AdminCreateUserRequest("taken@example.com", Password: "Given-Pass-123"), false, default);
+        var kim = await fixture.Service.CreateAsync(new AdminCreateUserRequest("kim@example.com", Password: "Given-Pass-123"), false, default);
+
+        Exception? refused = null;
+        try { await fixture.UsersService.UpdateProfile(new UserProfile { Id = kim.UserId, Name = "Kim", Email = address }); }
+        catch (Exception exception) { refused = exception; }
+
+        Assert.That(refused?.Message, Is.EqualTo(accepted ? null : "This email address is already used by another account."));
+        Assert.That((await fixture.Users.FindByIdAsync(kim.UserId.ToString()))!.Email, Is.EqualTo(accepted ? address : "kim@example.com"));
+        Assert.That((await fixture.Users.FindByEmailAsync("taken@example.com"))!.Id, Is.Not.EqualTo(kim.UserId));
+    }
+
+    [Test]
     public async Task ResetRequestForAnUnknownAddressSendsNothing()
     {
         var fixture = await Fixture.CreateAsync();
