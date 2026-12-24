@@ -107,7 +107,7 @@ VITE_TURNSTILE_SITE_KEY=1x00000000000000000000AA
 ```env
 VITE_API_BASE_URL=https://api.automaton.monster
 VITE_APP_TITLE=Automaton Studio
-VITE_TURNSTILE_ENABLED=true
+VITE_TURNSTILE_ENABLED=false
 VITE_TURNSTILE_SITE_KEY=your-production-turnstile-site-key
 ```
 
@@ -116,7 +116,7 @@ Frontend Turnstile rendering is controlled by both:
 - `VITE_TURNSTILE_ENABLED`
 - `VITE_TURNSTILE_SITE_KEY`
 
-Set `VITE_TURNSTILE_ENABLED=false` to hide the widget without removing the site key. The backend secret key belongs in `CloudflareTurnstile:SecretKey` on the API side and should come from Cloudflare Turnstile widget settings, not from source control.
+Set `VITE_TURNSTILE_ENABLED=false` to hide the widget without removing the site key. Production builds keep it off: Studio's Content-Security-Policy blocks the Turnstile script, so `CloudflareTurnstile:Enabled` must be off on the API too. The backend secret key belongs in `CloudflareTurnstile:SecretKey` on the API side and should come from Cloudflare Turnstile widget settings, not from source control.
 
 ### Turnstile Local Testing
 
