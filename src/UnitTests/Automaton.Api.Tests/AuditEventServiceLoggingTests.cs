@@ -45,7 +45,9 @@ public sealed class AuditEventServiceLoggingTests
         Assert.That(logEvent.Properties["Outcome"], Is.EqualTo(new ScalarValue("Success")));
         Assert.That(logEvent.Properties["EntityType"], Is.EqualTo(new ScalarValue("ApiKey")));
         Assert.That(logEvent.Properties["EntityId"], Is.EqualTo(new ScalarValue(entityId)));
-        Assert.That(logEvent.Properties["UserName"], Is.EqualTo(new ScalarValue("admin@automaton.test")));
+        Assert.That(logEvent.Properties["ActorUserId"], Is.EqualTo(new ScalarValue(dbContext.AuditEvents.Single().UserId)));
+        Assert.That(dbContext.AuditEvents.Single().UserName, Is.EqualTo("admin@automaton.test"));
+        Assert.That(logEvent.RenderMessage(), Does.Not.Contain("admin@automaton.test"));
         Assert.That(logEvent.Properties["TargetUserId"], Is.EqualTo(new ScalarValue(targetUserId)));
         Assert.That(logEvent.Properties["IpAddress"], Is.EqualTo(new ScalarValue("203.0.113.7")));
         Assert.That(logEvent.Properties["Message"], Is.EqualTo(new ScalarValue("Created key developer-key")));

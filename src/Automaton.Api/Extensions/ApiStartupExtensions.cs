@@ -180,7 +180,6 @@ internal static class ApiRequestLoggingMiddleware
         diagnosticContext.Set("RequestScheme", context.Request.Scheme);
         diagnosticContext.Set("ClientIP", context.Connection.RemoteIpAddress?.ToString());
         diagnosticContext.Set("UserAgent", context.Request.Headers.UserAgent.FirstOrDefault());
-        diagnosticContext.Set("UserName", context.User.Identity?.Name);
     }
 }
 

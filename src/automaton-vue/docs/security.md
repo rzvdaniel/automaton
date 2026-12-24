@@ -58,7 +58,7 @@ An app that needs platform access declares permissions in `automaton.json` (for 
 
 ## Audit log
 
-Secret changes and uses (names, scopes and versions, never values) are recorded in the platform audit log and kept for 180 days; app permission requests, approvals and revocations are recorded there too. App owners see their app's history under **Secrets → Show history**; administrators see all events under **Admin → Audit Events**. Every audit event is also written to the API server logs, successful ones at Information level and failed or denied ones at Warning, with property `category=Audit` and the same fields as the row (never secret values). Find them in the API log files with `grep Audit diagnostic-*.log`, or in VictoriaLogs with `category:Audit`.
+Secret changes and uses (names, scopes and versions, never values) are recorded in the platform audit log and kept for 180 days; app permission requests, approvals and revocations are recorded there too. App owners see their app's history under **Secrets → Show history**; administrators see all events under **Admin → Audit Events**. Every audit event is also written to the API server logs, successful ones at Information level and failed or denied ones at Warning, with property `category=Audit` (never secret values). Find them in the API log files with `grep Audit diagnostic-*.log`, or in VictoriaLogs with `category:Audit`. The API, Worker and Runner logs show `[email]` instead of email addresses, leave out the last part of public IP addresses (`203.0.113.x`), and name the person by account id; **Admin → Audit Events** has the name and the full address. The web server's access log keeps full IP addresses, because fail2ban blocks attackers with them.
 
 ## SSH and the firewall
 

@@ -41,6 +41,21 @@ public sealed class WorkerLogForwardingTests
     }
 
     [Test]
+    public void The_log_file_hides_personal_data()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "worker-log-test-" + Guid.NewGuid().ToString("N"));
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Logging:File:Path"] = directory;
+        WorkerHostApplication.ConfigureLogging(builder);
+        using (var host = builder.Build())
+            host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("test").LogWarning("{Address} {Email}", "203.0.113.7", "ana@example.com");
+
+        var text = File.ReadAllText(Directory.GetFiles(directory).Single());
+        Directory.Delete(directory, true);
+        Assert.That(text, Does.Contain("203.0.113.x [email]").And.Not.Contain("example.com").And.Not.Contain("203.0.113.7"));
+    }
+
+    [Test]
     public async Task Switching_away_from_an_address_that_never_answers_does_not_block()
     {
         var hang = new TcpListener(IPAddress.Loopback, 0);

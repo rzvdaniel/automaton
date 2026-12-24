@@ -30,7 +30,7 @@ public class AuditEventService : IAuditEventService
     // The event type property is named AuditEventType because EventTypeEnricher already adds a
     // numeric EventType to every API log event; reusing the name would flip its type here.
     private const string AuditLogMessageTemplate =
-        "Audit {AuditEventType} {Action} {Outcome} {EntityType} {EntityId} {UserName} {TargetUserId} {IpAddress} {Message} {MetadataJson}";
+        "Audit {AuditEventType} {Action} {Outcome} {EntityType} {EntityId} {ActorUserId} {TargetUserId} {IpAddress} {Message} {MetadataJson}";
 
     private readonly ApplicationDbContext _dbContext;
     private readonly UserContextService _userContextService;
@@ -108,7 +108,7 @@ public class AuditEventService : IAuditEventService
                     auditEvent.Outcome,
                     auditEvent.EntityType,
                     auditEvent.EntityId,
-                    auditEvent.UserName,
+                    auditEvent.UserId,
                     auditEvent.TargetUserId,
                     auditEvent.IpAddress,
                     auditEvent.Message,
