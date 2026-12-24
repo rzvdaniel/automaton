@@ -15,7 +15,7 @@ The Automaton project does not receive your account, your apps or their data fro
 - **Your account:** name, username, email address, a hash of your password, two-factor settings if you turn them on, preferences and the time of your last sign-in.
 - **Your work:** apps, files, settings, deployments, schedules, run results and logs.
 - **Secrets and API keys you save:** secret values are stored encrypted, and Studio never shows them again after you save them.
-- **Security records:** who did what and when, and IP addresses in audit records and server logs.
+- **Security records:** who did what and when, and IP addresses in audit records and web server logs.
 - **Data your apps save:** what it contains depends on the app.
 
 # 3. How It Is Used

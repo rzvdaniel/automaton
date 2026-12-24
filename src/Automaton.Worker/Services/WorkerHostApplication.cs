@@ -39,24 +39,27 @@ internal static class WorkerHostApplication
                 .MinimumLevel.Override("Microsoft.AspNetCore.DataProtection", LogEventLevel.Warning)
                 .MinimumLevel.Override("DotNetCore.CAP", LogEventLevel.Warning);
 
-            if (builder.Environment.IsDevelopment())
-                logConfig.WriteTo.Console(
-                    outputTemplate: "[{Timestamp:HH:mm:ss} {Level:u3}] {SourceContext} {Message:lj} {Properties:j}{NewLine}{Exception}",
-                    restrictedToMinimumLevel: LogEventLevel.Debug);
-            else
-                logConfig.WriteTo.Console(
-                    outputTemplate: "[{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz}] [{Level:u3}] {Message:lj}{NewLine}{Exception}",
-                    restrictedToMinimumLevel: LogEventLevel.Information);
+            logConfig.WriteTo.Masked(sinks =>
+            {
+                if (builder.Environment.IsDevelopment())
+                    sinks.Console(
+                        outputTemplate: "[{Timestamp:HH:mm:ss} {Level:u3}] {SourceContext} {Message:lj} {Properties:j}{NewLine}{Exception}",
+                        restrictedToMinimumLevel: LogEventLevel.Debug);
+                else
+                    sinks.Console(
+                        outputTemplate: "[{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz}] [{Level:u3}] {Message:lj}{NewLine}{Exception}",
+                        restrictedToMinimumLevel: LogEventLevel.Information);
 
-            logConfig.WriteTo.File(
-                path: Path.Combine(logDirectory, "worker-.log"),
-                rollingInterval: RollingInterval.Day,
-                retainedFileCountLimit: retainedFileCountLimit,
-                fileSizeLimitBytes: builder.Configuration.GetValue<long?>("Logging:File:FileSizeLimitBytes") ?? 10 * 1024 * 1024,
-                rollOnFileSizeLimit: true,
-                restrictedToMinimumLevel: LogEventLevel.Information,
-                shared: true,
-                outputTemplate: "[{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz}] [{Level:u3}] {SourceContext} {Message:lj} {Properties:j}{NewLine}{Exception}");
+                sinks.File(
+                    path: Path.Combine(logDirectory, "worker-.log"),
+                    rollingInterval: RollingInterval.Day,
+                    retainedFileCountLimit: retainedFileCountLimit,
+                    fileSizeLimitBytes: builder.Configuration.GetValue<long?>("Logging:File:FileSizeLimitBytes") ?? 10 * 1024 * 1024,
+                    rollOnFileSizeLimit: true,
+                    restrictedToMinimumLevel: LogEventLevel.Information,
+                    shared: true,
+                    outputTemplate: "[{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz}] [{Level:u3}] {SourceContext} {Message:lj} {Properties:j}{NewLine}{Exception}");
+            });
 
             logConfig.AddOtlpIfConfigured(builder.Configuration, "automaton-worker");
         });

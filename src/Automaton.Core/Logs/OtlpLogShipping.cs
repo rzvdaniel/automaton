@@ -46,13 +46,13 @@ public static class OtlpLogShipping
         {
             LogForwarding.Install(null);
             var endpoint = ResolveEndpoint(configuration);
-            return endpoint is null ? logConfig : logConfig.WriteTo.OpenTelemetry(options => Configure(options, endpoint, serviceName));
+            return endpoint is null ? logConfig : logConfig.WriteTo.Masked(sinks => sinks.OpenTelemetry(options => Configure(options, endpoint, serviceName)));
         }
 
         // Nothing set: an installed app that receives logs is picked up while the process runs.
         var forwarding = new LogForwardingSink(address => CreateInner(address, serviceName));
         LogForwarding.Install(forwarding);
-        return logConfig.WriteTo.Sink(forwarding);
+        return logConfig.WriteTo.Masked(sinks => sinks.Sink(forwarding));
     }
 
     private static ILogEventSink CreateInner(string endpoint, string serviceName)

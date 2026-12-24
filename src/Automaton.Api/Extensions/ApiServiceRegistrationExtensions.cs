@@ -485,7 +485,7 @@ internal static class ApiControllerRegistration
             options.Filters.Add<GlobalExceptionFilter>();
         })
         .AddJsonOptions(AutomatonJsonOptions.Configure);
-        services.AddTransient<UserNameEnricher>();
+        services.AddTransient<RequestUserIdEnricher>();
         services.AddHttpContextAccessor();
         return services;
     }
@@ -518,7 +518,7 @@ internal static class ApiLoggerConfiguration
             .Destructure.UsingAttributes()
             .Destructure.JsonNetTypes()
             .Enrich.With<EventTypeEnricher>()
-            .Enrich.With(services.GetRequiredService<UserNameEnricher>())
+            .Enrich.With(services.GetRequiredService<RequestUserIdEnricher>())
             .MinimumLevel.Override("Microsoft.AspNetCore", LogEventLevel.Warning)
             .MinimumLevel.Override("Microsoft.EntityFrameworkCore", LogEventLevel.Warning);
     }
@@ -528,28 +528,31 @@ internal static class ApiLoggerSinks
 {
     internal static void Configure(LoggerConfiguration logConfig, bool isDevelopment, string logDirectory, int retainedFileCountLimit, long fileSizeLimitBytes)
     {
-        if (isDevelopment)
+        logConfig.WriteTo.Masked(sinks =>
         {
-            logConfig.WriteTo.Console(
-                outputTemplate: "[{Timestamp:HH:mm:ss} {Level:u3}] {SourceContext} {Message:lj} {Properties:j}{NewLine}{Exception}",
-                restrictedToMinimumLevel: LogEventLevel.Debug);
-        }
-        else
-        {
-            logConfig.WriteTo.Console(
-                outputTemplate: "[{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz}] [{Level:u3}] {Message:lj}{NewLine}{Exception}",
-                restrictedToMinimumLevel: LogEventLevel.Information);
-        }
+            if (isDevelopment)
+            {
+                sinks.Console(
+                    outputTemplate: "[{Timestamp:HH:mm:ss} {Level:u3}] {SourceContext} {Message:lj} {Properties:j}{NewLine}{Exception}",
+                    restrictedToMinimumLevel: LogEventLevel.Debug);
+            }
+            else
+            {
+                sinks.Console(
+                    outputTemplate: "[{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz}] [{Level:u3}] {Message:lj}{NewLine}{Exception}",
+                    restrictedToMinimumLevel: LogEventLevel.Information);
+            }
 
-        logConfig.WriteTo.File(
-            path: Path.Combine(logDirectory, "diagnostic-.log"),
-            rollingInterval: RollingInterval.Day,
-            retainedFileCountLimit: retainedFileCountLimit,
-            fileSizeLimitBytes: fileSizeLimitBytes,
-            rollOnFileSizeLimit: true,
-            restrictedToMinimumLevel: LogEventLevel.Information,
-            shared: true,
-            outputTemplate: "[{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz}] [{Level:u3}] {SourceContext} {Message:lj} {Properties:j}{NewLine}{Exception}");
+            sinks.File(
+                path: Path.Combine(logDirectory, "diagnostic-.log"),
+                rollingInterval: RollingInterval.Day,
+                retainedFileCountLimit: retainedFileCountLimit,
+                fileSizeLimitBytes: fileSizeLimitBytes,
+                rollOnFileSizeLimit: true,
+                restrictedToMinimumLevel: LogEventLevel.Information,
+                shared: true,
+                outputTemplate: "[{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz}] [{Level:u3}] {SourceContext} {Message:lj} {Properties:j}{NewLine}{Exception}");
+        });
     }
 }
 

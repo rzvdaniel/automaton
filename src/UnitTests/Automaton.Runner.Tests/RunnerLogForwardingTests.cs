@@ -37,6 +37,28 @@ public sealed class RunnerLogForwardingTests
         Assert.That(await second.WaitForRequestAsync(), Is.True, "second address");
     }
 
+    [TestCase("appsettings.json")]
+    [TestCase("appsettings.Development.json")]
+    public void The_shipped_settings_hide_personal_data_in_the_log_file(string settings)
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(root!.FullName, "src", "Automaton.Runner", settings))) root = root.Parent;
+        var directory = Path.Combine(Path.GetTempPath(), "runner-log-test-" + Guid.NewGuid().ToString("N"));
+        var configuration = new ConfigurationBuilder()
+            .AddJsonFile(Path.Combine(root.FullName, "src", "Automaton.Runner", settings))
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Serilog:WriteTo:0:Args:configure:1:Args:path"] = Path.Combine(directory, "runner-.log")
+            })
+            .Build();
+        using (var logger = Program.CreateLogger(configuration))
+            logger.Warning("{Address} {Email}", "203.0.113.7", "ana@example.com");
+
+        var text = File.ReadAllText(Directory.GetFiles(directory).Single());
+        Directory.Delete(directory, true);
+        Assert.That(text, Does.Contain("203.0.113.x [email]").And.Not.Contain("example.com").And.Not.Contain("203.0.113.7"));
+    }
+
     private sealed class Receiver : IDisposable
     {
         private readonly HttpListener listener = new();
