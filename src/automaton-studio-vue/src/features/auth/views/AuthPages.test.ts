@@ -114,8 +114,8 @@ describe('reset password page', () => {
     mocks.resetPassword.mockRejectedValue({ response: { status: 400, data: { code } } })
     mocks.forgotPassword.mockResolvedValue(undefined)
     const { wrapper } = await mountAt(ResetPasswordView, '/reset-password?email=a%40b.com&code=xyz')
-    await wrapper.find('#password').setValue('Abcdef1')
-    await wrapper.find('#confirmPassword').setValue('Abcdef1')
+    await wrapper.find('#password').setValue('Abcdef-12345')
+    await wrapper.find('#confirmPassword').setValue('Abcdef-12345')
     await wrapper.find('form').trigger('submit')
     await flushPromises()
     return wrapper
@@ -137,19 +137,19 @@ describe('reset password page', () => {
   ])('sends the email and code it finds %s', async (_where, link) => {
     mocks.resetPassword.mockResolvedValue(undefined)
     const { wrapper } = await mountAt(ResetPasswordView, link)
-    await wrapper.find('#password').setValue('Abcdef1')
-    await wrapper.find('#confirmPassword').setValue('Abcdef1')
+    await wrapper.find('#password').setValue('Abcdef-12345')
+    await wrapper.find('#confirmPassword').setValue('Abcdef-12345')
     await wrapper.find('form').trigger('submit')
     await flushPromises()
-    expect(mocks.resetPassword).toHaveBeenCalledWith({ email: 'a+b@b.com', password: 'Abcdef1', code: 'xyz' })
+    expect(mocks.resetPassword).toHaveBeenCalledWith({ email: 'a+b@b.com', password: 'Abcdef-12345', code: 'xyz' })
   })
 
   it('uses the newest link opened in the same tab', async () => {
     mocks.resetPassword.mockRejectedValueOnce({ response: { status: 400, data: { code: 'reset_link_expired' } } })
     const { wrapper, router } = await mountAt(ResetPasswordView, '/reset-password#email=a%40b.com&code=OLD')
     const submit = async () => {
-      await wrapper.find('#password').setValue('Abcdef1')
-      await wrapper.find('#confirmPassword').setValue('Abcdef1')
+      await wrapper.find('#password').setValue('Abcdef-12345')
+      await wrapper.find('#confirmPassword').setValue('Abcdef-12345')
       await wrapper.find('form').trigger('submit')
       await flushPromises()
     }
@@ -158,7 +158,7 @@ describe('reset password page', () => {
     await router.push('/reset-password#email=c%40d.com&code=NEW')
     await flushPromises()
     await submit()
-    expect(mocks.resetPassword).toHaveBeenLastCalledWith({ email: 'c@d.com', password: 'Abcdef1', code: 'NEW' })
+    expect(mocks.resetPassword).toHaveBeenLastCalledWith({ email: 'c@d.com', password: 'Abcdef-12345', code: 'NEW' })
   })
 
   it('says an old link has expired', async () => {
@@ -169,8 +169,8 @@ describe('reset password page', () => {
   it('shows the server password rule next to the field and keeps the form', async () => {
     mocks.resetPassword.mockRejectedValue({ response: { status: 400, data: { message: 'Passwords must have at least one non alphanumeric character.' } } })
     const { wrapper } = await mountAt(ResetPasswordView, '/reset-password?email=a%40b.com&code=xyz')
-    await wrapper.find('#password').setValue('Abcdef1')
-    await wrapper.find('#confirmPassword').setValue('Abcdef1')
+    await wrapper.find('#password').setValue('Abcdef-12345')
+    await wrapper.find('#confirmPassword').setValue('Abcdef-12345')
     await wrapper.find('form').trigger('submit')
     await flushPromises()
     expect(wrapper.text()).toContain('non alphanumeric')

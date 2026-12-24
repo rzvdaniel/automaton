@@ -57,6 +57,20 @@ public sealed class AdminUserProvisioningServiceTests
     }
 
     [Test]
+    public async Task AnEasyPasswordIsRefusedWithAMessageThePersonSees()
+    {
+        var fixture = await Fixture.CreateAsync();
+
+        var created = Assert.ThrowsAsync<ArgumentException>(() => fixture.Service.CreateAsync(
+            new AdminCreateUserRequest("x@example.com", "Ana Popescu", "AnaPopescu123!"), false, default));
+        var signUp = Assert.ThrowsAsync<PasswordChangeRejectedException>(() => fixture.UsersService.CreateUser(
+            new ApplicationUser { UserName = "y@example.com", Email = "y@example.com", PublicUsername = "y", Name = "Y" }, "Password123!"));
+
+        Assert.That(created!.Message, Does.Contain("easy to guess"));
+        Assert.That(signUp!.Message, Does.StartWith("This password is easy to guess."));
+    }
+
+    [Test]
     public async Task CreatedUserMustChooseANewPasswordBeforeTheClaimIsDropped()
     {
         var fixture = await Fixture.CreateAsync();
@@ -671,7 +685,7 @@ public sealed class AdminUserProvisioningServiceTests
                 new UserStore<ApplicationUser, ApplicationRole, ApplicationDbContext, Guid, IdentityUserClaim<Guid>, ApplicationUserRole,
                     IdentityUserLogin<Guid>, IdentityUserToken<Guid>, IdentityRoleClaim<Guid>>(db),
                 Options.Create(identity), new PasswordHasher<ApplicationUser>(),
-                [new UserValidator<ApplicationUser>()], [new PasswordValidator<ApplicationUser>()],
+                [new UserValidator<ApplicationUser>()], [new PasswordValidator<ApplicationUser>(), new Automaton.Api.Security.GuessablePasswordValidator()],
                 new UpperInvariantLookupNormalizer(), new IdentityErrorDescriber(), null!,
                 NullLogger<UserManager<ApplicationUser>>.Instance);
             users.RegisterTokenProvider(TokenOptions.DefaultProvider, new DataProtectorTokenProvider<ApplicationUser>(

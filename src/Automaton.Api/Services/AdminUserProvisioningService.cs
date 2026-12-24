@@ -116,7 +116,7 @@ public sealed class AdminUserProvisioningService(
 
         var generated = string.IsNullOrEmpty(request.Password);
         var password = generated ? GeneratePassword() : request.Password!;
-        if (!generated) await EnsurePasswordAcceptedAsync(password);
+        if (!generated) await EnsurePasswordAcceptedAsync(password, request.Name, address);
         var user = await NewUserAsync(address, request.Name, RegistrationProviders.AdminCreated);
         // The administrator vouches for the address; no confirmation email is sent.
         user.EmailConfirmed = true;
@@ -200,9 +200,9 @@ public sealed class AdminUserProvisioningService(
            && (await userManager.GetLoginsAsync(user)).Count == 0
            && !await userManager.IsLockedOutAsync(user);
 
-    private async Task EnsurePasswordAcceptedAsync(string password)
+    private async Task EnsurePasswordAcceptedAsync(string password, string? name, string address)
     {
-        var probe = new ApplicationUser { PublicUsername = string.Empty };
+        var probe = new ApplicationUser { PublicUsername = string.Empty, Name = name, Email = address };
         var problems = new List<string>();
         foreach (var validator in userManager.PasswordValidators)
         {

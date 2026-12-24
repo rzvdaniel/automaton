@@ -11,13 +11,12 @@ import { useAuthStore } from '@/features/auth/stores/auth.store'
 import { authService } from '@/features/auth/services/auth.service'
 import TwoFactorSection from './TwoFactorSection.vue'
 import { getPublicStoreUrl } from '@/shared/utils/public-store-url'
+import { meetsPasswordRule, passwordRule } from '@/shared/utils/password-rule'
 import type { ChangePasswordFormErrors } from '@/features/auth/types/auth.types'
 
 const authStore = useAuthStore()
 const router = useRouter()
 const toast = useToast()
-
-const passwordRule = 'At least 8 characters, with an uppercase letter, a lowercase letter and a number.'
 
 const displayName = ref('')
 const email = ref('')
@@ -121,11 +120,6 @@ function openPasswordDialog() {
   passwordError.value = null
 }
 
-/** Same rule as sign-up and password reset. */
-function meetsPasswordRule(value: string): boolean {
-  return value.length >= 8 && /[a-z]/.test(value) && /[A-Z]/.test(value) && /[0-9]/.test(value)
-}
-
 async function handlePasswordSubmit() {
   passwordError.value = null
   const errors: ChangePasswordFormErrors = {}
@@ -143,7 +137,7 @@ async function handlePasswordSubmit() {
     await router.replace({ path: '/login', query: { passwordChanged: 'true' } })
   } catch (err: any) {
     const response = err?.response?.data
-    passwordError.value = response?.errors ? response.errors : { oldPassword: response?.message || 'Failed to change password' }
+    passwordError.value = response?.errors ? response.errors : { [/incorrect password/i.test(response?.message ?? '') ? 'oldPassword' : 'newPassword']: response?.message || 'Failed to change password' }
   } finally {
     passwordSaving.value = false
   }

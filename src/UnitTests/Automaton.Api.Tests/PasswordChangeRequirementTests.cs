@@ -13,7 +13,7 @@ public sealed class PasswordChangeRequirementTests
     [TestCase("/api/ApiKeys", true)]
     [TestCase("/api/apps", true)]
     [TestCase("/api/cli/authorize", true)]
-    [TestCase("/api/Account/UpdateUserProfile", true)]
+    [TestCase("/api/Account/UpdatePublicUsername", true)]
     [TestCase("/api/Account/UpdateUserPassword", false)]
     [TestCase("/api/account/updateuserpassword", false)]
     [TestCase("/api/User/GetUserProfile", false)]

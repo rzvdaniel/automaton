@@ -9,6 +9,7 @@ import InputText from 'primevue/inputtext'
 import CloudflareTurnstile from '@/shared/components/CloudflareTurnstile.vue'
 import { emailedLinkParams } from '@/shared/utils/emailed-link'
 import { authService } from '../services/auth.service'
+import { meetsPasswordRule, passwordRule } from '@/shared/utils/password-rule'
 import type { ResetPasswordFormErrors } from '../types/auth.types'
 
 const route = useRoute()
@@ -79,11 +80,8 @@ function validateForm(): boolean {
   if (!password.value) {
     formErrors.value.password = 'Password is required'
     isValid = false
-  } else if (password.value.length < 6) {
-    formErrors.value.password = 'Password must be at least 6 characters'
-    isValid = false
-  } else if (!/(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/.test(password.value)) {
-    formErrors.value.password = 'Password must contain uppercase, lowercase, and number'
+  } else if (!meetsPasswordRule(password.value)) {
+    formErrors.value.password = passwordRule
     isValid = false
   }
 
@@ -261,7 +259,7 @@ function clearError() {
             @input="clearError"
           />
           <small v-if="hasError('password')" class="text-red-500">{{ formErrors.password }}</small>
-          <small v-else class="auth-note">Must contain uppercase, lowercase, and number</small>
+          <small v-else class="auth-note">{{ passwordRule }}</small>
         </div>
 
         <div class="auth-field">

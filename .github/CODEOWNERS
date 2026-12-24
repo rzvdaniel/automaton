@@ -49,6 +49,7 @@
 /src/Automaton.Api/Config/UserPasswordConfig.cs                 @rzvdaniel
 /src/Automaton.Api/Controllers/AccountPasswordRecoveryController.cs @rzvdaniel
 /src/Automaton.Api/Models/SecretDeliveryModels.cs               @rzvdaniel
+/src/Automaton.Api/Security/GuessablePasswordValidator.cs       @rzvdaniel
 /src/Automaton.Api/Services/Interfaces/IExecutionSecretGrantService.cs @rzvdaniel
 /src/Automaton.Api/Services/Interfaces/ISecretProtector.cs      @rzvdaniel
 /src/Automaton.Api/Services/Interfaces/ISecretStore.cs          @rzvdaniel
