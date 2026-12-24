@@ -131,6 +131,19 @@ describe('reset password page', () => {
     expect(wrapper.text()).toContain("If an account with that email exists, we've sent a new reset link.")
   })
 
+  it.each([
+    ['after the #', '/reset-password#email=a%2Bb%40b.com&code=xyz&create=true'],
+    ['in the query of an older email', '/reset-password?email=a%2Bb%40b.com&code=xyz&create=true'],
+  ])('sends the email and code it finds %s', async (_where, link) => {
+    mocks.resetPassword.mockResolvedValue(undefined)
+    const { wrapper } = await mountAt(ResetPasswordView, link)
+    await wrapper.find('#password').setValue('Abcdef1')
+    await wrapper.find('#confirmPassword').setValue('Abcdef1')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.resetPassword).toHaveBeenCalledWith({ email: 'a+b@b.com', password: 'Abcdef1', code: 'xyz' })
+  })
+
   it('says an old link has expired', async () => {
     const wrapper = await submitWith('reset_link_expired')
     expect(wrapper.text()).toContain('This link has expired')

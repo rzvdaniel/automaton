@@ -2,6 +2,7 @@
 import { ref, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { organizationsService } from '../services/organizationsService'
+import { emailedLinkParams } from '@/shared/utils/emailed-link'
 import { useToast } from 'primevue/usetoast'
 import Button from 'primevue/button'
 import AuthCard from '@/features/auth/components/AuthCard.vue'
@@ -15,7 +16,7 @@ const error = ref<string | null>(null)
 const success = ref(false)
 
 onMounted(async () => {
-  const token = route.query.token as string
+  const token = emailedLinkParams(route).get('token')
 
   if (!token) {
     error.value = 'Invalid invitation link. No token provided.'

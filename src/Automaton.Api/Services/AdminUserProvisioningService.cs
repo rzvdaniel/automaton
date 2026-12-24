@@ -153,8 +153,7 @@ public sealed class AdminUserProvisioningService(
     {
         var code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(rawToken));
         var address = user.Email ?? throw new InvalidOperationException("A user email is required to create a password setup link.");
-        return QueryHelpers.AddQueryString($"{websiteUrl.TrimEnd('/')}/reset-password",
-            new Dictionary<string, string?> { ["email"] = address, ["code"] = code, ["create"] = "true" });
+        return $"{websiteUrl.TrimEnd('/')}/reset-password#email={Uri.EscapeDataString(address)}&code={code}&create=true";
     }
 
     /// <summary>A random password with every character class, so it passes any configured password policy.</summary>

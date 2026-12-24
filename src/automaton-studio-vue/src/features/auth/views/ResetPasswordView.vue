@@ -7,13 +7,14 @@ import Button from 'primevue/button'
 import Message from 'primevue/message'
 import InputText from 'primevue/inputtext'
 import CloudflareTurnstile from '@/shared/components/CloudflareTurnstile.vue'
+import { emailedLinkParams } from '@/shared/utils/emailed-link'
 import { authService } from '../services/auth.service'
 import type { ResetPasswordFormErrors } from '../types/auth.types'
 
 const route = useRoute()
 const router = useRouter()
 
-// Get email and code from URL query params
+// Email and code from the emailed link
 const email = ref('')
 const code = ref('')
 
@@ -47,16 +48,15 @@ const linkProblemMessage = computed(() => {
 })
 
 onMounted(() => {
-  // Extract email and code from query params
-  const queryEmail = route.query.email
-  const queryCode = route.query.code
-  const queryCreate = route.query.create // Optional flag to indicate password creation
+  const link = emailedLinkParams(route)
+  const linkEmail = link.get('email')
+  const linkCode = link.get('code')
 
-  if (typeof queryEmail === 'string' && typeof queryCode === 'string') {
-    email.value = queryEmail
-    code.value = queryCode
-    resendEmail.value = queryEmail
-    isCreatingPassword.value = queryCreate === 'true' // Check if creating new password
+  if (linkEmail !== null && linkCode !== null) {
+    email.value = linkEmail
+    code.value = linkCode
+    resendEmail.value = linkEmail
+    isCreatingPassword.value = link.get('create') === 'true'
   } else {
     invalidLink.value = true
   }
