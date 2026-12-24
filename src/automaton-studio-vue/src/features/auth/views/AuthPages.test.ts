@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { ref } from 'vue'
 import PrimeVue from 'primevue/config'
-import { createMemoryHistory, createRouter } from 'vue-router'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import LoginView from './LoginView.vue'
 import CliAuthorizeView from './CliAuthorizeView.vue'
 import ResetPasswordView from './ResetPasswordView.vue'
@@ -34,7 +34,7 @@ async function mountAt(component: object, url: string) {
   })
   await router.push(url)
   await router.isReady()
-  const wrapper = mount(component, { global: { plugins: [router, PrimeVue] } })
+  const wrapper = mount(RouterView, { global: { plugins: [router, PrimeVue] } })
   await flushPromises()
   return { wrapper, router }
 }
@@ -129,6 +129,36 @@ describe('reset password page', () => {
     await flushPromises()
     expect(mocks.forgotPassword).toHaveBeenCalledWith(expect.objectContaining({ email: 'a@b.com' }))
     expect(wrapper.text()).toContain("If an account with that email exists, we've sent a new reset link.")
+  })
+
+  it.each([
+    ['after the #', '/reset-password#email=a%2Bb%40b.com&code=xyz&create=true'],
+    ['in the query of an older email', '/reset-password?email=a%2Bb%40b.com&code=xyz&create=true'],
+  ])('sends the email and code it finds %s', async (_where, link) => {
+    mocks.resetPassword.mockResolvedValue(undefined)
+    const { wrapper } = await mountAt(ResetPasswordView, link)
+    await wrapper.find('#password').setValue('Abcdef1')
+    await wrapper.find('#confirmPassword').setValue('Abcdef1')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.resetPassword).toHaveBeenCalledWith({ email: 'a+b@b.com', password: 'Abcdef1', code: 'xyz' })
+  })
+
+  it('uses the newest link opened in the same tab', async () => {
+    mocks.resetPassword.mockRejectedValueOnce({ response: { status: 400, data: { code: 'reset_link_expired' } } })
+    const { wrapper, router } = await mountAt(ResetPasswordView, '/reset-password#email=a%40b.com&code=OLD')
+    const submit = async () => {
+      await wrapper.find('#password').setValue('Abcdef1')
+      await wrapper.find('#confirmPassword').setValue('Abcdef1')
+      await wrapper.find('form').trigger('submit')
+      await flushPromises()
+    }
+    await submit()
+    expect(wrapper.text()).toContain('This link has expired')
+    await router.push('/reset-password#email=c%40d.com&code=NEW')
+    await flushPromises()
+    await submit()
+    expect(mocks.resetPassword).toHaveBeenLastCalledWith({ email: 'c@d.com', password: 'Abcdef1', code: 'NEW' })
   })
 
   it('says an old link has expired', async () => {

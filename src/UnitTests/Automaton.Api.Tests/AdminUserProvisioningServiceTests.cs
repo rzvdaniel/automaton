@@ -117,7 +117,7 @@ public sealed class AdminUserProvisioningServiceTests
         Assert.That(email.Template, Is.EqualTo(AdminUserProvisioningService.InvitationTemplate));
         var link = new Uri(email.Variables["SetupPasswordUrl"]);
         Assert.That(link.AbsolutePath, Is.EqualTo("/reset-password"));
-        var query = QueryHelpers.ParseQuery(link.Query);
+        var query = QueryHelpers.ParseQuery(link.Fragment.TrimStart('#'));
         Assert.That((string?)query["create"], Is.EqualTo("true"));
 
         // The Studio page posts the code to the reset endpoint, which this mirrors.
@@ -175,7 +175,7 @@ public sealed class AdminUserProvisioningServiceTests
         var fixture = await Fixture.CreateAsync();
         var invited = await fixture.Service.InviteAsync(new AdminInviteUserRequest("person@example.com", "Person"), "Admin", false, default);
         var link = new Uri(fixture.Email.Sent.Single().Variables["SetupPasswordUrl"]);
-        var code = (string)QueryHelpers.ParseQuery(link.Query)["code"]!;
+        var code = (string)QueryHelpers.ParseQuery(link.Fragment.TrimStart('#'))["code"]!;
 
         var ex = Assert.ThrowsAsync<PasswordChangeRejectedException>(() => fixture.ResetHandler().Handle(
             new ResetUserPasswordCommand("person@example.com", "short", code), default));
@@ -196,7 +196,7 @@ public sealed class AdminUserProvisioningServiceTests
     private static async Task<string> LinkTokenAsync(Fixture fixture, ApplicationUser admin, DateTimeOffset? now = null)
     {
         var (url, _) = await OneTimePasswordLink.CreateAsync(fixture.Users, admin, "https://studio.example.com", now ?? DateTimeOffset.UtcNow);
-        return Encoding.UTF8.GetString(WebEncoders.Base64UrlDecode((string)QueryHelpers.ParseQuery(new Uri(url).Query)["code"]!));
+        return Encoding.UTF8.GetString(WebEncoders.Base64UrlDecode((string)QueryHelpers.ParseQuery(new Uri(url).Fragment.TrimStart('#'))["code"]!));
     }
 
     [Test]
@@ -279,7 +279,7 @@ public sealed class AdminUserProvisioningServiceTests
             Assert.That(await Ask("server-token", "plain@example.com"), Is.InstanceOf<NotFoundObjectResult>(), "not an administrator");
             Assert.That(await Ask("server-token", "nobody@example.com"), Is.InstanceOf<NotFoundObjectResult>());
             var ok = (await Ask("server-token", admin.Email!) as OkObjectResult)!.Value as PasswordLinkResponse;
-            Assert.That(ok!.Url, Does.StartWith("https://studio.example.com/reset-password?"));
+            Assert.That(ok!.Url, Does.StartWith("https://studio.example.com/reset-password#"));
             Assert.That(await fixture.Db.AuditEvents.CountAsync(e => e.EventType == AuditEventTypes.OneTimeLinkCreated), Is.EqualTo(1));
         });
     }
@@ -564,7 +564,7 @@ public sealed class AdminUserProvisioningServiceTests
 
         var email = fixture.Email.Sent.Single();
         var link = new Uri(email.Variables["ResetPasswordUrl"]);
-        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(link.Query);
+        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(link.Fragment.TrimStart('#'));
         Assert.That(email.To.Single().Email, Is.EqualTo("kim+studio@example.com"));
         Assert.That(query["email"].ToString(), Is.EqualTo("kim+studio@example.com"));
 

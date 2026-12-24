@@ -1,19 +1,19 @@
 <script setup lang="ts">
-import { computed, ref, onMounted } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, ref } from 'vue'
+import { onBeforeRouteUpdate, useRoute, useRouter, type RouteLocationNormalizedLoaded } from 'vue-router'
 import AuthCard from '../components/AuthCard.vue'
 import Password from 'primevue/password'
 import Button from 'primevue/button'
 import Message from 'primevue/message'
 import InputText from 'primevue/inputtext'
 import CloudflareTurnstile from '@/shared/components/CloudflareTurnstile.vue'
+import { emailedLinkParams } from '@/shared/utils/emailed-link'
 import { authService } from '../services/auth.service'
 import type { ResetPasswordFormErrors } from '../types/auth.types'
 
 const route = useRoute()
 const router = useRouter()
 
-// Get email and code from URL query params
 const email = ref('')
 const code = ref('')
 
@@ -46,21 +46,29 @@ const linkProblemMessage = computed(() => {
   return 'This link is no longer valid'
 })
 
-onMounted(() => {
-  // Extract email and code from query params
-  const queryEmail = route.query.email
-  const queryCode = route.query.code
-  const queryCreate = route.query.create // Optional flag to indicate password creation
+function readLink(from: RouteLocationNormalizedLoaded) {
+  const link = emailedLinkParams(from)
+  const linkEmail = link.get('email')
+  const linkCode = link.get('code')
 
-  if (typeof queryEmail === 'string' && typeof queryCode === 'string') {
-    email.value = queryEmail
-    code.value = queryCode
-    resendEmail.value = queryEmail
-    isCreatingPassword.value = queryCreate === 'true' // Check if creating new password
+  if (linkEmail !== null && linkCode !== null) {
+    email.value = linkEmail
+    code.value = linkCode
+    resendEmail.value = linkEmail
+    isCreatingPassword.value = link.get('create') === 'true'
+    invalidLink.value = false
   } else {
     invalidLink.value = true
   }
-})
+  linkProblem.value = null
+  error.value = null
+  success.value = false
+  resendSent.value = false
+}
+
+readLink(route)
+// A second link opened in the same tab differs only after the #, so the page is not loaded again.
+onBeforeRouteUpdate(readLink)
 
 // Form validation
 function validateForm(): boolean {

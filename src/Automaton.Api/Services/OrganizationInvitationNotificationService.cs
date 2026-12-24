@@ -92,7 +92,7 @@ public sealed class OrganizationInvitationNotificationService(
         var rawResetToken = await userManager.GeneratePasswordResetTokenAsync(invitee.User);
         var encodedResetToken = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(rawResetToken));
         var email = invitee.User.Email!;
-        return $"{configurationService.WebsiteUrl.TrimEnd('/')}/reset-password?email={Uri.EscapeDataString(email)}&code={encodedResetToken}&create=true";
+        return $"{configurationService.WebsiteUrl.TrimEnd('/')}/reset-password#email={Uri.EscapeDataString(email)}&code={encodedResetToken}&create=true";
     }
 
     private async Task<string> GetInviterNameAsync(Guid inviterUserId, CancellationToken cancellationToken)
@@ -109,7 +109,7 @@ public sealed class OrganizationInvitationNotificationService(
         string inviterName,
         string? setupPasswordUrl)
     {
-        var invitationUrl = $"{configurationService.WebsiteUrl.TrimEnd('/')}/organizations/invitations/accept?token={invitation.Token}";
+        var invitationUrl = $"{configurationService.WebsiteUrl.TrimEnd('/')}/organizations/invitations/accept#token={invitation.Token}";
         var expirationHours = (int)Math.Ceiling((invitation.ExpiresAt - DateTime.UtcNow).TotalHours);
         var variables = new Dictionary<string, string>
         {
