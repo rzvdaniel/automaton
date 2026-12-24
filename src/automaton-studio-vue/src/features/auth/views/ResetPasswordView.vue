@@ -14,7 +14,6 @@ import type { ResetPasswordFormErrors } from '../types/auth.types'
 const route = useRoute()
 const router = useRouter()
 
-// Email and code from the emailed link
 const email = ref('')
 const code = ref('')
 
