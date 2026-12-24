@@ -343,6 +343,9 @@ public class OrganizationService : IOrganizationService
             throw new InvalidOperationException("Organization not found");
         }
 
+        var account = await dbContext.Users.FirstOrDefaultAsync(user => user.Email == request.Email, cancellationToken);
+        if (account is not null) request.Email = account.Email!;
+
         if (!string.IsNullOrEmpty(organization.RequireEmailDomain))
         {
             var emailDomain = request.Email.Split('@').LastOrDefault();
