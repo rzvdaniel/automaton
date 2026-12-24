@@ -893,7 +893,6 @@ internal static class ApiProjectRegistration
         services.AddScoped<ProjectResourceService>();
         services.AddScoped<ProjectResourceAuthorizationService>();
         services.AddScoped<ProjectCredentialResourceService>();
-        services.AddScoped<InvitationTokenService>();
         services.AddScoped<ResourceAuthorizationService>();
         services.AddScoped<UserSettingsService>();
         services.AddScoped<IOrganizationService, OrganizationService>();

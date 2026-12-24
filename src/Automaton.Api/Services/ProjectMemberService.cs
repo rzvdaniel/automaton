@@ -21,7 +21,6 @@ public class ProjectMemberService
     private readonly UserManager<ApplicationUser> userManager;
     private readonly IEmailService emailService;
     private readonly Serilog.ILogger logger;
-    private readonly InvitationTokenService invitationService;
     private readonly ConfigurationService configurationService;
     private readonly UsersService usersService;
     private readonly IAuditEventService auditEventService;
@@ -33,7 +32,6 @@ public class ProjectMemberService
         UserContextService userContextService,
         UserManager<ApplicationUser> userManager,
         IEmailService emailService,
-        InvitationTokenService invitationService,
         ConfigurationService configurationService,
         UsersService usersService,
         IAuditEventService auditEventService)
@@ -42,7 +40,6 @@ public class ProjectMemberService
         this.userContextService = userContextService;
         this.userManager = userManager;
         this.emailService = emailService;
-        this.invitationService = invitationService;
         this.configurationService = configurationService;
         this.usersService = usersService;
         this.auditEventService = auditEventService;
@@ -107,7 +104,7 @@ public class ProjectMemberService
         request.Email = user.Email!;
         const bool createdNewUser = false;
 
-        await SendInvitationEmailAsync(projectId, project, user, request, createdNewUser, cancellationToken);
+        await SendInvitationEmailAsync(project, user, request, createdNewUser, cancellationToken);
 
         return await SaveMembershipAndAuditAsync(projectId, user, request, createdNewUser, cancellationToken);
     }
@@ -177,7 +174,6 @@ public class ProjectMemberService
     }
 
     private async Task SendInvitationEmailAsync(
-        Guid projectId,
         Project? project,
         ApplicationUser user,
         AddProjectMemberRequest request,
@@ -186,18 +182,15 @@ public class ProjectMemberService
     {
         try
         {
-            if (invitationService == null || project == null)
+            if (project == null)
                 return;
 
-            var token = await invitationService.GenerateInvitationToken(
-                projectId, request.Email, request.Role.ToString(), UserId);
-            var invitationUrl = $"{configurationService.WebsiteUrl.TrimEnd('/')}/projects/invite/{token}";
             var requirePasswordSetup = createdNewUser || !(await userManager.HasPasswordAsync(user));
             var setupPasswordUrl = requirePasswordSetup
                 ? await CreatePasswordSetupUrlAsync(user)
                 : null;
             var inviterName = await InviterNameAsync();
-            var emailDetails = CreateInvitationEmail(project, user, request, invitationUrl,
+            var emailDetails = CreateInvitationEmail(project, user, request,
                 requirePasswordSetup, setupPasswordUrl, inviterName);
             await emailService.Send(emailDetails, cancellationToken);
         }
@@ -215,7 +208,6 @@ public class ProjectMemberService
         Project project,
         ApplicationUser user,
         AddProjectMemberRequest request,
-        string invitationUrl,
         bool requirePasswordSetup,
         string? setupPasswordUrl,
         string inviterName)
@@ -227,8 +219,7 @@ public class ProjectMemberService
             { "ProjectDescription", project.Description ?? string.Empty },
             { "InviterName", inviterName },
             { "Role", request.Role.ToString() },
-            { "InviteUrl", invitationUrl },
-            { "ExpirationHours", "24" },
+            { "StudioUrl", configurationService.WebsiteUrl.TrimEnd('/') },
             { "SupportEmail", configurationService.EmailConfig.SupportEmail },
             { "RequirePasswordSetup", requirePasswordSetup ? "true" : "false" }
         };

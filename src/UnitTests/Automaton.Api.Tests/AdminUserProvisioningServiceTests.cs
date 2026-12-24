@@ -498,7 +498,7 @@ public sealed class AdminUserProvisioningServiceTests
             ProjectId = projectId, UserId = fixture.CallerId, Role = ProjectRole.ProjectAdmin, IsActive = true, JoinedAt = DateTime.UtcNow
         });
         await fixture.Db.SaveChangesAsync();
-        var members = new ProjectMemberService(fixture.Db, fixture.Context, fixture.Users, fixture.Email, null!,
+        var members = new ProjectMemberService(fixture.Db, fixture.Context, fixture.Users, fixture.Email,
             fixture.Configuration, fixture.UsersService, fixture.Audit);
 
 #pragma warning disable CS0618 // older clients still send the ignored flag
@@ -528,14 +528,15 @@ public sealed class AdminUserProvisioningServiceTests
         await fixture.Db.SaveChangesAsync();
         await fixture.Users.CreateAsync(new ApplicationUser { UserName = "kim@example.com", Email = "kim@example.com", PublicUsername = "kim", Name = "Kim" });
         var members = new ProjectMemberService(fixture.Db, fixture.Context, fixture.Users, fixture.Email,
-            new InvitationTokenService(fixture.Db), fixture.Configuration, fixture.UsersService, fixture.Audit);
+            fixture.Configuration, fixture.UsersService, fixture.Audit);
 
         await members.AddMemberAsync(projectId, new AddProjectMemberRequest { Email = "\u212Aim@example.com", Role = ProjectRole.Viewer });
 
         var email = fixture.Email.Sent.Single();
         Assert.That(email.Variables, Does.ContainKey("SetupPasswordUrl"));
         Assert.That(email.To.Single().Email, Is.EqualTo("kim@example.com"));
-        Assert.That((await fixture.Db.Set<InvitationToken>().SingleAsync()).Email, Is.EqualTo("kim@example.com"));
+        Assert.That(email.Variables["StudioUrl"], Is.EqualTo("https://studio.example.com"));
+        Assert.That(await fixture.Db.Set<InvitationToken>().AnyAsync(), Is.False);
     }
 
     [Test]
