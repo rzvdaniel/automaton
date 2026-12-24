@@ -52,6 +52,20 @@ public sealed class StudioSessionTests
         Assert.That(await StudioSession.IsAliveAsync(db, id.Value, Guid.NewGuid(), default), Is.False);
     }
 
+    [Test]
+    public async Task AnInterruptedTwoFactorChange_StillEndsTheOtherSignIns()
+    {
+        await using var db = InMemory(Guid.NewGuid().ToString("N"));
+        var user = await AddUserAsync(db);
+        var kept = new RefreshToken(user.Id);
+        db.RefreshTokens.AddRange(kept, new RefreshToken(user.Id));
+        await db.SaveChangesAsync();
+
+        await new AuthTokenSessionIssuer(null!, null!, null!, db, null!).RevokeRefreshTokensAsync(user.Id, kept.Token, new CancellationToken(true));
+
+        Assert.That((await db.RefreshTokens.SingleAsync(token => token.RevokedAt == null)).Id, Is.EqualTo(kept.Id));
+    }
+
     [TestCase("reset")]
     [TestCase("sign-out")]
     public async Task EndingASignIn_WhileItIsRenewed_LeavesNoneAlive_WhoeverIsFirst(string how)

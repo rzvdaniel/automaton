@@ -596,6 +596,8 @@ public sealed class AdminUserProvisioningServiceTests
 
     [TestCase("taken@example.com", false)]
     [TestCase("TAKEN@example.com", false)]
+    [TestCase(" taken@example.com ", false)]
+    [TestCase(" free@example.com ", true)]
     [TestCase("KIM@example.com", true)]
     [TestCase("free@example.com", true)]
     public async Task AnAddressBelongsToOneAccount(string address, bool accepted)
@@ -608,8 +610,14 @@ public sealed class AdminUserProvisioningServiceTests
         try { await fixture.UsersService.UpdateProfile(new UserProfile { Id = kim.UserId, Name = "Kim", Email = address }); }
         catch (Exception exception) { refused = exception; }
 
-        Assert.That(refused?.Message, Is.EqualTo(accepted ? null : "This email address is already used by another account."));
-        Assert.That((await fixture.Users.FindByIdAsync(kim.UserId.ToString()))!.Email, Is.EqualTo(accepted ? address : "kim@example.com"));
+        Assert.That(refused is null, Is.EqualTo(accepted));
+        if (refused is not null)
+        {
+            var answer = FilterResult(refused);
+            Assert.That(answer.StatusCode, Is.EqualTo(StatusCodes.Status400BadRequest));
+            Assert.That(System.Text.Json.JsonSerializer.Serialize(answer.Value), Is.EqualTo("{\"message\":\"This email address is already used by another account.\"}"));
+        }
+        Assert.That((await fixture.Users.FindByIdAsync(kim.UserId.ToString()))!.Email, Is.EqualTo(accepted ? address.Trim() : "kim@example.com"));
         Assert.That((await fixture.Users.FindByEmailAsync("taken@example.com"))!.Id, Is.Not.EqualTo(kim.UserId));
     }
 

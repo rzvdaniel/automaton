@@ -132,13 +132,14 @@ public class UsersService
     {
         var user = await GetUserById(userProfile.Id);
 
-        var normalizedEmail = _userManager.NormalizeEmail(userProfile.Email);
+        var email = userProfile.Email?.Trim();
+        var normalizedEmail = _userManager.NormalizeEmail(email);
         if (normalizedEmail != user.NormalizedEmail
             && await _userManager.Users.AnyAsync(other => other.Id != user.Id && other.NormalizedEmail == normalizedEmail))
             throw new EmailAddressInUseException();
 
         user.Name = userProfile.Name;
-        user.Email = userProfile.Email;
+        user.Email = email;
 
         var result = await _userManager.UpdateAsync(user);
 
