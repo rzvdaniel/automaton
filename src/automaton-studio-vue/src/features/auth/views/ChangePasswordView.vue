@@ -5,6 +5,7 @@ import AuthCard from '../components/AuthCard.vue'
 import Password from 'primevue/password'
 import Button from 'primevue/button'
 import Message from 'primevue/message'
+import { meetsPasswordRule, passwordRule } from '@/shared/utils/password-rule'
 import { authService } from '../services/auth.service'
 import { useAuthStore } from '../stores/auth.store'
 
@@ -20,9 +21,7 @@ const isLoading = ref(false)
 
 function validate(): string | null {
   if (!currentPassword.value) return 'Enter the password you were given.'
-  if (newPassword.value.length < 6) return 'The new password must be at least 6 characters.'
-  if (!/(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/.test(newPassword.value))
-    return 'The new password must contain uppercase, lowercase, and a number.'
+  if (!meetsPasswordRule(newPassword.value)) return passwordRule
   if (newPassword.value === currentPassword.value) return 'Choose a password different from the one you were given.'
   if (newPassword.value !== confirmPassword.value) return 'The new passwords do not match.'
   return null

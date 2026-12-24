@@ -159,6 +159,7 @@ internal static class ApiIdentityRegistration
             options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(configurationService.DefaultLockoutTimeSpanMinutes);
         })
         .AddEntityFrameworkStores<ApplicationDbContext>()
+        .AddPasswordValidator<GuessablePasswordValidator>()
         .AddDefaultTokenProviders();
 
         services.AddAutomatonIdentity();

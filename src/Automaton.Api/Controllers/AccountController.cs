@@ -83,21 +83,6 @@ public class AccountController : BaseController
         return NoContent();
     }
 
-    [HttpPut]
-    public async Task<IActionResult> UpdateUserProfile(UpdateUserInfoCommand profileUpdateCommand, CancellationToken cancellationToken)
-    {
-        if (!await confirmedEmailGuardService.IsConfirmedAsync(GetUserId()))
-        {
-            return StatusCode(StatusCodes.Status403Forbidden, new { message = ConfirmedEmailGuardService.SensitiveActionMessage });
-        }
-
-        profileUpdateCommand.Id = GetUserId();
-
-        await Mediator.Send(profileUpdateCommand, cancellationToken);
-
-        return NoContent();
-    }
-
     [HttpGet]
     public async Task<ActionResult<string>> GetPublicUsername()
     {

@@ -11,13 +11,12 @@ import { useAuthStore } from '@/features/auth/stores/auth.store'
 import { authService } from '@/features/auth/services/auth.service'
 import TwoFactorSection from './TwoFactorSection.vue'
 import { getPublicStoreUrl } from '@/shared/utils/public-store-url'
+import { meetsPasswordRule, passwordRule } from '@/shared/utils/password-rule'
 import type { ChangePasswordFormErrors } from '@/features/auth/types/auth.types'
 
 const authStore = useAuthStore()
 const router = useRouter()
 const toast = useToast()
-
-const passwordRule = 'At least 8 characters, with an uppercase letter, a lowercase letter and a number.'
 
 const displayName = ref('')
 const email = ref('')
@@ -119,11 +118,6 @@ function openPasswordDialog() {
   newPassword.value = ''
   confirmPassword.value = ''
   passwordError.value = null
-}
-
-/** Same rule as sign-up and password reset. */
-function meetsPasswordRule(value: string): boolean {
-  return value.length >= 8 && /[a-z]/.test(value) && /[A-Z]/.test(value) && /[0-9]/.test(value)
 }
 
 async function handlePasswordSubmit() {

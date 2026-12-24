@@ -11,6 +11,7 @@ import Tag from 'primevue/tag'
 import CloudflareTurnstile from '@/shared/components/CloudflareTurnstile.vue'
 import { useAuth } from '../composables/useAuth'
 import { authService } from '../services/auth.service'
+import { meetsPasswordRule, passwordRule } from '@/shared/utils/password-rule'
 import type { RegisterFormErrors } from '../types/auth.types'
 
 const { register, isLoading, error, clearError } = useAuth()
@@ -125,11 +126,8 @@ function validateForm(): boolean {
   if (!password.value) {
     formErrors.value.password = 'Password is required'
     isValid = false
-  } else if (password.value.length < 6) {
-    formErrors.value.password = 'Password must be at least 6 characters'
-    isValid = false
-  } else if (!/(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/.test(password.value)) {
-    formErrors.value.password = 'Password must contain uppercase, lowercase, and number'
+  } else if (!meetsPasswordRule(password.value)) {
+    formErrors.value.password = passwordRule
     isValid = false
   }
 
@@ -330,7 +328,7 @@ function handleTurnstileError() {
               {{ formErrors.password }}
             </small>
             <small v-else class="text-color-secondary">
-              Must contain uppercase, lowercase, and number
+              {{ passwordRule }}
             </small>
           </div>
 

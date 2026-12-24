@@ -1,3 +1,5 @@
+using Automaton.Api.Services;
+using Automaton.Api.Models;
 using System.Resources;
 using Fluid;
 using NUnit.Framework;
@@ -27,6 +29,23 @@ public sealed class EmailTemplateWordingTests
         Assert.That(body, Does.Not.Contain("Workflow automation made simple"));
         Assert.That(body, Does.Not.Contain("exciting project"));
         Assert.That(body, Does.Not.Contain("All rights reserved"));
+    }
+
+    [Test]
+    public async Task Names_cannot_add_links_to_an_email()
+    {
+        const string name = "<a href=\"https://evil.test\">Tom & Jerry</a>";
+        var (subject, body) = await EmailService.RenderEmailAsync(new EmailData
+        {
+            Template = "AutomatonProjectInvitation",
+            From = new EmailAccount { Email = "from@x.test" },
+            To = [],
+            Variables = { ["Name"] = name, ["ProjectName"] = name, ["InviterName"] = name, ["SetupPasswordUrl"] = "https://studio.test/reset-password#email=a%2Bb%40x.test&code=Q0-_x&create=true" }
+        }, default);
+
+        Assert.That(body, Does.Not.Contain("<a href=\"https://evil.test").And.Contain("Tom &amp; Jerry"));
+        Assert.That(body, Does.Contain("href=\"https://studio.test/reset-password#email=a%2Bb%40x.test&amp;code=Q0-_x&amp;create=true\""));
+        Assert.That(subject, Does.Contain("Tom & Jerry"));
     }
 
     [TestCase("Jane", "Jane invited you to the project Demo")]

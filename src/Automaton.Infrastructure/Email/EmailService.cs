@@ -5,6 +5,7 @@ using MailKit.Net.Smtp;
 using Microsoft.Extensions.Logging;
 using MimeKit;
 using System.Resources;
+using System.Text.Encodings.Web;
 
 namespace Automaton.Api.Services;
 
@@ -52,7 +53,7 @@ public class EmailService(SmtpSettingsService smtpSettings, ILogger<EmailService
         }
     }
 
-    private async Task<(string subject, string bodyHtml)> RenderEmailAsync(EmailData emailDetails, CancellationToken cancellationToken)
+    public static async Task<(string subject, string bodyHtml)> RenderEmailAsync(EmailData emailDetails, CancellationToken cancellationToken)
     {
         var subjectTemplate = GetTemplate(emailDetails.Template, ".Subject")
             ?? GetTemplate(emailDetails.Template, "_Subject")
@@ -67,8 +68,8 @@ public class EmailService(SmtpSettingsService smtpSettings, ILogger<EmailService
             throw new InvalidOperationException($"Email template '{emailDetails.Template}' was not found in resources.");
         }
 
-        var subject = await RenderTemplateAsync(subjectTemplate, emailDetails.Variables, cancellationToken);
-        var bodyHtml = await RenderTemplateAsync(bodyTemplate, emailDetails.Variables, cancellationToken);
+        var subject = await RenderTemplateAsync(subjectTemplate, emailDetails.Variables, NullEncoder.Default, cancellationToken);
+        var bodyHtml = await RenderTemplateAsync(bodyTemplate, emailDetails.Variables, HtmlEncoder.Default, cancellationToken);
         return (subject.Trim(), bodyHtml);
     }
 
@@ -81,7 +82,7 @@ public class EmailService(SmtpSettingsService smtpSettings, ILogger<EmailService
         return TemplateResourceManager.GetString(resourceKey);
     }
 
-    private static async Task<string> RenderTemplateAsync(string template, Dictionary<string, string> variables, CancellationToken cancellationToken)
+    private static async Task<string> RenderTemplateAsync(string template, Dictionary<string, string> variables, TextEncoder encoder, CancellationToken cancellationToken)
     {
         if (!TemplateParser.TryParse(template, out var fluidTemplate, out var errors))
         {
@@ -92,7 +93,7 @@ public class EmailService(SmtpSettingsService smtpSettings, ILogger<EmailService
         var contextVariables = variables.ToDictionary(kvp => kvp.Key, kvp => (object?)kvp.Value);
         var context = new TemplateContext(contextVariables);
         cancellationToken.ThrowIfCancellationRequested();
-        return await fluidTemplate.RenderAsync(context);
+        return await fluidTemplate.RenderAsync(context, encoder);
     }
 
     private static MimeMessage BuildMessage(EmailData emailDetails, string subject, string bodyHtml,
