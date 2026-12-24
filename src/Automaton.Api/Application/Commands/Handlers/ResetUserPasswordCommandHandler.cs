@@ -63,7 +63,7 @@ namespace Automaton.Api.Application.Commands.Handlers
                             ? ConfigurationService.EmailConfig.EmailAccount
                             : ConfigurationService.EmailConfig.FromEmail
                     },
-                    To = [new EmailAccount { Email = command.Email, Name = user.Name }],
+                    To = [new EmailAccount { Email = user.Email!, Name = user.Name }],
                     Variables =
                     {
                         { "WebsiteUrl", ConfigurationService.WebsiteUrl},

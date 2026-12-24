@@ -41,7 +41,7 @@ namespace Automaton.Api.Application.Commands.Handlers
             var code = await UserManager.GeneratePasswordResetTokenAsync(user);
             code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(code));
 
-            var resetPasswordUrl = $"{ConfigurationService.WebsiteUrl}/reset-password?email={command.Email}&code={code}";
+            var resetPasswordUrl = $"{ConfigurationService.WebsiteUrl}/reset-password?email={Uri.EscapeDataString(user.Email!)}&code={code}";
 
             var userDetails = new EmailData
             {
@@ -52,7 +52,7 @@ namespace Automaton.Api.Application.Commands.Handlers
                         ? ConfigurationService.EmailConfig.EmailAccount
                         : ConfigurationService.EmailConfig.FromEmail
                 },
-                To = [new EmailAccount { Email = command.Email, Name = user.Name }],
+                To = [new EmailAccount { Email = user.Email!, Name = user.Name }],
                 Variables =
                 {
                     { "WebsiteUrl", ConfigurationService.WebsiteUrl},

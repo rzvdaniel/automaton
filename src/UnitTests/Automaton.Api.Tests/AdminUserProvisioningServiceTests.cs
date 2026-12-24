@@ -491,6 +491,30 @@ public sealed class AdminUserProvisioningServiceTests
     }
 
     [Test]
+    public async Task ProjectInvitationGoesToTheAddressOnTheAccount()
+    {
+        var fixture = await Fixture.CreateAsync();
+        var projectId = Guid.NewGuid();
+        fixture.Db.Users.Add(new ApplicationUser { Id = fixture.CallerId, UserName = "owner@example.com", Email = "owner@example.com", PublicUsername = "owner" });
+        fixture.Db.Projects.Add(new Project { Id = projectId, OwnerId = fixture.CallerId, Name = "workspace", DisplayName = "Workspace" });
+        fixture.Db.ProjectMembers.Add(new ProjectMember
+        {
+            ProjectId = projectId, UserId = fixture.CallerId, Role = ProjectRole.ProjectAdmin, IsActive = true, JoinedAt = DateTime.UtcNow
+        });
+        await fixture.Db.SaveChangesAsync();
+        await fixture.Users.CreateAsync(new ApplicationUser { UserName = "kim@example.com", Email = "kim@example.com", PublicUsername = "kim", Name = "Kim" });
+        var members = new ProjectMemberService(fixture.Db, fixture.Context, fixture.Users, fixture.Email,
+            new InvitationTokenService(fixture.Db), fixture.Configuration, fixture.UsersService, fixture.Audit);
+
+        await members.AddMemberAsync(projectId, new AddProjectMemberRequest { Email = "\u212Aim@example.com", Role = ProjectRole.Viewer });
+
+        var email = fixture.Email.Sent.Single();
+        Assert.That(email.Variables, Does.ContainKey("SetupPasswordUrl"));
+        Assert.That(email.To.Single().Email, Is.EqualTo("kim@example.com"));
+        Assert.That((await fixture.Db.Set<InvitationToken>().SingleAsync()).Email, Is.EqualTo("kim@example.com"));
+    }
+
+    [Test]
     public void AppSettingsDoNotRequireSummaryOrDescription()
     {
         var request = new Automaton.Api.Models.UpdateAppRequest { Name = "x" };
@@ -501,6 +525,41 @@ public sealed class AdminUserProvisioningServiceTests
         request.Description = null!;
         var model = request.ToAppModel();
         Assert.That((model.Summary, model.Description), Is.EqualTo((string.Empty, string.Empty)), "an explicit null saves as empty");
+    }
+
+    [TestCase("\u212Aim+studio@example.com")]
+    [TestCase("KIM+STUDIO@example.com")]
+    public async Task ResetLinkGoesToTheAddressOnTheAccount(string typed)
+    {
+        var fixture = await Fixture.CreateAsync();
+        await fixture.Service.CreateAsync(new AdminCreateUserRequest("kim+studio@example.com", Password: "Given-Pass-123"), false, default);
+        var handler = new ForgotUserPasswordHandler(fixture.Configuration, fixture.Email, fixture.Users,
+            NullLogger<ForgotUserPasswordHandler>.Instance);
+
+        await handler.Handle(new ForgotUserPasswordCommand(typed), default);
+
+        var email = fixture.Email.Sent.Single();
+        var link = new Uri(email.Variables["ResetPasswordUrl"]);
+        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(link.Query);
+        Assert.That(email.To.Single().Email, Is.EqualTo("kim+studio@example.com"));
+        Assert.That(query["email"].ToString(), Is.EqualTo("kim+studio@example.com"));
+
+        await fixture.ResetHandler().Handle(
+            new ResetUserPasswordCommand(typed, "Own-Pass-456", query["code"].ToString()), default);
+
+        var user = (await fixture.Users.FindByEmailAsync("kim+studio@example.com"))!;
+        Assert.That(await fixture.Users.CheckPasswordAsync(user, "Own-Pass-456"), Is.True);
+        Assert.That(fixture.Email.Sent.Last().Template, Is.EqualTo("AutomatonResetPasswordConfirmation"));
+        Assert.That(fixture.Email.Sent.Last().To.Single().Email, Is.EqualTo("kim+studio@example.com"));
+    }
+
+    [Test]
+    public async Task ResetRequestForAnUnknownAddressSendsNothing()
+    {
+        var fixture = await Fixture.CreateAsync();
+        await new ForgotUserPasswordHandler(fixture.Configuration, fixture.Email, fixture.Users,
+            NullLogger<ForgotUserPasswordHandler>.Instance).Handle(new ForgotUserPasswordCommand("nobody@example.com"), default);
+        Assert.That(fixture.Email.Sent, Is.Empty);
     }
 
     [Test]
