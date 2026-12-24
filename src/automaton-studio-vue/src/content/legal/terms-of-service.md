@@ -1,255 +1,85 @@
 # Terms of Service
 
-Last Updated: May 19, 2026
+Last Updated: December 23, 2026
 
-Welcome to Automaton ("Automaton", "we", "our", or "us"), available at www.automaton.monster.
+Automaton is open-source software that people and organizations install on servers they choose. These terms cover your use of this server through Automaton Studio, the API, the CLI and the apps on it.
 
-By accessing or using Automaton, including Automaton Studio, hosted runners, APIs, deployment services, AI-assisted tooling, or related services (collectively, the "Services"), you agree to these Terms of Service ("Terms").
+By using this server, you agree to these terms. If you do not agree, do not use it.
 
-If you do not agree to these Terms, do not use the Services.
+# 1. Who These Terms Are With
 
----
+These terms are between you and the person or organization that runs this server (the "operator"). The operator may add its own terms or agreement with you. If they conflict, the operator's own agreement applies.
 
-# 1. Experimental Platform Notice
+The Automaton project is not a party to these terms on servers that others run. For servers the project itself runs, under automaton.monster, the project is the operator.
 
-Automaton is currently provided as an experimental developer platform and preview service.
+# 2. The Software
 
-The Services may contain bugs, incomplete features, breaking changes, interruptions, security vulnerabilities, or unexpected behavior.
+The Automaton software is licensed under the Apache License 2.0. These terms do not limit the rights that license gives you. Apps from catalogs have their own licenses.
 
-The platform is actively evolving, and functionality may change or be removed at any time without notice.
+Automaton is in early access. It may contain bugs, and features may change between versions.
 
-You understand and agree that:
+# 3. Your Account
 
-- the Services are provided on an experimental basis
-- deployments and hosted runners may disconnect, restart, fail, or become unavailable
-- generated code or AI-assisted outputs may be inaccurate, insecure, incomplete, or unsafe
-- APIs, SDKs, workflows, and deployment behavior may change without backward compatibility
-- data loss or service interruptions may occur
+You must be at least 13 years old, or the minimum legal age where you live. You are responsible for:
 
-You should not rely on Automaton for critical production workloads unless explicitly stated otherwise.
-
----
-
-# 2. Eligibility
-
-You must be at least 13 years old, or the minimum legal age in your jurisdiction, to use the Services.
-
-By using Automaton, you represent that you are legally permitted to enter into these Terms.
-
----
-
-# 3. User Accounts
-
-You are responsible for:
-
-- maintaining the security of your account
-- protecting your credentials and API keys
-- all activity occurring under your account
-
-You must immediately notify us if you become aware of unauthorized access to your account.
-
----
+- keeping your password, recovery codes and API keys safe
+- what happens under your account
+- telling the operator at once if you think someone else has used it
 
 # 4. Acceptable Use
 
-You agree not to use the Services to:
+Do not use this server to:
 
-- violate any law or regulation
-- distribute malware or harmful code
-- perform unauthorized access or attacks
-- host illegal, abusive, or infringing content
-- abuse platform infrastructure or automated systems
-- interfere with platform stability or security
-- deploy harmful or deceptive applications
+- break the law or infringe other people's rights
+- distribute malware or attack other systems
+- access apps, data or accounts without permission
+- publish deceptive, abusive or harmful apps
+- disrupt the server or other people's apps
 
-We reserve the right to suspend or terminate accounts or workloads that violate these Terms.
+# 5. Your Apps and Content
 
----
+You keep ownership of the apps, code and data you put on this server. You allow the operator to store, run, back up and display them as needed to run the server and to share them as you choose.
 
-# 5. AI-Generated Content and Code
+You are responsible for your apps: their content, security and legality, the data they collect and who you share them with.
 
-Automaton may provide AI-assisted generation features, including code generation, workflow generation, automation suggestions, or other outputs.
+# 6. AI-Generated Code
 
-You acknowledge and agree that:
+AI tools can produce code that is wrong or insecure. Review and test it before you use it or share it with others. You are responsible for the apps you deploy, whoever or whatever wrote them.
 
-- AI-generated outputs may contain bugs, vulnerabilities, inaccuracies, or harmful behavior
-- generated code may require manual review and testing
-- you are solely responsible for reviewing, validating, and securing generated content before deployment or use
-- Automaton does not guarantee correctness, security, or fitness for any purpose
+# 7. Other Services
 
-You use AI-generated outputs at your own risk.
+Apps and AI tools may use services from other companies, with their own terms and prices. If you save keys for those services here, you are responsible for their use and cost. The operator is not responsible for those services.
 
----
+# 8. Availability and Backups
 
-# 6. Hosted Runners and Infrastructure
+The server may be interrupted by updates, faults or maintenance, and data may be lost. Uptime is not guaranteed unless the operator has agreed to it with you separately. Ask the operator what is backed up, and keep your own copy of anything important.
 
-Automaton may provide hosted execution infrastructure, including managed runners, containers, deployment environments, or related services.
+# 9. No Warranty
 
-Hosted infrastructure is experimental and may:
+TO THE MAXIMUM EXTENT PERMITTED BY LAW, THE SERVER AND THE SOFTWARE ARE PROVIDED "AS IS" AND "AS AVAILABLE", WITHOUT WARRANTIES OF ANY KIND, INCLUDING MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, NON-INFRINGEMENT, SECURITY AND AVAILABILITY.
 
-- restart unexpectedly
-- disconnect during deployments or upgrades
-- be reprovisioned or migrated
-- experience downtime or degraded performance
+# 10. Limitation of Liability
 
-Automaton does not guarantee uninterrupted availability or persistence of hosted environments.
+TO THE MAXIMUM EXTENT PERMITTED BY LAW, THE OPERATOR AND THE AUTOMATON PROJECT ARE NOT LIABLE FOR LOST DATA, PROFITS OR BUSINESS, SERVICE INTERRUPTIONS, SECURITY INCIDENTS, DEFECTS IN GENERATED CODE, OR INDIRECT OR CONSEQUENTIAL DAMAGES.
 
-You are responsible for maintaining backups of important data and configurations.
+Nothing in these terms limits rights or liability that the law does not allow to be limited.
 
----
+# 11. Indemnification
 
-# 7. Self-Hosted Runners
+To the extent the law allows, you agree to cover claims and costs the operator faces because of your apps, your content or your breach of these terms.
 
-Automaton may allow you to run self-hosted runners or local execution environments.
+# 12. Ending Access
 
-You are solely responsible for:
+You can stop using this server at any time. The operator may suspend or close your account if you break these terms or put the server or other people at risk.
 
-- securing your infrastructure
-- firewall and network configuration
-- monitoring your systems
-- protecting secrets and credentials
-- maintaining your environments
+# 13. Changes
 
-Automaton is not responsible for issues arising from self-hosted deployments or infrastructure.
+These terms can change with a new Automaton version. The date at the top shows the last change. If you keep using the server after a change, you accept the new terms.
 
----
+# 14. Governing Law
 
-# 8. User Content
+The laws of the place where the operator is established apply, unless the law where you live gives you rights that cannot be waived.
 
-You retain ownership of content, code, workflows, applications, and materials you create or upload using the Services ("User Content").
+# 15. Contact
 
-By using the Services, you grant Automaton a limited license to host, process, transmit, and display User Content solely for the purpose of operating and improving the Services.
-
-You are solely responsible for the legality and security of your User Content.
-
----
-
-# 9. Third-Party Services
-
-Automaton may integrate with or rely on third-party providers, including AI providers, hosting providers, cloud infrastructure, authentication systems, or payment processors.
-
-We are not responsible for outages, failures, pricing changes, or behavior of third-party services.
-
-Use of third-party services may also be subject to their own terms and policies.
-
----
-
-# 10. BYOK (Bring Your Own Key)
-
-Automaton may allow users to provide their own third-party API keys or credentials ("BYOK"), including AI provider credentials.
-
-Provided credentials are stored in encrypted form for the purpose of enabling platform functionality and integrations.
-
-While Automaton implements reasonable security measures to protect stored credentials, no system can guarantee absolute security.
-
-You are responsible for:
-
-- maintaining control of your credentials
-- any usage, requests, or charges incurred through those credentials
-- compliance with applicable third-party provider terms and policies
-
-Automaton is not responsible for unauthorized usage resulting from compromised user accounts, external breaches, user error, or third-party provider incidents.
-
----
-
-# 11. Service Availability
-
-We may modify, suspend, discontinue, or remove parts of the Services at any time without liability.
-
-We do not guarantee:
-
-- uptime
-- availability
-- data retention
-- compatibility
-- uninterrupted operation
-
-Features may be added, changed, deprecated, or removed without notice.
-
----
-
-# 12. Disclaimer of Warranties
-
-THE SERVICES ARE PROVIDED "AS IS" AND "AS AVAILABLE" WITHOUT WARRANTIES OF ANY KIND.
-
-TO THE MAXIMUM EXTENT PERMITTED BY LAW, AUTOMATON DISCLAIMS ALL WARRANTIES, INCLUDING:
-
-- MERCHANTABILITY
-- FITNESS FOR A PARTICULAR PURPOSE
-- NON-INFRINGEMENT
-- SECURITY
-- RELIABILITY
-- AVAILABILITY
-
-We do not warrant that the Services will be uninterrupted, error-free, secure, or free from harmful components.
-
----
-
-# 13. Limitation of Liability
-
-TO THE MAXIMUM EXTENT PERMITTED BY LAW, AUTOMATON SHALL NOT BE LIABLE FOR:
-
-- DATA LOSS
-- SERVICE INTERRUPTION
-- LOST PROFITS
-- LOST BUSINESS
-- SECURITY INCIDENTS
-- DEPLOYMENT FAILURES
-- RUNNER DISCONNECTS
-- GENERATED CODE DEFECTS
-- INDIRECT OR CONSEQUENTIAL DAMAGES
-
-YOUR USE OF THE SERVICES IS AT YOUR OWN RISK.
-
----
-
-# 14. Indemnification
-
-You agree to indemnify and hold harmless Automaton and its operators from claims, damages, liabilities, and expenses arising from:
-
-- your use of the Services
-- your applications or deployments
-- your User Content
-- your violation of these Terms
-
----
-
-# 15. Termination
-
-We may suspend or terminate access to the Services at any time, with or without notice, if we reasonably believe you violated these Terms or pose a risk to the platform or other users.
-
-You may stop using the Services at any time.
-
----
-
-# 16. Changes to These Terms
-
-We may update these Terms from time to time.
-
-Continued use of the Services after changes become effective constitutes acceptance of the updated Terms.
-
----
-
-# 17. Governing Law
-
-These Terms shall be governed by and interpreted in accordance with the laws applicable in the jurisdiction where Automaton operates, without regard to conflict of law principles.
-
----
-
-# 18. Contact
-
-For questions regarding these Terms, contact:
-
-support@automaton.monster
-
----
-
-# 19. Acknowledgement
-
-By using Automaton, you acknowledge that:
-
-- the platform is experimental
-- hosted infrastructure may change or disconnect
-- AI-generated outputs require human review
-- you are responsible for backups, validation, and deployment decisions
-- you use the Services at your own risk
+Contact the operator of this server first. For servers under automaton.monster, or questions about the software itself, write to support@automaton.monster.
