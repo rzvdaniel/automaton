@@ -39,6 +39,7 @@ public class TwoFactorController(
     }
 
     [HttpGet]
+    [EnableRateLimiting(RateLimitPolicyNames.AuthStateRead)]
     public async Task<ActionResult<TwoFactorStatusResponse>> Status(CancellationToken cancellationToken) =>
         Ok(new TwoFactorStatusResponse { Enabled = await enrolment.IsEnabledAsync(GetUserId(), cancellationToken) });
 

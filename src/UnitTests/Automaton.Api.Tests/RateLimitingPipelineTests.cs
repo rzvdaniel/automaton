@@ -335,6 +335,37 @@ public class RateLimitingPipelineTests
         await AssertGenericTooManyRequestsResponse(blockedResponse);
     }
 
+    [Test]
+    public async Task TwoFactorStateReads_DoNotUseUpCodeAttempts_AndTheEleventhCodeAttemptStillGets429()
+    {
+        using var host = await CreateHostAsync();
+        var client = host.GetTestClient();
+
+        for (var i = 0; i < 30; i++)
+            Assert.That((await client.GetAsync("/test-auth/two-factor")).StatusCode, Is.EqualTo(HttpStatusCode.OK));
+
+        HttpResponseMessage? last = null;
+        for (var i = 0; i < 11; i++)
+            last = await client.PostAsync("/test-auth/two-factor", null);
+        Assert.That(last!.StatusCode, Is.EqualTo((HttpStatusCode)429));
+    }
+
+    [Test]
+    public async Task CompanySignInReads_DoNotUseUpTheStartLimit_AndStartKeepsItsOwn()
+    {
+        using var host = await CreateHostAsync();
+        var client = host.GetTestClient();
+
+        foreach (var path in new[] { "/test-auth/company/provider", "/test-auth/company/link" })
+            for (var i = 0; i < 30; i++)
+                Assert.That((await client.GetAsync(path)).StatusCode, Is.EqualTo(HttpStatusCode.OK), path);
+
+        HttpResponseMessage? last = null;
+        for (var i = 0; i < 21; i++)
+            last = await client.GetAsync("/test-auth/company/start");
+        Assert.That(last!.StatusCode, Is.EqualTo((HttpStatusCode)429));
+    }
+
     private static async Task<IHost> CreateHostAsync(Action<RateLimitingOptions>? configureOptions = null)
     {
         var host = await new HostBuilder()
@@ -460,6 +491,36 @@ public class TestAuthRateLimitController : ControllerBase
     {
         return Ok(new { request.Value });
     }
+}
+
+[ApiController]
+[Route("test-auth/two-factor")]
+[EnableRateLimiting(RateLimitPolicyNames.AuthTwoFactor)]
+public class TestTwoFactorRateLimitController : ControllerBase
+{
+    [HttpGet]
+    [EnableRateLimiting(RateLimitPolicyNames.AuthStateRead)]
+    public IActionResult Status() => Ok();
+
+    [HttpPost]
+    public IActionResult Verify() => Unauthorized();
+}
+
+[ApiController]
+[Route("test-auth/company")]
+[EnableRateLimiting(RateLimitPolicyNames.AuthCompanySignIn)]
+public class TestCompanyRateLimitController : ControllerBase
+{
+    [HttpGet("provider")]
+    [EnableRateLimiting(RateLimitPolicyNames.AuthStateRead)]
+    public IActionResult Provider() => Ok();
+
+    [HttpGet("link")]
+    [EnableRateLimiting(RateLimitPolicyNames.AuthStateRead)]
+    public IActionResult Link() => Ok();
+
+    [HttpGet("start")]
+    public IActionResult Start() => Ok();
 }
 
 public class TestValidateApiKeyRequest

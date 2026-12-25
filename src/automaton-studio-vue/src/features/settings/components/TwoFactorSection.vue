@@ -9,7 +9,7 @@ import { useCodeBox } from '@/features/auth/composables/useCodeBox'
 import CopyCommand from '@/features/apps/components/CopyCommand.vue'
 import { authService } from '@/features/auth/services/auth.service'
 
-type Step = 'loading' | 'off' | 'setup' | 'saving-codes' | 'on' | 'confirm-disable' | 'confirm-regenerate'
+type Step = 'loading' | 'unknown' | 'off' | 'setup' | 'saving-codes' | 'on' | 'confirm-disable' | 'confirm-regenerate'
 
 const step = ref<Step>('loading')
 const secret = ref('')
@@ -24,14 +24,18 @@ const { setBox, focus } = useCodeBox(code, () => step.value === 'setup', () => c
 
 const stateLabel = computed(() => (step.value === 'on' || step.value === 'saving-codes' || step.value.startsWith('confirm') ? 'on' : 'off'))
 
-onMounted(async () => {
+async function loadState() {
+  step.value = 'loading'
+  error.value = null
   try {
     step.value = (await authService.twoFactorEnabled()) ? 'on' : 'off'
   } catch {
-    step.value = 'off'
+    step.value = 'unknown'
     error.value = 'Could not load the two-factor status.'
   }
-})
+}
+
+onMounted(loadState)
 
 function failure(err: unknown): string {
   const status = (err as { response?: { status?: number } })?.response?.status
@@ -112,7 +116,7 @@ function finishSaving() {
     <h2 id="two-factor-title" class="card-title">Two-factor</h2>
     <p class="studio-muted lede" data-testid="two-factor-state">
       <template v-if="step === 'loading'">Loading…</template>
-      <template v-else>Two-factor: {{ stateLabel }}</template>
+      <template v-else-if="step !== 'unknown'">Two-factor: {{ stateLabel }}</template>
     </p>
     <Message v-if="error" severity="error" :closable="false" data-testid="two-factor-error">{{ error }}</Message>
 
@@ -120,7 +124,11 @@ function finishSaving() {
       <li v-for="(label, i) in stepLabels" :key="label" :class="{ on: i + 1 === setupStep }" :aria-current="i + 1 === setupStep ? 'step' : undefined">{{ i + 1 }}. {{ label }}</li>
     </ol>
 
-    <div v-if="step === 'off'" class="actions left">
+    <div v-if="step === 'unknown'" class="actions left">
+      <Button label="Try again" outlined data-testid="two-factor-retry" @click="loadState" />
+    </div>
+
+    <div v-else-if="step === 'off'" class="actions left">
       <Button label="Set up two-factor" outlined :loading="busy" data-testid="two-factor-start" @click="startSetup" />
     </div>
 

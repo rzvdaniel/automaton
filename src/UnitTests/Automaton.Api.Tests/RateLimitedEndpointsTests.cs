@@ -10,7 +10,12 @@ public class RateLimitedEndpointsTests
 {
     [TestCase(typeof(OrganizationsController), "AcceptInvitation", RateLimitPolicyNames.InvitationAccept)]
     [TestCase(typeof(CliAuthorizationController), "Approve", RateLimitPolicyNames.CliApproval)]
-    public void Endpoint_IsLimitedPerAddressByItsPolicy(Type controller, string action, string policy)
+    [TestCase(typeof(TwoFactorController), "Status", RateLimitPolicyNames.AuthStateRead)]
+    [TestCase(typeof(TwoFactorController), "Verify", null)]
+    [TestCase(typeof(CompanySignInController), "PublicInfo", RateLimitPolicyNames.AuthStateRead)]
+    [TestCase(typeof(CompanySignInController), "LinkStatus", RateLimitPolicyNames.AuthStateRead)]
+    [TestCase(typeof(CompanySignInController), "Start", null)]
+    public void Endpoint_IsLimitedPerAddressByItsPolicy(Type controller, string action, string? policy)
     {
         var method = controller.GetMethod(action, BindingFlags.Public | BindingFlags.Instance);
 
