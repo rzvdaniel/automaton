@@ -20,7 +20,8 @@ case "$1 $2" in
     esac ;;
   "run list") if [ -n "${FAKE_CHECK_AFTER_FIX:-}" ] && ls "$FAKE_DIR"/fixed* >/dev/null 2>&1; then echo "$FAKE_CHECK_AFTER_FIX"; else echo "${FAKE_CHECK:-none}"; fi ;;
   "pr comment") echo "$*" >> "$FAKE_DIR/prcomments" ;;
-  "pr view") case "$*" in *mergeable*) echo "${FAKE_MERGEABLE:-MERGEABLE}"; exit 0 ;; esac
+  "pr view") case "$*" in *"json body"*) echo "${FAKE_BODY-Closes #5}"; exit 0 ;; esac
+    case "$*" in *mergeable*) echo "${FAKE_MERGEABLE:-MERGEABLE}"; exit 0 ;; esac
     case "$*" in *comments*) cat "$FAKE_DIR/prcomments" 2>/dev/null; exit 0 ;; esac
     if [ -e "$FAKE_DIR/fixed51" ]; then echo bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb; else echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; fi ;;
   "issue comment") echo "$*" >> "$FAKE_DIR/comments" ;;
@@ -109,6 +110,19 @@ fail() { echo "FAIL $1"; exit 1; }
 run FAKE_OPEN=11 GATE_OK=11 FAKE_MERGED=11 FAKE_CLOSED=
 grep -q '^move o/r 5 Done' "$t/board" || fail "1: card not Done"
 [ ! -f "$t/comments" ] || fail "1: unexpected comment"
+
+# 1a. A merged PR that says only "Part of #5": the issue stays open, the card goes to Inbox with a comment naming the PR.
+run FAKE_OPEN= GATE_OK= FAKE_MERGED=11 FAKE_CLOSED= "FAKE_BODY=Part of #5"
+grep -q '^move o/r 5 Inbox' "$t/board" && ! grep -q '^move o/r 5 Done' "$t/board" || fail "1a: card not Inbox"
+grep -q 'PR #11 merged but delivers only a part' "$t/comments" || fail "1a: comment: $(cat "$t/comments" 2>/dev/null)"
+# 1b. "Part of #5" with the fixed line: Done. Other closing words: Done.
+run FAKE_OPEN= FAKE_MERGED=11 FAKE_CLOSED= "FAKE_BODY=Part of #5
+Delivers all of #5"
+grep -q '^move o/r 5 Done' "$t/board" || fail "1b: card not Done"
+run FAKE_OPEN= FAKE_MERGED=11 FAKE_CLOSED= "FAKE_BODY=Resolves #5"
+grep -q '^move o/r 5 Done' "$t/board" || fail "1b: Resolves not Done"
+run FAKE_OPEN= FAKE_MERGED=11 FAKE_CLOSED= "FAKE_BODY=Closes #55"
+grep -q '^move o/r 5 Inbox' "$t/board" || fail "1b: #55 counted"
 
 # 2. CI still red: exactly two fix runs, no reviews, card to Inbox with the failing row.
 run FAKE_OPEN=13 FAKE_MERGED= FAKE_CLOSED=
