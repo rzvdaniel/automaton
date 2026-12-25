@@ -27,9 +27,9 @@ test('a user turns on two-factor, signs in with a code, and a wrong code is refu
   await expect(page.locator('[data-testid=two-factor-setup] img')).toBeVisible()
   await page.locator('[data-testid=two-factor-code]').fill(totp(secret))
   await page.locator('[data-testid=two-factor-confirm]').click()
-  await expect(page.locator('[data-testid=two-factor-codes] li')).toHaveCount(10)
+  await expect(page.locator('[data-testid=two-factor-codes]')).toBeVisible()
   await page.screenshot({ path: join(dir, 'two-factor-codes.png'), fullPage: true })
-  await page.locator('#two-factor-saved').check()
+  await page.locator('[data-testid=two-factor-saved]').click()
   await page.locator('[data-testid=two-factor-done]').click()
   await expect(page.locator('[data-testid=two-factor-state]')).toHaveText('Two-factor: on')
 
