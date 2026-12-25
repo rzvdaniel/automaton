@@ -76,6 +76,7 @@ internal static class ApiHostingServiceRegistration
         services.AddApiIdentity(applicationBuilder, configurationService);
         services.AddApiCookieAuthentication();
         services.AddApiAuthentication(applicationBuilder);
+        services.AddCompanySignIn(applicationBuilder.Configuration);
         services.AddApiAuthorization();
         services.AddApiMessaging(applicationBuilder);
         services.AddApiForwardedHeaders();

@@ -1,0 +1,121 @@
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Hosting;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
+
+namespace Automaton.Api.Tests;
+
+/// <summary>A small OpenID Connect provider (discovery, authorize, token, keys) for tests; an in-process stand-in for Entra.</summary>
+internal sealed class TestOidcProvider : IDisposable
+{
+    public const string Origin = "http://oidc.test";
+
+    private readonly RSA rsa = RSA.Create(2048);
+    private readonly ConcurrentDictionary<string, (string Nonce, string Tenant, string ClientId)> codes = new();
+    private IHost host = null!;
+
+    public string ExpectedSecret { get; set; } = "provider-secret";
+    public string? TenantClaim { get; set; }
+    public string? StateOverride { get; set; }
+    public string? NonceOverride { get; set; }
+    public string AuthorityTemplate => Origin + "/{tenant}/v2.0";
+
+    public HttpMessageHandler Handler => host.GetTestServer().CreateHandler();
+
+    public HttpClient Client => host.GetTestClient();
+
+    public static async Task<TestOidcProvider> StartAsync()
+    {
+        var provider = new TestOidcProvider();
+        provider.host = await new HostBuilder().ConfigureWebHost(web =>
+        {
+            web.UseTestServer();
+            web.Configure(app => app.Run(provider.HandleAsync));
+        }).StartAsync();
+        return provider;
+    }
+
+    private async Task HandleAsync(HttpContext context)
+    {
+        var path = context.Request.Path.Value ?? string.Empty;
+        var tenant = path.Split('/', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? string.Empty;
+        if (path.EndsWith("/.well-known/openid-configuration")) await WriteJson(context, Metadata(tenant));
+        else if (path.EndsWith("/keys")) await WriteJson(context, new { keys = new[] { JsonWebKeyConverter.ConvertFromRSASecurityKey(Key) } });
+        else if (path.EndsWith("/authorize")) Authorize(context, tenant);
+        else if (path.EndsWith("/token")) await IssueTokenAsync(context);
+        else context.Response.StatusCode = StatusCodes.Status404NotFound;
+    }
+
+    private RsaSecurityKey Key => new(rsa) { KeyId = "test-key" };
+
+    private static string Issuer(string tenant) => $"{Origin}/{tenant}/v2.0";
+
+    private object Metadata(string tenant) => new
+    {
+        issuer = Issuer(tenant),
+        authorization_endpoint = $"{Issuer(tenant)}/authorize",
+        token_endpoint = $"{Issuer(tenant)}/token",
+        jwks_uri = $"{Issuer(tenant)}/keys",
+        response_types_supported = new[] { "code" },
+        subject_types_supported = new[] { "public" },
+        id_token_signing_alg_values_supported = new[] { "RS256" }
+    };
+
+    private void Authorize(HttpContext context, string tenant)
+    {
+        var query = context.Request.Query;
+        var code = Guid.NewGuid().ToString("N");
+        codes[code] = (query["nonce"].ToString(), tenant, query["client_id"].ToString());
+        var state = StateOverride ?? query["state"].ToString();
+        context.Response.Redirect($"{query["redirect_uri"]}?code={code}&state={Uri.EscapeDataString(state)}");
+    }
+
+    private async Task IssueTokenAsync(HttpContext context)
+    {
+        var form = await context.Request.ReadFormAsync();
+        if (form["client_secret"] != ExpectedSecret || !codes.TryRemove(form["code"].ToString(), out var issued))
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            await WriteJson(context, new { error = "invalid_client", error_description = "The client secret is wrong." });
+            return;
+        }
+        await WriteJson(context, new { token_type = "Bearer", access_token = "access", expires_in = 3600, id_token = IdToken(issued) });
+    }
+
+    private string IdToken((string Nonce, string Tenant, string ClientId) issued) =>
+        new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = Issuer(issued.Tenant),
+            Audience = issued.ClientId,
+            Expires = DateTime.UtcNow.AddMinutes(5),
+            SigningCredentials = new SigningCredentials(Key, SecurityAlgorithms.RsaSha256),
+            Claims = new Dictionary<string, object>
+            {
+                ["sub"] = "subject-1",
+                ["oid"] = "object-1",
+                ["tid"] = TenantClaim ?? issued.Tenant,
+                ["acct"] = "0",
+                ["xms_edov"] = true,
+                ["email"] = "person@example.test",
+                ["nonce"] = NonceOverride ?? issued.Nonce
+            }
+        });
+
+    private static Task WriteJson(HttpContext context, object value)
+    {
+        context.Response.ContentType = "application/json";
+        return context.Response.WriteAsync(JsonSerializer.Serialize(value));
+    }
+
+    public void Dispose()
+    {
+        host.Dispose();
+        rsa.Dispose();
+    }
+}

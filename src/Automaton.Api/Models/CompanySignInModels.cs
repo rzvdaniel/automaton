@@ -1,0 +1,16 @@
+namespace Automaton.Api.Models;
+
+public sealed record CompanySignInSaveRequest(string? Provider, string? TenantOrDomain, string? ClientId, string? ClientSecret)
+{
+    public override string ToString() => nameof(CompanySignInSaveRequest);
+}
+
+public sealed record CompanySignInRequireRequest(bool Require);
+
+public sealed record CompanySignInSettingsView(
+    string Provider, string TenantOrDomain, string ClientId, bool SecretIsSet, bool RequireForEveryone,
+    DateTime UpdatedAt, DateTime? LastTestAt, bool? LastTestPassed, string? LastTestError);
+
+public sealed record CompanySignInState(CompanySignInSettingsView? Working, CompanySignInSettingsView? Waiting);
+
+public sealed record CompanySignInTestStart(string StartUrl);
