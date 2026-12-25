@@ -1,4 +1,5 @@
 using Automaton.Api.Data;
+using Automaton.Api.Authentication;
 using Automaton.Api.Entities;
 using Automaton.Identity.CompanySignIn;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
@@ -44,11 +45,41 @@ public sealed class CompanySettingsStore(ApplicationDbContext db, CompanySecretP
         await db.SaveChangesAsync(token);
     }
 
-    public async Task PromoteWaitingAsync(Guid settingsId, CancellationToken token)
+    public async Task<int> PeopleToUnlinkAsync(CompanySignInSettings waiting, CancellationToken token)
+    {
+        var working = await GetWorkingAsync(token);
+        return working is null || !ChangesCompany(working, waiting) ? 0 : await ActiveLinks().CountAsync(token);
+    }
+
+    private static bool ChangesCompany(CompanySignInSettings working, CompanySignInSettings waiting) =>
+        working.Provider != waiting.Provider || !string.Equals(working.TenantOrDomain, waiting.TenantOrDomain, StringComparison.OrdinalIgnoreCase);
+
+    private IQueryable<UserCompanyLink> ActiveLinks() =>
+        db.UserCompanyLinks.Where(l => !l.ProviderUserId.StartsWith(UserCompanyLink.UnlinkedPrefix));
+
+    private async Task<int> UnlinkEveryoneAsync(CancellationToken token)
+    {
+        var links = await ActiveLinks().ToListAsync(token);
+        foreach (var link in links)
+        {
+            link.ProviderUserId = UserCompanyLink.UnlinkedMarker(link.UserId);
+            link.PasswordAllowed = false;
+            link.ProtectedProviderRefreshToken = null;
+        }
+        await db.SaveChangesAsync(token);
+        var users = links.Select(l => l.UserId).ToList();
+        await db.LoginChallenges.Where(c => users.Contains(c.UserId)).ExecuteDeleteAsync(token);
+        await StudioSession.EndAsync(db, t => users.Contains(t.UserId), token);
+        return links.Count;
+    }
+
+    public async Task<int?> PromoteWaitingAsync(Guid settingsId, CancellationToken token)
     {
         var waiting = await db.CompanySignInSettings.FirstOrDefaultAsync(x => x.Id == settingsId && !x.IsWorking, token);
-        if (waiting is null) return;
+        if (waiting is null) return null;
         var working = await GetWorkingAsync(token);
+        await using var transaction = await db.Database.BeginTransactionAsync(token);
+        var unlinked = working is not null && ChangesCompany(working, waiting) ? await UnlinkEveryoneAsync(token) : 0;
         if (working is null)
         {
             waiting.IsWorking = true;
@@ -70,7 +101,9 @@ public sealed class CompanySettingsStore(ApplicationDbContext db, CompanySecretP
         waiting.LastTestPassed = true;
         waiting.LastTestError = null;
         await db.SaveChangesAsync(token);
+        await transaction.CommitAsync(token);
         ForgetProviderOptions();
+        return unlinked;
     }
 
     public async Task<bool> TurnOffAsync(CancellationToken token)

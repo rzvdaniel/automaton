@@ -19,7 +19,7 @@ public sealed class AdminCompanySignInController(
 {
     [HttpGet]
     public async Task<ActionResult<CompanySignInState>> Get(CancellationToken token) =>
-        Ok(new CompanySignInState(View(await store.GetWorkingAsync(token)), View(await store.GetWaitingAsync(token))));
+        Ok(await StateAsync(token));
 
     [HttpPut]
     public async Task<ActionResult<CompanySignInSettingsView>> Save([FromBody] CompanySignInSaveRequest request, CancellationToken token)
@@ -32,7 +32,7 @@ public sealed class AdminCompanySignInController(
         var row = await store.SaveWaitingAsync(provider, request.TenantOrDomain!, request.ClientId!, request.ClientSecret!, userContext.GetUserId(), token);
         await audit.WriteAsync("CompanySignIn.SettingsSaved", "CompanySignIn", row.Id, "Company sign-in settings saved and waiting for a test.",
             new { row.Provider, row.TenantOrDomain }, cancellationToken: token);
-        return Ok(View(row));
+        return Ok(View(row, await store.PeopleToUnlinkAsync(row, token)));
     }
 
     [HttpPost("test")]
@@ -59,6 +59,7 @@ public sealed class AdminCompanySignInController(
             return BadRequest(new { error = "A system administrator with a password is needed first." });
         if (!await store.SetRequireAsync(request.Require, token))
             return NotFound(new { error = "Company sign-in is not in use yet. Test the settings first." });
+        if (request.Require) await links.EndPasswordSignInsOfEveryoneButAdministratorsAsync(token);
         await audit.WriteAsync("CompanySignIn.RequireChanged", "CompanySignIn", null,
             request.Require ? "Company sign-in required for everyone." : "Company sign-in no longer required.", cancellationToken: token);
         return NoContent();
@@ -81,7 +82,13 @@ public sealed class AdminCompanySignInController(
         return NoContent();
     }
 
-    private static CompanySignInSettingsView? View(CompanySignInSettings? row) => row is null ? null : new(
+    private async Task<CompanySignInState> StateAsync(CancellationToken token)
+    {
+        var waiting = await store.GetWaitingAsync(token);
+        return new CompanySignInState(View(await store.GetWorkingAsync(token), 0), waiting is null ? null : View(waiting, await store.PeopleToUnlinkAsync(waiting, token)));
+    }
+
+    private static CompanySignInSettingsView? View(CompanySignInSettings? row, int peopleToUnlink) => row is null ? null : new(
         row.Provider, row.TenantOrDomain, row.ClientId, !string.IsNullOrEmpty(row.ProtectedClientSecret), row.RequireForEveryone,
-        row.UpdatedAt, row.LastTestAt, row.LastTestPassed, row.LastTestError);
+        row.UpdatedAt, row.LastTestAt, row.LastTestPassed, row.LastTestError, peopleToUnlink);
 }

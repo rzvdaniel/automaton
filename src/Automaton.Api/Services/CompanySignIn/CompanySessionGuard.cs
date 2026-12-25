@@ -84,12 +84,10 @@ public sealed class CompanySessionGuard(
             await db.SaveChangesAsync(token);
             return ProviderAnswer.Accepted;
         }
-        var disabled = body?.Error == "invalid_grant" || body?.ErrorDescription?.StartsWith("AADSTS", StringComparison.Ordinal) == true && body.Error != "invalid_client";
-        return disabled ? ProviderAnswer.Rejected : ProviderAnswer.Unreachable;
+        return body?.Error is "invalid_grant" or "interaction_required" ? ProviderAnswer.Rejected : ProviderAnswer.Unreachable;
     }
 
     private sealed record ProviderBody(
         [property: System.Text.Json.Serialization.JsonPropertyName("refresh_token")] string? RefreshToken,
-        [property: System.Text.Json.Serialization.JsonPropertyName("error")] string? Error,
-        [property: System.Text.Json.Serialization.JsonPropertyName("error_description")] string? ErrorDescription);
+        [property: System.Text.Json.Serialization.JsonPropertyName("error")] string? Error);
 }

@@ -8,9 +8,11 @@ public sealed class CompanyPasswordPolicy(ApplicationDbContext db)
 {
     public async Task<bool> RefusesPasswordAsync(Guid userId, CancellationToken token)
     {
-        if (!await db.CompanySignInSettings.AnyAsync(x => x.IsWorking, token)) return false;
+        var working = await db.CompanySignInSettings.AsNoTracking().FirstOrDefaultAsync(x => x.IsWorking, token);
+        if (working is null) return false;
         var link = await db.UserCompanyLinks.AsNoTracking().FirstOrDefaultAsync(l => l.UserId == userId, token);
-        return link is { PasswordAllowed: false } && !await IsSystemAdministratorAsync(db, userId, token);
+        var refused = working.RequireForEveryone || link is { PasswordAllowed: false };
+        return refused && !await IsSystemAdministratorAsync(db, userId, token);
     }
 
     public static Task<bool> IsSystemAdministratorAsync(ApplicationDbContext db, Guid userId, CancellationToken token) =>

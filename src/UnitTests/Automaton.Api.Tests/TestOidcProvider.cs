@@ -111,6 +111,18 @@ internal sealed class TestOidcProvider : IDisposable
             context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
             return;
         }
+        if (RefreshAnswer == "temporary")
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            await WriteJson(context, new { error = "temporarily_unavailable", error_description = "AADSTS90033: A transient error has occurred." });
+            return;
+        }
+        if (RefreshAnswer == "interaction_required")
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            await WriteJson(context, new { error = "interaction_required", error_description = "AADSTS50076: Multi-factor authentication is required." });
+            return;
+        }
         if (RefreshAnswer == "disabled" || presented != "provider-refresh-token")
         {
             context.Response.StatusCode = StatusCodes.Status400BadRequest;

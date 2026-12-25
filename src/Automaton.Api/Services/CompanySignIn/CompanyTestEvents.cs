@@ -74,13 +74,14 @@ public sealed class CompanyTestEvents : OpenIdConnectEvents
     private static async Task Complete(HttpContext http, CompanySettingsStore store, Entities.CompanySignInSettings? waiting, string? error, CancellationToken token)
     {
         if (waiting is null) return;
-        if (error is null) await store.PromoteWaitingAsync(waiting.Id, token);
+        int? unlinked = null;
+        if (error is null) unlinked = await store.PromoteWaitingAsync(waiting.Id, token);
         else await store.RecordTestAsync(waiting.Id, false, error, token);
         var audit = http.RequestServices.GetRequiredService<IAuditEventService>();
         await audit.WriteAsync(
             error is null ? "CompanySignIn.TestPassed" : "CompanySignIn.TestFailed", "CompanySignIn", waiting.Id,
             error is null ? "Company sign-in settings tested and put in use." : "Company sign-in test failed.",
-            new { waiting.Provider, waiting.TenantOrDomain, reason = error }, error is null ? "Success" : "Failure", false, token);
+            new { waiting.Provider, waiting.TenantOrDomain, reason = error, peopleUnlinked = unlinked }, error is null ? "Success" : "Failure", false, token);
     }
 
     private static Dictionary<string, string> ReadClaims(System.Security.Claims.ClaimsPrincipal? principal)
