@@ -1070,12 +1070,12 @@ REMOTE
     jq -e '[.runners[] | select(.apps >= 1 and (.errors | length) == 0)] | length >= 1' <<< "$body" >/dev/null \
         || fail "Runner backup: no Runner backed up an app without errors: $(jq -c '[.runners[] | {outcome, apps, errors}]' <<< "$body")"
     helper_run "rm /v/workspace/data/$app_id/ci-backup-marker" || fail 'Runner backup: could not remove the marker'
-    curl -fsS -X POST "https://api.$domain/api/admin/installation/backup-storage/apps/$app_id/restore" -H "Authorization: Bearer $token" \
+    post_backup_run "https://api.$domain/api/admin/installation/backup-storage/apps/$app_id/restore" -H "Authorization: Bearer $token" \
         -H 'Content-Type: application/json' -d '{"source":"local"}' >/dev/null || fail 'Runner backup: the restore of the app was refused or failed'
     helper_run "grep -qx runner-backup-$run_id /v/workspace/data/$app_id/ci-backup-marker" \
         || fail 'Runner backup: the restored app data does not hold the file that was backed up'
     summary '- Runner backup and restore: one app file was backed up and restored through the installed Runner'
-    body=$(curl -fsS -X POST "https://api.$domain/api/admin/installation/backup-storage/drills/run" -H "Authorization: Bearer $token") \
+    body=$(post_backup_run "https://api.$domain/api/admin/installation/backup-storage/drills/run" -H "Authorization: Bearer $token") \
         || fail 'Runner restore drill: the drill was refused'
     jq -e 'length >= 1 and all(.[]; .outcome == "succeeded" and .appsRestored >= 1)' <<< "$body" >/dev/null \
         || fail "Runner restore drill: a Runner did not prove its backup restores: $(jq -c '[.[] | {runnerName, outcome, appsRestored, error}]' <<< "$body")"

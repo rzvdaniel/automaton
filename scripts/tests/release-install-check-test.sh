@@ -337,7 +337,7 @@ sleep() { SECONDS=$((SECONDS + 400)); }
 timeout_err=$(post_backup_run https://api.example/run 2>&1 >/dev/null) && fail_test 'expected the wait to give up'
 [[ "$timeout_err" == *'HTTP 409'*'already running'* ]] || fail_test "unexpected timeout output: $timeout_err"
 unset -f curl sleep
-grep -c 'post_backup_run' "$repo/scripts/ci/release-install-check.sh" | grep -qx 3 || fail_test 'both backup run calls must use post_backup_run'
+grep -c 'post_backup_run' "$repo/scripts/ci/release-install-check.sh" | grep -qx 5 || fail_test 'the backup run, app restore and drill calls must use post_backup_run'
 
 # The storage restore picks its Web app by exact name among similar ones, and bounds each restore, naming the app and printing the Runner log.
 source <(sed -n '/^app_id_by_name() {/p' "$repo/scripts/ci/release-install-check.sh")
