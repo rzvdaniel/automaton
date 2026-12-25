@@ -9,7 +9,7 @@
 set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 studio_host="studio.company-ci.localhost"; api_host="api.company-ci.localhost"; idp_host="idp.company-ci.test"
-studio_url="http://$studio_host:5173"; api_url="http://$api_host:5091"; idp_url="https://$idp_host"
+studio_url="http://$studio_host:5173"; api_url="http://$api_host:5091"; idp_url="https://$idp_host:8443"
 work="$(mktemp -d)"; pids=()
 
 for host in "$studio_host" "$api_host" "$idp_host"; do
@@ -33,7 +33,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -keyout "$work/certs/tls.key" -out "$w
 chmod 644 "$work/certs/tls.key" "$work/certs/tls.crt"
 
 docker build -q -t company-sign-in-provider "$repo/scripts/ci/company-sign-in" >/dev/null
-docker run -d --name company-sign-in-provider -p 443:8443 -v "$work/certs:/certs:ro" \
+docker run -d --name company-sign-in-provider -p 8443:8443 -v "$work/certs:/certs:ro" \
   -e PROVIDER_ORIGIN="$idp_url" -e PROVIDER_TENANT="$tenant" -e PROVIDER_CLIENT_ID="$client_id" \
   -e PROVIDER_CLIENT_SECRET="$client_secret" -e PROVIDER_PERSON_EMAIL="$person_email" company-sign-in-provider >/dev/null
 
