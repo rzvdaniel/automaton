@@ -22,7 +22,7 @@ internal static class CompanySignInModelConfiguration
         {
             entity.HasKey(e => e.UserId);
             entity.Property(e => e.Provider).IsRequired().HasMaxLength(32);
-            entity.Property(e => e.ProviderUserId).IsRequired().HasMaxLength(256);
+            entity.Property(e => e.ProviderUserId).IsRequired().HasMaxLength(256).HasColumnType("character varying(256)");
             entity.Property(e => e.TenantOrDomain).IsRequired().HasMaxLength(256);
             entity.Property(e => e.ProtectedProviderRefreshToken).HasMaxLength(4096);
             entity.HasIndex(e => new { e.Provider, e.ProviderUserId }).IsUnique();

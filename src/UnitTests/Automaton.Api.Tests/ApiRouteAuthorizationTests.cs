@@ -37,6 +37,8 @@ public sealed class ApiRouteAuthorizationTests
         "POST /api/Token/RefreshAccessToken - sign-in",
         "POST /api/Token/RevokeRefreshToken - sign-in",
         "POST /api/Token/Logout - sign-in",
+        // administrator's company sign-in test, started with a five-minute ticket the signed-in administrator got
+        "GET /api/Account/company/test/start - company sign-in test, checked by its own ticket",
         // invite and first-run install, checked by token or setup state
         "GET /api/Install/status - invite and first-run install",
         "POST /api/Install/checks - invite and first-run install",

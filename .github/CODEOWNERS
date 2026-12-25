@@ -25,6 +25,7 @@
 /src/Automaton.Api/Services/AppSecretService.cs                @rzvdaniel
 /src/Automaton.Api/Services/ExecutionSecretGrantService.cs     @rzvdaniel
 /src/Automaton.Api/Services/DataProtectionSecretProtector.cs   @rzvdaniel
+/src/Automaton.Api/Services/CompanySignIn/                     @rzvdaniel
 # Backup storage, backup keys and restore: they hold storage access keys and repository passwords
 /src/Automaton.Api/ServerBackup/                               @rzvdaniel
 /src/Automaton.Api/Controllers/BackupRunController.cs          @rzvdaniel

@@ -3854,7 +3854,7 @@ namespace Automaton.Infrastructure.Migrations
                     b.Property<string>("ProviderUserId")
                         .IsRequired()
                         .HasMaxLength(256)
-                        .HasColumnType("citext");
+                        .HasColumnType("character varying(256)");
 
                     b.Property<string>("TenantOrDomain")
                         .IsRequired()

@@ -55,6 +55,7 @@ internal static class ApiApplicationPipelineExtensions
             });
             return next(context);
         }));
+        app.UseCompanySignInGate();
         app.UseAuthentication();
         app.UseAuthorization();
         app.UseMiddleware<PasswordChangeRequirement>();
