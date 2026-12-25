@@ -51,7 +51,7 @@ jobs:
           npm ci --no-audit --no-fund
           npx playwright install --with-deps chromium
       - name: Give Studio, the API and the provider their own host names
-        run: echo "127.0.0.1 studio.company-ci.test api.company-ci.test idp.company-ci.test" | sudo tee -a /etc/hosts >/dev/null
+        run: echo "127.0.0.1 studio.company-ci.localhost api.company-ci.localhost idp.company-ci.test" | sudo tee -a /etc/hosts >/dev/null
       - name: Run the check
         run: bash scripts/ci/company-sign-in/run.sh
       - name: Keep the screenshots

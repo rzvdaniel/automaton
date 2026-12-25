@@ -3,12 +3,12 @@
 # and the Playwright script smoke/checks/company-sign-in.check.ts. The same script runs against the test server with
 # its own addresses (see the AUTOMATON_COMPANY_* variables in that file); this wrapper only builds the CI setup.
 # Needs: PostgreSQL on localhost:5432 (database, user and password automaton/automaton/ci), RabbitMQ on localhost
-# (automaton/automaton), docker, dotnet, node, and the three host names below pointing at 127.0.0.1.
+# (automaton/automaton), docker, dotnet, node, and the three host names below pointing at 127.0.0.1. Studio and the API
+# use .localhost names because the sign-in cookies are Secure and Chromium accepts those over plain HTTP.
 # Passwords and secrets are generated per run and never printed.
 set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-domain="${COMPANY_CI_DOMAIN:-company-ci.test}"
-studio_host="studio.$domain"; api_host="api.$domain"; idp_host="idp.$domain"
+studio_host="studio.company-ci.localhost"; api_host="api.company-ci.localhost"; idp_host="idp.company-ci.test"
 studio_url="http://$studio_host:5173"; api_url="http://$api_host:5091"; idp_url="https://$idp_host"
 work="$(mktemp -d)"; pids=()
 
