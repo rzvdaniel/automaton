@@ -1,4 +1,4 @@
-import importlib.util, json, os, re, subprocess, tempfile, unittest
+import contextlib, importlib.util, io, json, sys, os, re, subprocess, tempfile, unittest
 from unittest import mock
 
 spec = importlib.util.spec_from_file_location("gate", os.path.join(os.path.dirname(__file__), "merge-gate.py"))
@@ -29,18 +29,22 @@ def pr(paths, reviews=(), labels=(), body=BODY, checks=GREEN, author="rzvdaniel-
             "labels": [{"name": n} for n in labels], "checks": checks, "commits": []}
 
 
+def docs_pr(paths, **kw):
+    return pr(paths, [review()], **kw)
+
+
 def failed(result):
     return sorted(name for outcome, name, _ in result[1] if outcome in ("FAIL", "WAIT"))
 
 
 class Hold(unittest.TestCase):
     def test_held_item_fails_with_its_reason(self):
-        result = gate.check({**pr(["docs/a.md"]), "holds": [{"ref": "issue #5", "reason": "wait for the audit"}]}, PATTERNS)
+        result = gate.check({**docs_pr(["docs/a.md"]), "holds": [{"ref": "issue #5", "reason": "wait for the audit"}]}, PATTERNS)
         self.assertEqual(failed(result), ["hold"])
         self.assertIn("on hold: issue #5: wait for the audit", [d for o, n, d in result[1] if n == "hold"][0])
 
     def test_no_hold_adds_no_row(self):
-        self.assertNotIn("hold", [n for _, n, _ in gate.check(pr(["docs/a.md"]), PATTERNS)[1]])
+        self.assertNotIn("hold", [n for _, n, _ in gate.check(docs_pr(["docs/a.md"]), PATTERNS)[1]])
 
     def test_reason_is_the_latest_hold_comment(self):
         comments = [{"body": "Hold: audit first"}, {"body": "Hold: plan changed"}, {"body": "unrelated"}]
@@ -51,7 +55,7 @@ class Hold(unittest.TestCase):
 class RerunChecks(unittest.TestCase):
     def ci(self, *runs):
         checks = [{"name": "comment-check", "id": i, "started_at": f"2026-01-01T00:00:0{i}Z", "conclusion": c} for i, c in enumerate(runs)]
-        return failed(gate.check(pr(["README.md"], checks=checks), PATTERNS))
+        return failed(gate.check(docs_pr(["README.md"], checks=checks), PATTERNS))
 
     def test_cancelled_then_passed_is_green(self):
         self.assertEqual(self.ci("CANCELLED", "SUCCESS"), [])
@@ -171,7 +175,7 @@ class FullScan(unittest.TestCase):
         self.assertEqual(self.rows(self.PASSED, BODY.replace("Part of #1", "Closes #1")).get("full-scan"), "FAIL")
 
     def test_other_changes_need_no_scan(self):
-        self.assertNotIn("full-scan", outcomes(gate.check(pr(["docs/a.md"]), REAL)))
+        self.assertNotIn("full-scan", outcomes(gate.check(docs_pr(["docs/a.md"]), REAL)))
 
 
 def outcomes(result):
@@ -219,8 +223,34 @@ class Mergeable(unittest.TestCase):
 
 
 class Gate(unittest.TestCase):
-    def test_low_passes_without_review(self):
-        self.assertEqual(failed(gate.check(pr(["README.md"]), PATTERNS)), [])
+    def test_low_waits_for_a_review_of_the_final_commit(self):
+        docs = ["README.md"]
+        self.assertEqual(failed(gate.check(pr(docs), PATTERNS)), ["review"])
+        self.assertIn(("WAIT", "review"), [row[:2] for row in gate.check(pr(docs), PATTERNS)[1]])
+        self.assertEqual(failed(gate.check(pr(docs, [review(commit=OLD)]), PATTERNS)), ["review"])
+        self.assertEqual(failed(gate.check(pr(docs, [review()]), PATTERNS)), [])
+
+    def test_a_merge_github_refuses_prints_one_line_and_no_traceback(self):
+        refused = subprocess.CompletedProcess([], 1, "", "GraphQL: the base branch policy prohibits\nthe merge. (mergePullRequest)\n")
+        out = io.StringIO()
+        with mock.patch.object(gate, "gh", side_effect=self.fake_gh), \
+                mock.patch.object(gate, "fetch_reviews", return_value=[]), \
+                mock.patch.object(gate, "check", return_value=("low", [("PASS", "ci", "green")])), \
+                mock.patch.object(gate.subprocess, "run", return_value=refused), \
+                mock.patch.object(sys, "argv", ["merge-gate.py", "7", "--merge"]), \
+                contextlib.redirect_stdout(out):
+            code = gate.main()
+        lines = [line for line in out.getvalue().splitlines() if line.startswith("MERGE REFUSED")]
+        self.assertEqual(code, 1)
+        self.assertEqual(lines, ["MERGE REFUSED PR 7: GraphQL: the base branch policy prohibits the merge. (mergePullRequest)"])
+
+    @staticmethod
+    def fake_gh(*args):
+        if args[0] == "pr":
+            return json.dumps({"number": 7, "headRefOid": "abc", "baseRefName": "main", "body": "", "labels": [], "author": {"login": "x"}})
+        if any("check-runs" in a for a in args):
+            return json.dumps({"check_runs": []})
+        return ""
 
     def test_medium_needs_review_of_final_commit(self):
         code = ["src/Automaton.Api/Program.cs"]
@@ -312,28 +342,28 @@ class Gate(unittest.TestCase):
         self.assertEqual(failed(gate.check(pr(paths, [review()]), PATTERNS, SECURITY)), [])
 
     def test_skip_ci_ignores_checks(self):
-        self.assertEqual(failed(gate.check(pr(["README.md"], checks=[]), PATTERNS, skip_ci=True)), [])
+        self.assertEqual(failed(gate.check(docs_pr(["README.md"], checks=[]), PATTERNS, skip_ci=True)), [])
 
     def test_own_merge_gate_check_does_not_count(self):
         own = GREEN + [{"name": "merge-gate", "status": "COMPLETED", "conclusion": "FAILURE"}]
-        self.assertEqual(failed(gate.check(pr(["README.md"], checks=own), PATTERNS)), [])
-        self.assertEqual(failed(gate.check(pr(["README.md"], checks=[own[1]]), PATTERNS)), ["ci"])
+        self.assertEqual(failed(gate.check(docs_pr(["README.md"], checks=own), PATTERNS)), [])
+        self.assertEqual(failed(gate.check(docs_pr(["README.md"], checks=[own[1]]), PATTERNS)), ["ci"])
 
     def test_latest_result_per_check_is_what_counts(self):
         # The gate gets GitHub's filter=latest list: the older failed run of "tests" is not in it.
-        self.assertEqual(failed(gate.check(pr(["README.md"], checks=GREEN), PATTERNS)), [])
+        self.assertEqual(failed(gate.check(docs_pr(["README.md"], checks=GREEN), PATTERNS)), [])
 
     def test_description_needs_docs_line(self):
         body = BODY.replace("\n**Docs:** none, because test", "")
-        self.assertEqual(failed(gate.check(pr(["README.md"], body=body), PATTERNS)), ["description"])
+        self.assertEqual(failed(gate.check(docs_pr(["README.md"], body=body), PATTERNS)), ["description"])
 
     def test_ci_and_description(self):
-        self.assertEqual(failed(gate.check(pr(["README.md"], checks=[]), PATTERNS)), ["ci"])
+        self.assertEqual(failed(gate.check(docs_pr(["README.md"], checks=[]), PATTERNS)), ["ci"])
         pending = [{"name": "tests", "status": "IN_PROGRESS", "conclusion": ""}]
-        self.assertEqual(failed(gate.check(pr(["README.md"], checks=pending), PATTERNS)), ["ci"])
-        self.assertEqual(failed(gate.check(pr(["README.md"], body=BODY.replace("Part of #1", "Closes #12")), PATTERNS)), [])
-        self.assertEqual(failed(gate.check(pr(["README.md"], body=BODY.replace("Part of #1", "Refs #1")), PATTERNS)), ["description"])
-        self.assertEqual(failed(gate.check(pr(["README.md"], body="Refs #1"), PATTERNS)), ["description"])
+        self.assertEqual(failed(gate.check(docs_pr(["README.md"], checks=pending), PATTERNS)), ["ci"])
+        self.assertEqual(failed(gate.check(docs_pr(["README.md"], body=BODY.replace("Part of #1", "Closes #12")), PATTERNS)), [])
+        self.assertEqual(failed(gate.check(docs_pr(["README.md"], body=BODY.replace("Part of #1", "Refs #1")), PATTERNS)), ["description"])
+        self.assertEqual(failed(gate.check(docs_pr(["README.md"], body="Refs #1"), PATTERNS)), ["description"])
 
 
 FENCED = "\n```text\n$ curl -i x\nHTTP/1.1 200\n```"
@@ -342,7 +372,7 @@ IMG = "![shot](https://github.com/user-attachments/assets/1)"
 
 class LinkedIssue(unittest.TestCase):
     def test_a_linked_pr_needs_no_keyword(self):
-        p = pr(["README.md"], body=BODY.replace("Part of #1", "Refs #1"))
+        p = docs_pr(["README.md"], body=BODY.replace("Part of #1", "Refs #1"))
         p["closingIssuesReferences"] = [{"number": 1}]
         self.assertEqual(failed(gate.check(p, PATTERNS)), [])
 
@@ -409,7 +439,7 @@ class NoInstallCheckRule(unittest.TestCase):
 class DoneWhenProof(unittest.TestCase):
     def verdict(self, done_when, verified, author=""):
         body = "**How verified:**\n" + verified + "\n**Risk:** low\n**How to revert:** r\n**Docs:** none, because t"
-        item = dict(pr(["README.md"], body=body), author={"login": author}, done_when=done_when)
+        item = dict(docs_pr(["README.md"], body=body), author={"login": author}, done_when=done_when)
         return [row for row in gate.check(item, PATTERNS)[1] if row[1] == "done-when"]
 
     def test_extracts_issue_refs(self):
@@ -427,7 +457,7 @@ class DoneWhenProof(unittest.TestCase):
         items = ["First item", "Second item"]
         rows = self.verdict(items, "- First item: passed")
         self.assertEqual(rows[0][0], "WARN")
-        self.assertNotIn("done-when", failed(gate.check(dict(pr(["README.md"]), done_when=items), PATTERNS)))
+        self.assertNotIn("done-when", failed(gate.check(dict(docs_pr(["README.md"]), done_when=items), PATTERNS)))
 
     def test_passes_when_each_done_when_item_has_a_proof_line(self):
         items = ["First item", "Second item"]
@@ -455,7 +485,7 @@ class Lesson(unittest.TestCase):
             self.assertNotIn("lesson", failed(result), path)
 
     def test_no_lesson_no_row(self):
-        self.assertNotIn("lesson", failed(gate.check(pr(["docs/a.md"]), PATTERNS)))
+        self.assertNotIn("lesson", failed(gate.check(docs_pr(["docs/a.md"]), PATTERNS)))
 
 
 class Result(unittest.TestCase):

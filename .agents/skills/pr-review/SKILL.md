@@ -12,7 +12,7 @@ The change sets how much review it gets, not its author.
 
 | Tier | The change | Before merge |
 | --- | --- | --- |
-| Low | Only documentation for people: Markdown under `docs/`, the root `README.md`. Skills, `AGENTS.md`, templates and guidance shipped to users' agents steer agents and are medium. | Green CI. The author re-reads the diff against the code it describes. |
+| Low | Only documentation for people: Markdown under `docs/`, the root `README.md`. Skills, `AGENTS.md`, templates and guidance shipped to users' agents steer agents and are medium. | Green CI and one independent review (the branch rule of `main` needs an approval on the latest push; no security pass). The author re-reads the diff against the code it describes. |
 | Medium | Everything else | Green CI and one independent review. Paths below the "security pass" marker in [`.github/CODEOWNERS`](../../../.github/CODEOWNERS) (other workflows, migrations, install and update scripts) also need a security pass. |
 | High | Touches a path above that marker (sign-in, tokens, authorization, secrets, backups, the review rules, the Runner, the workflows that release, deploy or run the reviews or hold production or backup keys), or the reviewer finds that it drops or rewrites data, lets more people do something, changes how people sign in, or touches production. Deleting more than 500 lines of `src/` or a project is also high in the release report, but needs no second review | Green CI, the review and a separate security pass. The merge gate lets it merge; the release report lists it as risky for the owner. |
 
@@ -58,7 +58,7 @@ its output); otherwise say what would confirm it and how sure you are. Drop gues
 another round.
 
 **Keep it cheap.** The reviewer reads the diff and the files it touches, not the whole repository. Reviews and
-security passes run on Opus 5.5 by default; a Nit-only re-check or a docs-only diff can name Sonnet 5.5. A re-review after Nit-only fixes is not needed for a low tier; for the others a new commit invalidates the records, so the finish script starts the reviews again. A tier a reviewer raised stays raised.
+security passes run on Opus 5.5 by default; a Nit-only re-check or a docs-only diff can name Sonnet 5.5. A new commit invalidates the records, so the finish script starts the reviews again. A tier a reviewer raised stays raised.
 
 ## Post the result
 

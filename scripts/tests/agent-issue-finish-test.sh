@@ -66,6 +66,10 @@ if pr == "13":  # CI stays red whatever the fix round does
     print("FAIL  ci: not green: unit-tests\nMERGE GATE: FAIL"); sys.exit(1)
 if pr == "21" and not has("fixed21"):  # red CI until the fix round ran, then only the reviews are missing
     print("FAIL  ci: not green: unit-tests\nWAIT  review: none\nMERGE GATE: FAIL"); sys.exit(1)
+if pr == "61" and not has("rmain61"):  # a low-tier PR: only the main review row, no security row (#2636)
+    print("PASS  ci: green\nWAIT  review: no review/main record by rzvdaniel-warden on aaaaaaaa\nMERGE GATE: WAITING FOR REVIEW"); sys.exit(4)
+if pr == "61" and "--merge" in sys.argv:
+    open(d + "/merged", "a").write(pr + "\n"); sys.exit(0)
 if pr == "44" and not has("rsec44"):  # the security row appears only once the main review raised the tier
     print("WAIT  security: none" if has("rmain44") else "WAIT  review: none"); sys.exit(1)
 if pr == "44" and "--merge" in sys.argv:
@@ -180,6 +184,11 @@ grep -q '^51$' "$t/merged" || fail "3h: not merged"
 run FAKE_OPEN=52 FAKE_MERGED= FAKE_CLOSED=
 [ "$(grep -c '^fix-pr.md' "$t/started")" = 2 ] || fail "3i: fix runs: $(sort "$t/started")"
 grep -q '^move o/r 5 Inbox' "$t/board" || fail "3i: card not Inbox"
+
+# 3j. A low-tier PR without a review starts the main reviewer by itself (#2636), and no security review; then it merges.
+run FAKE_OPEN=61 FAKE_MERGED=61 FAKE_CLOSED=
+[ "$(sort "$t/started")" = "review-main.md claude opus 61" ] || fail "3j: started: $(sort "$t/started")"
+grep -q '^61$' "$t/merged" || fail "3j: not merged"
 
 # 4. No PR at all: Inbox with a reason. A PR closed unmerged: Inbox too.
 run FAKE_OPEN= FAKE_MERGED= FAKE_CLOSED=
