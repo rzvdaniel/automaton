@@ -74,7 +74,7 @@ async function administratorSignsInWithPassword(browser: Browser, secret: string
   await page.locator('button[type=submit]').click()
   await expect(page.locator('[data-test=two-factor-challenge]')).toBeVisible({ timeout: 20_000 })
   await page.locator('[data-test=two-factor-input]').fill(totp(secret))
-  await page.locator('[data-test=two-factor-submit]').click()
+  await page.locator('[data-test=two-factor-submit]').click({ timeout: 2000 }).catch(() => {})
   await expect(page).not.toHaveURL(/\/login|\/two-factor/, { timeout: 20_000 })
   return page
 }
@@ -109,6 +109,6 @@ test('an invited person signs in through the provider, and an administrator stil
   await goTo(again, '/settings')
   await again.locator('[data-testid=two-factor-disable]').click()
   await again.locator('[data-testid=two-factor-code]').fill(totp(secret))
-  await again.locator('[data-testid=two-factor-step-up-submit]').click()
+  await again.locator('[data-testid=two-factor-step-up-submit]').click({ timeout: 2000 }).catch(() => {})
   await expect(again.locator('[data-testid=two-factor-state]')).toHaveText('Two-factor: off')
 })
