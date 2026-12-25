@@ -153,7 +153,14 @@ fi
 # Settle: the card follows its own PR only.
 merged=$(prs_json merged | sort -n | tail -1)
 newer=$( { prs_json open; prs_json closed; } | sort -n | tail -1)
-if [ -n "$merged" ] && [ "${newer:-0}" -le "$merged" ]; then
+# delivers_whole <pr>: its body has a closing word for the issue or the line "Delivers all of #N" (a PR that must say "Part of" yet finishes the issue).
+delivers_whole() {
+  gh pr view "$1" -R "$repo" --json body -q .body 2>/dev/null | grep -q -i -E "(^|[^a-z])((close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved):? +|^delivers all of +)(${repo//\//\\/})?#$number([^0-9]|$)"
+}
+if [ -n "$merged" ] && [ "${newer:-0}" -le "$merged" ] && ! delivers_whole "$merged"; then
+  gh issue comment "$number" -R "$repo" --body "Agent run ${RUN_URL:-}: PR #$merged merged but delivers only a part of this issue (it says Part of #$number, not Closes). The issue stays open and the card moved to Inbox. Comment here and move the card to Ready for agents for the next part. @rzvdaniel" >/dev/null || true
+  move_card Inbox || true
+elif [ -n "$merged" ] && [ "${newer:-0}" -le "$merged" ]; then
   move_card Done || true
 else
   # A PR whose branch check is running, or that this run left to install-check-finish.py, keeps its card where it is (#2134).

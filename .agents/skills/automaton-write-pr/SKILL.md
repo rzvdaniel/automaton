@@ -31,7 +31,8 @@ Fill in [`.github/pull_request_template.md`](../../../.github/pull_request_templ
   must pass this PR's own validation, and every item must be runnable by an agent on the test server without breaking it (or name the install check's throwaway server or the test hook it runs on): check the minimum and maximum in the code before you write it.
 
 Write `Closes #N` when the PR delivers the whole issue: GitHub closes it at merge. Write `Part of #N` when it
-delivers only part. The merge gate refuses a PR with neither.
+delivers only part: the issue then stays open and its card goes to Inbox after the merge. A lesson or script change that must say
+`Part of #N` for the merge gate but finishes the issue adds the line `Delivers all of #N`; the card then ends in Done. The merge gate refuses a PR with neither.
 
 ## Documentation
 
