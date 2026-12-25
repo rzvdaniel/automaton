@@ -9,6 +9,7 @@ import { nextStep, secretFrom, totp } from '../totp'
 // AUTOMATON_COMPANY_TENANT / _CLIENT_ID / _CLIENT_SECRET / _PERSON_EMAIL (what the provider knows),
 // AUTOMATON_COMPANY_PROVIDER_URL (the provider's address) and AUTOMATON_COMPANY_STOP_PROVIDER (a command that stops it).
 // The administrator comes from AUTOMATON_TEST_ADMIN_EMAIL / _PASSWORD. Nothing secret is printed.
+const rateLimitWindowMs = 61_000
 const dir = process.env.AUTOMATON_SMOKE_DIR || 'smoke-results'
 
 function need(name: string): string {
@@ -105,7 +106,7 @@ test('an invited person signs in through the provider, and an administrator stil
   const again = await administratorSignsInWithPassword(browser, secret)
   await again.screenshot({ path: join(dir, 'company-admin-signed-in-provider-down.png') })
 
-  await nextStep()
+  await again.waitForTimeout(rateLimitWindowMs)
   await goTo(again, '/settings')
   await again.locator('[data-testid=two-factor-disable]').click()
   await again.locator('[data-testid=two-factor-code]').fill(totp(secret))
