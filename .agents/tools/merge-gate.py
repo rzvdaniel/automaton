@@ -198,9 +198,7 @@ def review_rows(tier: str, records: list[dict], head: str, needs_security: bool)
         latest[item["kind"]] = item
     rows = []
     main, sec = latest.get("main"), latest.get("security")
-    if tier == "low" and not main:
-        rows.append(("PASS", "review", "not required for a low-risk change"))
-    elif not main:
+    if not main:
         rows.append(("WAIT", "review", f"no review/main record by {REVIEWER} on {head[:8]}"))
     elif main["verdict"] == "changes":
         rows.append(("FAIL", "review", "the main review asks for changes"))
@@ -588,8 +586,12 @@ def main() -> int:
         return EXIT_WAITING
     if merge:
         # Merge exactly the commit the gate checked, so a push after the check cannot slip in.
-        subprocess.run(["gh", "pr", "merge", args[0], "--squash", "--delete-branch",
-                        "--match-head-commit", pr["headRefOid"], *repo], check=True)
+        merged = subprocess.run(["gh", "pr", "merge", args[0], "--squash", "--delete-branch",
+                                 "--match-head-commit", pr["headRefOid"], *repo], capture_output=True, text=True, encoding="utf-8")
+        if merged.returncode:
+            reason = " ".join((merged.stderr or merged.stdout).split()) or f"gh exited with {merged.returncode}"
+            print(f"MERGE REFUSED PR {args[0]}: {reason}")
+            return 1
         print(f"MERGED PR {args[0]}")
     return 0
 
