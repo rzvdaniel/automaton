@@ -47,7 +47,10 @@ export function goTo(url: string): void {
 }
 
 export const companySignInService = {
-  publicInfo: () => orNull(apiClient.get<CompanyPublicInfo>(`${root}/provider`)),
+  async publicInfo(): Promise<CompanyPublicInfo | null> {
+    const info = await orNull(apiClient.get<CompanyPublicInfo & { enabled: boolean }>(`${root}/provider`))
+    return info?.enabled ? { provider: info.provider, required: info.required } : null
+  },
 
   async exchange(): Promise<LoginResponse> {
     const { data } = await apiClient.post<LoginResponse>(`${root}/exchange`)
@@ -55,7 +58,10 @@ export const companySignInService = {
     return data
   },
 
-  linkStatus: () => orNull(apiClient.get<CompanyLinkStatus>(`${root}/link`)),
+  async linkStatus(): Promise<CompanyLinkStatus | null> {
+    const status = await orNull(apiClient.get<CompanyLinkStatus & { enabled: boolean }>(`${root}/link`))
+    return status?.enabled ? { linked: status.linked, passwordAllowed: status.passwordAllowed } : null
+  },
 
   async requestLink(code?: string): Promise<string> {
     const { data } = await apiClient.post<{ startUrl: string }>(`${root}/link`, { code })

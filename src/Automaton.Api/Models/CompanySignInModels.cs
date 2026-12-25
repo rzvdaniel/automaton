@@ -20,6 +20,8 @@ public sealed record CompanyLinkRequest(string? Code);
 
 public sealed record CompanyLinkStart(string StartUrl);
 
-public sealed record CompanySignInPublicInfo(string Provider, bool Required);
+public sealed record CompanySignInPublicInfo(bool Enabled, string Provider, bool Required);
+
+public sealed record CompanyLinkOwnStatus(bool Enabled, bool Linked, bool PasswordAllowed);
 
 public sealed record CompanyLinkStatus(bool Linked, bool PasswordAllowed);
