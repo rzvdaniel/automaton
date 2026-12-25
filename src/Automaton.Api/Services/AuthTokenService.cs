@@ -21,9 +21,9 @@ public class AuthTokenService
         _usersService = usersService;
     }
 
-    public async Task<JsonWebToken> IssueForUserAsync(ApplicationUser user, int refreshTokenLifetimeDays, CancellationToken cancellationToken)
+    public async Task<JsonWebToken> IssueForUserAsync(ApplicationUser user, SignInOrigin origin, int refreshTokenLifetimeDays, CancellationToken cancellationToken)
     {
-        var refreshToken = new RefreshToken(user.Id, refreshTokenLifetimeDays);
+        var refreshToken = new RefreshToken(user.Id, origin, refreshTokenLifetimeDays);
         var roles = (await _usersService.GetRoles(user.Id)).ToImmutableList();
         var jwt = _jwtService.GenerateToken(user.Id.ToString(), user.Email!, roles, StudioSession.ClaimsFor(user, refreshToken));
 

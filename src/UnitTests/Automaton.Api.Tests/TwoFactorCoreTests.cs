@@ -43,7 +43,7 @@ public sealed class TwoFactorCoreTests
     [Test]
     public async Task NoTwoFactor_SignsInDirectly()
     {
-        var result = await Run(c => c.Verifier.BeginSignInAsync(userId, default));
+        var result = await Run(c => c.Verifier.BeginSignInAsync(userId, SignInOrigin.Password, default));
 
         Assert.That(result.Status, Is.EqualTo(SignInStatus.SignedIn));
         Assert.That(sessions.Issued, Is.EqualTo(1));
@@ -298,7 +298,7 @@ public sealed class TwoFactorCoreTests
 
     private async Task<string> Challenge()
     {
-        var result = await Run(c => c.Verifier.BeginSignInAsync(userId, default));
+        var result = await Run(c => c.Verifier.BeginSignInAsync(userId, SignInOrigin.Password, default));
         Assert.That(result.Status, Is.EqualTo(SignInStatus.Challenge));
         return result.ChallengeToken!;
     }
@@ -338,7 +338,7 @@ public sealed class TwoFactorCoreTests
         public string? Kept { get; private set; }
         public bool Fail { get; set; }
 
-        public Task<SessionGrant> IssueAsync(Guid userId, CancellationToken cancellationToken)
+        public Task<SessionGrant> IssueAsync(Guid userId, SignInOrigin origin, CancellationToken cancellationToken)
         {
             if (Fail) throw new InvalidOperationException("down");
             Issued++;

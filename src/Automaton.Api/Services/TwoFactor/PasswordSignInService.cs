@@ -24,7 +24,7 @@ public class PasswordSignInService(
         if (!passwordResult.Succeeded)
             throw new InvalidCredentialsException();
 
-        var result = await verifier.BeginSignInAsync(user.Id, cancellationToken);
+        var result = await verifier.BeginSignInAsync(user.Id, SignInOrigin.Password, cancellationToken);
         // The password may have been changed, or the person disabled, before there was a challenge to delete.
         if (result.Status == SignInStatus.Challenge)
         {

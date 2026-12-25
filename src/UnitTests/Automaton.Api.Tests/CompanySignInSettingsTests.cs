@@ -114,7 +114,11 @@ public sealed class CompanySignInSettingsTests
         await host.SetUpWorkingAsync();
         await host.SaveAsync(clientId: "client-2");
         host.Provider.StateOverride = "not-the-state";
-        await AssertFailedAndUnchanged(host);
+        var (location, _) = await host.RunTestSignInAsync();
+        Assert.That(location, Does.Contain("test=failed"));
+        var state = await State(host);
+        Assert.That(state.Working!.ClientId, Is.EqualTo("client-1"));
+        Assert.That(state.Waiting!.LastTestPassed, Is.Null, "an answer without the state of a started test writes no result");
     }
 
     [Test]

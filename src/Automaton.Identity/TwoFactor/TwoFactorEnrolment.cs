@@ -84,6 +84,10 @@ public sealed class TwoFactorEnrolment(
         return true;
     }
 
+    public async Task<bool> AcceptsCodeOrNeedsNoneAsync(Guid userId, string? code, CancellationToken cancellationToken) =>
+        !await IsEnabledAsync(userId, cancellationToken)
+        || (!string.IsNullOrWhiteSpace(code) && await AcceptCurrentCodeAsync(userId, code, cancellationToken));
+
     private Task<UserTwoFactor?> FindAsync(Guid userId, UserTwoFactorState state, CancellationToken cancellationToken)
         => db.UserTwoFactors.AsNoTracking().FirstOrDefaultAsync(t => t.UserId == userId && t.State == state, cancellationToken);
 

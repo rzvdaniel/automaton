@@ -24,6 +24,11 @@ internal sealed class TestOidcProvider : IDisposable
     public string? TenantClaim { get; set; }
     public string? StateOverride { get; set; }
     public string? NonceOverride { get; set; }
+    public string Oid { get; set; } = "object-1";
+    public string Subject { get; set; } = "subject-1";
+    public string? Email { get; set; } = "person@example.test";
+    public string? EmailVerified { get; set; } = "true";
+    public string? Account { get; set; } = "0";
     public string AuthorityTemplate => Origin + "/{tenant}/v2.0";
 
     public HttpMessageHandler Handler => host.GetTestServer().CreateHandler();
@@ -95,17 +100,23 @@ internal sealed class TestOidcProvider : IDisposable
             Audience = issued.ClientId,
             Expires = DateTime.UtcNow.AddMinutes(5),
             SigningCredentials = new SigningCredentials(Key, SecurityAlgorithms.RsaSha256),
-            Claims = new Dictionary<string, object>
-            {
-                ["sub"] = "subject-1",
-                ["oid"] = "object-1",
-                ["tid"] = TenantClaim ?? issued.Tenant,
-                ["acct"] = "0",
-                ["xms_edov"] = true,
-                ["email"] = "person@example.test",
-                ["nonce"] = NonceOverride ?? issued.Nonce
-            }
+            Claims = Claims(issued)
         });
+
+    private Dictionary<string, object> Claims((string Nonce, string Tenant, string ClientId) issued)
+    {
+        var claims = new Dictionary<string, object>
+        {
+            ["sub"] = Subject,
+            ["oid"] = Oid,
+            ["tid"] = TenantClaim ?? issued.Tenant,
+            ["nonce"] = NonceOverride ?? issued.Nonce
+        };
+        if (Account is not null) claims["acct"] = Account;
+        if (EmailVerified is not null) claims["xms_edov"] = EmailVerified;
+        if (Email is not null) claims["email"] = Email;
+        return claims;
+    }
 
     private static Task WriteJson(HttpContext context, object value)
     {

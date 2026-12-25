@@ -60,6 +60,12 @@ public sealed class CompanyTestEvents : OpenIdConnectEvents
         var token = context.HttpContext.RequestAborted;
         var store = context.HttpContext.RequestServices.GetRequiredService<CompanySettingsStore>();
         var waiting = await store.GetWaitingAsync(token);
+        if (waiting is null || !StartedForThese(context.Properties?.Items, waiting))
+        {
+            context.Response.Redirect($"{CompanySignInPaths.TestReturn}?test=failed");
+            context.HandleResponse();
+            return;
+        }
         await Complete(context.HttpContext, store, waiting, Describe(context.Failure), token);
         context.Response.Redirect($"{CompanySignInPaths.TestReturn}?test=failed");
         context.HandleResponse();

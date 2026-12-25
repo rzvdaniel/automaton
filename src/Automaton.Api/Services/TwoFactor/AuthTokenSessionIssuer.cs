@@ -13,14 +13,14 @@ public sealed class AuthTokenSessionIssuer(
     ApplicationDbContext db,
     ConfigurationService configuration) : ISessionIssuer
 {
-    public async Task<SessionGrant> IssueAsync(Guid userId, CancellationToken cancellationToken)
+    public async Task<SessionGrant> IssueAsync(Guid userId, SignInOrigin origin, CancellationToken cancellationToken)
     {
         var user = await userManager.FindByIdAsync(userId.ToString());
         if (user is null || user.IsDeleted || UsersService.IsDisabled(user))
             throw new InvalidCredentialsException();
 
         await users.MarkSuccessfulLoginAsync(user);
-        var jwt = await authTokens.IssueForUserAsync(user, configuration.RefreshTokenLifetime, cancellationToken);
+        var jwt = await authTokens.IssueForUserAsync(user, origin, configuration.RefreshTokenLifetime, cancellationToken);
         return new SessionGrant(jwt.AccessToken, jwt.RefreshToken, DateTimeOffset.FromUnixTimeSeconds(jwt.Expires).UtcDateTime, user.Id);
     }
 

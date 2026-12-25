@@ -38,7 +38,7 @@ public sealed class StudioSessionTests
         var user = await AddUserAsync(db);
         var (login, renew) = Services(db);
 
-        var signedIn = await login.IssueForUserAsync(user, 4, default);
+        var signedIn = await login.IssueForUserAsync(user, SignInOrigin.Password, 4, default);
         var id = (await db.RefreshTokens.SingleAsync()).SessionId;
         var renewed = await renew.Handle(new RefreshAccessTokenQuery(4, signedIn.RefreshToken), default);
         var again = await renew.Handle(new RefreshAccessTokenQuery(4, renewed.RefreshToken), default);
@@ -57,8 +57,8 @@ public sealed class StudioSessionTests
     {
         await using var db = InMemory(Guid.NewGuid().ToString("N"));
         var user = await AddUserAsync(db);
-        var kept = new RefreshToken(user.Id);
-        db.RefreshTokens.AddRange(kept, new RefreshToken(user.Id));
+        var kept = new RefreshToken(user.Id, SignInOrigin.Password);
+        db.RefreshTokens.AddRange(kept, new RefreshToken(user.Id, SignInOrigin.Password));
         await db.SaveChangesAsync();
 
         await new AuthTokenSessionIssuer(null!, null!, null!, db, null!).RevokeRefreshTokensAsync(user.Id, kept.Token, new CancellationToken(true));
@@ -75,7 +75,7 @@ public sealed class StudioSessionTests
             new DbContextOptionsBuilder<ApplicationDbContext>().UseNpgsql(database.ConnectionString).AddInterceptors(new BeforeFirstSave(beforeSave)).Options);
         await using var setup = Open();
         var user = await AddUserAsync(setup);
-        async Task<string> SignInAsync() { await using var db = Open(); return (await Services(db).Login.IssueForUserAsync(user, 4, default)).RefreshToken; }
+        async Task<string> SignInAsync() { await using var db = Open(); return (await Services(db).Login.IssueForUserAsync(user, SignInOrigin.Password, 4, default)).RefreshToken; }
         Task RenewAsync(ApplicationDbContext db, string token) => Services(db).Renew.Handle(new RefreshAccessTokenQuery(4, token), default);
         Task EndAsync(ApplicationDbContext db, string token) => how == "reset"
             ? new UsersService(null!, null!, db, null!, null!, null!).RevokeAllRefreshTokensAsync(user.Id)
@@ -120,7 +120,7 @@ public sealed class StudioSessionTests
             return (await client.GetAsync("/me")).StatusCode;
         }
 
-        var signedIn = (await Services(db).Login.IssueForUserAsync(user, 4, default)).AccessToken;
+        var signedIn = (await Services(db).Login.IssueForUserAsync(user, SignInOrigin.Password, 4, default)).AccessToken;
         var unnamed = new JwtService(Jwt, NullLogger<JwtService>.Instance).GenerateToken(user.Id.ToString(), user.Email!).AccessToken;
         Assert.That(await CallAsync(signedIn), Is.EqualTo(HttpStatusCode.OK));
         Assert.That(await CallAsync(unnamed), Is.EqualTo(HttpStatusCode.OK));

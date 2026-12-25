@@ -14,3 +14,7 @@ public sealed record CompanySignInSettingsView(
 public sealed record CompanySignInState(CompanySignInSettingsView? Working, CompanySignInSettingsView? Waiting);
 
 public sealed record CompanySignInTestStart(string StartUrl);
+
+public sealed record CompanyLinkRequest(string? Code);
+
+public sealed record CompanyLinkStart(string StartUrl);
