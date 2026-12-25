@@ -52,6 +52,35 @@ While two-factor is off, Home shows a banner that suggests it. **Set up** opens 
 
 Each person can turn on two-factor sign-in under **Settings → Account → Two-factor**. Scan the QR code with an authenticator app (or type the key), enter the first code, and save the ten recovery codes shown once (click the card to copy them all, or press **Download**); tick **I saved them** to finish. After that, sign-in asks for a code after the password. The code box is already focused, and typing or pasting six digits submits them without a click (also when turning two-factor on); recovery codes, turning it off and new recovery codes use the button. **Use a recovery code** switches the field; each recovery code works once. After several wrong codes the screen asks you to wait a moment, and a recovery code still works. Turning two-factor off or getting new recovery codes asks for a current code. If both the phone and the codes are lost, see [I lost my phone and my recovery codes](when-something-goes-wrong.md#i-lost-my-phone-and-my-recovery-codes).
 
+## Company sign-in
+
+Company sign-in lets people sign in with their Microsoft or Google work account. It is off until a system administrator sets it up under **Settings → Company sign-in**. It never creates accounts: an administrator still invites each person, and the person signs in with the work account that has the same email address.
+
+Setup has the same steps for both providers. The settings page shows two redirect addresses on your API address: one for sign-in and one for the test. Register both with the provider, enter the values in Studio, and press **Test**; the settings only start working once a real sign-in at the provider has passed.
+
+### Microsoft
+
+1. In the Microsoft Entra admin center open **App registrations → New registration**. Choose **Accounts in this organizational directory only**.
+2. Under **Authentication** add a **Web** platform with the two redirect addresses from the settings page.
+3. Under **Token configuration** add optional claims for the **ID** token: `email`, `xms_edov` and `acct`. Microsoft needs them: `email` and `xms_edov` prove the address is verified, `acct` lets Automaton refuse guests.
+4. Under **Certificates & secrets** create a client secret.
+5. In Studio choose Microsoft and enter the directory (tenant) ID, the application (client) ID and the secret.
+
+### Google
+
+1. In the Google Cloud console open **APIs & Services → Credentials → Create credentials → OAuth client ID** and choose **Web application**.
+2. Add the two redirect addresses from the settings page as **Authorized redirect URIs**.
+3. In Studio choose Google and enter your Google Workspace domain, the client ID and the client secret. Only accounts of that domain can sign in.
+
+### What it does and does not cover
+
+- Automaton two-factor still applies after company sign-in. The provider's own multi-factor check is not counted.
+- System administrators always keep password sign-in, so a broken provider never locks the server out.
+- API keys do not pass through the provider. They stop when an administrator disables the account in Automaton, not when only the company account is disabled.
+- If the provider is down, people already signed in stay signed in for a limited time and the password form keeps working where it is allowed.
+
+To switch it off from the server, see [Company sign-in is broken](when-something-goes-wrong.md#company-sign-in-is-broken).
+
 ## App permissions
 
 An app that needs platform access declares permissions in `automaton.json` (for example `backups:read` the read-only `server:read` and `security:read` (fail2ban bans, no firewall access), `security:manage` (unban or allowlist an address for a system administrator; approve only for an app that administrators alone can open), `server:cleanup` (read the nightly cleanup and change or run it; approve only for an app that administrators alone can open), or `notify:email`, which only emails the server's own users and an administrator-managed allowed list). Nothing is granted until a system administrator approves the request in Studio; the platform then issues a scoped key and stores it as an app secret. The API rejects calls outside the approved permissions, and revoking the approval stops the next call.

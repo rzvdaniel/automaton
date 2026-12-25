@@ -17,7 +17,7 @@ public static class CompanyStudioAddress
     public static bool ProviderUnreachable(Exception? failure)
     {
         for (var error = failure; error is not null; error = error.InnerException)
-            if (error is HttpRequestException or TimeoutException or TaskCanceledException
+            if (error is HttpRequestException or TimeoutException
                 || error.Message.Contains("IDX20803", StringComparison.Ordinal)
                 || error.Message.Contains("Status Code: 5", StringComparison.Ordinal))
                 return true;

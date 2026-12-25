@@ -103,6 +103,8 @@ jobs:
       - run: bash scripts/tests/restore-check-test.sh
       - run: bash -n docker/install/reset-two-factor.sh
       - run: bash scripts/tests/reset-two-factor-test.sh
+      - run: bash -n docker/install/disable-company-sign-in.sh
+      - run: bash scripts/tests/disable-company-sign-in-test.sh
       - run: bash scripts/tests/backup-app-data-test.sh
       - run: bash scripts/tests/backup-warnings-test.sh
       - run: bash scripts/tests/backup-key-test.sh

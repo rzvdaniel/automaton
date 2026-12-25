@@ -24,7 +24,4 @@ public static class CompanySignInRegistration
             .AddOpenIdConnect(CompanySignInPaths.LoginScheme, _ => { });
         return services;
     }
-
-    public static IApplicationBuilder UseCompanySignInGate(this IApplicationBuilder app) =>
-        app.UseMiddleware<CompanyGateMiddleware>();
 }

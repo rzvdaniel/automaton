@@ -51,7 +51,7 @@ internal sealed class CompanySignInTestHost : IAsyncDisposable
         Client = host.GetTestClient();
     }
 
-    public static async Task<CompanySignInTestHost> StartAsync(bool preview = true, string websiteUrl = "")
+    public static async Task<CompanySignInTestHost> StartAsync(string websiteUrl = "")
     {
         var provider = await TestOidcProvider.StartAsync();
         var logs = new List<string>();
@@ -61,11 +61,10 @@ internal sealed class CompanySignInTestHost : IAsyncDisposable
         var host = await new HostBuilder().ConfigureWebHost(web =>
         {
             web.UseTestServer();
-            web.ConfigureServices(services => ConfigureServices(services, provider, preview, connection, logs, audit, websiteUrl));
+            web.ConfigureServices(services => ConfigureServices(services, provider, connection, logs, audit, websiteUrl));
             web.Configure(app =>
             {
                 app.UseRouting();
-                app.UseCompanySignInGate();
                 app.UseAuthentication();
                 app.UseAuthorization();
                 app.UseEndpoints(endpoints => endpoints.MapControllers());
@@ -76,11 +75,10 @@ internal sealed class CompanySignInTestHost : IAsyncDisposable
         return new CompanySignInTestHost(host, connection, provider, logs, audit);
     }
 
-    private static void ConfigureServices(IServiceCollection services, TestOidcProvider provider, bool preview, SqliteConnection connection, List<string> logs, List<string> audit, string websiteUrl)
+    private static void ConfigureServices(IServiceCollection services, TestOidcProvider provider, SqliteConnection connection, List<string> logs, List<string> audit, string websiteUrl)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["CompanySignIn:Preview"] = preview.ToString(),
             ["CompanySignIn:MicrosoftAuthority"] = provider.AuthorityTemplate
         }).Build();
         services.AddLogging(builder => builder.SetMinimumLevel(LogLevel.Trace).AddProvider(new ListLoggerProvider(logs)));
