@@ -42,6 +42,7 @@ namespace Automaton.Api.Data
             ProjectModelConfiguration.Apply(modelBuilder);
             ChatOrganizationModelConfiguration.Apply(modelBuilder);
             TwoFactorModelConfiguration.Apply(modelBuilder);
+            CompanySignInModelConfiguration.Apply(modelBuilder);
             modelBuilder.Entity<AppPermissionApproval>()
                 .HasIndex(approval => new { approval.AppId, approval.Permission }).IsUnique();
             modelBuilder.Entity<AppPermissionApproval>()
