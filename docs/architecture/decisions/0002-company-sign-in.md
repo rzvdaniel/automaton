@@ -1,0 +1,72 @@
+# ADR 0002: Company sign-in with OpenID Connect
+
+Status: Proposed (25 December 2026). Part of #1720, built in #2624. Needs the owner's approval of this record and of the mock posted on #2624.
+
+## Context
+
+- Password sign-in goes through `AccountController` to `SignInUserQueryHandler`, then `AuthTokenService.IssueForUserAsync` (our JWT plus a stored refresh token). Two-factor ([ADR 0001](0001-two-factor-sign-in.md)) sits in between and issues the session through `ISessionIssuer`. No other path issues a session since GitHub sign-in was removed (#2272).
+- Sessions are our JWT and refresh token, not the Identity cookie. A refresh token is a row in `RefreshToken`; renewing a session reads it, so one check there reaches every renewal.
+- An invitation is an `ApplicationUser` created by `AdminUserProvisioningService.InviteAsync` with registration provider `Invitation` and no password yet. Sign-up is off on purpose and stays off.
+- `Automaton.Identity` cannot reference Api; entities live in `Automaton.Infrastructure`. The `ISecretProtector` (Data Protection, key volume already required and backed up) is in Api. MediatR is being removed.
+
+## Decision
+
+One module `Automaton.Identity/CompanySignIn`, registered in the API only, with the same ports pattern as two-factor (`ISessionIssuer`, an audit port, a secret-protector port). It never creates accounts.
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant A as Automaton API
+    participant P as Provider
+    B->>A: GET api/Account/company/start
+    A-->>B: redirect (code flow, PKCE, state, nonce in a short-lived cookie)
+    B->>P: sign in at the company
+    P-->>B: redirect with code and state
+    B->>A: GET api/Account/company/callback
+    A->>P: exchange code (PKCE), get ID token
+    A->>A: validate, link or find account, check disabled
+    A-->>B: session, or two-factor challenge, or refusal
+```
+
+### Decisions
+
+| Question | Decision | Reason | Rejected |
+|---|---|---|---|
+| Library | `Microsoft.AspNetCore.Authentication.OpenIdConnect` for one fixed scheme, with configuration read from the database at request time (an `IConfigureNamedOptions` that loads the stored settings). It gives discovery, PKCE, state, nonce and ID token validation for both providers. We never use its cookie sign-in as the session: the callback event hands the validated principal to our code, which issues the JWT. | Maintained by Microsoft, already the framework in use, no new dependency. Written once for Entra and Google (both publish OIDC discovery). | A third-party OIDC library (extra dependency and review). Hand-written code flow (we would own the token validation, the riskiest part). SAML (out of scope). |
+| Linking | Match in this order: stored provider user ID (`sub` for Google, `tid` plus `oid` for Entra) first; otherwise, only if the ID token has a verified email (`email_verified` true for Google; for Entra a claim Microsoft documents as verified, to be chosen from its email-claim guidance when #2624 starts, never the plain editable `email`) equal to an existing account whose email is confirmed or whose invitation is pending, and that account has no provider link yet. The link is then written in one conditional update. Later sign-ins use only the stored ID, so a changed or re-used address cannot take over an account. | Closes the known takeover where an attacker creates a provider account with someone else's address. | Matching by email every time (takeover when the address is reassigned). Creating an account on first sign-in (sign-up is off on purpose). Asking the user for their password to link (the invited person has none). |
+| Sessions | Company sign-in stores the link and the time of the last successful check. Every refresh of a session for a company-linked user re-checks: the user is not disabled in Automaton, and the provider still accepts them. The second check uses the provider's token endpoint with the stored refresh token where the provider issues one (`offline_access` for Entra, `access_type=offline` for Google); an `invalid_grant` or `AADSTS` disabled-account answer revokes all the user's refresh tokens. Provider unreachable on a refresh: keep the session until its normal expiry, and at most 24 hours past the last successful check, then refuse (configurable, default 24 h). The access token (JWT) lives until it expires, as after a password reset today. | Meets "stops renewing their session" without a new session store. | A webhook or back-channel logout (Entra and Google do not offer it to small tenants reliably). Checking on every request (adds a provider call to every API call). Never re-checking (a disabled account would stay in for the refresh lifetime). |
+| Lockout | System administrators always keep password sign-in (and two-factor): the setting that requires company sign-in applies to everyone except them, and it cannot be saved while no system administrator has a password. A provider error or timeout never blocks the password form. The host reset of two-factor (ADR 0001) and a host command `disable-company-sign-in` (same pattern as `reset-two-factor`) switch the provider off. | A broken provider or lost client secret cannot lock the server. | An "emergency link" by email (needs working mail and is an attack path). Requiring company sign-in for administrators too. |
+| Two-factor | Automaton two-factor still applies after company sign-in: a user with it enabled gets the same challenge from the callback, so company sign-in is never a way around it. The provider's own MFA is not counted, because we cannot verify what it did and it varies by tenant policy. | Same rule for every entry point; the safest reading of #2624. | Trusting the `amr` claim (not reliable across providers). Skipping the second step for company users (a lower bar than a password). |
+| Data | One new table `CompanySignInSettings` (one row): provider (`Microsoft` or `Google`), tenant ID or domain, client ID, client secret protected with the Data Protection purpose `Automaton.CompanySignIn.Secret`, "require for everyone" flag, updated by and at, last test result. One new table `UserCompanyLink`: user ID (unique), provider user ID (unique with the provider), tenant or domain, linked at, last successful check, protected provider refresh token. Additive migration; nothing on `ApplicationUser` changes. Both tables are in backup and restore, as is the key volume. | Encrypted at rest with what the install already backs up; separate tables keep the user table untouched and make a clean off switch. | Secret in `appsettings` or environment (not editable in Studio). Columns on `ApplicationUser` (mixes concerns, harder to remove). |
+
+## Rules
+
+- **Checks on every sign-in.** Issuer and `tid` (Entra, the configured tenant, not `common`) or `hd` and issuer (Google, the configured domain; the `hd` claim, never the email suffix), audience, signature, expiry, nonce, state. Any mismatch is a refusal that names no detail.
+- **Refusals** are one generic message to the person ("You cannot sign in with company sign-in. Ask your administrator."), with the exact reason in the audit log: unknown person, other tenant, unverified address, disabled account, already linked to another identity.
+- **Secrets** never in logs, audit metadata, exceptions or errors; the settings page shows only that a secret is set and can replace it.
+- **Test button.** Saving settings runs discovery and a check that the discovery document and the key set load. A failed test leaves the saved settings unused and shows the reason.
+- **Rate limits** on start and callback, keyed by IP.
+- **Small methods.** Complexity below 15, no MediatR; source-scan tests as in ADR 0001 (no `Microsoft.AspNetCore.Mvc` in the module, only the session issuer issues sessions).
+
+## Tests
+
+Integration tests against a test OIDC provider (container in CI): invited person, unknown person, other tenant, unverified address, wrong state, wrong nonce, disabled account, address reassigned after linking, second link attempt, two-factor user gets a challenge, refresh after the provider disables the user, provider down with and without a recent check. Playwright on the test server uses the same container.
+
+## Questions for the owner
+
+1. **Refresh when the provider is down: 24 hours or shorter?** Recommend 24 hours; shorter ends sessions during a provider outage.
+2. **Does the provider's own MFA ever replace Automaton two-factor?** Recommend no, as above.
+3. **Is "require company sign-in for everyone else" in the first release?** Recommend yes, since it is the point of the feature, with the administrator exception.
+4. **Entra guests (people from another tenant invited to yours): allowed?** Recommend no: only members of the one tenant.
+5. **Do users who already have a password keep it while linked?** Recommend yes unless "require" is on, so unlinking stays possible.
+
+## Sources
+
+- Microsoft identity platform: [OpenID Connect](https://learn.microsoft.com/entra/identity-platform/v2-protocols-oidc), [ID token claims](https://learn.microsoft.com/entra/identity-platform/id-token-claims-reference), [secure against email-claim account takeover](https://learn.microsoft.com/entra/identity-platform/migrate-off-email-claim-authorization).
+- Google: [OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect) (`sub`, `email_verified`, `hd`).
+- ASP.NET Core: [OpenID Connect handler](https://learn.microsoft.com/aspnet/core/security/authentication/social/).
+- Status of the claim names above is to be re-checked against these pages when #2624 starts.
+
+## Alternatives rejected
+
+See the table. Also: SAML, group-to-role mapping, automatic accounts, sign-in inside installed apps (#1715) and passkeys stay out of #2624.
