@@ -11,6 +11,8 @@ public partial class ApplicationDbContext
     public virtual DbSet<UserTwoFactor> UserTwoFactors { get; set; }
     public virtual DbSet<TwoFactorRecoveryCode> TwoFactorRecoveryCodes { get; set; }
     public virtual DbSet<LoginChallenge> LoginChallenges { get; set; }
+    public virtual DbSet<CompanySignInSettings> CompanySignInSettings { get; set; }
+    public virtual DbSet<UserCompanyLink> UserCompanyLinks { get; set; }
     public virtual DbSet<AuditEvent> AuditEvents { get; set; }
     public virtual DbSet<RunnerExecutionOperation> RunnerExecutionOperations { get; set; }
     public virtual DbSet<Runner> Runners { get; set; }

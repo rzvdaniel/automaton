@@ -1480,6 +1480,62 @@ namespace Automaton.Infrastructure.Migrations
                     b.ToTable("CliAuthorizationRequests");
                 });
 
+            modelBuilder.Entity("Automaton.Api.Entities.CompanySignInSettings", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ClientId")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("citext");
+
+                    b.Property<bool>("IsWorking")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("LastTestAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("LastTestError")
+                        .HasMaxLength(512)
+                        .HasColumnType("citext");
+
+                    b.Property<bool?>("LastTestPassed")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("ProtectedClientSecret")
+                        .IsRequired()
+                        .HasMaxLength(4096)
+                        .HasColumnType("character varying(4096)");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("citext");
+
+                    b.Property<bool>("RequireForEveryone")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("TenantOrDomain")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("citext");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("IsWorking")
+                        .IsUnique();
+
+                    b.ToTable("CompanySignInSettings");
+                });
+
             modelBuilder.Entity("Automaton.Api.Entities.DeploymentOperation", b =>
                 {
                     b.Property<Guid>("Id")
@@ -3772,6 +3828,47 @@ namespace Automaton.Infrastructure.Migrations
                     b.ToTable("TwoFactorRecoveryCodes");
                 });
 
+            modelBuilder.Entity("Automaton.Api.Entities.UserCompanyLink", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("LastCheckedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("LinkedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("PasswordAllowed")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("ProtectedProviderRefreshToken")
+                        .HasMaxLength(4096)
+                        .HasColumnType("character varying(4096)");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("citext");
+
+                    b.Property<string>("ProviderUserId")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("citext");
+
+                    b.Property<string>("TenantOrDomain")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("citext");
+
+                    b.HasKey("UserId");
+
+                    b.HasIndex("Provider", "ProviderUserId")
+                        .IsUnique();
+
+                    b.ToTable("UserCompanyLinks");
+                });
+
             modelBuilder.Entity("Automaton.Api.Entities.UserGitHubToken", b =>
                 {
                     b.Property<Guid>("Id")
@@ -5065,6 +5162,15 @@ namespace Automaton.Infrastructure.Migrations
                 });
 
             modelBuilder.Entity("Automaton.Api.Entities.TwoFactorRecoveryCode", b =>
+                {
+                    b.HasOne("Automaton.Api.Entities.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Automaton.Api.Entities.UserCompanyLink", b =>
                 {
                     b.HasOne("Automaton.Api.Entities.ApplicationUser", null)
                         .WithMany()
