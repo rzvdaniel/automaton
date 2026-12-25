@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const mocks = vi.hoisted(() => ({ post: vi.fn() }))
+const mocks = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }))
 vi.mock('@/shared/services/api/axios-instance', () => ({
-  default: { post: mocks.post },
+  default: { post: mocks.post, get: mocks.get },
   tokenStorage: { setAccessToken: vi.fn() },
 }))
 
@@ -36,5 +36,20 @@ describe('company sign-in addresses', () => {
     vi.stubEnv('VITE_API_BASE_URL', '')
     const { companyStartUrl } = await service()
     expect(companyStartUrl()).toBe('/api/Account/company/start')
+  })
+
+  it('reads an off answer as no company sign-in: no button, no work account section', async () => {
+    mocks.get.mockResolvedValue({ data: { enabled: false, provider: '', required: false } })
+    const { companySignInService } = await service()
+    expect(await companySignInService.publicInfo()).toBeNull()
+    expect(await companySignInService.linkStatus()).toBeNull()
+  })
+
+  it('reads an on answer', async () => {
+    mocks.get.mockResolvedValueOnce({ data: { enabled: true, provider: 'Google', required: true } })
+    mocks.get.mockResolvedValueOnce({ data: { enabled: true, linked: true, passwordAllowed: false } })
+    const { companySignInService } = await service()
+    expect(await companySignInService.publicInfo()).toEqual({ provider: 'Google', required: true })
+    expect(await companySignInService.linkStatus()).toEqual({ linked: true, passwordAllowed: false })
   })
 })

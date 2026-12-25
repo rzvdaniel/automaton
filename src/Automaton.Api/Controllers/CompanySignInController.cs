@@ -42,15 +42,17 @@ public sealed class CompanySignInController(
     [HttpGet(CompanySignInPaths.Provider)]
     [AllowAnonymous]
     public async Task<ActionResult<CompanySignInPublicInfo>> PublicInfo(CancellationToken token) =>
-        await store.GetWorkingAsync(token) is { } working ? Ok(new CompanySignInPublicInfo(working.Provider, working.RequireForEveryone)) : NotFound();
+        await store.GetWorkingAsync(token) is { } working ? Ok(new CompanySignInPublicInfo(true, working.Provider, working.RequireForEveryone)) : Ok(new CompanySignInPublicInfo(false, "", false));
 
     [HttpGet(CompanySignInPaths.LinkRequest)]
     [Authorize]
-    public async Task<ActionResult<CompanyLinkStatus>> LinkStatus(CancellationToken token)
+    public async Task<ActionResult<CompanyLinkOwnStatus>> LinkStatus(CancellationToken token)
     {
         var userId = Guid.TryParse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out var id) ? id : Guid.Empty;
-        if (userId == Guid.Empty || await store.GetWorkingAsync(token) is null) return NotFound();
-        return Ok(await links.StatusAsync(userId, token));
+        if (userId == Guid.Empty) return NotFound();
+        if (await store.GetWorkingAsync(token) is null) return Ok(new CompanyLinkOwnStatus(false, false, true));
+        var status = await links.StatusAsync(userId, token);
+        return Ok(new CompanyLinkOwnStatus(true, status.Linked, status.PasswordAllowed));
     }
 
     [HttpPost(CompanySignInPaths.LinkRequest)]

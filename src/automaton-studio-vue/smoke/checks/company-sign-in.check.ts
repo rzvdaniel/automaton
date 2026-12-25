@@ -89,6 +89,18 @@ async function providerIsDown(): Promise<boolean> {
   }
 }
 
+test('with company sign-in off, no page logs an error or a failed request', async ({ browser }) => {
+  const admin = await signIn(browser, 'ADMIN')
+  const problems: string[] = []
+  admin.on('console', (message) => { if (message.type() === 'error') problems.push(`console: ${message.text()}`) })
+  admin.on('response', (response) => { if (response.status() >= 400) problems.push(`${response.status()} ${response.url()}`) })
+  for (const path of ['/login', '/apikeys', '/settings']) {
+    await goTo(admin, path)
+    await admin.waitForLoadState('networkidle')
+  }
+  expect(problems).toEqual([])
+})
+
 test('an invited person signs in through the provider, and an administrator still signs in with the provider stopped', async ({ browser }) => {
   mkdirSync(dir, { recursive: true })
   const apiUrl = need('AUTOMATON_COMPANY_API_URL').replace(/\/$/, '')
