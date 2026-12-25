@@ -8,9 +8,10 @@ import Password from 'primevue/password'
 import Button from 'primevue/button'
 import Message from 'primevue/message'
 import { useAuth } from '../composables/useAuth'
+import { companySignInService, goTo, providerName, type CompanyPublicInfo } from '@/features/company-sign-in/services/companySignIn.service'
 import type { LoginFormErrors } from '../types/auth.types'
 
-const { login, isLoading, error, clearError } = useAuth()
+const { login, companySignIn, isLoading, error, clearError } = useAuth()
 const route = useRoute()
 const router = useRouter()
 const userSignUp = ref(false)
@@ -21,6 +22,10 @@ const email = ref('')
 const password = ref('')
 const formErrors = ref<LoginFormErrors>({})
 const submitted = ref(false)
+
+const company = ref<CompanyPublicInfo | null>(null)
+const showPasswordForm = computed(() => !company.value?.required || route.query.password === '1')
+const companyRefusal = 'You cannot sign in with company sign-in. Ask your administrator.'
 
 // Success message (e.g., after registration)
 const successMessage = ref('')
@@ -39,6 +44,15 @@ onMounted(async () => {
     userSignUp.value = status.userSignUp
   } catch {
     // Keep password login available if the optional installation-status check fails.
+  }
+  company.value = await companySignInService.publicInfo()
+  if (route.query.company === 'ticket') {
+    await companySignIn(redirectTo.value)
+    return
+  }
+  if (route.query.company === 'refused') {
+    confirmationErrorMessage.value = companyRefusal
+    return
   }
   // Check for success message from registration
   if (route.query.setup === 'complete') {
@@ -135,7 +149,18 @@ function hasError(field: keyof LoginFormErrors): boolean {
           {{ error }}
         </Message>
 
-        <form class="auth-form" @submit.prevent="handleSubmit">
+        <Button
+          v-if="company"
+          type="button"
+          class="auth-primary"
+          :outlined="showPasswordForm"
+          :label="`Sign in with ${providerName(company.provider)}`"
+          data-testid="company-sign-in"
+          @click="goTo('/api/Account/company/start')"
+        />
+        <p v-if="company && showPasswordForm" class="auth-note auth-center">or</p>
+
+        <form v-if="showPasswordForm" class="auth-form" @submit.prevent="handleSubmit">
           <div class="auth-field">
             <label for="email">Email</label>
             <InputText

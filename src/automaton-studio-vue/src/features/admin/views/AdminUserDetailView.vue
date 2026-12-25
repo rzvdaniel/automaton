@@ -11,6 +11,7 @@ import { useConfirm } from 'primevue/useconfirm'
 import ProgressSpinner from 'primevue/progressspinner'
 import Tag from 'primevue/tag'
 import { useAuthStore } from '@/features/auth/stores/auth.store'
+import { companySignInService, type CompanyLinkStatus } from '@/features/company-sign-in/services/companySignIn.service'
 import { adminUsersService } from '../services/adminUsersService'
 import type { AdminUser } from '../types/admin.types'
 
@@ -71,6 +72,27 @@ const accountProtectionMessages = computed(() => {
   return messages.filter((message, index, values) => values.indexOf(message) === index)
 })
 
+const companyLink = ref<CompanyLinkStatus | null>(null)
+
+async function loadCompanyLink() {
+  companyLink.value = isCurrentUserSystemAdministrator.value && userId.value ? await companySignInService.userStatus(userId.value) : null
+}
+
+async function changeCompanyLink(action: () => Promise<void>, fallback: string) {
+  actionBusy.value = true
+  try {
+    await action()
+    await loadCompanyLink()
+  } catch (error) {
+    failure(error, fallback)
+  } finally {
+    actionBusy.value = false
+  }
+}
+
+const allowPassword = () => changeCompanyLink(() => companySignInService.setPasswordAllowed(userId.value, true), 'Could not allow password sign-in.')
+const unlinkCompany = () => changeCompanyLink(() => companySignInService.unlink(userId.value), 'Could not unlink this person.')
+
 async function loadUser() {
   if (!userId.value) {
     return
@@ -79,6 +101,7 @@ async function loadUser() {
   isLoading.value = true
   try {
     user.value = await adminUsersService.getUser(userId.value)
+    await loadCompanyLink()
   } catch {
     toast.add({
       severity: 'error',
@@ -334,6 +357,16 @@ onMounted(() => {
                   <dt>Lockout</dt>
                   <dd>{{ user.isLocked ? 'Yes' : 'No' }}</dd>
                 </div>
+                <template v-if="companyLink?.linked">
+                  <div class="detail-item">
+                    <dt>Company account</dt>
+                    <dd data-testid="company-linked">Linked</dd>
+                  </div>
+                  <div class="detail-item">
+                    <dt>Password sign-in</dt>
+                    <dd data-testid="password-sign-in">{{ companyLink.passwordAllowed || isTargetSystemAdministrator ? 'On' : 'Off' }}</dd>
+                  </div>
+                </template>
                 <div class="detail-item">
                   <dt>MFA</dt>
                   <dd>Not Supported</dd>
@@ -390,6 +423,24 @@ onMounted(() => {
                   data-testid="reset-two-factor"
                   :disabled="actionBusy"
                   @click="ownCode = ''; showTwoFactorReset = true"
+                />
+                <Button
+                  v-if="companyLink?.linked && !companyLink.passwordAllowed && !isTargetSystemAdministrator"
+                  label="Allow password sign-in"
+                  icon="pi pi-key"
+                  outlined
+                  data-testid="allow-password"
+                  :disabled="actionBusy"
+                  @click="allowPassword"
+                />
+                <Button
+                  v-if="companyLink?.linked"
+                  label="Unlink"
+                  icon="pi pi-link"
+                  outlined
+                  data-testid="unlink-company"
+                  :disabled="actionBusy"
+                  @click="unlinkCompany"
                 />
                 <Button
                   v-if="canHardDelete"

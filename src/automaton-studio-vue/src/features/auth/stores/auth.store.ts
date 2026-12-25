@@ -5,8 +5,9 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { authService } from '../services/auth.service'
+import { companySignInService } from '@/features/company-sign-in/services/companySignIn.service'
 import { useUserSettings } from '@/shared/composables/useUserSettings'
-import type { User, LoginRequest, RegisterRequest, TwoFactorKind } from '../types/auth.types'
+import type { User, LoginRequest, LoginResponse, RegisterRequest, TwoFactorKind } from '../types/auth.types'
 
 export const useAuthStore = defineStore('auth', () => {
   // State
@@ -29,12 +30,22 @@ export const useAuthStore = defineStore('auth', () => {
 
   // Actions
   async function login(request: LoginRequest): Promise<'signedIn' | 'challenge'> {
+    return signInWith(() => authService.login(request))
+  }
+
+  const companyRefusal = 'You cannot sign in with company sign-in. Ask your administrator.'
+
+  async function companySignIn(): Promise<'signedIn' | 'challenge'> {
+    return signInWith(() => companySignInService.exchange(), companyRefusal)
+  }
+
+  async function signInWith(attempt: () => Promise<LoginResponse>, refusal?: string): Promise<'signedIn' | 'challenge'> {
     isLoading.value = true
     error.value = null
     challenge.value = null
 
     try {
-      const response = await authService.login(request)
+      const response = await attempt()
       if (response.status === 'challenge') {
         challenge.value = { token: response.challenge, methods: response.methods }
         return 'challenge'
@@ -42,7 +53,7 @@ export const useAuthStore = defineStore('auth', () => {
       await completeSignIn(response.accessToken)
       return 'signedIn'
     } catch (err: unknown) {
-      const errorMessage = getErrorMessage(err)
+      const errorMessage = refusal ?? getErrorMessage(err)
       error.value = errorMessage
       throw new Error(errorMessage)
     } finally {
@@ -233,6 +244,7 @@ export const useAuthStore = defineStore('auth', () => {
     isEmailConfirmed,
     // Actions
     login,
+    companySignIn,
     verifyTwoFactor,
     cancelChallenge,
     register,

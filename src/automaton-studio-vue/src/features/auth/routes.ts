@@ -26,6 +26,8 @@ export const authRoutes: RouteRecordRaw[] = [
     component: () => import('./views/LoginView.vue'),
     meta: { layout: 'auth' },
   },
+  // The company sign-in callback returns here; the login page finishes it.
+  { path: '/signin', redirect: to => ({ path: '/login', query: to.query }) },
   {
     path: '/two-factor',
     name: 'two-factor',

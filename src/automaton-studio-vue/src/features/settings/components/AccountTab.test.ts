@@ -16,7 +16,7 @@ afterEach(() => {
 })
 
 async function submit() {
-  const wrapper = mount(AccountTab, { attachTo: document.body, global: { plugins: [PrimeVue], stubs: { TwoFactorSection: true } } })
+  const wrapper = mount(AccountTab, { attachTo: document.body, global: { plugins: [PrimeVue], stubs: { TwoFactorSection: true, CompanyAccountSection: true } } })
   await flushPromises()
   await wrapper.findAll('button').find(button => button.text() === 'Change password')!.trigger('click')
   await flushPromises()

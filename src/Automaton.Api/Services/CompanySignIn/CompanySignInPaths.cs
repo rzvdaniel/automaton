@@ -8,6 +8,7 @@ public static class CompanySignInPaths
     public const string TestStart = "/api/Account/company/test/start";
     public const string TestCallback = "/api/Account/company/test/callback";
     public const string TestReturn = "/settings/company-sign-in";
+    public const string Provider = "/api/Account/company/provider";
     public const string Start = "/api/Account/company/start";
     public const string LinkRequest = "/api/Account/company/link";
     public const string LinkStart = "/api/Account/company/link/start";
