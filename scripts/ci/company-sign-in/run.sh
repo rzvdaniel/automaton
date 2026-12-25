@@ -42,6 +42,7 @@ export ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS="http://0.0.0.0:5091"
 export ConnectionStrings__PostgreSqlConnection="Host=localhost;Port=5432;Database=automaton;Username=automaton;Password=ci"
 export AppConfig__WebsiteUrl="$studio_url" AppConfig__ApiUrl="$api_url" JwtOptions__Issuer="$api_url"
 export Cors__AllowedOrigins__0="$studio_url"
+export CompanySignIn__MicrosoftAuthority="$idp_url/{tenant}/v2.0"
 export AuthenticationSettings__RsaSettings__IsIssuer=true
 AuthenticationSettings__RsaSettings__RsaPrivateKey="$(node "$repo/scripts/ci/company-sign-in/rsa-key-xml.mjs")"
 export AuthenticationSettings__RsaSettings__RsaPrivateKey
