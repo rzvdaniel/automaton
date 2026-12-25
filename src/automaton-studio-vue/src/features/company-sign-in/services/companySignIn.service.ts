@@ -21,7 +21,6 @@ export interface CompanySaveRequest { provider: string; tenantOrDomain: string; 
 const root = '/api/Account/company'
 const admin = '/api/admin/company-sign-in'
 
-/** The API answers 404 while company sign-in is off or not set up; callers treat that as "nothing to show". */
 async function orNull<T>(request: Promise<{ data: T }>): Promise<T | null> {
   try {
     return (await request).data
