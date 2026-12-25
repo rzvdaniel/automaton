@@ -34,3 +34,7 @@ npm run smoke
 ## Branch checks
 
 `scripts/agent-studio-check.sh [check]` runs a `smoke/checks/*.check.ts` file against this checkout's Studio on loopback, with `/api` proxied to the test server's API from `accounts.env` (any other API host is refused). Screenshots land in `smoke-results/`.
+
+## Company sign-in check
+
+`smoke/checks/company-sign-in.check.ts` (config `smoke/company-sign-in.config.ts`) saves and tests the company sign-in settings as a system administrator, signs an invited person in through an OpenID Connect provider, then stops the provider and signs the administrator in with password and two-factor. Studio, the API and the provider each have their own host name. Everything comes from `AUTOMATON_COMPANY_*` variables (named at the top of the check) and the administrator's `AUTOMATON_TEST_ADMIN_*` login; nothing secret is printed. In CI, `scripts/ci/company-sign-in/run.sh` builds the setup, with the provider in `scripts/ci/company-sign-in/`. It changes settings and two-factor on the server it runs against, so use it only on a test server.

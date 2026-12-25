@@ -1,0 +1,64 @@
+name: Company sign-in check
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/ci/company-sign-in/**'
+      - '.github/workflows/company-sign-in-e2e.yml'
+      - 'src/Automaton.Api/**'
+      - 'src/Automaton.Identity/**'
+      - 'src/Automaton.Infrastructure/**'
+      - 'src/automaton-studio-vue/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  company-sign-in:
+    name: Company sign-in with a test provider
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: automaton
+          POSTGRES_USER: automaton
+          POSTGRES_PASSWORD: ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U automaton -d automaton" --health-interval 5s --health-timeout 5s --health-retries 20
+      rabbitmq:
+        image: rabbitmq:3.13
+        env:
+          RABBITMQ_DEFAULT_USER: automaton
+          RABBITMQ_DEFAULT_PASS: automaton
+        ports: ['5672:5672']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: src/automaton-studio-vue/package-lock.json
+      - name: Install Studio packages and the browser
+        working-directory: src/automaton-studio-vue
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Give Studio, the API and the provider their own host names
+        run: echo "127.0.0.1 studio.company-ci.localhost api.company-ci.localhost idp.company-ci.test" | sudo tee -a /etc/hosts >/dev/null
+      - name: Run the check
+        run: bash scripts/ci/company-sign-in/run.sh
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: company-sign-in-screenshots
+          path: src/automaton-studio-vue/smoke-results/**/*.png
+          if-no-files-found: ignore
+          retention-days: 7
