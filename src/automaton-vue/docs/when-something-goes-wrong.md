@@ -69,6 +69,10 @@ Someone with two-factor sign-in who has lost both the authenticator and the reco
 
 Access tokens already issued stay valid until they expire, a few minutes at most.
 
+## Company sign-in is broken
+
+If the provider is down, its client secret expired or you locked yourself out, system administrators can still sign in with their password. To turn company sign-in off for everyone from the server, run `sudo bash /opt/automaton-server/disable-company-sign-in.sh`. It removes the company settings, writes an audit event and prints the result; everyone can sign in with their password again, and you can set it up again under **Settings → Company sign-in**. See [Company sign-in](security.md#company-sign-in).
+
 ## The app loads but the page is blank
 
 - **Entry point mismatch.** The configured output directory must contain the entry file the runtime expects.

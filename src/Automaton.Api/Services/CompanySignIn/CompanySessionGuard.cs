@@ -67,7 +67,7 @@ public sealed class CompanySessionGuard(
             }), token);
             return await ReadAnswerAsync(response, link, token);
         }
-        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or InvalidOperationException or JsonException or System.Security.Cryptography.CryptographicException)
+        catch (Exception exception) when (!token.IsCancellationRequested && exception is HttpRequestException or TaskCanceledException or InvalidOperationException or JsonException or System.Security.Cryptography.CryptographicException)
         {
             return ProviderAnswer.Unreachable;
         }

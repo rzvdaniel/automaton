@@ -151,4 +151,12 @@ public sealed class CompanySignInAddressTests
         Assert.That(callback.Headers.Location!.OriginalString, Is.EqualTo(Studio + "/signin?company=unavailable"));
         Assert.That(host.Audit, Has.Some.Contain("provider-not-reachable"));
     }
+
+    [Test]
+    public void ACancelledRequest_IsNotProviderDown()
+    {
+        Assert.That(CompanyStudioAddress.ProviderUnreachable(new TaskCanceledException()), Is.False);
+        Assert.That(CompanyStudioAddress.ProviderUnreachable(new TaskCanceledException("t", new TimeoutException())), Is.True);
+        Assert.That(CompanyStudioAddress.ProviderUnreachable(new HttpRequestException()), Is.True);
+    }
 }

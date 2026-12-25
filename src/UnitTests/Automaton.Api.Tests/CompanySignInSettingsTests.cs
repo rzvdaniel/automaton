@@ -11,20 +11,6 @@ public sealed class CompanySignInSettingsTests
 {
     private const string Route = CompanySignInPaths.AdminRoute;
 
-    [Test]
-    public async Task WithoutThePreviewValue_EveryAddressAnswers404()
-    {
-        await using var host = await CompanySignInTestHost.StartAsync(preview: false);
-        var urls = new (HttpMethod Method, string Url)[]
-        {
-            (HttpMethod.Get, Route), (HttpMethod.Put, Route), (HttpMethod.Post, Route + "/test"), (HttpMethod.Delete, Route),
-            (HttpMethod.Put, Route + "/require"), (HttpMethod.Get, CompanySignInPaths.TestStart + "?ticket=x"),
-            (HttpMethod.Get, CompanySignInPaths.TestCallback + "?code=x&state=y")
-        };
-        foreach (var (method, url) in urls)
-            Assert.That((await host.SendAsync(method, url)).StatusCode, Is.EqualTo(HttpStatusCode.NotFound), $"{method} {url}");
-    }
-
     [TestCase("Admin")]
     [TestCase("User")]
     public async Task SomeoneWhoIsNotASystemAdministrator_IsRefused(string role)

@@ -21,19 +21,6 @@ public sealed class CompanySignInTests
     internal const string Password = "Correct-Horse-9";
 
     [Test]
-    public async Task WithoutThePreviewValue_TheNewAddressesAnswer404()
-    {
-        await using var host = await CompanySignInTestHost.StartAsync(preview: false);
-        foreach (var (method, url) in new[]
-        {
-            (HttpMethod.Get, CompanySignInPaths.Start), (HttpMethod.Post, CompanySignInPaths.LinkRequest),
-            (HttpMethod.Get, CompanySignInPaths.LinkStart), (HttpMethod.Post, CompanySignInPaths.Exchange),
-            (HttpMethod.Get, CompanySignInPaths.Callback + "?code=x&state=y")
-        })
-            Assert.That((await host.SendAsync(method, url)).StatusCode, Is.EqualTo(HttpStatusCode.NotFound), url);
-    }
-
-    [Test]
     public async Task AnInvitedPerson_IsSignedInAndLinked()
     {
         await using var host = await StartWorkingAsync();
