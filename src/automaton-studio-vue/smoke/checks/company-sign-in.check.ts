@@ -49,6 +49,7 @@ async function enableTwoFactor(page: Page): Promise<string> {
   await page.locator('[data-testid=two-factor-start]').click()
   const secret = secretFrom(await page.locator('[data-testid=two-factor-secret]').innerText())
   await page.locator('[data-testid=two-factor-code]').fill(totp(secret))
+  await expect(page.locator('[data-testid=two-factor-confirm]')).toBeEnabled({ timeout: 15_000 })
   await page.locator('[data-testid=two-factor-confirm]').click()
   await expect(page.locator('[data-testid=two-factor-codes] li')).toHaveCount(10)
   await page.locator('#two-factor-saved').check()
