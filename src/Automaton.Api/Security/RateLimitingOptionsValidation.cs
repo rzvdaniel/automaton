@@ -15,6 +15,7 @@ public class RateLimitingOptionsValidation : IValidateOptions<RateLimitingOption
         ValidatePolicy(options.AuthLogin, nameof(options.AuthLogin), errors);
         ValidatePolicy(options.AuthTwoFactor, nameof(options.AuthTwoFactor), errors);
         ValidatePolicy(options.AuthCompanySignIn, nameof(options.AuthCompanySignIn), errors);
+        ValidatePolicy(options.AuthStateRead, nameof(options.AuthStateRead), errors);
         ValidatePolicy(options.AuthRegistration, nameof(options.AuthRegistration), errors);
         ValidatePolicy(options.AuthForgotPassword, nameof(options.AuthForgotPassword), errors);
         ValidatePolicy(options.AuthResendConfirmation, nameof(options.AuthResendConfirmation), errors);

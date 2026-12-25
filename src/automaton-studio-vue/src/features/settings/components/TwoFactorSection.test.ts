@@ -43,6 +43,19 @@ describe('two-factor section', () => {
     expect(t(w, 'two-factor-steps').find('.on').text()).toBe('1. Scan')
   })
 
+  it('shows neither on nor off when the state cannot be read, and reads it again on request', async () => {
+    api.twoFactorEnabled.mockRejectedValueOnce({ response: { status: 429 } })
+    const w = await build(true)
+    expect(t(w, 'two-factor-state').text()).toBe('')
+    expect(w.text()).not.toMatch(/Two-factor: (on|off)/)
+    expect(t(w, 'two-factor-error').text()).toBe('Could not load the two-factor status.')
+    expect(w.find('[data-testid=two-factor-start]').exists()).toBe(false)
+    await t(w, 'two-factor-retry').trigger('click')
+    await flushPromises()
+    expect(t(w, 'two-factor-state').text()).toBe('Two-factor: on')
+    expect(w.find('[data-testid=two-factor-retry]').exists()).toBe(false)
+  })
+
   it('keeps a wrong first code in the setup step', async () => {
     api.startTwoFactorEnrolment.mockResolvedValue({ secret: 'S', otpAuthUri: 'u' })
     api.confirmTwoFactorEnrolment.mockRejectedValue({ response: { status: 400 } })

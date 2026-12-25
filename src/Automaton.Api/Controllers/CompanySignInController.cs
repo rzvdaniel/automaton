@@ -41,11 +41,13 @@ public sealed class CompanySignInController(
 
     [HttpGet(CompanySignInPaths.Provider)]
     [AllowAnonymous]
+    [EnableRateLimiting(RateLimitPolicyNames.AuthStateRead)]
     public async Task<ActionResult<CompanySignInPublicInfo>> PublicInfo(CancellationToken token) =>
         await store.GetWorkingAsync(token) is { } working ? Ok(new CompanySignInPublicInfo(true, working.Provider, working.RequireForEveryone)) : Ok(new CompanySignInPublicInfo(false, "", false));
 
     [HttpGet(CompanySignInPaths.LinkRequest)]
     [Authorize]
+    [EnableRateLimiting(RateLimitPolicyNames.AuthStateRead)]
     public async Task<ActionResult<CompanyLinkOwnStatus>> LinkStatus(CancellationToken token)
     {
         var userId = Guid.TryParse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out var id) ? id : Guid.Empty;

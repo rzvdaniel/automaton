@@ -13,6 +13,7 @@ public class RateLimitingOptions
     public RateLimitPolicyOptions AuthLogin { get; set; } = new(5, 60);
     public RateLimitPolicyOptions AuthTwoFactor { get; set; } = new(10, 60);
     public RateLimitPolicyOptions AuthCompanySignIn { get; set; } = new(20, 60);
+    public RateLimitPolicyOptions AuthStateRead { get; set; } = new(120, 60);
     public RateLimitPolicyOptions AuthRegistration { get; set; } = new(3, 3600);
     public RateLimitPolicyOptions AuthForgotPassword { get; set; } = new(5, 3600);
     public RateLimitPolicyOptions AuthResendConfirmation { get; set; } = new(3, 3600);
