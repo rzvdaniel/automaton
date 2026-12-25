@@ -768,6 +768,11 @@ checks() { # checks LABEL [SMOKE_LABEL]
     fi
 
     if $handover_step; then
+        wrong_backup_key() { # wrong_backup_key KEY: KEY with the last character changed, so it always differs
+            local last=Q
+            [[ "${1: -1}" == Q ]] && last=P
+            printf '%s' "${1%?}$last"
+        }
         step 'Save the backup key in setup, then the server keeps no private key'
         # The installer and the service logs must not contain the key (#2194); it comes only through the signed-in setup step.
         token=$(jq -n --arg e "$email" --arg p "$password" '{email:$e,password:$p}' |
@@ -793,7 +798,8 @@ checks() { # checks LABEL [SMOKE_LABEL]
             jq -n --arg k "$1" '{key:$k}' | curl -s -o /dev/null -w '%{http_code}' -X POST "https://api.$domain/api/install/backup-key/confirm" \
                 -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data-binary @-
         }
-        [[ "$(confirm_backup_key "${key_secret%?}X")" == 400 ]] || fail "$1: a wrong backup key was not rejected"
+        wrong_status=$(confirm_backup_key "$(wrong_backup_key "$key_secret")")
+        [[ "$wrong_status" == 400 ]] || fail "$1: a wrong backup key was not rejected (HTTP $wrong_status)"
         [[ "$(curl -s -o /dev/null -w '%{http_code}' "https://api.$domain/api/install/backup-key" -H "Authorization: Bearer $token")" == 200 ]] || fail "$1: the server deleted its backup key copy after a wrong key"
         [[ "$(confirm_backup_key "$key_secret")" == 204 ]] || fail "$1: confirming the backup key failed"
         [[ "$(curl -s -o /dev/null -w '%{http_code}' "https://api.$domain/api/install/backup-key" -H "Authorization: Bearer $token")" == 404 ]] || fail "$1: the backup key can still be read after confirmation"

@@ -356,4 +356,14 @@ post_app_restore Web n c https://api.example/r >/dev/null || fail_test 'expected
 unset -f curl restorer_log_tail
 sed -n '/^check_storage_restore() {/,/^}/p' "$repo/scripts/ci/release-install-check.sh" | grep -q 'startswith("CI Hello")' && fail_test 'the storage restore must not pick its Web app by prefix'
 
+source <(sed -n '/^        wrong_backup_key() {/,/^        }/p' "$repo/scripts/ci/release-install-check.sh")
+for c in Q P Z R Y 9 X 8 G F 2 T V D W 0 S 3 J N 5 4 K H C E 6 M U A 7 L; do
+    real="AGE-SECRET-KEY-1ABCDEF$c"
+    wrong=$(wrong_backup_key "$real")
+    [[ "$wrong" != "$real" ]] || fail_test "the wrong key equals the real key ending in $c"
+    [[ ${#wrong} -eq ${#real} ]] || fail_test "the wrong key has another length for a key ending in $c"
+done
+grep -q 'wrong backup key was not rejected (HTTP \$wrong_status)' "$repo/scripts/ci/release-install-check.sh" || fail_test 'a wrong answer must print the HTTP status'
+! grep -q 'rejected.*\$\(key_secret\|wrong_key\)' "$repo/scripts/ci/release-install-check.sh" || fail_test 'the failure must not print a key'
+
 echo 'release-install-check-test: ok'
