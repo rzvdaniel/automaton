@@ -89,7 +89,8 @@ public sealed class AdminCompanySignInController(
     private async Task<CompanySignInState> StateAsync(CancellationToken token)
     {
         var waiting = await store.GetWaitingAsync(token);
-        return new CompanySignInState(View(await store.GetWorkingAsync(token), 0), waiting is null ? null : View(waiting, await store.PeopleToUnlinkAsync(waiting, token)));
+        return new CompanySignInState(View(await store.GetWorkingAsync(token), 0), waiting is null ? null : View(waiting, await store.PeopleToUnlinkAsync(waiting, token)),
+            CompanyStudioAddress.SignInRedirectUrl(Request), CompanyStudioAddress.TestRedirectUrl(Request));
     }
 
     private static CompanySignInSettingsView? View(CompanySignInSettings? row, int peopleToUnlink) => row is null ? null : new(

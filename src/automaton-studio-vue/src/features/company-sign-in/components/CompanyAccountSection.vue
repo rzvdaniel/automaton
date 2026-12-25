@@ -4,7 +4,7 @@ import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
 import Message from 'primevue/message'
 import { authService } from '@/features/auth/services/auth.service'
-import { companySignInService, goTo, type CompanyLinkStatus } from '../services/companySignIn.service'
+import { companySignInService, companyUnavailable, goTo, type CompanyLinkStatus } from '../services/companySignIn.service'
 
 const status = ref<CompanyLinkStatus | null>(null)
 const needsCode = ref(false)
@@ -13,6 +13,7 @@ const busy = ref(false)
 const error = ref<string | null>(null)
 const outcome = new URLSearchParams(window.location.search).get('company')
 const refused = computed(() => outcome === 'refused')
+const unavailable = computed(() => outcome === 'unavailable')
 
 onMounted(async () => {
   status.value = await companySignInService.linkStatus()
@@ -37,6 +38,7 @@ async function connect() {
     <h2 id="company-title" class="card-title">Work account</h2>
     <Message v-if="outcome === 'linked'" severity="success" :closable="false">Your work account is connected.</Message>
     <Message v-if="refused" severity="error" :closable="false">You cannot sign in with company sign-in. Ask your administrator.</Message>
+    <Message v-if="unavailable" severity="error" :closable="false" data-testid="company-unavailable">{{ companyUnavailable }}</Message>
     <Message v-if="error" severity="error" :closable="false" data-testid="connect-error">{{ error }}</Message>
     <p v-if="status.linked" class="studio-muted" data-testid="company-linked">Connected. You can sign in with your work account.</p>
     <template v-else>

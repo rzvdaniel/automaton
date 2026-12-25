@@ -15,7 +15,12 @@ export interface CompanySettingsView {
   lastTestError: string | null
   peopleToUnlink: number
 }
-export interface CompanyState { working: CompanySettingsView | null; waiting: CompanySettingsView | null }
+export interface CompanyState {
+  working: CompanySettingsView | null
+  waiting: CompanySettingsView | null
+  signInRedirectUrl: string
+  testRedirectUrl: string
+}
 export interface CompanySaveRequest { provider: string; tenantOrDomain: string; clientId: string; clientSecret: string }
 
 const root = '/api/Account/company'
@@ -28,6 +33,14 @@ async function orNull<T>(request: Promise<{ data: T }>): Promise<T | null> {
     return null
   }
 }
+
+export const companyUnavailable = 'Company sign-in is not available right now. Try again later.'
+
+export function apiAddress(path: string): string {
+  return `${(import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '')}${path}`
+}
+
+export const companyStartUrl = () => apiAddress(`${root}/start`)
 
 export function goTo(url: string): void {
   window.location.assign(url)
@@ -46,7 +59,7 @@ export const companySignInService = {
 
   async requestLink(code?: string): Promise<string> {
     const { data } = await apiClient.post<{ startUrl: string }>(`${root}/link`, { code })
-    return data.startUrl
+    return apiAddress(data.startUrl)
   },
 
   state: () => orNull(apiClient.get<CompanyState>(admin)),
@@ -60,7 +73,7 @@ export const companySignInService = {
 
   async startTest(): Promise<string> {
     const { data } = await apiClient.post<{ startUrl: string }>(`${admin}/test`)
-    return data.startUrl
+    return apiAddress(data.startUrl)
   },
 
   async turnOff(): Promise<void> {

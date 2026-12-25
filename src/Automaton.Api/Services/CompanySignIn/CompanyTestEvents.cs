@@ -33,7 +33,7 @@ public sealed class CompanyTestEvents : OpenIdConnectEvents
         var error = Check(context, waiting);
 
         await Complete(context.HttpContext, store, waiting, error, token);
-        context.Response.Redirect($"{CompanySignInPaths.TestReturn}?test={(error is null ? "passed" : "failed")}");
+        context.Response.Redirect(CompanyStudioAddress.Url(context.HttpContext, $"{CompanySignInPaths.TestReturn}?test={(error is null ? "passed" : "failed")}"));
         context.HandleResponse();
     }
 
@@ -62,12 +62,12 @@ public sealed class CompanyTestEvents : OpenIdConnectEvents
         var waiting = await store.GetWaitingAsync(token);
         if (waiting is null || !StartedForThese(context.Properties?.Items, waiting))
         {
-            context.Response.Redirect($"{CompanySignInPaths.TestReturn}?test=failed");
+            context.Response.Redirect(CompanyStudioAddress.Url(context.HttpContext, $"{CompanySignInPaths.TestReturn}?test=failed"));
             context.HandleResponse();
             return;
         }
         await Complete(context.HttpContext, store, waiting, Describe(context.Failure), token);
-        context.Response.Redirect($"{CompanySignInPaths.TestReturn}?test=failed");
+        context.Response.Redirect(CompanyStudioAddress.Url(context.HttpContext, $"{CompanySignInPaths.TestReturn}?test=failed"));
         context.HandleResponse();
     }
 
@@ -101,6 +101,7 @@ public sealed class CompanyTestEvents : OpenIdConnectEvents
 
     private static string Describe(Exception? failure)
     {
+        if (CompanyStudioAddress.ProviderUnreachable(failure)) return "The provider could not be reached.";
         var message = failure?.Message ?? string.Empty;
         if (message.Contains("State", StringComparison.OrdinalIgnoreCase) || message.Contains("correlation", StringComparison.OrdinalIgnoreCase))
             return "The answer did not match the sign-in that was started (state).";

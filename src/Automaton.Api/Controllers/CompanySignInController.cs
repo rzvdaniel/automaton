@@ -6,6 +6,7 @@ using Automaton.Api.Entities;
 using Automaton.Api.Models;
 using Automaton.Api.Services;
 using Automaton.Api.Services.CompanySignIn;
+using Automaton.Api.Services.Interfaces;
 using Automaton.Identity.CompanySignIn;
 using Automaton.Identity.TwoFactor;
 using Microsoft.AspNetCore.Authentication;
@@ -26,6 +27,7 @@ public sealed class CompanySignInController(
     TwoFactorEnrolment twoFactor,
     ConfigurationService configuration,
     CompanyLinkAdministration links,
+    IAuditEventService audit,
     ApplicationDbContext db) : ControllerBase
 {
     [HttpGet(CompanySignInPaths.Start)]
@@ -34,7 +36,7 @@ public sealed class CompanySignInController(
     {
         var properties = await StartPropertiesAsync(CompanyLoginEvents.SignInFlow, CompanySignInPaths.SignInReturn, token);
         if (consent && properties is not null) properties.Items[CompanyLoginEvents.ConsentItem] = "1";
-        return properties is null ? NotFound() : Challenge(properties, CompanySignInPaths.LoginScheme);
+        return properties is null ? NotFound() : await ChallengeAsync(properties, CompanySignInPaths.SignInReturn, CompanyLoginEvents.SignInFlow, token);
     }
 
     [HttpGet(CompanySignInPaths.Provider)]
@@ -86,7 +88,7 @@ public sealed class CompanySignInController(
         if (properties is null) return NotFound();
         properties.Items[CompanyLoginEvents.UserItem] = content.UserId.ToString("N");
         properties.Items[CompanyLoginEvents.SessionItem] = content.SessionId.ToString("N");
-        return Challenge(properties, CompanySignInPaths.LoginScheme);
+        return await ChallengeAsync(properties, CompanySignInPaths.AccountReturn, CompanyLoginEvents.LinkFlow, token);
     }
 
     [HttpPost(CompanySignInPaths.Exchange)]
@@ -106,6 +108,21 @@ public sealed class CompanySignInController(
         return Ok(LoginResponses.SignedIn(result.Grant));
     }
 
+    private async Task<IActionResult> ChallengeAsync(AuthenticationProperties properties, string returnPath, string flow, CancellationToken token)
+    {
+        try
+        {
+            await HttpContext.ChallengeAsync(CompanySignInPaths.LoginScheme, properties);
+            return new EmptyResult();
+        }
+        catch (Exception failure) when (!Response.HasStarted && CompanyStudioAddress.ProviderUnreachable(failure))
+        {
+            await audit.WriteAsync("CompanySignIn.Refused", "CompanySignIn", null, "Company sign-in refused.",
+                new { flow, reason = "provider-not-reachable" }, "Failure", false, token);
+            return Redirect(CompanyStudioAddress.Url(HttpContext, $"{returnPath}?company=unavailable"));
+        }
+    }
+
     private static bool BindingMatches(string presented, string expected) =>
         System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
             System.Text.Encoding.UTF8.GetBytes(presented), System.Text.Encoding.UTF8.GetBytes(expected));
@@ -114,7 +131,7 @@ public sealed class CompanySignInController(
     {
         var working = await store.GetWorkingAsync(token);
         if (working is null) return null;
-        var properties = new AuthenticationProperties { RedirectUri = returnUrl };
+        var properties = new AuthenticationProperties { RedirectUri = CompanyStudioAddress.Url(HttpContext, returnUrl) };
         properties.Items[CompanyLoginEvents.FlowItem] = flow;
         properties.Items[CompanyLoginEvents.UpdatedItem] = working.UpdatedAt.Ticks.ToString();
         if (CompanySettingsRules.TryParseProvider(working.Provider, out var provider) && provider == CompanyProvider.Google)

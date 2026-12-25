@@ -20,7 +20,10 @@ const testOutcome = ref<string | null>(new URLSearchParams(window.location.searc
 const working = computed(() => state.value?.working ?? null)
 const waiting = computed(() => state.value?.waiting ?? null)
 const shown = computed(() => waiting.value ?? working.value)
-const redirectUrl = `${window.location.origin}/api/Account/company/callback`
+const redirectUrls = computed(() => [
+  { id: 'signin', label: 'Sign-in redirect URL', url: state.value?.signInRedirectUrl ?? '' },
+  { id: 'test', label: 'Test redirect URL', url: state.value?.testRedirectUrl ?? '' },
+])
 const tenantLabel = computed(() => (provider.value === 'Google' ? 'Domain' : 'Tenant ID'))
 const peopleToUnlink = computed(() => waiting.value?.peopleToUnlink ?? 0)
 const testFailed = computed(() => waiting.value?.lastTestPassed === false)
@@ -78,8 +81,8 @@ const turnOff = () => run(async () => {
   await load()
 }, 'Could not turn company sign-in off.')
 
-async function copyRedirect() {
-  await navigator.clipboard?.writeText(redirectUrl)
+async function copyRedirect(url: string) {
+  await navigator.clipboard?.writeText(url)
 }
 
 function formatDate(value: string | null): string {
@@ -118,11 +121,11 @@ function formatDate(value: string | null): string {
       <label for="company-secret">Client secret</label>
       <InputText id="company-secret" v-model="secret" type="password" autocomplete="off" :disabled="busy" :placeholder="shown?.secretIsSet ? '•••••••• set. Enter it again to save changes.' : ''" />
     </div>
-    <div class="field">
-      <label for="company-redirect">Redirect URL</label>
+    <div v-for="redirect in redirectUrls" :key="redirect.id" class="field">
+      <label :for="`company-redirect-${redirect.id}`">{{ redirect.label }}</label>
       <div class="row">
-        <code id="company-redirect" data-testid="redirect-url">{{ redirectUrl }}</code>
-        <Button label="Copy" text size="small" @click="copyRedirect" />
+        <code :id="`company-redirect-${redirect.id}`" :data-testid="`redirect-url-${redirect.id}`">{{ redirect.url }}</code>
+        <Button label="Copy" text size="small" :data-testid="`copy-redirect-${redirect.id}`" @click="copyRedirect(redirect.url)" />
       </div>
     </div>
 

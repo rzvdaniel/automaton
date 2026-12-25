@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({ linkStatus: vi.fn(), requestLink: vi.fn(), goT
 vi.mock('../services/companySignIn.service', () => ({
   companySignInService: { linkStatus: mocks.linkStatus, requestLink: mocks.requestLink },
   goTo: mocks.goTo,
+  companyUnavailable: 'Company sign-in is not available right now. Try again later.',
 }))
 vi.mock('@/features/auth/services/auth.service', () => ({ authService: { twoFactorEnabled: mocks.twoFactorEnabled } }))
 
