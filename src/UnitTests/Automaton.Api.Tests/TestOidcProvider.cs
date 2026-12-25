@@ -17,7 +17,7 @@ internal sealed class TestOidcProvider : IDisposable
     public const string Origin = "http://oidc.test";
 
     private readonly RSA rsa = RSA.Create(2048);
-    private readonly ConcurrentDictionary<string, (string Nonce, string Tenant, string ClientId)> codes = new();
+    private readonly ConcurrentDictionary<string, (string Nonce, string Tenant, string ClientId, bool Consent)> codes = new();
     private IHost host = null!;
 
     public string ExpectedSecret { get; set; } = "provider-secret";
@@ -29,6 +29,10 @@ internal sealed class TestOidcProvider : IDisposable
     public string? Email { get; set; } = "person@example.test";
     public string? EmailVerified { get; set; } = "true";
     public string? Account { get; set; } = "0";
+    public bool IssueRefreshToken { get; set; } = true;
+    public bool RefreshTokenNeedsConsent { get; set; }
+    public string RefreshAnswer { get; set; } = "ok";
+    public int RefreshRequests { get; private set; }
     public string AuthorityTemplate => Origin + "/{tenant}/v2.0";
 
     public HttpMessageHandler Handler => host.GetTestServer().CreateHandler();
@@ -76,7 +80,7 @@ internal sealed class TestOidcProvider : IDisposable
     {
         var query = context.Request.Query;
         var code = Guid.NewGuid().ToString("N");
-        codes[code] = (query["nonce"].ToString(), tenant, query["client_id"].ToString());
+        codes[code] = (query["nonce"].ToString(), tenant, query["client_id"].ToString(), query["prompt"] == "consent");
         var state = StateOverride ?? query["state"].ToString();
         context.Response.Redirect($"{query["redirect_uri"]}?code={code}&state={Uri.EscapeDataString(state)}");
     }
@@ -84,13 +88,36 @@ internal sealed class TestOidcProvider : IDisposable
     private async Task IssueTokenAsync(HttpContext context)
     {
         var form = await context.Request.ReadFormAsync();
+        if (form["grant_type"] == "refresh_token")
+        {
+            await RefreshAsync(context, form["refresh_token"].ToString());
+            return;
+        }
         if (form["client_secret"] != ExpectedSecret || !codes.TryRemove(form["code"].ToString(), out var issued))
         {
             context.Response.StatusCode = StatusCodes.Status400BadRequest;
             await WriteJson(context, new { error = "invalid_client", error_description = "The client secret is wrong." });
             return;
         }
-        await WriteJson(context, new { token_type = "Bearer", access_token = "access", expires_in = 3600, id_token = IdToken(issued) });
+        var withRefresh = IssueRefreshToken && (!RefreshTokenNeedsConsent || issued.Consent);
+        await WriteJson(context, new { token_type = "Bearer", access_token = "access", expires_in = 3600, id_token = IdToken((issued.Nonce, issued.Tenant, issued.ClientId)), refresh_token = withRefresh ? "provider-refresh-token" : null });
+    }
+
+    private async Task RefreshAsync(HttpContext context, string presented)
+    {
+        RefreshRequests++;
+        if (RefreshAnswer == "down")
+        {
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            return;
+        }
+        if (RefreshAnswer == "disabled" || presented != "provider-refresh-token")
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            await WriteJson(context, new { error = "invalid_grant", error_description = "AADSTS50057: The user account is disabled." });
+            return;
+        }
+        await WriteJson(context, new { token_type = "Bearer", access_token = "access", expires_in = 3600, refresh_token = "provider-refresh-token" });
     }
 
     private string IdToken((string Nonce, string Tenant, string ClientId) issued) =>

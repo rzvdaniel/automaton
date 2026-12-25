@@ -15,6 +15,9 @@ public static class CompanySignInRegistration
         services.AddScoped<CompanySettingsStore>();
         services.AddScoped<CompanyAccountLinker>();
         services.AddScoped<CompanyTickets>();
+        services.AddScoped<CompanyPasswordPolicy>();
+        services.AddScoped<CompanyLinkAdministration>();
+        services.AddScoped<CompanySessionGuard>();
         services.AddSingleton<IConfigureOptions<OpenIdConnectOptions>, CompanyOpenIdConnectConfigurator>();
         services.AddAuthentication()
             .AddOpenIdConnect(CompanySignInPaths.TestScheme, _ => { })

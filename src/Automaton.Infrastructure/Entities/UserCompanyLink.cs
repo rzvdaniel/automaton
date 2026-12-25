@@ -10,4 +10,10 @@ public class UserCompanyLink
     public DateTime LinkedAt { get; set; }
     public DateTime? LastCheckedAt { get; set; }
     public string? ProtectedProviderRefreshToken { get; set; }
+
+    public const string UnlinkedPrefix = "unlinked:";
+
+    public bool IsUnlinked => ProviderUserId.StartsWith(UnlinkedPrefix, StringComparison.Ordinal);
+
+    public static string UnlinkedMarker(Guid userId) => UnlinkedPrefix + userId.ToString("N");
 }

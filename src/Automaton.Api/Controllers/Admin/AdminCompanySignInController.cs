@@ -14,7 +14,8 @@ namespace Automaton.Api.Controllers.Admin;
 [Route(CompanySignInPaths.AdminRoute)]
 [Authorize(Roles = UserRole.SystemAdministrator)]
 public sealed class AdminCompanySignInController(
-    CompanySettingsStore store, CompanyTestTicket tickets, UserContextService userContext, IAuditEventService audit) : ControllerBase
+    CompanySettingsStore store, CompanyTestTicket tickets, UserContextService userContext, IAuditEventService audit,
+    CompanyLinkAdministration links) : ControllerBase
 {
     [HttpGet]
     public async Task<ActionResult<CompanySignInState>> Get(CancellationToken token) =>
@@ -60,6 +61,23 @@ public sealed class AdminCompanySignInController(
             return NotFound(new { error = "Company sign-in is not in use yet. Test the settings first." });
         await audit.WriteAsync("CompanySignIn.RequireChanged", "CompanySignIn", null,
             request.Require ? "Company sign-in required for everyone." : "Company sign-in no longer required.", cancellationToken: token);
+        return NoContent();
+    }
+
+    [HttpPut("users/{userId:guid}/password")]
+    public async Task<IActionResult> AllowPassword([FromRoute] Guid userId, [FromBody] CompanyPasswordAllowedRequest request, CancellationToken token)
+    {
+        if (!await links.SetPasswordAllowedAsync(userId, request.Allowed, token)) return NotFound();
+        await audit.WriteAsync("CompanySignIn.PasswordAllowedChanged", "CompanySignIn", userId,
+            request.Allowed ? "Password sign-in allowed for one person." : "Password sign-in withdrawn for one person.", cancellationToken: token);
+        return NoContent();
+    }
+
+    [HttpDelete("users/{userId:guid}/link")]
+    public async Task<IActionResult> Unlink([FromRoute] Guid userId, CancellationToken token)
+    {
+        if (!await links.UnlinkAsync(userId, token)) return NotFound();
+        await audit.WriteAsync("CompanySignIn.Unlinked", "CompanySignIn", userId, "A person was unlinked from the company account.", cancellationToken: token);
         return NoContent();
     }
 

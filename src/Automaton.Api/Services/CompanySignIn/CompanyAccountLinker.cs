@@ -1,7 +1,6 @@
 using Automaton.Api.Authentication;
 using Automaton.Api.Data;
 using Automaton.Api.Entities;
-using Automaton.Api.Enums;
 using Automaton.Identity.CompanySignIn;
 using Microsoft.EntityFrameworkCore;
 
@@ -16,24 +15,39 @@ public sealed record CompanyOutcome(Guid? UserId, string? RefusalReason)
     public static CompanyOutcome Refused(string reason) => new(null, reason);
 }
 
-public sealed class CompanyAccountLinker(ApplicationDbContext db, TimeProvider time)
+public sealed class CompanyAccountLinker(ApplicationDbContext db, TimeProvider time, CompanySecretProtector protector, CompanyLinkAdministration links)
 {
-    public async Task<CompanyOutcome> SignInAsync(CompanyIdentity identity, CancellationToken token)
+    public async Task<CompanyOutcome> SignInAsync(CompanyIdentity identity, string? providerRefreshToken, CancellationToken token)
     {
         var provider = identity.Provider.ToString();
         var link = await db.UserCompanyLinks.AsNoTracking()
             .FirstOrDefaultAsync(l => l.Provider == provider && l.ProviderUserId == identity.ProviderUserId, token);
-        if (link is not null) return await ExistingLinkAsync(link, token);
-        return await LinkByEmailAsync(identity, token);
+        var outcome = link is not null ? await ExistingLinkAsync(link, token) : await LinkByEmailAsync(identity, token);
+        if (outcome.Accepted) await RecordCheckAsync(outcome.UserId!.Value, providerRefreshToken, token);
+        return outcome;
     }
 
-    public async Task<CompanyOutcome> LinkSignedInAsync(CompanyIdentity identity, Guid userId, Guid sessionId, CancellationToken token)
+    public Task<bool> HasProviderTokenAsync(Guid userId, CancellationToken token) =>
+        db.UserCompanyLinks.AnyAsync(l => l.UserId == userId && l.ProtectedProviderRefreshToken != null, token);
+
+    private async Task RecordCheckAsync(Guid userId, string? providerRefreshToken, CancellationToken token)
+    {
+        var now = time.GetUtcNow().UtcDateTime;
+        var protectedToken = string.IsNullOrEmpty(providerRefreshToken) ? null : protector.Protect(providerRefreshToken);
+        await db.UserCompanyLinks.Where(l => l.UserId == userId).ExecuteUpdateAsync(s => s
+            .SetProperty(l => l.LastCheckedAt, now)
+            .SetProperty(l => l.ProtectedProviderRefreshToken, l => protectedToken ?? l.ProtectedProviderRefreshToken), token);
+    }
+
+    public async Task<CompanyOutcome> LinkSignedInAsync(CompanyIdentity identity, Guid userId, Guid sessionId, string? providerRefreshToken, CancellationToken token)
     {
         if (!await StudioSession.IsAliveAsync(db, sessionId, userId, token)) return CompanyOutcome.Refused("link-request-not-from-this-session");
         var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, token);
         if (user is null || user.IsDeleted || UsersService.IsDisabled(user)) return CompanyOutcome.Refused("disabled-account");
-        if (await db.UserCompanyLinks.AnyAsync(l => l.UserId == userId, token)) return CompanyOutcome.Refused("already-linked");
-        return await WriteLinkAsync(identity, user, confirmEmail: false, token);
+        if (await db.UserCompanyLinks.AnyAsync(l => l.UserId == userId && !l.ProviderUserId.StartsWith(UserCompanyLink.UnlinkedPrefix), token)) return CompanyOutcome.Refused("already-linked");
+        var outcome = await WriteLinkAsync(identity, user, confirmEmail: false, token);
+        if (outcome.Accepted) await RecordCheckAsync(userId, providerRefreshToken, token);
+        return outcome;
     }
 
     private async Task<CompanyOutcome> ExistingLinkAsync(UserCompanyLink link, CancellationToken token)
@@ -52,7 +66,7 @@ public sealed class CompanyAccountLinker(ApplicationDbContext db, TimeProvider t
         if (UsersService.IsDisabled(user)) return CompanyOutcome.Refused("disabled-account");
         if (!user.EmailConfirmed && !IsPendingInvitation(user)) return CompanyOutcome.Refused("address-not-confirmed");
         if (await IsSystemAdministratorAsync(user.Id, token)) return CompanyOutcome.Refused("system-administrator-not-linked-by-email");
-        if (await db.UserCompanyLinks.AnyAsync(l => l.UserId == user.Id, token)) return CompanyOutcome.Refused("already-linked-to-another-identity");
+        if (await db.UserCompanyLinks.AnyAsync(l => l.UserId == user.Id && !l.ProviderUserId.StartsWith(UserCompanyLink.UnlinkedPrefix), token)) return CompanyOutcome.Refused("already-linked-to-another-identity");
         return await WriteLinkAsync(identity, user, confirmEmail: true, token);
     }
 
@@ -63,15 +77,19 @@ public sealed class CompanyAccountLinker(ApplicationDbContext db, TimeProvider t
             return CompanyOutcome.Refused("already-linked-to-another-person");
 
         var now = time.GetUtcNow().UtcDateTime;
-        db.UserCompanyLinks.Add(new UserCompanyLink
+        var link = await db.UserCompanyLinks.FirstOrDefaultAsync(l => l.UserId == user.Id, token);
+        if (link is null)
         {
-            UserId = user.Id,
-            Provider = provider,
-            ProviderUserId = identity.ProviderUserId,
-            TenantOrDomain = identity.TenantOrDomain,
-            LinkedAt = now,
-            LastCheckedAt = now
-        });
+            link = new UserCompanyLink { UserId = user.Id };
+            db.UserCompanyLinks.Add(link);
+        }
+        link.Provider = provider;
+        link.ProviderUserId = identity.ProviderUserId;
+        link.TenantOrDomain = identity.TenantOrDomain;
+        link.PasswordAllowed = false;
+        link.ProtectedProviderRefreshToken = null;
+        link.LinkedAt = now;
+        link.LastCheckedAt = now;
         try
         {
             await db.SaveChangesAsync(token);
@@ -83,21 +101,13 @@ public sealed class CompanyAccountLinker(ApplicationDbContext db, TimeProvider t
         }
 
         if (confirmEmail) await db.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.EmailConfirmed, true), token);
-        if (!await IsSystemAdministratorAsync(user.Id, token)) await EndPasswordSignInsAsync(user.Id, token);
+        if (!await IsSystemAdministratorAsync(user.Id, token)) await links.EndPasswordSignInsAsync(user.Id, token);
         return CompanyOutcome.Allowed(user.Id);
-    }
-
-    private async Task EndPasswordSignInsAsync(Guid userId, CancellationToken token)
-    {
-        await db.LoginChallenges.Where(c => c.UserId == userId && c.SignInOrigin == SignInOrigin.Password).ExecuteDeleteAsync(token);
-        await StudioSession.EndAsync(db, t => t.UserId == userId && t.SignInOrigin == SignInOrigin.Password, token);
     }
 
     private static bool IsPendingInvitation(ApplicationUser user) =>
         user.RegistrationProvider == Constants.RegistrationProviders.Invitation && string.IsNullOrEmpty(user.PasswordHash);
 
     private Task<bool> IsSystemAdministratorAsync(Guid userId, CancellationToken token) =>
-        db.UserRoles
-            .Join(db.Roles, ur => ur.RoleId, r => r.Id, (ur, r) => new { ur.UserId, r.Name })
-            .AnyAsync(x => x.UserId == userId && x.Name == UserRole.SystemAdministrator, token);
+        CompanyPasswordPolicy.IsSystemAdministratorAsync(db, userId, token);
 }

@@ -53,6 +53,7 @@ public sealed class PasswordChangeRequirement(RequestDelegate next)
     private static async Task<bool> MustChangeAsync(ClaimsPrincipal user, ApplicationDbContext db, IMemoryCache cache,
         CancellationToken token)
     {
+        if (user.HasClaim(StudioSession.CompanyOriginClaimType, "true")) return false;
         if (user.HasClaim(ClaimType, "true")) return true;
         if (user.Identity?.IsAuthenticated != true
             || !Guid.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var userId)) return false;

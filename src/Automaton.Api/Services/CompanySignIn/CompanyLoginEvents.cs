@@ -14,13 +14,18 @@ public sealed class CompanyLoginEvents : OpenIdConnectEvents
     public const string SessionItem = "session";
     public const string UpdatedItem = "updated";
     public const string DomainItem = "hd";
+    public const string ConsentItem = "consent";
 
     public CompanyLoginEvents()
     {
         OnRedirectToIdentityProvider = context =>
         {
             if (context.Properties.Items.TryGetValue(DomainItem, out var domain) && !string.IsNullOrEmpty(domain))
+            {
                 context.ProtocolMessage.SetParameter("hd", domain);
+                context.ProtocolMessage.SetParameter("access_type", "offline");
+            }
+            if (context.Properties.Items.ContainsKey(ConsentItem)) context.ProtocolMessage.Prompt = "consent";
             return Task.CompletedTask;
         };
         OnTokenValidated = FinishAsync;
@@ -32,11 +37,17 @@ public sealed class CompanyLoginEvents : OpenIdConnectEvents
         var http = context.HttpContext;
         var token = http.RequestAborted;
         var items = context.Properties?.Items ?? new Dictionary<string, string?>();
-        var outcome = await Decide(context, items, token);
         var isLink = items.TryGetValue(FlowItem, out var flow) && flow == LinkFlow;
+        var outcome = await Decide(context, items, token);
+        var again = false;
+        if (outcome.Accepted && !isLink && !await http.RequestServices.GetRequiredService<CompanyAccountLinker>().HasProviderTokenAsync(outcome.UserId!.Value, token))
+        {
+            again = !items.ContainsKey(ConsentItem);
+            if (!again) outcome = CompanyOutcome.Refused("no-provider-refresh-token");
+        }
 
         await Audit(http, isLink, outcome, token);
-        context.Response.Redirect(await ReturnUrl(http, isLink, outcome, token));
+        context.Response.Redirect(again ? CompanySignInPaths.Start + "?consent=true" : await ReturnUrl(http, isLink, outcome, token));
         context.HandleResponse();
     }
 
@@ -61,15 +72,16 @@ public sealed class CompanyLoginEvents : OpenIdConnectEvents
         });
 
         var linker = services.GetRequiredService<CompanyAccountLinker>();
-        if (items.TryGetValue(FlowItem, out var flow) && flow == LinkFlow) return await Link(linker, result.Identity!, items, token);
-        return await linker.SignInAsync(result.Identity!, token);
+        var refreshToken = context.TokenEndpointResponse?.RefreshToken;
+        if (items.TryGetValue(FlowItem, out var flow) && flow == LinkFlow) return await Link(linker, result.Identity!, items, refreshToken, token);
+        return await linker.SignInAsync(result.Identity!, refreshToken, token);
     }
 
-    private static Task<CompanyOutcome> Link(CompanyAccountLinker linker, CompanyIdentity identity, IDictionary<string, string?> items, CancellationToken token)
+    private static Task<CompanyOutcome> Link(CompanyAccountLinker linker, CompanyIdentity identity, IDictionary<string, string?> items, string? refreshToken, CancellationToken token)
     {
         if (items.TryGetValue(UserItem, out var user) && Guid.TryParseExact(user, "N", out var userId)
             && items.TryGetValue(SessionItem, out var session) && Guid.TryParseExact(session, "N", out var sessionId))
-            return linker.LinkSignedInAsync(identity, userId, sessionId, token);
+            return linker.LinkSignedInAsync(identity, userId, sessionId, refreshToken, token);
         return Task.FromResult(CompanyOutcome.Refused("link-request-incomplete"));
     }
 

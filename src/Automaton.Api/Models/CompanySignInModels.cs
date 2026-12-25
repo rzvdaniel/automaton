@@ -6,6 +6,7 @@ public sealed record CompanySignInSaveRequest(string? Provider, string? TenantOr
 }
 
 public sealed record CompanySignInRequireRequest(bool Require);
+public sealed record CompanyPasswordAllowedRequest(bool Allowed);
 
 public sealed record CompanySignInSettingsView(
     string Provider, string TenantOrDomain, string ClientId, bool SecretIsSet, bool RequireForEveryone,

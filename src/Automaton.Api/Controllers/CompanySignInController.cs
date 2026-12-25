@@ -29,9 +29,10 @@ public sealed class CompanySignInController(
 {
     [HttpGet(CompanySignInPaths.Start)]
     [AllowAnonymous]
-    public async Task<IActionResult> Start(CancellationToken token)
+    public async Task<IActionResult> Start([FromQuery] bool consent, CancellationToken token)
     {
         var properties = await StartPropertiesAsync(CompanyLoginEvents.SignInFlow, CompanySignInPaths.SignInReturn, token);
+        if (consent && properties is not null) properties.Items[CompanyLoginEvents.ConsentItem] = "1";
         return properties is null ? NotFound() : Challenge(properties, CompanySignInPaths.LoginScheme);
     }
 
@@ -65,7 +66,7 @@ public sealed class CompanySignInController(
         var content = linkTickets.Read(ticket);
         var binding = Request.Cookies[CompanySignInPaths.LinkBindingCookie];
         Response.Cookies.Delete(CompanySignInPaths.LinkBindingCookie, new CookieOptions { Path = "/api/Account/company" });
-        if (content is null || string.IsNullOrEmpty(binding) || binding != content.Binding || !await StudioSession.IsAliveAsync(db, content.SessionId, content.UserId, token)) return NotFound();
+        if (content is null || string.IsNullOrEmpty(binding) || !BindingMatches(binding, content.Binding) || !await StudioSession.IsAliveAsync(db, content.SessionId, content.UserId, token)) return NotFound();
         var properties = await StartPropertiesAsync(CompanyLoginEvents.LinkFlow, CompanySignInPaths.AccountReturn, token);
         if (properties is null) return NotFound();
         properties.Items[CompanyLoginEvents.UserItem] = content.UserId.ToString("N");
@@ -80,7 +81,7 @@ public sealed class CompanySignInController(
         var ticket = Request.Cookies[CompanySignInPaths.TicketCookie];
         Response.Cookies.Delete(CompanySignInPaths.TicketCookie, new CookieOptions { Path = "/api/Account/company" });
         var userId = await tickets.RedeemAsync(ticket, token);
-        if (userId is null || !await db.UserCompanyLinks.AnyAsync(l => l.UserId == userId, token)) return Unauthorized();
+        if (userId is null || !await db.UserCompanyLinks.AnyAsync(l => l.UserId == userId && !l.ProviderUserId.StartsWith(UserCompanyLink.UnlinkedPrefix), token)) return Unauthorized();
 
         var result = await verifier.BeginSignInAsync(userId.Value, SignInOrigin.Company, token);
         if (result.Status == SignInStatus.Challenge) return Ok(LoginResponses.Challenge(result.ChallengeToken!));
@@ -89,6 +90,10 @@ public sealed class CompanySignInController(
         RefreshTokenCookieService.AppendRefreshToken(HttpContext, result.Grant!.RefreshToken, configuration.RefreshTokenLifetime);
         return Ok(LoginResponses.SignedIn(result.Grant));
     }
+
+    private static bool BindingMatches(string presented, string expected) =>
+        System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+            System.Text.Encoding.UTF8.GetBytes(presented), System.Text.Encoding.UTF8.GetBytes(expected));
 
     private async Task<AuthenticationProperties?> StartPropertiesAsync(string flow, string returnUrl, CancellationToken token)
     {

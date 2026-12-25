@@ -17,6 +17,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -90,6 +91,8 @@ internal sealed class CompanySignInTestHost : IAsyncDisposable
         services.AddDbContext<ApplicationDbContext>(options => options.UseSqlite(connection), ServiceLifetime.Scoped);
         services.AddAuthentication("Test").AddScheme<AuthenticationSchemeOptions, HeaderAuthHandler>("Test", _ => { });
         services.AddAutomatonTwoFactor();
+        services.AddIdentityCore<ApplicationUser>().AddRoles<ApplicationRole>().AddEntityFrameworkStores<ApplicationDbContext>().AddSignInManager().AddDefaultTokenProviders();
+        services.AddScoped<PasswordSignInService>();
         services.AddScoped<ISessionIssuer, TestSessions>();
         services.AddSingleton<ITwoFactorAudit, TestTwoFactorAudit>();
         services.AddSingleton<ITwoFactorSecretProtector, TestTwoFactorProtector>();

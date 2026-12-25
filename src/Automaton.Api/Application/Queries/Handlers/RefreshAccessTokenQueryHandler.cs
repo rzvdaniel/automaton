@@ -1,6 +1,7 @@
 using Automaton.Api.Authentication;
 using Automaton.Api.Data;
 using Automaton.Api.Services;
+using Automaton.Api.Services.CompanySignIn;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using System.Collections.Immutable;
@@ -14,19 +15,22 @@ namespace Automaton.Api.Application.Queries.Handlers
         private readonly IJwtService jwtService;
         private readonly UsersService userManagerService;
         private readonly ILogger<RefreshAccessTokenQueryHandler> logger;
+        private readonly CompanySessionGuard? companySessions;
 
         public RefreshAccessTokenQueryHandler
         (
             ApplicationDbContext dataContext, 
             IJwtService jwtService,
             UsersService userManagerService, 
-            ILogger<RefreshAccessTokenQueryHandler> logger
+            ILogger<RefreshAccessTokenQueryHandler> logger,
+            CompanySessionGuard? companySessions = null
         )
         {
             this.dataContext = dataContext;
             this.jwtService = jwtService;
             this.userManagerService = userManagerService;
             this.logger = logger;
+            this.companySessions = companySessions;
         }
 
         public async Task<JsonWebToken> Handle(RefreshAccessTokenQuery request, CancellationToken cancellationToken)
@@ -54,6 +58,8 @@ namespace Automaton.Api.Application.Queries.Handlers
             {
                 throw new AuthenticationException($"User: '{user.Id}' is disabled.");
             }
+
+            if (companySessions is not null) await companySessions.AdmitAsync(refreshToken, cancellationToken);
 
             var newRefreshToken = new RefreshToken(user.Id, refreshToken.SignInOrigin, request.RefreshTokenExpirationDays, refreshToken.SessionId);
 

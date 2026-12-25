@@ -24,7 +24,7 @@ public sealed class CompanyOpenIdConnectConfigurator(IServiceScopeFactory scopes
         target.SaveTokens = false;
         target.GetClaimsFromUserInfoEndpoint = false;
         target.Scope.Clear();
-        foreach (var scope in new[] { "openid", "profile", "email" }) target.Scope.Add(scope);
+        foreach (var scope in new[] { "openid", "profile", "email", "offline_access" }) target.Scope.Add(scope);
         target.Events = isTest ? new CompanyTestEvents() : new CompanyLoginEvents();
         target.ClientId = "unconfigured";
         target.Authority = Unconfigured;

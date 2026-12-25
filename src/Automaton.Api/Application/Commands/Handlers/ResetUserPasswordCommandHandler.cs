@@ -1,5 +1,6 @@
 using Automaton.Api.Models;
 using Automaton.Api.Services;
+using Automaton.Api.Services.CompanySignIn;
 using Automaton.Api.Services.Interfaces;
 using MediatR;
 using Microsoft.AspNetCore.WebUtilities;
@@ -18,11 +19,14 @@ namespace Automaton.Api.Application.Commands.Handlers
         private ILogger<ResetUserPasswordCommandHandler> Logger { get; set; }
         private IDataProtectionProvider DataProtection { get; set; }
         private DataProtectionTokenProviderOptions TokenOptions { get; set; }
+        private CompanyPasswordPolicy? CompanyPasswords { get; set; }
 
         public ResetUserPasswordCommandHandler(UsersService userManager, ConfigurationService configurationService, 
             IEmailService emailService, ILogger<ResetUserPasswordCommandHandler> logger,
-            IDataProtectionProvider dataProtection, IOptions<DataProtectionTokenProviderOptions> tokenOptions)
+            IDataProtectionProvider dataProtection, IOptions<DataProtectionTokenProviderOptions> tokenOptions,
+            CompanyPasswordPolicy? companyPasswords = null)
         {
+            CompanyPasswords = companyPasswords;
             DataProtection = dataProtection;
             TokenOptions = tokenOptions.Value;
             UserManagerService = userManager;
@@ -39,7 +43,8 @@ namespace Automaton.Api.Application.Commands.Handlers
 
                 // An unknown email gets the same answer as a bad link, so the response never reveals accounts.
                 var decoded = TryDecode(command.Code, out var decodedCode);
-                if (user is null || !decoded)
+                if (user is null || !decoded
+                    || (CompanyPasswords is not null && await CompanyPasswords.RefusesPasswordAsync(user.Id, cancellationToken)))
                 {
                     throw new InvalidResetLinkException(ClassifyLink(decodedCode));
                 }
