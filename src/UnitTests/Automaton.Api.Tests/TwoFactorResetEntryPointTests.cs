@@ -312,7 +312,7 @@ public sealed class TwoFactorResetEntryPointTests
     {
         public List<Guid> Revoked { get; } = [];
         public Action? OnRevoke { get; set; }
-        public Task<SessionGrant> IssueAsync(Guid userId, CancellationToken cancellationToken)
+        public Task<SessionGrant> IssueAsync(Guid userId, SignInOrigin origin, CancellationToken cancellationToken)
             => Task.FromResult(new SessionGrant("a", "r", DateTime.UtcNow));
 
         public Task RevokeRefreshTokensAsync(Guid userId, string? keepRefreshToken, CancellationToken cancellationToken)

@@ -32,7 +32,7 @@ public sealed class TwoFactorDataTests
     [Test]
     public async Task ChallengeConsumedTwice_ChangesOneRow()
     {
-        var challenge = new LoginChallenge { Id = Guid.NewGuid(), TokenHash = "t", UserId = userId, Purpose = "signin", ExpiresAt = DateTime.UtcNow.AddMinutes(5) };
+        var challenge = new LoginChallenge { Id = Guid.NewGuid(), TokenHash = "t", UserId = userId, Purpose = "signin", SignInOrigin = SignInOrigin.Password, ExpiresAt = DateTime.UtcNow.AddMinutes(5) };
         await Seed(db => db.LoginChallenges.Add(challenge));
 
         var changed = await Race(db => db.LoginChallenges
@@ -88,7 +88,7 @@ public sealed class TwoFactorDataTests
     [Test]
     public async Task DuplicateChallengeTokenHash_IsRejected()
     {
-        LoginChallenge Make() => new() { Id = Guid.NewGuid(), TokenHash = "same", UserId = userId, Purpose = "signin", ExpiresAt = DateTime.UtcNow };
+        LoginChallenge Make() => new() { Id = Guid.NewGuid(), TokenHash = "same", UserId = userId, Purpose = "signin", SignInOrigin = SignInOrigin.Password, ExpiresAt = DateTime.UtcNow };
         await Seed(db => db.LoginChallenges.Add(Make()));
         await using var db = new ApplicationDbContext(options);
         db.LoginChallenges.Add(Make());

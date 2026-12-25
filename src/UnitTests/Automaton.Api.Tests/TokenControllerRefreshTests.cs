@@ -1,3 +1,4 @@
+using Automaton.Api.Entities;
 using System.Net;
 using System.Text;
 using Automaton.Api.Application.Queries;
@@ -62,8 +63,8 @@ public sealed class TokenControllerRefreshTests
         using (var scope = host.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            var expired = new RefreshToken(Guid.NewGuid(), dayToExpire: -1);
-            var revoked = new RefreshToken(Guid.NewGuid(), dayToExpire: 4);
+            var expired = new RefreshToken(Guid.NewGuid(), SignInOrigin.Password, dayToExpire: -1);
+            var revoked = new RefreshToken(Guid.NewGuid(), SignInOrigin.Password, dayToExpire: 4);
             revoked.Revoke();
 
             expiredTokenValue = expired.Token;

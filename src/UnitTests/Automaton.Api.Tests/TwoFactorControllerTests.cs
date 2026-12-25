@@ -203,7 +203,7 @@ public sealed class TwoFactorControllerTests
     {
         await using var db = new ApplicationDbContext(options);
         var verifier = Build(db, out _);
-        return (await verifier.BeginSignInAsync(userId, default)).ChallengeToken!;
+        return (await verifier.BeginSignInAsync(userId, SignInOrigin.Password, default)).ChallengeToken!;
     }
 
     private SecondFactorVerifier Build(ApplicationDbContext db, out TwoFactorController controller)
@@ -251,7 +251,7 @@ public sealed class TwoFactorControllerTests
 
     private sealed class Sessions : ISessionIssuer
     {
-        public Task<SessionGrant> IssueAsync(Guid userId, CancellationToken cancellationToken)
+        public Task<SessionGrant> IssueAsync(Guid userId, SignInOrigin origin, CancellationToken cancellationToken)
             => Task.FromResult(new SessionGrant("access", "refresh", DateTime.UtcNow.AddMinutes(10), userId));
 
         public Task RevokeRefreshTokensAsync(Guid userId, string? keepRefreshToken, CancellationToken cancellationToken) => Task.CompletedTask;

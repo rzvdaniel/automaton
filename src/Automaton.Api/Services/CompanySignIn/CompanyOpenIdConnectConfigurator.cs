@@ -15,8 +15,9 @@ public sealed class CompanyOpenIdConnectConfigurator(IServiceScopeFactory scopes
 
     public void Configure(string? name, OpenIdConnectOptions target)
     {
-        if (name != CompanySignInPaths.TestScheme) return;
-        target.CallbackPath = CompanySignInPaths.TestCallback;
+        if (name != CompanySignInPaths.TestScheme && name != CompanySignInPaths.LoginScheme) return;
+        var isTest = name == CompanySignInPaths.TestScheme;
+        target.CallbackPath = isTest ? CompanySignInPaths.TestCallback : CompanySignInPaths.Callback;
         target.ResponseType = "code";
         target.UsePkce = true;
         target.MapInboundClaims = false;
@@ -24,19 +25,19 @@ public sealed class CompanyOpenIdConnectConfigurator(IServiceScopeFactory scopes
         target.GetClaimsFromUserInfoEndpoint = false;
         target.Scope.Clear();
         foreach (var scope in new[] { "openid", "profile", "email" }) target.Scope.Add(scope);
-        target.Events = new CompanyTestEvents();
+        target.Events = isTest ? new CompanyTestEvents() : new CompanyLoginEvents();
         target.ClientId = "unconfigured";
         target.Authority = Unconfigured;
-        ApplyWaitingSettings(target);
+        ApplySettings(target, working: !isTest);
     }
 
-    private void ApplyWaitingSettings(OpenIdConnectOptions target)
+    private void ApplySettings(OpenIdConnectOptions target, bool working)
     {
         try
         {
             using var scope = scopes.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            var row = db.CompanySignInSettings.AsNoTracking().FirstOrDefault(x => !x.IsWorking);
+            var row = db.CompanySignInSettings.AsNoTracking().FirstOrDefault(x => x.IsWorking == working);
             if (row is null || !CompanySettingsRules.TryParseProvider(row.Provider, out var provider)) return;
             var protector = scope.ServiceProvider.GetRequiredService<CompanySecretProtector>();
             target.ClientId = row.ClientId;

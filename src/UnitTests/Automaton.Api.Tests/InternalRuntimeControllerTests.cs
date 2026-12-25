@@ -196,7 +196,7 @@ public class InternalRuntimeControllerTests
         var (appId, userId) = (Guid.NewGuid(), Guid.NewGuid());
         await using var dbContext = CreateDbContext();
         await SeedRestrictedAppAsync(dbContext, appId, userId);
-        var first = new RefreshToken(userId);
+        var first = new RefreshToken(userId, SignInOrigin.Password);
         dbContext.RefreshTokens.Add(first);
         await dbContext.SaveChangesAsync();
         var request = CreateAuthorizedRequest(appId, userId);
@@ -204,14 +204,14 @@ public class InternalRuntimeControllerTests
 
         var signedIn = await AskAsync();
         dbContext.RefreshTokens.Remove(first);
-        var second = new RefreshToken(userId, 4, first.SessionId);
+        var second = new RefreshToken(userId, SignInOrigin.Password, 4, first.SessionId);
         dbContext.RefreshTokens.Add(second);
         await dbContext.SaveChangesAsync();
         var replaced = await AskAsync();
         second.Revoke();
         await dbContext.SaveChangesAsync();
         var signedOut = await AskAsync();
-        dbContext.RefreshTokens.Add(new RefreshToken(userId));
+        dbContext.RefreshTokens.Add(new RefreshToken(userId, SignInOrigin.Password));
         await dbContext.SaveChangesAsync();
         var otherSignIn = await AskAsync();
 
@@ -233,7 +233,7 @@ public class InternalRuntimeControllerTests
         var (appId, userId) = (Guid.NewGuid(), Guid.NewGuid());
         await using var dbContext = CreateDbContext();
         await SeedRestrictedAppAsync(dbContext, appId, userId);
-        var token = new RefreshToken(userId);
+        var token = new RefreshToken(userId, SignInOrigin.Password);
         dbContext.RefreshTokens.Add(token);
         await dbContext.SaveChangesAsync();
         var request = CreateAuthorizedRequest(appId, userId);

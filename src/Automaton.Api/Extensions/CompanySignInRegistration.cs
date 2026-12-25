@@ -11,9 +11,14 @@ public static class CompanySignInRegistration
         services.Configure<CompanySignInOptions>(configuration.GetSection(CompanySignInOptions.SectionName));
         services.AddSingleton<CompanySecretProtector>();
         services.AddSingleton<CompanyTestTicket>();
+        services.AddSingleton<CompanyLinkTicket>();
         services.AddScoped<CompanySettingsStore>();
+        services.AddScoped<CompanyAccountLinker>();
+        services.AddScoped<CompanyTickets>();
         services.AddSingleton<IConfigureOptions<OpenIdConnectOptions>, CompanyOpenIdConnectConfigurator>();
-        services.AddAuthentication().AddOpenIdConnect(CompanySignInPaths.TestScheme, _ => { });
+        services.AddAuthentication()
+            .AddOpenIdConnect(CompanySignInPaths.TestScheme, _ => { })
+            .AddOpenIdConnect(CompanySignInPaths.LoginScheme, _ => { });
         return services;
     }
 

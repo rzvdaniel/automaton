@@ -598,7 +598,7 @@ public sealed class AdminUserProvisioningServiceTests
         var fixture = await Fixture.CreateAsync();
         await fixture.Service.CreateAsync(new AdminCreateUserRequest("kim@example.com", Password: "Given-Pass-123"), false, default);
         var user = (await fixture.Users.FindByEmailAsync("kim@example.com"))!;
-        fixture.Db.RefreshTokens.Add(new Automaton.Api.Authentication.RefreshToken(user.Id));
+        fixture.Db.RefreshTokens.Add(new Automaton.Api.Authentication.RefreshToken(user.Id, Automaton.Api.Entities.SignInOrigin.Password));
         await fixture.Db.SaveChangesAsync();
         var code = Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlEncode(
             System.Text.Encoding.UTF8.GetBytes(await fixture.Users.GeneratePasswordResetTokenAsync(user)));

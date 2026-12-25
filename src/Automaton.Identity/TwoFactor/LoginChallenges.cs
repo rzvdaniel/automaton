@@ -12,7 +12,7 @@ public sealed class LoginChallenges(ApplicationDbContext db, TimeProvider clock,
 
     public static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
 
-    public async Task<string> IssueAsync(Guid userId, CancellationToken cancellationToken)
+    public async Task<string> IssueAsync(Guid userId, SignInOrigin origin, CancellationToken cancellationToken)
     {
         var now = clock.GetUtcNow().UtcDateTime;
         await db.LoginChallenges
@@ -26,6 +26,7 @@ public sealed class LoginChallenges(ApplicationDbContext db, TimeProvider clock,
             TokenHash = Hash(token),
             UserId = userId,
             Purpose = SignInPurpose,
+            SignInOrigin = origin,
             ExpiresAt = now + options.ChallengeLifetime
         });
         await db.SaveChangesAsync(cancellationToken);
@@ -37,7 +38,7 @@ public sealed class LoginChallenges(ApplicationDbContext db, TimeProvider clock,
         var hash = Hash(token);
         var now = clock.GetUtcNow().UtcDateTime;
         return db.LoginChallenges.AsNoTracking().FirstOrDefaultAsync(
-            c => c.TokenHash == hash && c.ConsumedAt == null && c.ExpiresAt > now && c.Attempts < options.MaxAttemptsPerChallenge,
+            c => c.TokenHash == hash && c.Purpose == SignInPurpose && c.ConsumedAt == null && c.ExpiresAt > now && c.Attempts < options.MaxAttemptsPerChallenge,
             cancellationToken);
     }
 
@@ -46,7 +47,7 @@ public sealed class LoginChallenges(ApplicationDbContext db, TimeProvider clock,
         var now = clock.GetUtcNow().UtcDateTime;
         var max = options.MaxAttemptsPerChallenge;
         var changed = await db.LoginChallenges
-            .Where(c => c.Id == challengeId && c.ConsumedAt == null && c.ExpiresAt > now && c.Attempts < max
+            .Where(c => c.Id == challengeId && c.Purpose == SignInPurpose && c.ConsumedAt == null && c.ExpiresAt > now && c.Attempts < max
                 && db.UserTwoFactors.Any(t => t.UserId == c.UserId && t.State == UserTwoFactorState.Enabled))
             .ExecuteUpdateAsync(s => s.SetProperty(c => c.ConsumedAt, now), cancellationToken);
         return changed == 1;

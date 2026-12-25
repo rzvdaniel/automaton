@@ -39,6 +39,9 @@ public sealed class ApiRouteAuthorizationTests
         "POST /api/Token/Logout - sign-in",
         // administrator's company sign-in test, started with a five-minute ticket the signed-in administrator got
         "GET /api/Account/company/test/start - company sign-in test, checked by its own ticket",
+        "GET /api/Account/company/start - company sign-in start, answers 404 unless company sign-in is set up",
+        "GET /api/Account/company/link/start - company link start, checked by its own protected ticket and live session",
+        "POST /api/Account/company/exchange - single-use company sign-in ticket in an HttpOnly cookie",
         // invite and first-run install, checked by token or setup state
         "GET /api/Install/status - invite and first-run install",
         "POST /api/Install/checks - invite and first-run install",

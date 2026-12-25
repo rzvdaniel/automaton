@@ -1,11 +1,13 @@
 using Automaton.Api.Data;
 using Automaton.Api.Entities;
 using Automaton.Identity.CompanySignIn;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace Automaton.Api.Services.CompanySignIn;
 
-public sealed class CompanySettingsStore(ApplicationDbContext db, CompanySecretProtector protector, TimeProvider time)
+public sealed class CompanySettingsStore(ApplicationDbContext db, CompanySecretProtector protector, TimeProvider time, IOptionsMonitorCache<OpenIdConnectOptions> optionsCache)
 {
     public Task<CompanySignInSettings?> GetWorkingAsync(CancellationToken token) =>
         db.CompanySignInSettings.FirstOrDefaultAsync(x => x.IsWorking, token);
@@ -28,6 +30,7 @@ public sealed class CompanySettingsStore(ApplicationDbContext db, CompanySecretP
         row.LastTestError = null;
         row.RequireForEveryone = false;
         await db.SaveChangesAsync(token);
+        ForgetProviderOptions();
         return row;
     }
 
@@ -67,6 +70,7 @@ public sealed class CompanySettingsStore(ApplicationDbContext db, CompanySecretP
         waiting.LastTestPassed = true;
         waiting.LastTestError = null;
         await db.SaveChangesAsync(token);
+        ForgetProviderOptions();
     }
 
     public async Task<bool> TurnOffAsync(CancellationToken token)
@@ -75,6 +79,7 @@ public sealed class CompanySettingsStore(ApplicationDbContext db, CompanySecretP
         if (rows.Count == 0) return false;
         db.CompanySignInSettings.RemoveRange(rows);
         await db.SaveChangesAsync(token);
+        ForgetProviderOptions();
         return true;
     }
 
@@ -93,6 +98,12 @@ public sealed class CompanySettingsStore(ApplicationDbContext db, CompanySecretP
             .Where(x => x.Name == Enums.UserRole.SystemAdministrator)
             .Join(db.Users, x => x.UserId, u => u.Id, (x, u) => u)
             .AnyAsync(u => u.PasswordHash != null, token);
+
+    private void ForgetProviderOptions()
+    {
+        optionsCache.TryRemove(CompanySignInPaths.TestScheme);
+        optionsCache.TryRemove(CompanySignInPaths.LoginScheme);
+    }
 
     public string ReadSecret(CompanySignInSettings row) => protector.Unprotect(row.ProtectedClientSecret);
 

@@ -1,10 +1,12 @@
+using Automaton.Api.Entities;
+
 namespace Automaton.Identity.TwoFactor;
 
 public sealed record SessionGrant(string AccessToken, string RefreshToken, DateTime ExpiresAt, Guid UserId = default);
 
 public interface ISessionIssuer
 {
-    Task<SessionGrant> IssueAsync(Guid userId, CancellationToken cancellationToken);
+    Task<SessionGrant> IssueAsync(Guid userId, SignInOrigin origin, CancellationToken cancellationToken);
 
     Task RevokeRefreshTokensAsync(Guid userId, string? keepRefreshToken, CancellationToken cancellationToken);
 }

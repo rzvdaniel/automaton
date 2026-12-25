@@ -32,7 +32,7 @@ public sealed class SecondFactorVerifier(
 
     private readonly CodeChecker checker = new(db, protector, clock, options);
 
-    public async Task<SignInResult> BeginSignInAsync(Guid userId, CancellationToken cancellationToken)
+    public async Task<SignInResult> BeginSignInAsync(Guid userId, SignInOrigin origin, CancellationToken cancellationToken)
     {
         try
         {
@@ -41,12 +41,12 @@ public sealed class SecondFactorVerifier(
             if (!enabled)
             {
                 await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-                var grant = await sessions.IssueAsync(userId, cancellationToken);
+                var grant = await sessions.IssueAsync(userId, origin, cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
                 return new SignInResult(SignInStatus.SignedIn, grant);
             }
 
-            var token = await challenges.IssueAsync(userId, cancellationToken);
+            var token = await challenges.IssueAsync(userId, origin, cancellationToken);
             return new SignInResult(SignInStatus.Challenge, ChallengeToken: token);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -108,7 +108,7 @@ public sealed class SecondFactorVerifier(
 
         await db.UserTwoFactors.Where(t => t.UserId == row.UserId)
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.FailedAttempts, 0).SetProperty(t => t.DelayUntil, (DateTime?)null), cancellationToken);
-        var grant = await sessions.IssueAsync(row.UserId, cancellationToken);
+        var grant = await sessions.IssueAsync(row.UserId, challenge.SignInOrigin, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return (outcome, grant);
     }
