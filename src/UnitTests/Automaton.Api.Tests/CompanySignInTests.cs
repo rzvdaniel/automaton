@@ -190,12 +190,27 @@ public sealed class CompanySignInTests
         var started = await host.SendAsync(HttpMethod.Post, CompanySignInPaths.LinkRequest, "SysAdmin", new CompanyLinkRequest(null), user, session);
         Assert.That(started.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         var url = (await started.Content.ReadFromJsonAsync<CompanyLinkStart>())!.StartUrl;
-        var callback = await host.RunSignInAsync(url);
+        var callback = await host.RunSignInAsync(url, cookie: CompanySignInTestHost.LinkBindingOf(started));
 
         Assert.That(callback.Headers.Location!.OriginalString, Does.Contain("company=linked"));
         await using var db = host.OpenDatabase();
         Assert.That((await db.UserCompanyLinks.SingleAsync()).UserId, Is.EqualTo(user));
         Assert.That((await db.RefreshTokens.SingleAsync(t => t.Id == password)).Revoked, Is.False);
+    }
+
+    [Test]
+    public async Task ALinkStartUrlOpenedInAnotherBrowser_IsNotStarted()
+    {
+        await using var host = await StartWorkingAsync();
+        var (user, session, _) = await AddSignedInAdministrator(host);
+        var started = await host.SendAsync(HttpMethod.Post, CompanySignInPaths.LinkRequest, "SysAdmin", new CompanyLinkRequest(null), user, session);
+        var url = (await started.Content.ReadFromJsonAsync<CompanyLinkStart>())!.StartUrl;
+
+        Assert.That((await host.SendAsync(HttpMethod.Get, url, null)).StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        var other = host.Request(HttpMethod.Get, url, null);
+        other.Headers.Add("Cookie", CompanySignInPaths.LinkBindingCookie + "=other");
+        var wrong = await host.Client.SendAsync(other);
+        Assert.That(wrong.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
     }
 
     [Test]
@@ -206,6 +221,7 @@ public sealed class CompanySignInTests
         var started = await host.SendAsync(HttpMethod.Post, CompanySignInPaths.LinkRequest, "SysAdmin", new CompanyLinkRequest(null), user, session);
         var url = (await started.Content.ReadFromJsonAsync<CompanyLinkStart>())!.StartUrl;
         var onStart = host.Request(HttpMethod.Get, url, null);
+        onStart.Headers.Add("Cookie", CompanySignInTestHost.LinkBindingOf(started)!);
         var challenge = await host.Client.SendAsync(onStart);
         Assert.That(challenge.StatusCode, Is.EqualTo(HttpStatusCode.Redirect));
         await using (var db = host.OpenDatabase())

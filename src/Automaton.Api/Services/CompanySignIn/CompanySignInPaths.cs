@@ -15,6 +15,7 @@ public static class CompanySignInPaths
     public const string Exchange = "/api/Account/company/exchange";
     public const string SignInReturn = "/signin";
     public const string AccountReturn = "/account";
+    public const string LinkBindingCookie = "automaton_company_link";
     public const string TicketCookie = "automaton_company_ticket";
 
     public static bool IsCompanyPath(PathString path) =>

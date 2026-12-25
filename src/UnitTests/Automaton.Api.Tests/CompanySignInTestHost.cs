@@ -152,10 +152,11 @@ internal sealed class CompanySignInTestHost : IAsyncDisposable
         return (finished.Headers.Location?.OriginalString, finished);
     }
 
-    public async Task<HttpResponseMessage> RunSignInAsync(string startUrl = CompanySignInPaths.Start, string? role = null, Guid? user = null, Guid? session = null)
+    public async Task<HttpResponseMessage> RunSignInAsync(string startUrl = CompanySignInPaths.Start, string? role = null, Guid? user = null, Guid? session = null, string? cookie = null)
     {
         var request = Request(HttpMethod.Get, startUrl, role);
         AddIdentity(request, user, session);
+        if (cookie is not null) request.Headers.Add("Cookie", cookie);
         var challenge = await Client.SendAsync(request);
         Assert.That(challenge.StatusCode, Is.EqualTo(HttpStatusCode.Redirect), "start must send the browser to the provider");
         var cookies = string.Join("; ", challenge.Headers.GetValues("Set-Cookie").Select(c => c.Split(';')[0]));
@@ -172,6 +173,9 @@ internal sealed class CompanySignInTestHost : IAsyncDisposable
         if (cookie.Length > 0) request.Headers.Add("Cookie", cookie);
         return await Client.SendAsync(request);
     }
+
+    public static string? LinkBindingOf(HttpResponseMessage started) =>
+        started.Headers.GetValues("Set-Cookie").Select(v => v.Split(';')[0]).FirstOrDefault(v => v.StartsWith(CompanySignInPaths.LinkBindingCookie + "="));
 
     public static string? TicketCookieOf(HttpResponseMessage callback) =>
         callback.Headers.TryGetValues("Set-Cookie", out var values)

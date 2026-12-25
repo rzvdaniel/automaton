@@ -45,7 +45,16 @@ public sealed class CompanySignInController(
         if (!await twoFactor.AcceptsCodeOrNeedsNoneAsync(userId, request.Code, token))
             return BadRequest(new { error = "Enter a valid two-factor code." });
 
-        var ticket = linkTickets.Issue(new CompanyLinkTicketContent(userId, sessionId));
+        var binding = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        Response.Cookies.Append(CompanySignInPaths.LinkBindingCookie, binding, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = Request.IsHttps,
+            SameSite = SameSiteMode.Lax,
+            Path = "/api/Account/company",
+            MaxAge = TimeSpan.FromMinutes(5),
+        });
+        var ticket = linkTickets.Issue(new CompanyLinkTicketContent(userId, sessionId, binding));
         return Ok(new CompanyLinkStart($"{CompanySignInPaths.LinkStart}?ticket={Uri.EscapeDataString(ticket)}"));
     }
 
@@ -54,7 +63,9 @@ public sealed class CompanySignInController(
     public async Task<IActionResult> StartLink([FromQuery] string? ticket, CancellationToken token)
     {
         var content = linkTickets.Read(ticket);
-        if (content is null || !await StudioSession.IsAliveAsync(db, content.SessionId, content.UserId, token)) return NotFound();
+        var binding = Request.Cookies[CompanySignInPaths.LinkBindingCookie];
+        Response.Cookies.Delete(CompanySignInPaths.LinkBindingCookie, new CookieOptions { Path = "/api/Account/company" });
+        if (content is null || string.IsNullOrEmpty(binding) || binding != content.Binding || !await StudioSession.IsAliveAsync(db, content.SessionId, content.UserId, token)) return NotFound();
         var properties = await StartPropertiesAsync(CompanyLoginEvents.LinkFlow, CompanySignInPaths.AccountReturn, token);
         if (properties is null) return NotFound();
         properties.Items[CompanyLoginEvents.UserItem] = content.UserId.ToString("N");

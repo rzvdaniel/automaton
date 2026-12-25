@@ -2,7 +2,7 @@ using Microsoft.AspNetCore.DataProtection;
 
 namespace Automaton.Api.Services.CompanySignIn;
 
-public sealed record CompanyLinkTicketContent(Guid UserId, Guid SessionId);
+public sealed record CompanyLinkTicketContent(Guid UserId, Guid SessionId, string Binding);
 
 public sealed class CompanyLinkTicket(IDataProtectionProvider provider)
 {
@@ -10,7 +10,7 @@ public sealed class CompanyLinkTicket(IDataProtectionProvider provider)
     private readonly ITimeLimitedDataProtector protector =
         provider.CreateProtector("Automaton.CompanySignIn.LinkTicket").ToTimeLimitedDataProtector();
 
-    public string Issue(CompanyLinkTicketContent content) => protector.Protect($"{content.UserId:N}|{content.SessionId:N}", Lifetime);
+    public string Issue(CompanyLinkTicketContent content) => protector.Protect($"{content.UserId:N}|{content.SessionId:N}|{content.Binding}", Lifetime);
 
     public CompanyLinkTicketContent? Read(string? ticket)
     {
@@ -18,8 +18,8 @@ public sealed class CompanyLinkTicket(IDataProtectionProvider provider)
         try
         {
             var parts = protector.Unprotect(ticket).Split('|');
-            return parts.Length == 2 && Guid.TryParseExact(parts[0], "N", out var user) && Guid.TryParseExact(parts[1], "N", out var session)
-                ? new CompanyLinkTicketContent(user, session)
+            return parts.Length == 3 && parts[2].Length > 0 && Guid.TryParseExact(parts[0], "N", out var user) && Guid.TryParseExact(parts[1], "N", out var session)
+                ? new CompanyLinkTicketContent(user, session, parts[2])
                 : null;
         }
         catch (System.Security.Cryptography.CryptographicException)
