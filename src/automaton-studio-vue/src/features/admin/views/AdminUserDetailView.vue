@@ -91,6 +91,7 @@ async function changeCompanyLink(action: () => Promise<void>, fallback: string) 
 }
 
 const allowPassword = () => changeCompanyLink(() => companySignInService.setPasswordAllowed(userId.value, true), 'Could not allow password sign-in.')
+const withdrawPassword = () => changeCompanyLink(() => companySignInService.setPasswordAllowed(userId.value, false), 'Could not turn password sign-in off.')
 const unlinkCompany = () => changeCompanyLink(() => companySignInService.unlink(userId.value), 'Could not unlink this person.')
 
 async function loadUser() {
@@ -432,6 +433,15 @@ onMounted(() => {
                   data-testid="allow-password"
                   :disabled="actionBusy"
                   @click="allowPassword"
+                />
+                <Button
+                  v-if="companyLink?.linked && companyLink.passwordAllowed && !isTargetSystemAdministrator"
+                  label="Turn password sign-in off"
+                  icon="pi pi-lock"
+                  outlined
+                  data-testid="withdraw-password"
+                  :disabled="actionBusy"
+                  @click="withdrawPassword"
                 />
                 <Button
                   v-if="companyLink?.linked"

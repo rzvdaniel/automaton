@@ -51,7 +51,7 @@ internal sealed class CompanySignInTestHost : IAsyncDisposable
         Client = host.GetTestClient();
     }
 
-    public static async Task<CompanySignInTestHost> StartAsync(bool preview = true)
+    public static async Task<CompanySignInTestHost> StartAsync(bool preview = true, string websiteUrl = "")
     {
         var provider = await TestOidcProvider.StartAsync();
         var logs = new List<string>();
@@ -61,7 +61,7 @@ internal sealed class CompanySignInTestHost : IAsyncDisposable
         var host = await new HostBuilder().ConfigureWebHost(web =>
         {
             web.UseTestServer();
-            web.ConfigureServices(services => ConfigureServices(services, provider, preview, connection, logs, audit));
+            web.ConfigureServices(services => ConfigureServices(services, provider, preview, connection, logs, audit, websiteUrl));
             web.Configure(app =>
             {
                 app.UseRouting();
@@ -76,7 +76,7 @@ internal sealed class CompanySignInTestHost : IAsyncDisposable
         return new CompanySignInTestHost(host, connection, provider, logs, audit);
     }
 
-    private static void ConfigureServices(IServiceCollection services, TestOidcProvider provider, bool preview, SqliteConnection connection, List<string> logs, List<string> audit)
+    private static void ConfigureServices(IServiceCollection services, TestOidcProvider provider, bool preview, SqliteConnection connection, List<string> logs, List<string> audit, string websiteUrl)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -97,7 +97,7 @@ internal sealed class CompanySignInTestHost : IAsyncDisposable
         services.AddSingleton<ITwoFactorAudit, TestTwoFactorAudit>();
         services.AddSingleton<ITwoFactorSecretProtector, TestTwoFactorProtector>();
         services.AddSingleton(new ConfigurationService(new ConfigurationBuilder().AddInMemoryCollection(
-            new Dictionary<string, string?> { ["AppConfig:RefreshTokenLifetime"] = "4" }).Build()));
+            new Dictionary<string, string?> { ["AppConfig:RefreshTokenLifetime"] = "4", ["AppConfig:WebsiteUrl"] = websiteUrl }).Build()));
         services.AddCompanySignIn(configuration);
         services.Configure<OpenIdConnectOptions>(CompanySignInPaths.LoginScheme, options =>
         {

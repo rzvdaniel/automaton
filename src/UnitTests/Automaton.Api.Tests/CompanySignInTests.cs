@@ -367,7 +367,7 @@ public sealed class CompanySignInTests
         return await host.Client.SendAsync(callback);
     }
 
-    private static async Task<(Guid User, Guid Session, Guid Password)> AddSignedInAdministrator(CompanySignInTestHost host)
+    internal static async Task<(Guid User, Guid Session, Guid Password)> AddSignedInAdministrator(CompanySignInTestHost host)
     {
         var user = await AddUser(host, confirmed: true, password: true, administrator: true);
         var token = new RefreshToken(user, SignInOrigin.Password);

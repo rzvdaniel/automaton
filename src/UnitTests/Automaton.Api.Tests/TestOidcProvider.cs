@@ -33,6 +33,8 @@ internal sealed class TestOidcProvider : IDisposable
     public bool RefreshTokenNeedsConsent { get; set; }
     public string RefreshAnswer { get; set; } = "ok";
     public int RefreshRequests { get; private set; }
+    public bool Down { get; set; }
+    public bool TokenDown { get; set; }
     public string AuthorityTemplate => Origin + "/{tenant}/v2.0";
 
     public HttpMessageHandler Handler => host.GetTestServer().CreateHandler();
@@ -53,6 +55,11 @@ internal sealed class TestOidcProvider : IDisposable
     private async Task HandleAsync(HttpContext context)
     {
         var path = context.Request.Path.Value ?? string.Empty;
+        if (Down || (TokenDown && path.EndsWith("/token")))
+        {
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            return;
+        }
         var tenant = path.Split('/', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? string.Empty;
         if (path.EndsWith("/.well-known/openid-configuration")) await WriteJson(context, Metadata(tenant));
         else if (path.EndsWith("/keys")) await WriteJson(context, new { keys = new[] { JsonWebKeyConverter.ConvertFromRSASecurityKey(Key) } });

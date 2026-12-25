@@ -12,7 +12,7 @@ public sealed record CompanySignInSettingsView(
     string Provider, string TenantOrDomain, string ClientId, bool SecretIsSet, bool RequireForEveryone,
     DateTime UpdatedAt, DateTime? LastTestAt, bool? LastTestPassed, string? LastTestError, int PeopleToUnlink);
 
-public sealed record CompanySignInState(CompanySignInSettingsView? Working, CompanySignInSettingsView? Waiting);
+public sealed record CompanySignInState(CompanySignInSettingsView? Working, CompanySignInSettingsView? Waiting, string SignInRedirectUrl, string TestRedirectUrl);
 
 public sealed record CompanySignInTestStart(string StartUrl);
 

@@ -87,8 +87,8 @@ public sealed class CompanyLoginEvents : OpenIdConnectEvents
 
     private static async Task<string> ReturnUrl(HttpContext http, bool isLink, CompanyOutcome outcome, CancellationToken token)
     {
-        if (isLink) return $"{CompanySignInPaths.AccountReturn}?company={(outcome.Accepted ? "linked" : "refused")}";
-        if (!outcome.Accepted) return $"{CompanySignInPaths.SignInReturn}?company=refused";
+        if (isLink) return CompanyStudioAddress.Url(http, $"{CompanySignInPaths.AccountReturn}?company={(outcome.Accepted ? "linked" : "refused")}");
+        if (!outcome.Accepted) return CompanyStudioAddress.Url(http, $"{CompanySignInPaths.SignInReturn}?company=refused");
 
         var ticket = await http.RequestServices.GetRequiredService<CompanyTickets>().IssueAsync(outcome.UserId!.Value, token);
         http.Response.Cookies.Append(CompanySignInPaths.TicketCookie, ticket, new CookieOptions
@@ -99,7 +99,7 @@ public sealed class CompanyLoginEvents : OpenIdConnectEvents
             Path = "/api/Account/company",
             MaxAge = TimeSpan.FromMinutes(1)
         });
-        return $"{CompanySignInPaths.SignInReturn}?company=ticket";
+        return CompanyStudioAddress.Url(http, $"{CompanySignInPaths.SignInReturn}?company=ticket");
     }
 
     private static Task Audit(HttpContext http, bool isLink, CompanyOutcome outcome, CancellationToken token) =>
@@ -112,8 +112,9 @@ public sealed class CompanyLoginEvents : OpenIdConnectEvents
     private static async Task FailAsync(RemoteFailureContext context)
     {
         var isLink = context.Properties?.Items.TryGetValue(FlowItem, out var flow) == true && flow == LinkFlow;
-        await Audit(context.HttpContext, isLink, CompanyOutcome.Refused("provider-answer-not-accepted"), context.HttpContext.RequestAborted);
-        context.Response.Redirect(isLink ? $"{CompanySignInPaths.AccountReturn}?company=refused" : $"{CompanySignInPaths.SignInReturn}?company=refused");
+        var unreachable = CompanyStudioAddress.ProviderUnreachable(context.Failure);
+        await Audit(context.HttpContext, isLink, CompanyOutcome.Refused(unreachable ? "provider-not-reachable" : "provider-answer-not-accepted"), context.HttpContext.RequestAborted);
+        context.Response.Redirect(CompanyStudioAddress.Url(context.HttpContext, $"{(isLink ? CompanySignInPaths.AccountReturn : CompanySignInPaths.SignInReturn)}?company={(unreachable ? "unavailable" : "refused")}"));
         context.HandleResponse();
     }
 }

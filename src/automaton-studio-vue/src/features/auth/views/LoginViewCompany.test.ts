@@ -11,6 +11,8 @@ vi.mock('@/features/install/services/install.service', () => ({ installService: 
 vi.mock('@/features/company-sign-in/services/companySignIn.service', () => ({
   companySignInService: { publicInfo: mocks.publicInfo },
   goTo: mocks.goTo,
+  companyStartUrl: () => 'https://api.example.com/api/Account/company/start',
+  companyUnavailable: 'Company sign-in is not available right now. Try again later.',
   providerName: (p: string) => (p === 'Google' ? 'Google' : 'Microsoft'),
 }))
 vi.mock('../composables/useAuth', () => ({ useAuth: () => ({
@@ -45,7 +47,7 @@ describe('sign-in page with company sign-in', () => {
     expect(button.text()).toBe('Sign in with Microsoft')
     expect(wrapper.find('form').exists()).toBe(true)
     await button.trigger('click')
-    expect(mocks.goTo).toHaveBeenCalledWith('/api/Account/company/start')
+    expect(mocks.goTo).toHaveBeenCalledWith('https://api.example.com/api/Account/company/start')
   })
 
   it('hides the password form when company sign-in is required, except at ?password=1', async () => {
@@ -55,8 +57,30 @@ describe('sign-in page with company sign-in', () => {
     expect(required.find('[data-testid="company-sign-in"]').text()).toBe('Sign in with Google')
     expect(required.find('form').exists()).toBe(false)
 
+    expect(required.get('[data-testid="administrator-password-link"]').text()).toBe('System administrator? Sign in with a password')
+    expect(required.get('[data-testid="administrator-password-link"]').attributes('href')).toBe('/login?password=1')
+
     const administrator = await open('/login?password=1')
     expect(administrator.find('form').exists()).toBe(true)
+    expect(administrator.find('[data-testid="administrator-password-link"]').exists()).toBe(false)
+  })
+
+  it('puts the company button below the password form after an "or" line, outlined', async () => {
+    mocks.getStatus.mockResolvedValue({ installationComplete: true, userSignUp: false })
+    mocks.publicInfo.mockResolvedValue({ provider: 'Microsoft', required: false })
+    const wrapper = await open('/login')
+    const html = wrapper.html()
+    expect(html.indexOf('<form')).toBeLessThan(html.indexOf('data-testid="company-sign-in"'))
+    expect(wrapper.get('.auth-company').text()).toContain('or')
+    expect(wrapper.get('[data-testid="company-sign-in"]').classes()).toContain('p-button-outlined')
+  })
+
+  it('says company sign-in is not available when the provider is down', async () => {
+    mocks.getStatus.mockResolvedValue({ installationComplete: true, userSignUp: false })
+    mocks.publicInfo.mockResolvedValue({ provider: 'Microsoft', required: false })
+    const wrapper = await open('/login?company=unavailable')
+    expect(wrapper.text()).toContain('Company sign-in is not available right now. Try again later.')
+    expect(wrapper.text()).not.toContain('You cannot sign in with company sign-in')
   })
 
   it('finishes the sign-in when the callback returns a ticket', async () => {

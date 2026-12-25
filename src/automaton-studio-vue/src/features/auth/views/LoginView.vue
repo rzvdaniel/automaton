@@ -8,7 +8,7 @@ import Password from 'primevue/password'
 import Button from 'primevue/button'
 import Message from 'primevue/message'
 import { useAuth } from '../composables/useAuth'
-import { companySignInService, goTo, providerName, type CompanyPublicInfo } from '@/features/company-sign-in/services/companySignIn.service'
+import { companySignInService, companyStartUrl, companyUnavailable, goTo, providerName, type CompanyPublicInfo } from '@/features/company-sign-in/services/companySignIn.service'
 import type { LoginFormErrors } from '../types/auth.types'
 
 const { login, companySignIn, isLoading, error, clearError } = useAuth()
@@ -48,6 +48,10 @@ onMounted(async () => {
   company.value = await companySignInService.publicInfo()
   if (route.query.company === 'ticket') {
     await companySignIn(redirectTo.value)
+    return
+  }
+  if (route.query.company === 'unavailable') {
+    confirmationErrorMessage.value = companyUnavailable
     return
   }
   if (route.query.company === 'refused') {
@@ -149,17 +153,6 @@ function hasError(field: keyof LoginFormErrors): boolean {
           {{ error }}
         </Message>
 
-        <Button
-          v-if="company"
-          type="button"
-          class="auth-primary"
-          :outlined="showPasswordForm"
-          :label="`Sign in with ${providerName(company.provider)}`"
-          data-testid="company-sign-in"
-          @click="goTo('/api/Account/company/start')"
-        />
-        <p v-if="company && showPasswordForm" class="auth-note auth-center">or</p>
-
         <form v-if="showPasswordForm" class="auth-form" @submit.prevent="handleSubmit">
           <div class="auth-field">
             <label for="email">Email</label>
@@ -212,6 +205,21 @@ function hasError(field: keyof LoginFormErrors): boolean {
             Signing in from your AI agent? Approve the code it shows you after signing in.
           </p>
         </form>
+
+        <div v-if="company" class="auth-form auth-company">
+          <p v-if="showPasswordForm" class="auth-note auth-center">or</p>
+          <Button
+            type="button"
+            class="auth-primary"
+            :outlined="showPasswordForm"
+            :label="`Sign in with ${providerName(company.provider)}`"
+            data-testid="company-sign-in"
+            @click="goTo(companyStartUrl())"
+          />
+          <p v-if="!showPasswordForm" class="auth-note auth-center">
+            <router-link to="/login?password=1" class="auth-link" data-testid="administrator-password-link">System administrator? Sign in with a password</router-link>
+          </p>
+        </div>
       </div>
     </main>
   </div>

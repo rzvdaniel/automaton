@@ -15,8 +15,13 @@ const row = (over: object = {}) => ({
   updatedAt: '2026-12-25T10:00:00', lastTestAt: null, lastTestPassed: null, lastTestError: null, peopleToUnlink: 0, ...over,
 })
 
+const redirects = {
+  signInRedirectUrl: 'https://api.example.com/api/Account/company/callback',
+  testRedirectUrl: 'https://api.example.com/api/Account/company/test/callback',
+}
+
 async function open(state: object | null) {
-  mocks.state.mockResolvedValue(state)
+  mocks.state.mockResolvedValue(state && { ...redirects, ...state })
   const wrapper = mount(CompanySignInSettings, { global: { plugins: [PrimeVue] } })
   await flushPromises()
   return wrapper
@@ -34,11 +39,16 @@ describe('company sign-in settings', () => {
   })
 
   it('shows the working settings, the last test and the require switch', async () => {
+    const writeText = vi.fn()
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
     const wrapper = await open({ working: row({ lastTestAt: '2026-12-25T10:12:00', lastTestPassed: true }), waiting: null })
     expect(wrapper.get('[data-testid="company-state"]').text()).toBe('On')
     expect((wrapper.get('#company-tenant').element as HTMLInputElement).value).toBe('tenant-1')
     expect(wrapper.get('[data-testid="last-test"]').text()).toContain('passed')
-    expect(wrapper.get('[data-testid="redirect-url"]').text()).toContain('/api/Account/company/callback')
+        expect(wrapper.get('[data-testid="redirect-url-signin"]').text()).toBe('https://api.example.com/api/Account/company/callback')
+    expect(wrapper.get('[data-testid="redirect-url-test"]').text()).toBe('https://api.example.com/api/Account/company/test/callback')
+    await wrapper.get('[data-testid="copy-redirect-test"]').trigger('click')
+    expect(writeText).toHaveBeenCalledWith('https://api.example.com/api/Account/company/test/callback')
     await wrapper.get('[data-testid="require"]').setValue(true)
     expect(mocks.setRequire).toHaveBeenCalledWith(true)
   })

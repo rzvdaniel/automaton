@@ -18,7 +18,7 @@ public sealed class CompanySignInTestController(CompanySettingsStore store, Comp
         if (content is null || waiting is null || content.SettingsId != waiting.Id || content.UpdatedAtTicks != waiting.UpdatedAt.Ticks)
             return NotFound();
 
-        var properties = new AuthenticationProperties { RedirectUri = CompanySignInPaths.TestReturn };
+        var properties = new AuthenticationProperties { RedirectUri = CompanyStudioAddress.Url(HttpContext, CompanySignInPaths.TestReturn) };
         properties.Items[CompanyTestEvents.SettingsItem] = waiting.Id.ToString("N");
         properties.Items[CompanyTestEvents.UserItem] = content.UserId.ToString("N");
         properties.Items[CompanyTestEvents.UpdatedItem] = waiting.UpdatedAt.Ticks.ToString();

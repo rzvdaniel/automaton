@@ -47,6 +47,17 @@ describe('AdminUserDetailView company sign-in', () => {
     expect(wrapper.find('[data-testid="allow-password"]').exists()).toBe(false)
   })
 
+  it('turns password sign-in off for a person who was allowed it', async () => {
+    const wrapper = await open({ linked: true, passwordAllowed: true })
+    expect(wrapper.find('[data-testid="allow-password"]').exists()).toBe(false)
+    mocks.userStatus.mockResolvedValue({ linked: true, passwordAllowed: false })
+    await wrapper.get('[data-testid="withdraw-password"]').trigger('click')
+    await flushPromises()
+    expect(mocks.setPasswordAllowed).toHaveBeenCalledWith('u1', false)
+    expect(wrapper.get('[data-testid="password-sign-in"]').text()).toBe('Off')
+    expect(wrapper.find('[data-testid="withdraw-password"]').exists()).toBe(false)
+  })
+
   it('unlinks a person', async () => {
     const wrapper = await open({ linked: true, passwordAllowed: false })
     mocks.userStatus.mockResolvedValue({ linked: false, passwordAllowed: false })
