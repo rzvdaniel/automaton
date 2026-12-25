@@ -1,6 +1,7 @@
 ﻿using Automaton.Api.Entities;
 using Automaton.Api.Models;
 using Automaton.Api.Services;
+using Automaton.Api.Services.CompanySignIn;
 using Automaton.Api.Services.Interfaces;
 using MediatR;
 using Microsoft.AspNetCore.Identity;
@@ -15,17 +16,20 @@ namespace Automaton.Api.Application.Commands.Handlers
         private UserManager<ApplicationUser> UserManager { get; set; }
         private IEmailService EmailService { get; set; }
         private ILogger<ForgotUserPasswordHandler> Logger { get; set; }
+        private CompanyPasswordPolicy? CompanyPasswords { get; set; }
 
         public ForgotUserPasswordHandler(
             ConfigurationService configurationService,
             IEmailService emailService,
             UserManager<ApplicationUser> userManager,
-            ILogger<ForgotUserPasswordHandler> logger)
+            ILogger<ForgotUserPasswordHandler> logger,
+            CompanyPasswordPolicy? companyPasswords = null)
         {
             ConfigurationService = configurationService;
             UserManager = userManager;
             EmailService = emailService;
             Logger = logger;
+            CompanyPasswords = companyPasswords;
         }
 
         public async Task Handle(ForgotUserPasswordCommand command, CancellationToken cancellationToken)
@@ -38,6 +42,12 @@ namespace Automaton.Api.Application.Commands.Handlers
                 return;
             }
             
+            if (CompanyPasswords is not null && await CompanyPasswords.RefusesPasswordAsync(user.Id, cancellationToken))
+            {
+                Logger.LogDebug("Forgot password requested for an account that signs in with the company account");
+                return;
+            }
+
             var code = await UserManager.GeneratePasswordResetTokenAsync(user);
             code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(code));
 

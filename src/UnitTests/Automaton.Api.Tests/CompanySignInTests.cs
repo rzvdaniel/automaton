@@ -17,7 +17,8 @@ namespace Automaton.Api.Tests;
 [TestFixture]
 public sealed class CompanySignInTests
 {
-    private const string Address = "person@example.test";
+    internal const string Address = "person@example.test";
+    internal const string Password = "Correct-Horse-9";
 
     [Test]
     public async Task WithoutThePreviewValue_TheNewAddressesAnswer404()
@@ -344,7 +345,7 @@ public sealed class CompanySignInTests
         Assert.That((await host.SendAsync(HttpMethod.Get, CompanySignInPaths.Start, null)).StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
     }
 
-    private static async Task<CompanySignInTestHost> StartWorkingAsync()
+    internal static async Task<CompanySignInTestHost> StartWorkingAsync()
     {
         var host = await CompanySignInTestHost.StartAsync();
         await host.SetUpWorkingAsync();
@@ -376,7 +377,7 @@ public sealed class CompanySignInTests
         return (user, token.SessionId!.Value, token.Id);
     }
 
-    private static async Task<Guid> AddUser(
+    internal static async Task<Guid> AddUser(
         CompanySignInTestHost host, string email = Address, bool invited = false, bool confirmed = false,
         bool password = false, bool disabled = false, bool administrator = false)
     {
@@ -391,8 +392,9 @@ public sealed class CompanySignInTests
             NormalizedEmail = email.ToUpperInvariant(),
             PublicUsername = "user" + id.ToString("N")[..8],
             EmailConfirmed = confirmed,
+            SecurityStamp = Guid.NewGuid().ToString("N"),
             RegistrationProvider = invited ? RegistrationProviders.Invitation : RegistrationProviders.Password,
-            PasswordHash = password ? "hash" : null,
+            PasswordHash = password ? new Microsoft.AspNetCore.Identity.PasswordHasher<ApplicationUser>().HashPassword(null!, Password) : null,
             LockoutEnd = disabled ? DateTimeOffset.UtcNow.AddYears(100) : null
         });
         if (administrator)

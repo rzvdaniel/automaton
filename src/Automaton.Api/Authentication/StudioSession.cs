@@ -17,10 +17,11 @@ public sealed class RefreshTokenReplacedException(string message, Exception? inn
 public static class StudioSession
 {
     public const string ClaimType = "automaton_session";
+    public const string CompanyOriginClaimType = "automaton_company_session";
 
     public static IDictionary<string, string> ClaimsFor(ApplicationUser user, RefreshToken token)
     {
-        var claims = PasswordChangeRequirement.ClaimsFor(user);
+        var claims = token.SignInOrigin == SignInOrigin.Company ? new Dictionary<string, string> { [CompanyOriginClaimType] = "true" } : PasswordChangeRequirement.ClaimsFor(user);
         if (token.SessionId is { } id) claims[ClaimType] = id.ToString("N");
         return claims;
     }

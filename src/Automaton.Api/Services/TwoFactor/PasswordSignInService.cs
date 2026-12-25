@@ -1,4 +1,5 @@
 using Automaton.Api.Entities;
+using Automaton.Api.Services.CompanySignIn;
 using Automaton.Identity.TwoFactor;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -9,12 +10,16 @@ namespace Automaton.Api.Services;
 public class PasswordSignInService(
     UserManager<ApplicationUser> userManager,
     SignInManager<ApplicationUser> signInManager,
-    SecondFactorVerifier verifier)
+    SecondFactorVerifier verifier,
+    CompanyPasswordPolicy? companyPasswords = null)
 {
     public virtual async Task<TwoFactorSignInResult> SignInAsync(string email, string password, CancellationToken cancellationToken)
     {
         var user = await userManager.FindByEmailAsync(email) ?? await userManager.FindByNameAsync(email);
         if (user is null || user.IsDeleted)
+            throw new InvalidCredentialsException();
+
+        if (companyPasswords is not null && await companyPasswords.RefusesPasswordAsync(user.Id, cancellationToken))
             throw new InvalidCredentialsException();
 
         if (!user.LockoutEnabled && !(await userManager.SetLockoutEnabledAsync(user, true)).Succeeded)
