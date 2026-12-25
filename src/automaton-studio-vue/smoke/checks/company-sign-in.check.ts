@@ -115,6 +115,7 @@ test('an invited person signs in through the provider, and an administrator stil
   execSync(need('AUTOMATON_COMPANY_STOP_PROVIDER'), { stdio: 'ignore' })
   expect(await providerIsDown(), 'the provider is stopped').toBe(true)
   await nextStep()
+  await admin.waitForTimeout(rateLimitWindowMs)
   const again = await administratorSignsInWithPassword(browser, secret)
   await again.screenshot({ path: join(dir, 'company-admin-signed-in-provider-down.png') })
 
