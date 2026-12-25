@@ -9,6 +9,7 @@ import { useToast } from 'primevue/usetoast'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/features/auth/stores/auth.store'
 import { authService } from '@/features/auth/services/auth.service'
+import CompanyAccountSection from '@/features/company-sign-in/components/CompanyAccountSection.vue'
 import TwoFactorSection from './TwoFactorSection.vue'
 import { getPublicStoreUrl } from '@/shared/utils/public-store-url'
 import { meetsPasswordRule, passwordRule } from '@/shared/utils/password-rule'
@@ -189,6 +190,8 @@ function hasPasswordError(field: keyof ChangePasswordFormErrors): boolean {
       <p class="studio-muted lede" data-testid="password-rule">{{ passwordRule }}</p>
       <div class="actions left"><Button label="Change password" outlined @click="openPasswordDialog" /></div>
     </section>
+
+    <CompanyAccountSection />
 
     <TwoFactorSection />
 

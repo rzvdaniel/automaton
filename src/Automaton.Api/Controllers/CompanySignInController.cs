@@ -25,6 +25,7 @@ public sealed class CompanySignInController(
     SecondFactorVerifier verifier,
     TwoFactorEnrolment twoFactor,
     ConfigurationService configuration,
+    CompanyLinkAdministration links,
     ApplicationDbContext db) : ControllerBase
 {
     [HttpGet(CompanySignInPaths.Start)]
@@ -34,6 +35,20 @@ public sealed class CompanySignInController(
         var properties = await StartPropertiesAsync(CompanyLoginEvents.SignInFlow, CompanySignInPaths.SignInReturn, token);
         if (consent && properties is not null) properties.Items[CompanyLoginEvents.ConsentItem] = "1";
         return properties is null ? NotFound() : Challenge(properties, CompanySignInPaths.LoginScheme);
+    }
+
+    [HttpGet(CompanySignInPaths.Provider)]
+    [AllowAnonymous]
+    public async Task<ActionResult<CompanySignInPublicInfo>> PublicInfo(CancellationToken token) =>
+        await store.GetWorkingAsync(token) is { } working ? Ok(new CompanySignInPublicInfo(working.Provider, working.RequireForEveryone)) : NotFound();
+
+    [HttpGet(CompanySignInPaths.LinkRequest)]
+    [Authorize]
+    public async Task<ActionResult<CompanyLinkStatus>> LinkStatus(CancellationToken token)
+    {
+        var userId = Guid.TryParse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out var id) ? id : Guid.Empty;
+        if (userId == Guid.Empty || await store.GetWorkingAsync(token) is null) return NotFound();
+        return Ok(await links.StatusAsync(userId, token));
     }
 
     [HttpPost(CompanySignInPaths.LinkRequest)]

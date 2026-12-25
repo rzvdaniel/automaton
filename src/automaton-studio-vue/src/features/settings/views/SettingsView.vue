@@ -5,6 +5,8 @@ import PageHead from '@/shared/components/PageHead.vue'
 import { useAuthStore } from '@/features/auth/stores/auth.store'
 import { installService } from '@/features/install/services/install.service'
 import SmtpSettingsForm from '@/features/install/components/SmtpSettingsForm.vue'
+import CompanySignInSettings from '@/features/company-sign-in/components/CompanySignInSettings.vue'
+import { companySignInService } from '@/features/company-sign-in/services/companySignIn.service'
 import AccountTab from '../components/AccountTab.vue'
 import AppearanceTab from '../components/AppearanceTab.vue'
 import ConnectAiSection from '../components/ConnectAiSection.vue'
@@ -28,12 +30,19 @@ async function checkEmail() {
     emailMissing.value = false
   }
 }
-onMounted(checkEmail)
-watch(isSysAdmin, checkEmail)
+const companySignInAvailable = ref(false)
 
-const tabs = computed(() => settingsTabs(isSysAdmin.value, emailMissing.value))
+async function checkCompanySignIn() {
+  companySignInAvailable.value = isSysAdmin.value && (await companySignInService.state()) !== null
+}
+onMounted(checkEmail)
+onMounted(checkCompanySignIn)
+watch(isSysAdmin, checkEmail)
+watch(isSysAdmin, checkCompanySignIn)
+
+const tabs = computed(() => settingsTabs(isSysAdmin.value, emailMissing.value, companySignInAvailable.value))
 // A link to a tab this person does not have (Email for a non-administrator) shows Account.
-const active = computed<SettingsTabKey>(() => resolveSettingsTab(route.hash, isSysAdmin.value))
+const active = computed<SettingsTabKey>(() => resolveSettingsTab(route.hash, isSysAdmin.value, companySignInAvailable.value))
 
 function open(key: SettingsTabKey) {
   void router.replace({ hash: `#${key}` })
@@ -66,6 +75,7 @@ function open(key: SettingsTabKey) {
       <ConnectAiSection v-else-if="active === 'connect'" @open-keys="open('keys')" />
       <section v-else-if="active === 'keys'" class="studio-card"><ApiKeysSection /></section>
       <section v-else-if="active === 'secrets'" class="studio-card"><PersonalSecretsSection /></section>
+      <section v-else-if="active === 'company'" class="studio-card"><CompanySignInSettings /></section>
       <section v-else class="studio-card" data-testid="email-tab" aria-label="Email">
         <p v-if="emailMissing" class="studio-muted notset" data-testid="email-not-set-up">
           Email is not set up on this server, so password reset emails and invitations will not reach anyone.

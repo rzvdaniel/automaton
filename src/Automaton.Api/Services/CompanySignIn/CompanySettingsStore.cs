@@ -45,21 +45,22 @@ public sealed class CompanySettingsStore(ApplicationDbContext db, CompanySecretP
         await db.SaveChangesAsync(token);
     }
 
-    public async Task<int> PeopleToUnlinkAsync(CompanySignInSettings waiting, CancellationToken token)
-    {
-        var working = await GetWorkingAsync(token);
-        return working is null || !ChangesCompany(working, waiting) ? 0 : await ActiveLinks().CountAsync(token);
-    }
+    public Task<int> PeopleToUnlinkAsync(CompanySignInSettings waiting, CancellationToken token) =>
+        LinksOfAnotherCompany(waiting).CountAsync(token);
 
-    private static bool ChangesCompany(CompanySignInSettings working, CompanySignInSettings waiting) =>
-        working.Provider != waiting.Provider || !string.Equals(working.TenantOrDomain, waiting.TenantOrDomain, StringComparison.OrdinalIgnoreCase);
+    private IQueryable<UserCompanyLink> LinksOfAnotherCompany(CompanySignInSettings waiting)
+    {
+        var provider = waiting.Provider;
+        var tenant = waiting.TenantOrDomain.ToLower();
+        return ActiveLinks().Where(l => l.Provider != provider || l.TenantOrDomain.ToLower() != tenant);
+    }
 
     private IQueryable<UserCompanyLink> ActiveLinks() =>
         db.UserCompanyLinks.Where(l => !l.ProviderUserId.StartsWith(UserCompanyLink.UnlinkedPrefix));
 
-    private async Task<int> UnlinkEveryoneAsync(CancellationToken token)
+    private async Task<int> UnlinkAsync(IQueryable<UserCompanyLink> query, CancellationToken token)
     {
-        var links = await ActiveLinks().ToListAsync(token);
+        var links = await query.ToListAsync(token);
         foreach (var link in links)
         {
             link.ProviderUserId = UserCompanyLink.UnlinkedMarker(link.UserId);
@@ -77,9 +78,9 @@ public sealed class CompanySettingsStore(ApplicationDbContext db, CompanySecretP
     {
         var waiting = await db.CompanySignInSettings.FirstOrDefaultAsync(x => x.Id == settingsId && !x.IsWorking, token);
         if (waiting is null) return null;
-        var working = await GetWorkingAsync(token);
         await using var transaction = await db.Database.BeginTransactionAsync(token);
-        var unlinked = working is not null && ChangesCompany(working, waiting) ? await UnlinkEveryoneAsync(token) : 0;
+        var working = await GetWorkingAsync(token);
+        var unlinked = await UnlinkAsync(LinksOfAnotherCompany(waiting), token);
         if (working is null)
         {
             waiting.IsWorking = true;

@@ -24,8 +24,16 @@ export function useAuth() {
    * Login and redirect to dashboard
    */
   async function login(request: LoginRequest, redirectTo: string = '/'): Promise<boolean> {
+    return finishSignIn(() => store.login(request), redirectTo)
+  }
+
+  async function companySignIn(redirectTo: string = '/'): Promise<boolean> {
+    return finishSignIn(() => store.companySignIn(), redirectTo)
+  }
+
+  async function finishSignIn(attempt: () => Promise<'signedIn' | 'challenge'>, redirectTo: string): Promise<boolean> {
     try {
-      const result = await store.login(request)
+      const result = await attempt()
       if (result === 'challenge') {
         await router.push({ name: 'two-factor', query: { redirect: redirectTo } })
         return false
@@ -94,6 +102,7 @@ export function useAuth() {
     waitMessage: computed(() => store.waitMessage),
     // Actions
     login,
+    companySignIn,
     verifyTwoFactor,
     cancelChallenge: store.cancelChallenge,
     register,

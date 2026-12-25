@@ -65,6 +65,10 @@ public sealed class AdminCompanySignInController(
         return NoContent();
     }
 
+    [HttpGet("users/{userId:guid}")]
+    public async Task<ActionResult<CompanyLinkStatus>> UserStatus([FromRoute] Guid userId, CancellationToken token) =>
+        Ok(await links.StatusAsync(userId, token));
+
     [HttpPut("users/{userId:guid}/password")]
     public async Task<IActionResult> AllowPassword([FromRoute] Guid userId, [FromBody] CompanyPasswordAllowedRequest request, CancellationToken token)
     {

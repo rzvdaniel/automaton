@@ -1,12 +1,19 @@
 using Automaton.Api.Authentication;
 using Automaton.Api.Data;
 using Automaton.Api.Entities;
+using Automaton.Api.Models;
 using Microsoft.EntityFrameworkCore;
 
 namespace Automaton.Api.Services.CompanySignIn;
 
 public sealed class CompanyLinkAdministration(ApplicationDbContext db)
 {
+    public async Task<CompanyLinkStatus> StatusAsync(Guid userId, CancellationToken token)
+    {
+        var link = await db.UserCompanyLinks.FirstOrDefaultAsync(l => l.UserId == userId && !l.ProviderUserId.StartsWith(UserCompanyLink.UnlinkedPrefix), token);
+        return new CompanyLinkStatus(link is not null, link?.PasswordAllowed ?? false);
+    }
+
     public async Task<bool> SetPasswordAllowedAsync(Guid userId, bool allowed, CancellationToken token)
     {
         var link = await db.UserCompanyLinks.FirstOrDefaultAsync(l => l.UserId == userId, token);
