@@ -75,6 +75,8 @@ public sealed class UserHardDeleteService(
         var userClaims = await db.Set<IdentityUserClaim<Guid>>().Where(item => item.UserId == userId).ToListAsync(cancellationToken);
         var userLogins = await db.Set<IdentityUserLogin<Guid>>().Where(item => item.UserId == userId).ToListAsync(cancellationToken);
         var userTokens = await db.Set<IdentityUserToken<Guid>>().Where(item => item.UserId == userId).ToListAsync(cancellationToken);
+        var projectMemberships = await db.ProjectMembers.Where(item => item.UserId == userId).ToListAsync(cancellationToken);
+        var organizationMemberships = await db.OrganizationMembers.Where(item => item.UserId == userId).ToListAsync(cancellationToken);
         var userRoles = await db.Set<ApplicationUserRole>().Where(item => item.UserId == userId).ToListAsync(cancellationToken);
         var apiKeyLinks = await db.ApiKeyUsers.Where(item => item.UserId == userId).ToListAsync(cancellationToken);
         var ownedApiKeyIds = apiKeyLinks.Select(item => item.ApiKeyId).Distinct().ToList();
@@ -86,6 +88,8 @@ public sealed class UserHardDeleteService(
         db.RecentActivities.RemoveRange(recentActivities);
         db.ApiKeyUsers.RemoveRange(apiKeyLinks);
         db.ApiKeys.RemoveRange(ownedApiKeys);
+        db.ProjectMembers.RemoveRange(projectMemberships);
+        db.OrganizationMembers.RemoveRange(organizationMemberships);
         db.RemoveRange(userClaims);
         db.RemoveRange(userLogins);
         db.RemoveRange(userTokens);
@@ -100,8 +104,8 @@ public sealed class UserHardDeleteService(
         var blockers = new List<(string Label, int Count)>();
         await AddBlockerAsync(blockers, "apps", db.WebAppUsers.AsNoTracking().CountAsync(item => item.UserId == userId, cancellationToken));
         await AddBlockerAsync(blockers, "runners", db.RunnerUsers.AsNoTracking().CountAsync(item => item.UserId == userId, cancellationToken));
-        await AddBlockerAsync(blockers, "project memberships", db.ProjectMembers.AsNoTracking().CountAsync(item => item.UserId == userId, cancellationToken));
-        await AddBlockerAsync(blockers, "organization memberships", db.OrganizationMembers.AsNoTracking().CountAsync(item => item.UserId == userId, cancellationToken));
+        await AddBlockerAsync(blockers, "project memberships", db.ProjectMembers.AsNoTracking().CountAsync(item => item.UserId == userId && item.IsActive && item.Project!.IsActive, cancellationToken));
+        await AddBlockerAsync(blockers, "organization memberships", db.OrganizationMembers.AsNoTracking().CountAsync(item => item.UserId == userId && item.IsActive && item.Organization!.IsActive, cancellationToken));
         await AddBlockerAsync(blockers, "organization app assignments", db.OrganizationAppAssignments.AsNoTracking().CountAsync(item => item.UserId == userId, cancellationToken));
         await AddBlockerAsync(blockers, "hosted runners", db.HostedRunners.AsNoTracking().CountAsync(item => item.UserId == userId, cancellationToken));
         await AddBlockerAsync(blockers, "account storage allocations", db.AccountStorageAllocations.AsNoTracking().CountAsync(item => item.AccountId == userId, cancellationToken));
