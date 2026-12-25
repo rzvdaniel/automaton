@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { credentials, goTo, signIn } from '../accounts'
-import { nextStep, totp } from '../totp'
+import { nextStep, secretFrom, totp } from '../totp'
 
 const dir = process.env.AUTOMATON_SMOKE_DIR || 'smoke-results'
 
@@ -23,7 +23,7 @@ test('a user turns on two-factor, signs in with a code, and a wrong code is refu
   await expect(page.locator('[data-testid=two-factor-state]')).toHaveText('Two-factor: off')
 
   await page.locator('[data-testid=two-factor-start]').click()
-  const secret = (await page.locator('[data-testid=two-factor-secret]').innerText()).trim()
+  const secret = secretFrom(await page.locator('[data-testid=two-factor-secret]').innerText())
   await expect(page.locator('[data-testid=two-factor-setup] img')).toBeVisible()
   await page.locator('[data-testid=two-factor-code]').fill(totp(secret))
   await page.locator('[data-testid=two-factor-confirm]').click()

@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, request, test, type Browser, type Page } from '@playwright/test'
 import { credentials, goTo, signIn } from '../accounts'
-import { nextStep, totp } from '../totp'
+import { nextStep, secretFrom, totp } from '../totp'
 
 // Needs: AUTOMATON_TEST_STUDIO_URL (Studio), AUTOMATON_COMPANY_API_URL (the API, another host name),
 // AUTOMATON_COMPANY_TENANT / _CLIENT_ID / _CLIENT_SECRET / _PERSON_EMAIL (what the provider knows),
@@ -47,7 +47,7 @@ async function saveAndTest(page: Page, apiUrl: string): Promise<void> {
 async function enableTwoFactor(page: Page): Promise<string> {
   await goTo(page, '/settings')
   await page.locator('[data-testid=two-factor-start]').click()
-  const secret = (await page.locator('[data-testid=two-factor-secret]').innerText()).trim()
+  const secret = secretFrom(await page.locator('[data-testid=two-factor-secret]').innerText())
   await page.locator('[data-testid=two-factor-code]').fill(totp(secret))
   await page.locator('[data-testid=two-factor-confirm]').click()
   await expect(page.locator('[data-testid=two-factor-codes] li')).toHaveCount(10)
