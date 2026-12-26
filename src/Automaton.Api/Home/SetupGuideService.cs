@@ -33,12 +33,12 @@ public sealed class SetupGuideService(
 
     private static readonly (string Id, string Title, string Detail, bool CanSkip, string Label, string Path)[] Definitions =
     [
-        (BackupKey, "Save your backup key", "Without it, nobody can open your backups.", false, "Save key", "/admin/backups"),
-        (TwoFactor, "Protect your account", "A stolen password could delete apps and restore backups.", false, "Set up two-factor", "/settings"),
-        (Email, "Set up email", "Invitations and password resets reach nobody without it.", true, "Set up email", "/settings#email"),
-        (OffSite, "Keep a copy off this server", "If this server is lost, so are backups that live only on it.", true, "Add storage", "/admin/backups"),
-        (People, "Invite your people", "They join only by invitation. You choose what each can do.", true, "Invite people", "/admin/users"),
-        (FirstApp, "Get your first app running", "Install one from the catalog, or build one with your AI.", true, "Open the catalog", "/apps/catalog")
+        (BackupKey, "Save your backup key", "Without it, nobody can open your backups.", false, "Save key", "/setup/backup-key"),
+        (TwoFactor, "Protect your account", "A stolen password could delete apps and restore backups.", false, "Set up two-factor", "/setup/two-factor"),
+        (Email, "Set up email", "Invitations and password resets reach nobody without it.", true, "Set up email", "/setup/email"),
+        (OffSite, "Keep a copy off this server", "If this server is lost, so are backups that live only on it.", true, "Add storage", "/setup/off-site"),
+        (People, "Invite your people", "They join only by invitation. You choose what each can do.", true, "Invite people", "/setup/people"),
+        (FirstApp, "Get your first app running", "Install one from the catalog, or build one with your AI.", true, "Open the catalog", "/setup/first-app")
     ];
 
     public static bool IsStep(string id) => Definitions.Any(item => item.Id == id);

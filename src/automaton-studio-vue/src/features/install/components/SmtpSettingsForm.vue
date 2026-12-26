@@ -84,6 +84,7 @@ async function sendTest() {
   try {
     await smtpSettingsService.sendTest(testRecipient.value.trim())
     notice.value = 'The SMTP server accepted the test message. Check the recipient inbox to confirm delivery.'
+    emit('saved')
   } catch (cause) {
     error.value = message(cause, 'The SMTP server did not accept the test message.')
   } finally { sendingTest.value = false }

@@ -37,7 +37,7 @@ const nextStep = () => guide.value?.steps.find((step) => step.state === 'open')
         <p class="setup-soft">Next: {{ nextStep()?.title }}</p>
       </div>
       <Button label="Show steps" size="small" text severity="secondary" data-testid="setup-show" @click="run(() => setHidden(false))" />
-      <Button label="Continue" size="small" class="btn-ink" @click="router.push(nextStep()?.actionPath ?? '/server/setup')" />
+      <Button label="Continue" size="small" class="btn-ink" @click="router.push(nextStep()?.actionPath ?? '/setup')" />
     </div>
 
     <div v-else class="setup-card" data-testid="setup-panel">
@@ -46,6 +46,7 @@ const nextStep = () => guide.value?.steps.find((step) => step.state === 'open')
           <h2 id="setup-guide-title" class="setup-title">Finish setting up your server</h2>
           <p class="setup-soft" data-testid="setup-count">{{ guide.doneCount }} of {{ guide.total }} done</p>
         </div>
+        <Button label="Continue setup" size="small" class="btn-ink" data-testid="setup-continue" @click="router.push(nextStep() ? `/setup/${nextStep()!.id}` : '/setup')" />
         <Button label="Hide" size="small" text severity="secondary" :disabled="busy" data-testid="setup-hide" @click="run(() => setHidden(true))" />
       </div>
       <div class="setup-bar"><i :style="{ width: `${(guide.doneCount / guide.total) * 100}%` }"></i></div>

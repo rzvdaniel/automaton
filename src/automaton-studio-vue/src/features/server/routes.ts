@@ -7,4 +7,10 @@ export const serverRoutes: RouteRecordRaw[] = [
     component: () => import('./views/ServerView.vue'),
     meta: { title: 'Server' },
   },
+  {
+    path: '/setup/:step?',
+    name: 'setup-guide',
+    component: () => import('@/features/home/views/SetupGuideView.vue'),
+    meta: { title: 'Set up your server', requiresRole: ['SysAdmin'] },
+  },
 ]

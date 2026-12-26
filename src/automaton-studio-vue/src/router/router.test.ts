@@ -9,6 +9,13 @@ vi.mock('@/features/install/services/install.service', () => ({
   installService: { isBackupKeyPending: vi.fn().mockResolvedValue(false) },
 }))
 
+const guideService = vi.hoisted(() => ({ get: vi.fn() }))
+vi.mock('@/features/home/services/setup-guide.service', () => ({ setupGuideService: guideService }))
+
+function guideAnswer(hidden: boolean, states: string[]) {
+  return { steps: states.map((state, i) => ({ id: `s${i}`, title: `S${i}`, detail: '', state, canSkip: true, actionLabel: '', actionPath: '' })), doneCount: 0, total: states.length, hidden, finished: false }
+}
+
 describe('studio router', () => {
   it('makes Home the start page', () => {
     const resolved = router.resolve('/')
@@ -195,7 +202,7 @@ describe('the backup key step', () => {
   function signedIn(justSignedIn: boolean) {
     const auth = useAuthStore()
     auth.accessToken = 'token'
-    auth.user = { id: 'u1', email: 'a@b.c', name: 'A' } as typeof auth.user
+    auth.user = { id: 'u1', email: 'a@b.c', name: 'A', roles: ['SysAdmin'] } as typeof auth.user
     auth.isInitialized = true
     auth.justSignedIn = justSignedIn
   }
@@ -204,7 +211,8 @@ describe('the backup key step', () => {
     vi.mocked(installService.isBackupKeyPending).mockResolvedValue(true)
     signedIn(true)
     await router.push('/apps')
-    expect(router.currentRoute.value.name).toBe('install-backup-key')
+    expect(router.currentRoute.value.name).toBe('setup-guide')
+    expect(router.currentRoute.value.params.step).toBe('backup-key')
     expect(router.currentRoute.value.query.next).toBe('/apps')
   })
 
@@ -215,10 +223,47 @@ describe('the backup key step', () => {
     expect(router.currentRoute.value.name).toBe('apps')
   })
 
-  it('never shows the page when nothing is pending', async () => {
+  it('keeps the old backup key address working', async () => {
     vi.mocked(installService.isBackupKeyPending).mockResolvedValue(false)
     signedIn(false)
+    const auth = useAuthStore()
+    auth.user = { id: 'u1', email: 'a@b.c', name: 'A', roles: ['SysAdmin'] } as typeof auth.user
     await router.push('/install/backup-key')
-    expect(router.currentRoute.value.name).toBe('home')
+    expect(router.currentRoute.value.name).toBe('setup-guide')
+    expect(router.currentRoute.value.params.step).toBe('backup-key')
+  })
+})
+
+describe('the setup guide after sign-in', () => {
+  beforeEach(async () => {
+    setActivePinia(createPinia())
+    await router.replace('/login')
+    vi.mocked(installService.isBackupKeyPending).mockReset().mockResolvedValue(false)
+    guideService.get.mockReset()
+    const auth = useAuthStore()
+    auth.accessToken = 'token'
+    auth.user = { id: 'u1', email: 'a@b.c', name: 'A', roles: ['SysAdmin'] } as typeof auth.user
+    auth.isInitialized = true
+    auth.justSignedIn = true
+  })
+
+  it('opens by itself at the next open step on the first sign-in', async () => {
+    guideService.get.mockResolvedValue(guideAnswer(false, ['done', 'open', 'open']))
+    await router.push('/apps')
+    expect(router.currentRoute.value.name).toBe('setup-guide')
+    expect(router.currentRoute.value.params.step).toBe('s1')
+  })
+
+  it('stays away after Finish later', async () => {
+    guideService.get.mockResolvedValue(guideAnswer(true, ['open', 'open']))
+    await router.push('/apps')
+    expect(router.currentRoute.value.name).toBe('apps')
+  })
+
+  it('stays away for someone who is not a system administrator', async () => {
+    useAuthStore().user = { id: 'u2', email: 'x@b.c', name: 'X', roles: ['User'] } as never
+    await router.push('/apps')
+    expect(guideService.get).not.toHaveBeenCalled()
+    expect(router.currentRoute.value.name).toBe('apps')
   })
 })

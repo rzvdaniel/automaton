@@ -12,7 +12,7 @@ You installed Automaton and signed in to Studio. Work through this list once. Ea
 
 A system administrator sees the same steps as **Finish setting up your server** on Home, with how many are done. **Hide** keeps one line on Home and **Finish setup** in the menu until every step is done; all steps stay under **Server → Setup**. Steps that do not apply to you (email, off-site storage, inviting people, the first app) can be marked **I don't need this**, and that can be undone.
 
-1. **Save the backup key.** Studio shows it once on **Save your backup key**. Put it in a password manager and paste it back. Without it a restore is impossible. See [Install](./install) and [Back up and restore](./backup-restore).
+1. **Save the backup key.** Studio shows it once in the **Set up your server** guide, on the step **Save your backup key**. Put it in a password manager and paste it back. Without it a restore is impossible. See [Install](./install) and [Back up and restore](./backup-restore).
 2. **Turn on two-factor.** Open **Settings → Account**, find **Two-factor** and scan the code with an authenticator app. Save the recovery codes.
 3. **Set up email.** **Settings → Email**, then send a test message. See [Set up email](./email).
 4. **Set up off-site backups.** **Backups → Storage**, enter any S3-compatible storage with a key limited to one bucket. See [Back up and restore](./backup-restore).

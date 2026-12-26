@@ -5,7 +5,7 @@ import Message from 'primevue/message'
 import { installService } from '../services/install.service'
 import type { BackupStorageSummary } from '../types/install.types'
 
-const props = defineProps<{ keep: number; nightlyTime: string | null; scheduleAvailable: boolean }>()
+const props = defineProps<{ keep: number; nightlyTime: string | null; scheduleAvailable: boolean; hideSchedule?: boolean }>()
 const emit = defineEmits<{ saved: [] }>()
 
 const summary = ref<BackupStorageSummary | null>(null)
@@ -72,7 +72,7 @@ async function saveStorage() {
 
 <template>
   <div class="flex flex-column gap-3">
-    <section class="studio-card" data-test="schedule-card">
+    <section v-if="!hideSchedule" class="studio-card" data-test="schedule-card">
       <h2 class="m-0 text-xl">Schedule</h2>
       <div class="studio-muted">Applies to every machine, with or without off-site storage.</div>
       <div class="line">
