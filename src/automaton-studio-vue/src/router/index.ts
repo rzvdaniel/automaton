@@ -113,7 +113,6 @@ router.beforeEach(async (to, _from, next) => {
     return
   }
 
-  // Every sign-in opens the setup guide while the backup key waits (#2194), and once for open steps (#2681).
   if (authStore.isAuthenticated && authStore.justSignedIn) {
     authStore.justSignedIn = false
     const target = await signInSetupTarget(authStore.user?.roles ?? [], to)

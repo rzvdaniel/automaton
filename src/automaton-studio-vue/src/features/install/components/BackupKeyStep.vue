@@ -14,7 +14,6 @@ const error = ref('')
 
 onMounted(async () => {
   try {
-    // The pending probe never 404s, so a server with no key to show logs no failed request.
     key.value = (await installService.isBackupKeyPending()) ? (await installService.getBackupKey()) ?? '' : ''
   } catch { error.value = 'Studio could not load the backup key. Try again later; the Backups page keeps warning until you save it.' }
   finally { loading.value = false }
