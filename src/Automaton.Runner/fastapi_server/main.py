@@ -5,10 +5,9 @@ import os
 import subprocess
 import sys
 import shutil
-import tempfile
 import uuid
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 import uvicorn
 
 app = FastAPI(title="Automaton Runner Backend")
@@ -140,26 +139,6 @@ def _resolve_app_paths(
     return target_home, backend_dir, data_dir
 
 
-def _temp_upload_dir(session_id: str) -> str:
-    return os.path.join(tempfile.gettempdir(), "uploads", session_id)
-
-
-def _temp_results_dir(session_id: str) -> str:
-    return os.path.join(tempfile.gettempdir(), "results", session_id)
-
-
-def _safe_download_file(session_id: str) -> str | None:
-    results_dir = _temp_results_dir(session_id)
-    if not os.path.isdir(results_dir):
-        return None
-
-    for entry in os.scandir(results_dir):
-        if entry.is_file():
-            return entry.path
-
-    return None
-
-
 @app.post("/api/runtime-file")
 async def read_runtime_file(request: Request) -> JSONResponse:
     try:
@@ -173,9 +152,10 @@ async def read_runtime_file(request: Request) -> JSONResponse:
 
         target_home, _, _ = _resolve_app_paths(app_id, deployment_target_id)
         frontend_dir = os.path.join(target_home, "runtime", "frontend")
-        full_path = os.path.abspath(os.path.join(frontend_dir, relative_path))
+        frontend_root = os.path.realpath(frontend_dir)
+        full_path = os.path.realpath(os.path.join(frontend_root, relative_path))
 
-        if not full_path.startswith(os.path.abspath(frontend_dir) + os.sep) and full_path != os.path.abspath(frontend_dir):
+        if os.path.commonpath([frontend_root, full_path]) != frontend_root:
             return JSONResponse(status_code=400, content={"error": "invalid path"})
 
         if not os.path.isfile(full_path):
@@ -197,60 +177,6 @@ async def read_runtime_file(request: Request) -> JSONResponse:
         )
     except Exception as e:
         return JSONResponse(status_code=500, content={"error": str(e)})
-
-
-@app.post("/internal/apps/{app_id}/targets/{deployment_target_id}/api/files/upload")
-async def upload_internal_file(
-    app_id: str,
-    deployment_target_id: str,
-    file: UploadFile = File(...),
-    runnerNames: str | None = Form(default=None),
-) -> JSONResponse:
-    del runnerNames
-
-    try:
-        _resolve_app_paths(app_id, deployment_target_id)
-        session_id = uuid.uuid4().hex
-        target_dir = _temp_upload_dir(session_id)
-        os.makedirs(target_dir, exist_ok=True)
-
-        safe_name = os.path.basename(file.filename or "upload.bin")
-        target_path = os.path.join(target_dir, safe_name)
-
-        with open(target_path, "wb") as target:
-            while True:
-                chunk = await file.read(1024 * 1024)
-                if not chunk:
-                    break
-                target.write(chunk)
-
-        await file.close()
-        return JSONResponse(status_code=200, content={"session_id": session_id})
-    except HTTPException as ex:
-        return JSONResponse(status_code=ex.status_code, content={"error": ex.detail})
-    except Exception as ex:
-        return JSONResponse(status_code=500, content={"error": str(ex)})
-
-
-@app.get("/internal/apps/{app_id}/targets/{deployment_target_id}/api/files/{session_id}")
-async def download_internal_file(
-    app_id: str, deployment_target_id: str, session_id: str
-):
-    try:
-        _resolve_app_paths(app_id, deployment_target_id)
-        file_path = _safe_download_file(session_id)
-        if not file_path:
-            return JSONResponse(status_code=404, content={"error": "file not found"})
-
-        file_name = os.path.basename(file_path)
-        content_type, _ = mimetypes.guess_type(file_path)
-        return FileResponse(
-            file_path,
-            media_type=content_type or "application/octet-stream",
-            filename=file_name,
-        )
-    except HTTPException as ex:
-        return JSONResponse(status_code=ex.status_code, content={"error": ex.detail})
 
 
 @app.api_route("/internal/apps/{app_id}/targets/{deployment_target_id}/api/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"])
