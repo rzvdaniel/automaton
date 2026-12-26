@@ -13,7 +13,7 @@ export const installRoutes: RouteRecordRaw[] = [
   {
     path: '/install/backup-key',
     name: 'install-backup-key',
-    component: () => import('./views/BackupKeyView.vue'),
-    meta: { requiresAuth: true, layout: 'auth' },
+    redirect: (to) => ({ name: 'setup-guide', params: { step: 'backup-key' }, query: to.query }),
+    meta: { requiresAuth: true },
   },
 ]

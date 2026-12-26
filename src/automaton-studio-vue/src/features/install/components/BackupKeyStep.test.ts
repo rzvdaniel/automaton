@@ -1,11 +1,9 @@
 // @vitest-environment jsdom
 import { mount, flushPromises } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
-import BackupKeyView from './BackupKeyView.vue'
+import BackupKeyStep from './BackupKeyStep.vue'
 import { installService } from '../services/install.service'
 
-const replace = vi.fn()
-vi.mock('vue-router', () => ({ useRouter: () => ({ replace }), useRoute: () => ({ query: {} }) }))
 vi.mock('../services/install.service', () => ({
   installService: { getBackupKey: vi.fn(), confirmBackupKey: vi.fn() },
 }))
@@ -20,7 +18,7 @@ describe('save your backup key step', () => {
     vi.mocked(installService.getBackupKey).mockResolvedValue('AGE-SECRET-KEY-1TEST')
     vi.mocked(installService.confirmBackupKey).mockRejectedValueOnce(Object.assign(new Error('bad'), { isAxiosError: true, response: { status: 400 } }))
     vi.mocked(installService.confirmBackupKey).mockResolvedValueOnce()
-    const wrapper = mount(BackupKeyView, options)
+    const wrapper = mount(BackupKeyStep, options)
     await flushPromises()
 
     expect(wrapper.get('[data-test=backup-key]').text()).toBe('AGE-SECRET-KEY-1TEST')
@@ -32,20 +30,29 @@ describe('save your backup key step', () => {
     await button().trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-test=key-state]').text()).toContain('This is not the backup key')
-    expect(replace).not.toHaveBeenCalled()
+    expect(wrapper.emitted('accepted')).toBeUndefined()
 
     await wrapper.get('[data-test=pasted-key]').setValue('AGE-SECRET-KEY-1TEST')
     await button().trigger('click')
     await flushPromises()
     expect(installService.confirmBackupKey).toHaveBeenLastCalledWith('AGE-SECRET-KEY-1TEST')
-    expect(replace).toHaveBeenCalledWith('/')
+    expect(wrapper.emitted('accepted')).toHaveLength(1)
   })
 
-  it('leaves at once when there is no key to show', async () => {
+  it('says the key is gone when none is left', async () => {
     vi.mocked(installService.getBackupKey).mockResolvedValue(null)
-    mount(BackupKeyView, options)
+    const wrapper = mount(BackupKeyStep, options)
     await flushPromises()
 
-    expect(replace).toHaveBeenCalledWith('/')
+    expect(wrapper.find('[data-test=backup-key]').exists()).toBe(false)
+    expect(wrapper.get('[data-test=backup-key-gone]').text()).toContain('first system administrator')
+  })
+
+  it('says the key was saved when the step is done', async () => {
+    vi.mocked(installService.getBackupKey).mockResolvedValue(null)
+    const wrapper = mount(BackupKeyStep, { ...options, props: { done: true } })
+    await flushPromises()
+
+    expect(wrapper.get('[data-test=backup-key-saved]').text()).toContain('deleted its copy')
   })
 })

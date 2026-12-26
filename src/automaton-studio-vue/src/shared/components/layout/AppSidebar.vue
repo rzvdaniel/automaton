@@ -115,10 +115,10 @@ const userMenuItems = computed<MenuItem[]>(() => [
 
       <a
         v-if="setupGuide.open.value && setupLeft"
-        href="/server/setup"
+        href="/setup"
         class="rail-setup"
         data-testid="rail-setup"
-        @click.prevent="router.push('/server/setup')"
+        @click.prevent="router.push('/setup')"
       >
         <span>Finish setup · {{ setupLeft.doneCount }} of {{ setupLeft.total }}</span>
         <span class="rail-setup-bar"><i :style="{ width: `${(setupLeft.doneCount / setupLeft.total) * 100}%` }"></i></span>

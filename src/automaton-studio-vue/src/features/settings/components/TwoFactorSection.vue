@@ -9,6 +9,8 @@ import { useCodeBox } from '@/features/auth/composables/useCodeBox'
 import CopyCommand from '@/features/apps/components/CopyCommand.vue'
 import { authService } from '@/features/auth/services/auth.service'
 
+const emit = defineEmits<{ enabled: [] }>()
+
 type Step = 'loading' | 'unknown' | 'off' | 'setup' | 'saving-codes' | 'on' | 'confirm-disable' | 'confirm-regenerate'
 
 const step = ref<Step>('loading')
@@ -108,6 +110,7 @@ function finishSaving() {
   secret.value = ''
   qrDataUrl.value = ''
   go('on')
+  emit('enabled')
 }
 </script>
 

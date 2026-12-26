@@ -32,7 +32,7 @@ describe('AppSidebar setup entry', () => {
     await flushPromises()
     expect(wrapper.get('[data-testid="rail-setup"]').text()).toContain('Finish setup · 1 of 6')
     await wrapper.get('[data-testid="rail-setup"]').trigger('click')
-    expect(push).toHaveBeenCalledWith('/server/setup')
+    expect(push).toHaveBeenCalledWith('/setup')
   })
 
   it('goes away when every step is settled', async () => {

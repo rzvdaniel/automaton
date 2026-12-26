@@ -1,5 +1,6 @@
-import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter, createWebHistory, type RouteLocationNormalized } from 'vue-router'
 import { useAuthStore } from '@/features/auth/stores/auth.store'
+import { setupGuideService } from '@/features/home/services/setup-guide.service'
 import { installService } from '@/features/install/services/install.service'
 
 // Import feature routes
@@ -60,6 +61,19 @@ const router = createRouter({
   ],
 })
 
+async function signInSetupTarget(roles: string[], to: RouteLocationNormalized) {
+  const toGuide = to.name === 'setup-guide'
+  if (await installService.isBackupKeyPending()) {
+    return toGuide && to.params.step === 'backup-key' ? null : { name: 'setup-guide', params: { step: 'backup-key' }, query: { next: to.fullPath } }
+  }
+  if (toGuide || !roles.includes('SysAdmin')) return null
+  try {
+    const guide = await setupGuideService.get()
+    const first = guide.steps.find((step) => step.state === 'open')
+    return !guide.hidden && first ? { name: 'setup-guide', params: { step: first.id }, query: { next: to.fullPath } } : null
+  } catch { return null }
+}
+
 // Navigation guard for authentication and authorization
 router.beforeEach(async (to, _from, next) => {
   const authStore = useAuthStore()
@@ -99,13 +113,12 @@ router.beforeEach(async (to, _from, next) => {
     return
   }
 
-  // The backup key page is only for a pending handover; every sign-in asks once (#2194).
-  const toBackupKey = to.name === 'install-backup-key'
-  if (toBackupKey || (authStore.isAuthenticated && authStore.justSignedIn)) {
+  // Every sign-in opens the setup guide while the backup key waits (#2194), and once for open steps (#2681).
+  if (authStore.isAuthenticated && authStore.justSignedIn) {
     authStore.justSignedIn = false
-    const pending = await installService.isBackupKeyPending()
-    if (toBackupKey !== pending) {
-      next(pending ? { name: 'install-backup-key', query: { next: to.fullPath } } : { path: '/' })
+    const target = await signInSetupTarget(authStore.user?.roles ?? [], to)
+    if (target) {
+      next(target)
       return
     }
   }
