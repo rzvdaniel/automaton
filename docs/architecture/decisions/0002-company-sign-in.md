@@ -65,6 +65,7 @@ Integration tests against a test OIDC provider (container in CI): invited person
 4. Guests of the tenant cannot sign in.
 5. Password sign-in is off for a person once they are linked (see Password after linking).
 6. The button names the provider ("Sign in with Microsoft"), because a server has one provider.
+7. Every trip to the provider sends `prompt=select_account`, so a person on a shared computer always chooses the account; only the second trip that asks for consent sends `prompt=consent` alone.
 
 ## Sources
 

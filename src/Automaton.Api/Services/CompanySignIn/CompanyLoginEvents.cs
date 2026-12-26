@@ -25,7 +25,7 @@ public sealed class CompanyLoginEvents : OpenIdConnectEvents
                 context.ProtocolMessage.SetParameter("hd", domain);
                 context.ProtocolMessage.SetParameter("access_type", "offline");
             }
-            if (context.Properties.Items.ContainsKey(ConsentItem)) context.ProtocolMessage.Prompt = "consent";
+            context.ProtocolMessage.Prompt = context.Properties.Items.ContainsKey(ConsentItem) ? "consent" : "select_account";
             return Task.CompletedTask;
         };
         OnTokenValidated = FinishAsync;

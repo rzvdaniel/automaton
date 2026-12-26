@@ -18,6 +18,7 @@ public sealed class CompanyTestEvents : OpenIdConnectEvents
         {
             if (context.Properties.Items.TryGetValue("hd", out var domain) && !string.IsNullOrEmpty(domain))
                 context.ProtocolMessage.SetParameter("hd", domain);
+            context.ProtocolMessage.Prompt = "select_account";
             return Task.CompletedTask;
         };
         OnTokenValidated = FinishAsync;
