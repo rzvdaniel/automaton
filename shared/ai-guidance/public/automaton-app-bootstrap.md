@@ -21,6 +21,12 @@ Every page below is one task with exact commands and a check after each step. Fo
 
 **Updating or backing up the server.** [Update the server](https://automaton.monster/docs/install) (then upgrade the Runners), [Back up and restore](https://automaton.monster/docs/backup-restore). An update takes its own recovery backup; ask the user before a restore, which replaces the database.
 
+**Setting up a new server for its people.** Page: [First steps](https://automaton.monster/docs/first-steps), with [Set up email](https://automaton.monster/docs/email) for sending mail. Four tasks: securing the server (backup key, two-factor, off-site backups), making email work, adding people, and sharing the first app.
+
+- You can: walk the person through each step, read the pages for exact labels, check `automaton server` and Studio status, invite people once they name the addresses, and set who can open an app.
+- Only the person does: saving the backup key in a password manager, scanning the two-factor code, typing the SMTP password and the off-site storage keys in Studio, and approving an app's permissions.
+- Never ask for the backup key, a two-factor code, an SMTP or storage password or a recovery code in chat.
+
 **Starting an Automaton app.** Pages, in order: [Build an app](https://automaton.monster/docs/build-an-app), [CLI recipes](https://automaton.monster/docs/cli). Overview for the user: [Work with AI](https://automaton.monster/docs/work-with-ai).
 
 - Wait until the app is `Running` before reporting; `deploy` has no `--yes` flag.
