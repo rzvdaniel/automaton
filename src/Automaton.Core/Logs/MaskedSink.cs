@@ -18,7 +18,7 @@ internal sealed class MaskedSink(ILogEventSink inner) : ILogEventSink
 {
     public void Emit(LogEvent logEvent)
     {
-        var template = PersonalData.Mask(logEvent.MessageTemplate.Text);
+        var template = Clean(logEvent.MessageTemplate.Text);
         inner.Emit(new LogEvent(
             logEvent.Timestamp,
             logEvent.Level,
@@ -29,18 +29,20 @@ internal sealed class MaskedSink(ILogEventSink inner) : ILogEventSink
             logEvent.SpanId ?? default));
     }
 
+    private static string Clean(string text) => LogText.SingleEntry(PersonalData.Mask(text));
+
     private static Exception? Mask(Exception? exception)
     {
         if (exception is null) return null;
         var text = exception.ToString();
-        var masked = PersonalData.Mask(text);
+        var masked = Clean(text);
         return masked == text ? exception : new MaskedException(exception, masked);
     }
 
     private static LogEventPropertyValue Mask(LogEventPropertyValue value) => value switch
     {
-        ScalarValue { Value: string text } => new ScalarValue(PersonalData.Mask(text)),
-        ScalarValue { Value: IPAddress or IPEndPoint or Uri } scalar => new ScalarValue(PersonalData.Mask(scalar.Value.ToString()!)),
+        ScalarValue { Value: string text } => new ScalarValue(Clean(text)),
+        ScalarValue { Value: IPAddress or IPEndPoint or Uri } scalar => new ScalarValue(Clean(scalar.Value.ToString()!)),
         SequenceValue sequence => new SequenceValue(sequence.Elements.Select(Mask)),
         StructureValue structure => new StructureValue(
             structure.Properties.Select(property => new LogEventProperty(property.Name, Mask(property.Value))), structure.TypeTag),
@@ -50,7 +52,7 @@ internal sealed class MaskedSink(ILogEventSink inner) : ILogEventSink
         _ => value
     };
 
-    private sealed class MaskedException(Exception original, string text) : Exception(PersonalData.Mask(original.Message))
+    private sealed class MaskedException(Exception original, string text) : Exception(Clean(original.Message))
     {
         public override string? StackTrace => original.StackTrace;
         public override string ToString() => text;

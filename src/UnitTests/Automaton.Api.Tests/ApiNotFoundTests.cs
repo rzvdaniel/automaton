@@ -56,6 +56,14 @@ public sealed class ApiNotFoundTests
     }
 
     [Test]
+    public async Task ClientLogs_AnswersJson404()
+    {
+        var response = await client.PostAsync("/api/ClientLogs", new StringContent("[]", System.Text.Encoding.UTF8, "application/json"));
+
+        Assert.That((int)response.StatusCode, Is.EqualTo(404));
+    }
+
+    [Test]
     public async Task KnownApiPath_IsUnchanged() =>
         Assert.That(await client.GetStringAsync("/api/known"), Is.EqualTo("known"));
 
