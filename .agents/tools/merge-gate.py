@@ -236,7 +236,6 @@ def description_row(pr: dict, body: str) -> tuple[str, str, str]:
     """Require the issue and the headings every pull request text needs."""
     missing = [part for part in ("How verified", "Risk", "How to revert", "Docs")
                if not re.search(r"^\W*" + part + r"\W*:", body, re.I | re.M)]
-    # GitHub closes the issue at merge when the PR says Closes #N (closingIssuesReferences); Part of #N keeps it open.
     if not (pr.get("closingIssuesReferences") or CLOSING.search(body) or PART_OF.search(body)):
         return ("FAIL", "description", "names no issue: write Closes #N (whole issue) or Part of #N")
     if missing:
