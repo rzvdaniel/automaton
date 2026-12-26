@@ -7,7 +7,6 @@ export interface SetupGuideStep {
   state: SetupStepState
   canSkip: boolean
   actionLabel: string
-  /** A Studio route. */
   actionPath: string
 }
 

@@ -52,7 +52,6 @@ onMounted(refreshWaiting)
 watch(() => route.path, refreshWaiting)
 watch(waitingChanged, refreshWaiting)
 
-// Finish setup, for system administrators until every step is done or not needed.
 const setupGuide = useSetupGuide()
 onMounted(() => setupGuide.load())
 watch(() => route.path, () => setupGuide.load())

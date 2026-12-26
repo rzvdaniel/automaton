@@ -3,7 +3,6 @@ import { useAuthStore } from '@/features/auth/stores/auth.store'
 import { setupGuideService } from '../services/setup-guide.service'
 import type { SetupGuide } from '../types/setup-guide.types'
 
-// One answer shared by Home, the menu and the Server tab, so they never disagree.
 const guide = ref<SetupGuide | null>(null)
 const failed = ref(false)
 
@@ -35,7 +34,6 @@ export function useSetupGuide() {
   }
 
   const open = computed(() => guide.value !== null && !guide.value.finished)
-  // The finished note goes away once it was dismissed.
   const shown = computed(() => guide.value !== null && !(guide.value.finished && guide.value.hidden))
   return { guide, failed, isSystemAdministrator, open, shown, load, setHidden, setNotNeeded }
 }
