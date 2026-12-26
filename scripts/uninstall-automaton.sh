@@ -76,7 +76,17 @@ command -v docker >/dev/null && docker info >/dev/null 2>&1 && have_docker=true 
 act() { # run a command, or only print it with --dry-run
     if $dry_run; then printf '  [dry-run] %s\n' "$*"; else "$@" >/dev/null 2>&1 || true; fi
 }
-removed=(); kept=(); warnings=()
+removed=(); kept=(); warnings=(); stuck=(); runner_dirs=()
+list_ids() { # array-name docker-args...: fill the array from a docker listing; a listing that keeps failing stops the script (an empty list would look like "nothing to remove")
+    local -n out=$1; shift
+    local try text
+    for try in 1 2 3; do
+        if text=$(docker "$@" 2>/dev/null); then mapfile -t out <<<"$text"; return 0; fi
+        sleep 1
+    done
+    echo "Docker did not answer 'docker $*'. Nothing was deleted from the install's folders; run the same command again when Docker works." >&2
+    exit 1
+}
 domain=''
 [[ -r "$config_dir/installation.json" ]] && domain=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["domain"])' "$config_dir/installation.json" 2>/dev/null || true)
 if $delete_data && ! $dry_run; then
@@ -138,7 +148,8 @@ fi
 # 1. Runners this server's installer created on this host (container env points at this server, found via the root directory).
 runner_ids=(); runner_guids=()
 if $have_docker; then
-    while read -r name; do
+    list_ids all_names ps -a --format '{{.Names}}'
+    for name in "${all_names[@]}"; do
         [[ "$name" =~ ^automaton-self-hosted-[0-9a-f]{12}$ ]] || continue
         env=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$name" 2>/dev/null || true)
         if [[ -z "$domain" ]]; then echo "Warning: $name was left running: the domain is unknown (no $config_dir/installation.json). Remove it by hand if it belongs to this server." >&2; continue; fi
@@ -148,7 +159,7 @@ if $have_docker; then
         runner_ids+=("$id")
         guid=$(sed -n 's/.*"RunnerId"[[:space:]]*:[[:space:]]*"\([0-9a-fA-F-]\{36\}\)".*/\1/p' "$runners_dir/$id/runner.json" 2>/dev/null | head -n1 || true)
         runner_guids+=("${guid,,}")
-    done < <(docker ps -a --format '{{.Names}}' 2>/dev/null)
+    done
 fi
 remove_ids() { # kind(container|network) ids...
     local kind=$1; shift
@@ -167,7 +178,7 @@ remove_ids() { # kind(container|network) ids...
                 if [[ $kind == container ]]; then docker rm --force --volumes=false "$id" >/dev/null 2>&1 || true; else docker network rm "$id" >/dev/null 2>&1 || true; fi
             done
         fi
-        if ! $dry_run && docker "$kind" inspect "$id" >/dev/null 2>&1; then warnings+=("$kind $name could not be removed"); else removed+=("$kind $name"); fi
+        if ! $dry_run && docker "$kind" inspect "$id" >/dev/null 2>&1; then warnings+=("$kind $name could not be removed"); stuck+=("$kind $name"); else removed+=("$kind $name"); fi
     done
 }
 volumes_to_delete=()
@@ -177,11 +188,11 @@ for i in "${!runner_ids[@]}"; do
     if [[ -n "$guid" ]]; then
         # App, build and Action containers and networks of this Runner (labels carry its Runner id).
         for label in "com.automaton.machine-runner-id=$guid" "automaton.machine-runner-id=$guid" "automaton.machine-runner-id=${guid//-/}"; do
-            mapfile -t c < <(docker ps -aq --filter "label=$label")
+            list_ids c ps -aq --filter "label=$label"
             remove_ids container "${c[@]}"
-            mapfile -t n < <(docker network ls -q --filter "label=$label")
+            list_ids n network ls -q --filter "label=$label"
             remove_ids network "${n[@]}"
-            mapfile -t v < <(docker volume ls -q --filter "label=$label")
+            list_ids v volume ls -q --filter "label=$label"
             volumes_to_delete+=("${v[@]}")
         done
     fi
@@ -190,19 +201,19 @@ for i in "${!runner_ids[@]}"; do
     done
     docker network inspect "automaton-self-hosted-$id-runtime" >/dev/null 2>&1 && remove_ids network "automaton-self-hosted-$id-runtime"
     volumes_to_delete+=("automaton-machine-runner-$id-workspace")
-    if [[ -d "$runners_dir/$id" ]]; then act rm -rf -- "$runners_dir/$id"; removed+=("directory $runners_dir/$id"); fi
+    [[ -d "$runners_dir/$id" ]] && runner_dirs+=("$runners_dir/$id")
 done
-[[ -d "$runners_dir" ]] && ! $dry_run && rmdir "$runners_dir" "$(dirname "$runners_dir")" 2>/dev/null || true
 
 # 2. The server stack (this install's Compose project): containers and network; volumes only with --delete-data.
 if $have_docker; then
-    mapfile -t c < <(docker ps -aq --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.project.working_dir=$install_dir")
+    stack_filters=(--filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.project.working_dir=$install_dir")
+    list_ids c ps -aq "${stack_filters[@]}"
     remove_ids container "${c[@]}"
 fi
 if $have_docker && $own_stack; then
-    mapfile -t n < <(docker network ls -q --filter "label=com.docker.compose.project=$project")
+    list_ids n network ls -q --filter "label=com.docker.compose.project=$project"
     remove_ids network "${n[@]}"
-    mapfile -t v < <(docker volume ls -q --filter "label=com.docker.compose.project=$project")
+    list_ids v volume ls -q --filter "label=com.docker.compose.project=$project"
     volumes_to_delete+=("${v[@]}")
 fi
 kept_volumes=()
@@ -213,6 +224,20 @@ for volume in "${volumes_to_delete[@]}"; do
         if ! $dry_run && docker volume inspect "$volume" >/dev/null 2>&1; then warnings+=("volume $volume could not be removed"); else removed+=("volume $volume"); fi
     else kept_volumes+=("$volume"); fi
 done
+
+# No file is deleted while a container of this install is left: stop with its name so the same command can be run again.
+if $have_docker && ! $dry_run; then
+    list_ids left ps -a --format '{{.Names}}' "${stack_filters[@]}"
+    for c in "${left[@]}"; do [[ -z $c ]] || stuck+=("container $c"); done
+    if ((${#stuck[@]})); then
+        echo 'Not finished: these could not be removed and still exist:' >&2
+        printf '  %s\n' "${stuck[@]}" >&2
+        echo 'Nothing was deleted from the install folders. Run the same command again; if it keeps failing, remove them by hand with: docker rm -f <name>' >&2
+        exit 1
+    fi
+fi
+for dir in "${runner_dirs[@]}"; do act rm -rf -- "$dir"; removed+=("directory $dir"); done
+[[ -d "$runners_dir" ]] && ! $dry_run && rmdir "$runners_dir" "$(dirname "$runners_dir")" 2>/dev/null || true
 
 if $own_host; then
 # 3. systemd units, the fail2ban jails and filters the installer added.
