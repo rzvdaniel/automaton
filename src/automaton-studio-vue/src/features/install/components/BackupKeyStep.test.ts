@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { mount, flushPromises } from '@vue/test-utils'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import BackupKeyStep from './BackupKeyStep.vue'
 import { installService } from '../services/install.service'
 
 vi.mock('../services/install.service', () => ({
-  installService: { getBackupKey: vi.fn(), confirmBackupKey: vi.fn() },
+  installService: { isBackupKeyPending: vi.fn(), getBackupKey: vi.fn(), confirmBackupKey: vi.fn() },
 }))
 const options = { global: { stubs: {
   Card: { template: '<section><slot name="content" /></section>' },
@@ -14,6 +14,7 @@ const options = { global: { stubs: {
 } } }
 
 describe('save your backup key step', () => {
+  beforeEach(() => { vi.mocked(installService.isBackupKeyPending).mockResolvedValue(true) })
   it('confirms only after the pasted key is accepted', async () => {
     vi.mocked(installService.getBackupKey).mockResolvedValue('AGE-SECRET-KEY-1TEST')
     vi.mocked(installService.confirmBackupKey).mockRejectedValueOnce(Object.assign(new Error('bad'), { isAxiosError: true, response: { status: 400 } }))
