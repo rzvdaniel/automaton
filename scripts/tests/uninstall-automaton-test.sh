@@ -16,7 +16,7 @@ docker exec -i "$ctr" bash -s <<'INNER'
 set -u
 fail=0
 t() { "$@" >/dev/null || { echo "FAIL: $*"; cat /out 2>/dev/null; fail=1; }; }
-no() { if "$@" >/dev/null 2>&1; then echo "FAIL (should not hold): $*"; fail=1; fi; }
+no() { if "$@" >/dev/null 2>&1; then echo "FAIL (should not hold): $*"; cat /out 2>/dev/null; fail=1; fi; }
 un() { bash /uninstall-automaton.sh "$@" >/out 2>&1; }
 mk() { # dir cfg domain: an install with a recognisable compose file and configuration
     mkdir -p "$1/backups/nightly" "$2/secrets"
@@ -73,5 +73,20 @@ no test -e /opt/automaton-server; no test -e /etc/automaton; no test -e /var/lib
 mk /srv/c /srv/ccfg c.test
 t un --delete-data --confirm c.test --no-final-backup --install-dir /srv/c --config-dir /srv/ccfg
 no test -e /srv/c
+# A docker that fails "ps", or never removes a container, stops the script before any file is deleted; the real docker then finishes it.
+real=$(command -v docker); mkdir -p /fake
+mk /srv/d /srv/dcfg d.test; stack d1 /srv/d
+printf '#!/bin/bash\n[[ $1 == ps ]] && exit 1\nexec %s "$@"\n' "$real" > /fake/docker
+printf '#!/bin/bash\n[[ $1 == rm ]] && exit 0\nexec %s "$@"\n' "$real" > /fake/docker-norm
+chmod +x /fake/docker /fake/docker-norm
+mkdir -p /fake2; cp /fake/docker-norm /fake2/docker
+no env PATH=/fake:$PATH bash /uninstall-automaton.sh --install-dir /srv/d --config-dir /srv/dcfg
+bash -c 'PATH=/fake:$PATH bash /uninstall-automaton.sh --install-dir /srv/d --config-dir /srv/dcfg' >/out 2>&1; grep -q 'Docker did not answer' /out || { echo 'FAIL: no message for failed ps'; fail=1; }
+t test -e /srv/d/marker-file; t running d1
+bash -c 'PATH=/fake2:$PATH bash /uninstall-automaton.sh --install-dir /srv/d --config-dir /srv/dcfg' >/out 2>&1 && { echo 'FAIL: stuck container gave exit 0'; fail=1; }
+grep -q 'container d1' /out || { echo 'FAIL: stuck container not named'; fail=1; }
+t test -e /srv/d/marker-file; t running d1
+t un --install-dir /srv/d --config-dir /srv/dcfg
+no running d1; no test -e /srv/d/marker-file
 [[ $fail -eq 0 ]] && echo ok; exit $fail
 INNER
