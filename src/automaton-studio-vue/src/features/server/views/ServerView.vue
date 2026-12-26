@@ -12,6 +12,7 @@ import { useAuthStore } from '@/features/auth/stores/auth.store'
 import ServerHealthCard from '../components/ServerHealthCard.vue'
 import RunnersList from '../components/RunnersList.vue'
 import { adminAppsService } from '@/features/admin/services/adminAppsService'
+import ServerSetupTab from '../components/ServerSetupTab.vue'
 import ServerAppsTab from '../components/ServerAppsTab.vue'
 import ServerVersionCard from '../components/ServerVersionCard.vue'
 import { serverHealthService } from '../services/server-health.service'
@@ -24,6 +25,7 @@ const refreshMilliseconds = 15000
 const route = useRoute()
 const onRunners = computed(() => route.params.tab === 'runners')
 const onApps = computed(() => route.params.tab === 'apps')
+const onSetup = computed(() => route.params.tab === 'setup')
 const failingApps = ref(0)
 const authStore = useAuthStore()
 const isSystemAdministrator = computed(() => authStore.user?.roles?.includes('SysAdmin') ?? false)
@@ -129,7 +131,7 @@ onBeforeUnmount(() => clearInterval(timer))
     </p>
 
     <nav class="server-tabs" aria-label="Server">
-      <RouterLink to="/server" :aria-current="!onRunners && !onApps ? 'page' : undefined" class="server-tab" data-testid="tab-automaton">Automaton</RouterLink>
+      <RouterLink to="/server" :aria-current="!onRunners && !onApps && !onSetup ? 'page' : undefined" class="server-tab" data-testid="tab-automaton">Automaton</RouterLink>
       <RouterLink to="/server/runners" :aria-current="onRunners ? 'page' : undefined" class="server-tab" data-testid="tab-runners">
         Runners<span v-if="!loading" class="server-tab__count" data-testid="runners-count">{{ visibleRunners.length }}</span>
       </RouterLink>
@@ -138,11 +140,16 @@ onBeforeUnmount(() => clearInterval(timer))
       >
         Apps<span v-if="failingApps > 0" class="server-tab__count server-tab__failing" data-testid="apps-failing">{{ failingApps }} failing</span>
       </RouterLink>
+      <RouterLink
+        v-if="isSystemAdministrator" to="/server/setup" :aria-current="onSetup ? 'page' : undefined" class="server-tab" data-testid="tab-setup"
+      >Setup</RouterLink>
     </nav>
 
     <ServerAppsTab v-if="onApps && isAdministrator" @failing="failingApps = $event" />
 
-    <template v-else-if="!onRunners">
+    <ServerSetupTab v-else-if="onSetup && isSystemAdministrator" />
+
+    <template v-else-if="!onRunners && !onSetup">
     <ServerVersionCard
       v-if="health" :current="health.server.version" :latest="health.server.latestVersion" :update-available="updateAvailable"
       :checked-at="health.generatedAtUtc" @updated="refresh" @updating="onUpdating" @check="refresh"
