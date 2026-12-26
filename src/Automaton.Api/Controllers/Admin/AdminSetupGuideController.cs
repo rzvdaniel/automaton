@@ -5,7 +5,6 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Automaton.Api.Controllers.Admin;
 
-/// <summary>What is left to set up on this server. Only system administrators; the answer never holds a key or a secret.</summary>
 [ApiController]
 [Route("api/admin/setup-guide")]
 [Authorize(Roles = UserRole.SystemAdministrator)]
