@@ -70,6 +70,50 @@ public sealed class PersonalDataTests
     }
 
     [Test]
+    public void OnlyARealEntryStartsAtTheBeginningOfALineInTheFile()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"log-forging-{Guid.NewGuid():N}.log");
+        try
+        {
+            using (var logger = new LoggerConfiguration().WriteTo.Masked(sinks => sinks.File(path, outputTemplate: "ENTRY {Message:lj}{NewLine}{Exception}")).CreateLogger())
+            {
+                foreach (var lineBreak in new[] { "\r\n", "\r", "\n", "\u0085", "\u2028", "\u2029" })
+                {
+                    var forged = $"a{lineBreak}FORGED one";
+                    logger.ForContext("Nested", new { Inner = new[] { forged } }, true)
+                        .Error(new InvalidOperationException($"bad{lineBreak}FORGED two"), "template {Name} " + forged.Replace("{", "{{"), forged);
+                }
+                logger.Information("control {Value}", "x\u0001y\ttab");
+            }
+            var lines = File.ReadAllLines(path, System.Text.Encoding.UTF8)
+                .SelectMany(line => line.Split('\u0085', '\u2028', '\u2029'))
+                .ToList();
+            Assert.Multiple(() =>
+            {
+                Assert.That(lines.Where(line => line.Contains("FORGED")).Where(line => !line.StartsWith(' ')
+                    && !line.StartsWith("ENTRY ") && !line.StartsWith("System.")), Is.Empty);
+                Assert.That(lines.Where(line => line.StartsWith("FORGED")), Is.Empty);
+                Assert.That(string.Join('\n', lines), Does.Contain("x\\u0001y\ttab"));
+            });
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [TestCase("a\n", "")]
+    [TestCase("a\r\n", "")]
+    [TestCase("a\u2028", "")]
+    public void LongTextWithManyLineBreaksStaysFast(string part, string end)
+    {
+        var text = string.Concat(Enumerable.Repeat(part, 100_000)) + end;
+        var watch = Stopwatch.StartNew();
+        LogText.SingleEntry(text);
+        Assert.That(watch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(2)));
+    }
+
+    [Test]
     public void KeepsLevelLimitsTraceIdsAndExceptionsWithoutPersonalData()
     {
         var sink = new CapturingSink();

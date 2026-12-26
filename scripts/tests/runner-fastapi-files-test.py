@@ -43,6 +43,13 @@ check("runtime file inside the app is returned", read("index.html").status_code 
 check("parent path is refused", read("../../../../../../secret.txt").status_code == 400)
 check("link leaving the folder is refused", read("link.txt").status_code == 400)
 
+check("unknown target answers 404", client.post("/api/runtime-file", json={"app_id": app_id, "deployment_target_id": str(uuid.uuid4())}).status_code == 404)
+resolve = module._resolve_app_paths
+module._resolve_app_paths = lambda *a: (_ for _ in ()).throw(RuntimeError("secret detail /srv/x"))
+unexpected = read("index.html")
+check("unexpected error answers a fixed text", unexpected.status_code == 500 and "secret detail" not in unexpected.text and "/srv/x" not in unexpected.text)
+module._resolve_app_paths = resolve
+
 base = f"/internal/apps/{app_id}/targets/{target_id}/api/files"
 for session in ("../../etc", "xyz", "0" * 32):
     check(f"download {session!r} answers 404", client.get(f"{base}/{session}").status_code == 404)

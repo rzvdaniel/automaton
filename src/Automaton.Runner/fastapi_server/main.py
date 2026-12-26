@@ -1,5 +1,6 @@
 import base64
 import json
+import logging
 import mimetypes
 import os
 import subprocess
@@ -175,8 +176,11 @@ async def read_runtime_file(request: Request) -> JSONResponse:
                 "contentType": content_type,
             },
         )
-    except Exception as e:
-        return JSONResponse(status_code=500, content={"error": str(e)})
+    except HTTPException as ex:
+        return JSONResponse(status_code=ex.status_code, content={"error": ex.detail})
+    except Exception:
+        logging.getLogger(__name__).exception("runtime-file failed")
+        return JSONResponse(status_code=500, content={"error": "runtime file could not be read"})
 
 
 @app.api_route("/internal/apps/{app_id}/targets/{deployment_target_id}/api/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"])
