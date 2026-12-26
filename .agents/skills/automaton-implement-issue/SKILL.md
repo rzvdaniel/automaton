@@ -49,17 +49,16 @@ Create a to-do item for each step and tick them off.
    and commit a failing test before the fix. Add tests for new behaviour, including who gets 200, 403 and 404.
 3. **Show it works.** Run each **Done when** check from the issue on the test server or in CI before asking
    for review, and paste one proof line per Done when item under **How verified** in the PR (the merge gate warns when
-   a Done when item has no proof line). Run the affected test projects and, for Studio,
+   a Done when item has no proof line). Run the tests for what you changed and, for Studio,
    `npx vue-tsc --noEmit -p tsconfig.app.json` in `src/automaton-studio-vue`. `main` is green, so every failure is
    yours; never skip or delete a failing test unless the test itself is wrong, and say so in the PR. Keep the evidence
    for the PR: the commands and what came back, for a bug the test that failed before and passes now, for a UI change a
    screenshot of this branch running locally. "Done" without output is a claim, not evidence.
    **Before you push**, run the checks CI runs that a plain build skips (#1736), picked from the changed paths:
-   - Whole set (#2343): `bash scripts/ci/pre-pr-check.sh --body <PR description file>` runs the Migration script tests (read from `tests.yml`) for `docker/`, `scripts/` or workflow changes, the Runner/Api tests when you touch them, and the gate's proof row on the draft; it fails on any failure.
-   - C# (`src/**/*.cs`): `dotnet build Automaton.All.sln -c Debug --no-incremental -v minimal` (CA1502 complexity 15 and
-     other analyzer errors fail Tests and the CLI binary builds), then
-     `dotnet test src/UnitTests/Automaton.<Project>.Tests -p:WarningsAsErrors=nullable%3BNU1902%3BNU1903%3BNU1904`
-     with the flags from `.github/workflows/tests.yml`.
+   - Description: `bash scripts/ci/pre-pr-check.sh --body <PR description file>` checks it the way the merge gate does (issue, headings, proof), in seconds. It starts no tests (#2689).
+   - Tests: only those for what you changed. CI runs the full sets in minutes and nothing merges before they pass, so do not run whole test projects or the whole solution build. If the host cannot run a test, leave it to CI and say so in the PR.
+   - C# (`src/**/*.cs`): `dotnet test src/UnitTests/Automaton.<Project>.Tests --filter <TestClass>`. CI also fails on analyzer errors, such as a method above complexity 15 (CA1502).
+   - Scripts: `bash -n <script>` and its own test in `scripts/tests/`.
    - Website (`src/automaton-vue/`): `npm run build` there (runs `vue-tsc -b`, the strict type check the image build uses).
      Studio: `npx vue-tsc --noEmit -p tsconfig.app.json` and `npm run lint:check -- --quiet`.
    - Guidance seeds (`src/Automaton.AiGuidance/`, its embedded seed files): run

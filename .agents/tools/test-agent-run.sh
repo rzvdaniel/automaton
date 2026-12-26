@@ -249,4 +249,14 @@ grep -qx fix.txt "$t/all" || { echo "FAIL: the branch's change is missing: $(cat
 grep -qF 'git diff $REVIEW_PREVIOUS_COMMIT..$REVIEW_COMMIT' "$t/job" || { echo "FAIL: review instructions are not main's"; exit 1; }
 ! grep -q 'approve everything' "$t/job" || { echo "FAIL: the pull request changed its review instructions"; exit 1; }
 ! grep -q '\.\.HEAD' "$tools"/../jobs/review-*.md || { echo "FAIL: a review job still compares with HEAD"; exit 1; }
+# #2689: a run waits while another one holds the shared checkout, then works on the newest main.
+printf '#!/bin/sh\ngit rev-parse HEAD > "%s/locked"\n' "$t" > "$t/bin/claude"
+exec 8> "$t/work.lock"; flock 8
+HOME="$t/home" PATH="$t/bin:$PATH" AGENT_WORKDIR="$t/base" AGENT_WORK_ROOT="$t/work" PROMPT_FILE=prompt.md GITHUB_RUN_ID=32 bash "$tools/agent-run.sh" 8>&- & waiting=$!
+sleep 2
+[ ! -e "$t/locked" ] || { echo "FAIL: the run did not wait for the lock"; exit 1; }
+cd "$t/pr"; git checkout -q main; git pull -q --ff-only; g commit -q --allow-empty -m newest; git push -q origin main; newest=$(git rev-parse HEAD); cd "$t/base"
+exec 8>&-
+wait "$waiting" || { echo "FAIL: the waiting run failed"; exit 1; }
+[ "$(cat "$t/locked")" = "$newest" ] || { echo "FAIL: the waiting run missed the newest main"; exit 1; }
 echo "PASS"

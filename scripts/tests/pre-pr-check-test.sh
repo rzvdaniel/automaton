@@ -12,51 +12,28 @@ expect() { # name expected-exit command...
 }
 has() { grep -q -- "$2" "$tmp/out" && echo "ok   $1" || { echo "FAIL $1"; sed 's/^/     /' "$tmp/out"; failures=1; }; }
 
-cat >"$tmp/tests.yml" <<'YML'
-jobs:
-  scripts:
-    name: Migration script tests
-    steps:
-      - uses: actions/checkout@v4
-      - run: echo first-step
-      - run: |
-          sudo apt-get install -y something
-          echo block-step
-  other:
-    steps:
-      - run: echo other-job-step
-  scripts-2:
-    steps:
-      - run: echo second-job-step
-YML
-printf 'scripts/foo.sh\n' >"$tmp/changed"
-export PRE_PR_WORKFLOW=$tmp/tests.yml
+mkdir "$tmp/bin"
+for tool in dotnet npm npx docker; do printf '#!/bin/sh\necho %s >>"%s/started"\n' "$tool" "$tmp" >"$tmp/bin/$tool"; chmod +x "$tmp/bin/$tool"; done
+export PATH=$tmp/bin:$PATH
+check() { bash "$script" --changed "$tmp/changed" --body "$tmp/draft"; }
 
-expect "scripts change runs the listed steps" 0 bash "$script" --changed "$tmp/changed"
-has "first step ran" "PASS  echo first-step"
-has "block step ran" "PASS  echo block-step"
-has "second job ran" "PASS  echo second-job-step"
-grep -q "other-job-step" "$tmp/out" && { echo "FAIL steps of other jobs ran"; failures=1; } || echo "ok   other jobs not run"
+printf 'src/Automaton.Api/Program.cs\nscripts/foo.sh\n' >"$tmp/changed"
+printf 'Closes #1\n\n**How verified:**\nit works\n\n**Docs:** none\n' >"$tmp/draft"
+expect "an incomplete draft is refused" 1 check
+has "missing headings named" "FAIL  description: missing: Risk, How to revert"
+has "missing proof named" "FAIL  proof: How verified lacks"
 
-printf '      - run: echo added-step\n' >>"$tmp/tests.yml.add"
-sed -i 's/^  other:/      - run: echo added-step\n  other:/' "$tmp/tests.yml"
-expect "a step added to tests.yml is run" 0 bash "$script" --changed "$tmp/changed"
-has "added step ran" "PASS  echo added-step"
+printf '**How verified:**\n```\n$ cmd\nok\n```\n\n**Risk:** low\n**How to revert:** revert\n**Docs:** none\n' >"$tmp/draft"
+expect "a draft without an issue is refused" 1 check
+has "missing issue named" "FAIL  description: names no issue"
 
-sed -i 's/echo first-step/false/' "$tmp/tests.yml"
-expect "a failing step fails the run" 1 bash "$script" --changed "$tmp/changed"
-has "failure named" "FAIL  false"
+sed -i '1i Closes #1\n' "$tmp/draft"
+expect "a complete draft passes" 0 check
 
 printf 'README.md\n' >"$tmp/changed"
-expect "docs-only change runs no script tests" 0 bash "$script" --changed "$tmp/changed"
-grep -q "Migration script tests" "$tmp/out" && { echo "FAIL docs change ran script tests"; failures=1; } || echo "ok   docs change skips them"
-
-printf 'src/Automaton.Cli/Program.cs\n' >"$tmp/changed"
-printf '**How verified:**\nit works\n\n**Risk:** low\n' >"$tmp/draft"
-expect "draft without proof is refused" 1 bash "$script" --changed "$tmp/changed" --body "$tmp/draft"
-has "gate message" "FAIL  proof: How verified lacks"
-
-printf '**How verified:**\n```\n$ cmd\nok\n```\n\n**Risk:** low\n' >"$tmp/draft"
-expect "draft with proof passes" 0 bash "$script" --changed "$tmp/changed" --body "$tmp/draft"
+printf 'Part of #1\n\n**How verified:** read it\n**Risk:** low\n**How to revert:** revert\n**Docs:** README\n' >"$tmp/draft"
+expect "a docs change needs no proof" 0 check
+expect "no draft is a usage error" 2 bash "$script" --changed "$tmp/changed"
+[ ! -e "$tmp/started" ] && echo "ok   no test was started" || { echo "FAIL started: $(cat "$tmp/started")"; failures=1; }
 
 exit $failures

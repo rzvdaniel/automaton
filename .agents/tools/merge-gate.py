@@ -232,6 +232,18 @@ def how_verified(body: str) -> str:
     return found.group(1) if found else ""
 
 
+def description_row(pr: dict, body: str) -> tuple[str, str, str]:
+    """Require the issue and the headings every pull request text needs."""
+    missing = [part for part in ("How verified", "Risk", "How to revert", "Docs")
+               if not re.search(r"^\W*" + part + r"\W*:", body, re.I | re.M)]
+    # GitHub closes the issue at merge when the PR says Closes #N (closingIssuesReferences); Part of #N keeps it open.
+    if not (pr.get("closingIssuesReferences") or CLOSING.search(body) or PART_OF.search(body)):
+        return ("FAIL", "description", "names no issue: write Closes #N (whole issue) or Part of #N")
+    if missing:
+        return ("FAIL", "description", "missing: " + ", ".join(missing))
+    return ("PASS", "description", "how verified, risk, how to revert and docs are there")
+
+
 def proof_row(pr: dict, body: str) -> tuple[str, str, str] | None:
     """Require the proof the changed areas call for; None when no area needs any."""
     author = ((pr.get("author") or {}).get("login") or "").lower()
@@ -409,15 +421,7 @@ def check(pr: dict, patterns: list[str], security: list[str] = (), skip_ci: bool
         rows.append(("PASS", "removal", big + "; high tier"))
 
     body = pr.get("body") or ""
-    missing = [part for part in ("How verified", "Risk", "How to revert", "Docs")
-               if not re.search(r"^\W*" + part + r"\W*:", body, re.I | re.M)]
-    # GitHub closes the issue at merge when the PR says Closes #N (closingIssuesReferences); Part of #N keeps it open.
-    if not (pr.get("closingIssuesReferences") or CLOSING.search(body) or PART_OF.search(body)):
-        rows.append(("FAIL", "description", "names no issue: write Closes #N (whole issue) or Part of #N"))
-    elif missing:
-        rows.append(("FAIL", "description", "missing: " + ", ".join(missing)))
-    else:
-        rows.append(("PASS", "description", "how verified, risk, how to revert and docs are there"))
+    rows.append(description_row(pr, body))
 
     proof = proof_row(pr, body)
     if proof:
