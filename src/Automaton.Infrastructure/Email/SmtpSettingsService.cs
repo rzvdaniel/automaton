@@ -17,7 +17,7 @@ public sealed record SmtpSettingsUpdate(string EmailHost, int EmailPort, bool Em
 public sealed record SmtpTestEmailRequest(string Recipient);
 
 public sealed record SmtpSettingsSummary(string Source, string EmailHost, int EmailPort, bool EmailUseSsl,
-    string EmailAccount, string FromEmail, string SupportEmail, bool PasswordSet, DateTimeOffset? VerifiedAt)
+    string EmailAccount, string FromEmail, string SupportEmail, bool PasswordSet, DateTimeOffset? VerifiedAt, DateTimeOffset? TestEmailSentAt = null)
 {
     /// <summary>Enough is saved to try sending; it does not mean a message was delivered.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
@@ -59,7 +59,7 @@ public class SmtpSettingsService(ApplicationDbContext db, IOptions<EmailConfig> 
             return Summary(file, string.IsNullOrWhiteSpace(file.EmailHost) ? "none" : "file", null);
         }
         var document = ReadDocument(row.Value);
-        return Summary(document.Config, "studio", document.VerifiedAt);
+        return Summary(document.Config, "studio", document.VerifiedAt, document.TestEmailSentAt);
     }
 
     public async Task SaveAsync(SmtpSettingsUpdate input, CancellationToken token)
@@ -76,7 +76,7 @@ public class SmtpSettingsService(ApplicationDbContext db, IOptions<EmailConfig> 
             EmailAccount = input.EmailAccount.Trim(), EmailPassword = password,
             FromEmail = input.FromEmail.Trim(), SupportEmail = input.SupportEmail.Trim()
         };
-        var encrypted = protector.Protect(JsonSerializer.Serialize(new SmtpDocument(config, null)));
+        var encrypted = protector.Protect(JsonSerializer.Serialize(new SmtpDocument(config, null, null)));
         if (row is null)
             db.Settings.Add(new Setting { Key = SettingKey, Value = encrypted, Description = "Encrypted Studio-managed SMTP settings." });
         else
@@ -112,9 +112,9 @@ public class SmtpSettingsService(ApplicationDbContext db, IOptions<EmailConfig> 
     {
         if (!IsEmailAddress(recipient))
             throw new ArgumentException("Enter a valid test recipient email address.");
-        var effective = await GetEffectiveAsync(token);
-        if (!effective.Managed)
-            throw new InvalidOperationException("Save Studio-managed SMTP settings before sending a test message.");
+        var row = await db.Settings.AsNoTracking().SingleOrDefaultAsync(item => item.Key == SettingKey, token)
+            ?? throw new InvalidOperationException("Save Studio-managed SMTP settings before sending a test message.");
+        var effective = new EffectiveSmtpSettings(ReadDocument(row.Value).Config, true);
         var message = new MimeMessage();
         message.From.Add(new MailboxAddress("Automaton", effective.Config.FromEmail ?? effective.Config.EmailAccount));
         message.To.Add(MailboxAddress.Parse(recipient));
@@ -123,6 +123,15 @@ public class SmtpSettingsService(ApplicationDbContext db, IOptions<EmailConfig> 
         using var client = await ConnectAsync(effective.Config, token);
         await client.SendAsync(message, token);
         await client.DisconnectAsync(true, token);
+        await RecordTestSentAsync(row.Value, token);
+    }
+
+    private async Task RecordTestSentAsync(string savedValue, CancellationToken token)
+    {
+        var tested = protector.Protect(JsonSerializer.Serialize(ReadDocument(savedValue) with { TestEmailSentAt = DateTimeOffset.UtcNow }));
+        await db.Settings.Where(item => item.Key == SettingKey && item.Value == savedValue)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.Value, tested)
+                .SetProperty(item => item.UpdatedAt, DateTime.UtcNow), token);
     }
 
     public static bool IsConfigured(EmailConfig config)
@@ -188,10 +197,10 @@ public class SmtpSettingsService(ApplicationDbContext db, IOptions<EmailConfig> 
         }
     }
 
-    private static SmtpSettingsSummary Summary(EmailConfig config, string source, DateTimeOffset? verifiedAt)
+    private static SmtpSettingsSummary Summary(EmailConfig config, string source, DateTimeOffset? verifiedAt, DateTimeOffset? testEmailSentAt = null)
         => new(source, config.EmailHost ?? "", config.EmailPort, config.EmailUseSsl,
             config.EmailAccount ?? "", config.FromEmail ?? "", config.SupportEmail ?? "",
-            !string.IsNullOrWhiteSpace(config.EmailPassword), verifiedAt);
+            !string.IsNullOrWhiteSpace(config.EmailPassword), verifiedAt, testEmailSentAt);
 
     private static void Validate(SmtpSettingsUpdate input)
     {
@@ -212,5 +221,5 @@ public class SmtpSettingsService(ApplicationDbContext db, IOptions<EmailConfig> 
         => System.Net.Mail.MailAddress.TryCreate(address, out var parsed)
             && string.Equals(parsed.Address, address.Trim(), StringComparison.OrdinalIgnoreCase);
 
-    private sealed record SmtpDocument(EmailConfig Config, DateTimeOffset? VerifiedAt);
+    private sealed record SmtpDocument(EmailConfig Config, DateTimeOffset? VerifiedAt, DateTimeOffset? TestEmailSentAt = null);
 }

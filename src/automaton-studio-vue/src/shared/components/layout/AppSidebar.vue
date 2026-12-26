@@ -10,6 +10,7 @@ import { waitingChanged } from '@/features/admin/composables/waitingApprovals'
 import { getPublicStoreUrl } from '@/shared/utils/public-store-url'
 import { installService } from '@/features/install/services/install.service'
 import { SHOW_PREVIEW_BADGE, previewTitle } from '@/shared/preview'
+import { useSetupGuide } from '@/features/home/composables/useSetupGuide'
 import { DOCS_LINK, railItems, roleLabel, type RailItem } from './rail-items'
 
 const router = useRouter()
@@ -50,6 +51,11 @@ async function refreshWaiting() {
 onMounted(refreshWaiting)
 watch(() => route.path, refreshWaiting)
 watch(waitingChanged, refreshWaiting)
+
+const setupGuide = useSetupGuide()
+onMounted(() => setupGuide.load())
+watch(() => route.path, () => setupGuide.load())
+const setupLeft = computed(() => setupGuide.guide.value)
 
 const isActive = (item: RailItem) => item.match(route.path)
 
@@ -106,6 +112,17 @@ const userMenuItems = computed<MenuItem[]>(() => [
           </a>
         </template>
       </nav>
+
+      <a
+        v-if="setupGuide.open.value && setupLeft"
+        href="/server/setup"
+        class="rail-setup"
+        data-testid="rail-setup"
+        @click.prevent="router.push('/server/setup')"
+      >
+        <span>Finish setup · {{ setupLeft.doneCount }} of {{ setupLeft.total }}</span>
+        <span class="rail-setup-bar"><i :style="{ width: `${(setupLeft.doneCount / setupLeft.total) * 100}%` }"></i></span>
+      </a>
 
       <a :href="DOCS_LINK.href" class="rail-docs" target="_blank" rel="noopener">
         <i :class="DOCS_LINK.icon" aria-hidden="true"></i>
@@ -231,6 +248,37 @@ const userMenuItems = computed<MenuItem[]>(() => [
   font-size: 1rem;
   width: 1.1rem;
   text-align: center;
+}
+
+.rail-setup {
+  display: grid;
+  gap: 0.4rem;
+  margin-bottom: 0.4rem;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--rail-line);
+  border-radius: 10px;
+  color: var(--rail-ink);
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.rail-setup:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+
+.rail-setup-bar {
+  height: 6px;
+  border-radius: 9px;
+  background: var(--rail-line);
+  overflow: hidden;
+}
+
+.rail-setup-bar i {
+  display: block;
+  height: 100%;
+  background: var(--signal);
 }
 
 .rail-docs {

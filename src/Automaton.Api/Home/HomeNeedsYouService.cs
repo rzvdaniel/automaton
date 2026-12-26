@@ -36,9 +36,6 @@ public class HomeNeedsYouService(
                 waiting.Count == 1 ? "An app asks for permissions" : $"{waiting.Count} apps ask for permissions",
                 "Apps wait for an administrator to approve or reject what they requested.", "Review requests",
                 "/admin/permission-requests", false));
-        if (!await SmtpConfiguredAsync(token))
-            cards.Add(new(HomeCardKeys.NoSmtp, HomeCardKeys.NoSmtp, "info", "Set up email",
-                "Invitations and password recovery need SMTP settings.", "Open settings", "/settings#email", true));
         if (!BackupRecent(await InstallationBackups.ReadAsync(configuration, token)))
             cards.Add(new(HomeCardKeys.NoBackup, HomeCardKeys.NoBackup, "info", "Back up this server",
                 "No recent successful backup was found.", "Open backups", "/admin/backups", true));
@@ -140,12 +137,6 @@ public class HomeNeedsYouService(
 
     private static bool BackupRecent(InstallationBackupStatus backup)
         => backup.Available && backup.LastSuccessAt is { } at && DateTimeOffset.UtcNow - at <= InstallationBackups.StaleAfter;
-
-    private async Task<bool> SmtpConfiguredAsync(CancellationToken token)
-    {
-        try { return (await smtpSettings.GetSummaryAsync(token)).Configured; }
-        catch (SmtpSettingsUnreadableException) { return false; }
-    }
 
     private async Task<HomeCard?> ServerUpdateAsync(CancellationToken token)
     {

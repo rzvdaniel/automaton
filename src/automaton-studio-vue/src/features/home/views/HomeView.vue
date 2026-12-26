@@ -12,6 +12,8 @@ import { useAuthStore } from '@/features/auth/stores/auth.store'
 import { serverConsoleService } from '@/features/server/services/server-console.service'
 import type { HomeCard, HomePinnedApp } from '../types/home.types'
 import TwoFactorBanner from '../components/TwoFactorBanner.vue'
+import SetupGuidePanel from '../components/SetupGuidePanel.vue'
+import { useSetupGuide } from '../composables/useSetupGuide'
 import { useTwoFactorNotice } from '../composables/useTwoFactorNotice'
 import HomeAppCard from '../components/HomeAppCard.vue'
 import { appsService } from '@/features/apps/services/apps.service'
@@ -26,6 +28,7 @@ const store = useHomeStore()
 const auth = useAuthStore()
 const toast = useToast()
 const twoFactor = useTwoFactorNotice()
+const setupGuide = useSetupGuide()
 
 const COLLAPSED_STORAGE_KEY = 'automaton.home.collapsedCards'
 function readCollapsed(): Set<string> {
@@ -61,7 +64,8 @@ function toggleCollapseAll() {
 }
 
 const isAdmin = computed(() => auth.user?.roles?.includes('SysAdmin') === true)
-const empty = computed(() => store.pinned.length === 0 && store.needsYou.length === 0 && !twoFactor.shown.value && store.notifications.length === 0)
+const showTwoFactorCard = computed(() => twoFactor.shown.value && !isAdmin.value)
+const empty = computed(() => store.pinned.length === 0 && store.needsYou.length === 0 && !showTwoFactorCard.value && store.notifications.length === 0 && !setupGuide.shown.value)
 
 const permissions = usePermissionRequests()
 const visibleRequests = computed(() => permissions.requests.value.slice(0, 3))
@@ -79,6 +83,7 @@ async function loadApprovalWaits() {
   needsApproval.value = Object.fromEntries(results)
 }
 onMounted(async () => {
+  void setupGuide.load()
   await store.load()
   void loadApprovalWaits()
   // The card names each request; it needs the list only when the server says some wait.
@@ -406,6 +411,8 @@ onBeforeUnmount(() => {
     </Message>
 
     <template v-else>
+      <SetupGuidePanel v-if="isAdmin" />
+
       <section v-if="store.notifications.length > 0" aria-labelledby="notifications-title" data-testid="notifications">
         <h2 id="notifications-title" class="home-section">Notifications</h2>
         <div class="home-cards">
@@ -437,10 +444,10 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
-      <section v-if="store.needsYou.length > 0 || twoFactor.shown.value" aria-labelledby="needs-you-title" data-testid="needs-you">
+      <section v-if="store.needsYou.length > 0 || showTwoFactorCard" aria-labelledby="needs-you-title" data-testid="needs-you">
         <h2 id="needs-you-title" class="home-section">Needs you</h2>
         <div class="home-cards">
-          <TwoFactorBanner v-if="twoFactor.shown.value" :is-admin="twoFactor.isAdmin.value" @dismiss="twoFactor.dismiss" />
+          <TwoFactorBanner v-if="showTwoFactorCard" :is-admin="twoFactor.isAdmin.value" @dismiss="twoFactor.dismiss" />
           <article v-for="card in store.needsYou" :key="card.key" class="need" :data-testid="`need-${card.kind}`">
             <div class="need__text">
               <p class="need__title">{{ isInstalled(card) ? installedTitle(card) : card.title }}</p>

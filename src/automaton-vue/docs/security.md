@@ -48,7 +48,7 @@ Studio signs you out after 4 days without use. A private app you open stays sign
 
 ## Two-factor sign-in
 
-While two-factor is off, Home shows a banner that suggests it. **Set up** opens that section; **Dismiss** hides the banner in this browser for that person.
+While two-factor is off, Home shows a banner that suggests it. **Set up** opens that section; **Dismiss** hides the banner in this browser for that person. A system administrator sees it instead as a step of the setup guide on Home, which stays until two-factor is on.
 
 Each person can turn on two-factor sign-in under **Settings → Account → Two-factor**. Scan the QR code with an authenticator app (or type the key), enter the first code, and save the ten recovery codes shown once (click the card to copy them all, or press **Download**); tick **I saved them** to finish. After that, sign-in asks for a code after the password. The code box is already focused, and typing or pasting six digits submits them without a click (also when turning two-factor on); recovery codes, turning it off and new recovery codes use the button. **Use a recovery code** switches the field; each recovery code works once. After several wrong codes the screen asks you to wait a moment, and a recovery code still works. Turning two-factor off or getting new recovery codes asks for a current code. If both the phone and the codes are lost, see [I lost my phone and my recovery codes](when-something-goes-wrong.md#i-lost-my-phone-and-my-recovery-codes).
 

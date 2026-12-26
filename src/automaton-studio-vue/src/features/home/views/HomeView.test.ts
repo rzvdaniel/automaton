@@ -23,6 +23,9 @@ vi.mock('@/features/admin/services/adminAppsService', () => ({ adminAppsService:
 const twoFactor = vi.hoisted(() => ({ twoFactorEnabled: vi.fn(), getStoredAccessToken: vi.fn().mockReturnValue(null) }))
 vi.mock('@/features/auth/services/auth.service', () => ({ authService: twoFactor }))
 
+const guideService = vi.hoisted(() => ({ get: vi.fn(), setHidden: vi.fn(), setNotNeeded: vi.fn() }))
+vi.mock('../services/setup-guide.service', () => ({ setupGuideService: guideService }))
+
 const notifications = vi.hoisted(() => ({ list: vi.fn(), acknowledge: vi.fn() }))
 vi.mock('../services/notifications.service', () => ({ notificationsService: notifications }))
 
@@ -46,6 +49,7 @@ describe('HomeView', () => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
     notifications.list.mockResolvedValue([])
+    guideService.get.mockResolvedValue({ steps: [], doneCount: 6, total: 6, hidden: true, finished: true })
     twoFactor.twoFactorEnabled.mockResolvedValue(true)
     localStorage.clear()
   })
@@ -60,6 +64,28 @@ describe('HomeView', () => {
     await wrapper.get('[data-testid="two-factor-banner-dismiss"]').trigger('click')
     expect(wrapper.find('[data-testid="two-factor-banner"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="needs-you"]').exists()).toBe(false)
+  })
+
+  it('shows the setup panel to a system administrator instead of the two-factor card, and nothing to a member', async () => {
+    twoFactor.twoFactorEnabled.mockResolvedValue(false)
+    guideService.get.mockResolvedValue({
+      steps: ['a', 'b', 'c', 'd', 'e', 'f'].map((id, i) => ({ id, title: `Step ${id}`, detail: 'why', state: i === 0 ? 'done' : 'open', canSkip: i > 1, actionLabel: 'Go', actionPath: '/x' })),
+      doneCount: 1, total: 6, hidden: false, finished: false,
+    })
+    service.get.mockResolvedValue({ needsYou: [], pinned: [] })
+    const admin = mountHome(['SysAdmin'])
+    await flushPromises()
+    expect(admin.find('[data-testid="setup-panel"]').exists()).toBe(true)
+    expect(admin.find('[data-testid="two-factor-banner"]').exists()).toBe(false)
+    expect(admin.find('[data-testid="need-no-smtp"]').exists()).toBe(false)
+    admin.unmount()
+
+    guideService.get.mockClear()
+    const member = mountHome()
+    await flushPromises()
+    expect(member.find('[data-testid="setup-guide"]').exists()).toBe(false)
+    expect(member.find('[data-testid="two-factor-banner"]').exists()).toBe(true)
+    expect(guideService.get).not.toHaveBeenCalled()
   })
 
   it('puts the two-factor card before the other Needs-you cards', async () => {
