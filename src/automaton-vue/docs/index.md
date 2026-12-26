@@ -27,6 +27,7 @@ Claude can also connect to your server over MCP, from Claude Code or from Claude
 |---|---|
 | Know if it fits you | [What is Automaton](./what-is-automaton) |
 | Get a server running | [Install Automaton](./install) with the one-command installer (or [let a coding agent do it](./work-with-ai)) |
+| Secure the new server, set up email and add people | [First steps](./first-steps) |
 | Build your first app | [Build an app](./build-an-app) (or [work with AI](./work-with-ai)) |
 | Find your way in Studio | [A tour of Studio](./studio-tour) |
 | Fix something | [When something goes wrong](./when-something-goes-wrong) |

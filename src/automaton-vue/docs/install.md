@@ -84,11 +84,7 @@ It waits up to five minutes and prints the Runner ID when it connects. Another m
 automaton runners
 ```
 
-`main` should be `connected`. Open `https://studio.example.com`, sign in and open **Runners**: `main` shows as online. You are done.
-
-## Set up email
-
-A fresh server cannot send email, so invitations and password resets reach nobody until you set it up. Sign in as a system administrator, open **Settings → Email**, enter the SMTP host, port, TLS setting, account, password and sender from your mail provider, then select **Save SMTP settings**, **Check connection** and **Send test email** to a real address.
+`main` should be `connected`. Open `https://studio.example.com`, sign in and open **Runners**: `main` shows as online. You are done. Next: [First steps](./first-steps) (save the backup key, turn on two-factor, set up [email](./email), invite people).
 
 ## Update the server and Runners
 
@@ -172,6 +168,7 @@ The report lists work in flight; wait for it or pass `--discard-in-flight`. The 
 
 ## Next
 
+- Secure the server and add people: [First steps](./first-steps).
 - Build your first app: [Work with AI](./work-with-ai).
 - Something failed: [When something goes wrong](./when-something-goes-wrong).
 - Reference: [Back up and restore](./backup-restore) and [Security overview](./security). Found a security problem? Report it privately through the [security policy](https://github.com/rzvdaniel/automaton/security/policy).

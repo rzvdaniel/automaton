@@ -47,6 +47,8 @@ export default defineConfig({
         items: [
           { text: 'What is Automaton', link: '/what-is-automaton' },
           { text: 'Install Automaton', link: '/install' },
+          { text: 'First steps', link: '/first-steps' },
+          { text: 'Set up email', link: '/email' },
           { text: 'A tour of Studio', link: '/studio-tour' },
           { text: 'Build an app', link: '/build-an-app' },
           { text: 'CLI recipes', link: '/cli' },
