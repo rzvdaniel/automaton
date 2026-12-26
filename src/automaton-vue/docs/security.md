@@ -56,7 +56,7 @@ Each person can turn on two-factor sign-in under **Settings → Account → Two-
 
 Company sign-in lets people sign in with their Microsoft or Google work account. It is off until a system administrator sets it up under **Settings → Company sign-in**. It never creates accounts: an administrator still invites each person, and the person signs in with the work account that has the same email address.
 
-Setup has the same steps for both providers. The settings page shows two redirect addresses on your API address: one for sign-in and one for the test. Register both with the provider, enter the values in Studio, and press **Test**; the settings only start working once a real sign-in at the provider has passed.
+Setup is similar for both providers. The settings page shows two redirect addresses on your API address: one for sign-in and one for the test. Register both with the provider, enter the values in Studio, and press **Test**; the settings only start working once a real sign-in at the provider has passed.
 
 ### Microsoft
 
@@ -68,9 +68,7 @@ Setup has the same steps for both providers. The settings page shows two redirec
 
 ### Google
 
-1. In the Google Cloud console open **APIs & Services → Credentials → Create credentials → OAuth client ID** and choose **Web application**.
-2. Add the two redirect addresses from the settings page as **Authorized redirect URIs**.
-3. In Studio choose Google and enter your Google Workspace domain, the client ID and the client secret. Only accounts of that domain can sign in.
+Follow the [step-by-step guide for company sign-in with Google](company-sign-in.md).
 
 ### What it does and does not cover
 

@@ -59,6 +59,7 @@ export default defineConfig({
         items: [
           { text: 'Back up and restore', link: '/backup-restore' },
           { text: 'Security overview', link: '/security' },
+          { text: 'Company sign-in with Google', link: '/company-sign-in' },
         ],
       },
     ],
