@@ -45,4 +45,31 @@ public sealed class RunnerLogSinkSyncTests
         Environment.SetEnvironmentVariable(Variable, "not an address");
         Assert.That(RunnerLogSinkSync.Reports(registry.Snapshot()), Is.Empty);
     }
+
+    [Test]
+    public void On_app_networks_runtimes_are_reported_through_the_gateway_and_otherwise_by_address()
+    {
+        var names = new[] { AppNetworkService.SettingName, RunnerGatewayAccess.SecretEnvironmentVariable };
+        var before = names.Select(Environment.GetEnvironmentVariable).ToArray();
+        var inContainer = AppNetworkService.InContainer;
+        try
+        {
+            Environment.SetEnvironmentVariable(Variable, "172.19.0.1");
+            AppNetworkService.InContainer = () => true;
+            Environment.SetEnvironmentVariable(RunnerGatewayAccess.SecretEnvironmentVariable, "a-gateway-secret-of-length");
+            var registry = new RunnerRuntimeRegistry();
+            registry.Register(Guid.NewGuid(), Guid.NewGuid(), 8080, "app-0123");
+
+            Environment.SetEnvironmentVariable(AppNetworkService.SettingName, "true");
+            Assert.That(RunnerLogSinkSync.Reports(registry.Snapshot()).Select(r => r.Address), Is.EqualTo(new[] { Automaton.Core.Models.LogSinkRuntimeReport.ViaGateway }));
+
+            Environment.SetEnvironmentVariable(AppNetworkService.SettingName, null);
+            Assert.That(RunnerLogSinkSync.Reports(registry.Snapshot()), Is.Empty, "off: a networked runtime has no machine address, as before");
+        }
+        finally
+        {
+            AppNetworkService.InContainer = inContainer;
+            for (var i = 0; i < names.Length; i++) Environment.SetEnvironmentVariable(names[i], before[i]);
+        }
+    }
 }

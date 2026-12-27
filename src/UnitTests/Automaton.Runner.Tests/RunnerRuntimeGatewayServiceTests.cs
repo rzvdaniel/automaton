@@ -53,6 +53,52 @@ public sealed class RunnerRuntimeGatewayServiceTests
         Assert.That(handler.Request?.RequestUri?.Port, Is.EqualTo(18_321));
     }
 
+    private const string GatewaySecret = "gateway-secret-for-the-log-route";
+
+    [Test, NonParallelizable]
+    public async Task Log_route_delivers_only_posts_with_the_secret_to_the_chosen_app_and_is_refused_otherwise()
+    {
+        var (appId, targetId) = (Guid.NewGuid(), Guid.NewGuid());
+        var handler = new CapturingHandler();
+        var previous = Environment.GetEnvironmentVariable(RunnerGatewayAccess.SecretEnvironmentVariable);
+        Environment.SetEnvironmentVariable(RunnerGatewayAccess.SecretEnvironmentVariable, GatewaySecret);
+        await using var gateway = await StartGatewayAsync(appId, targetId, handler, "172.30.0.1", "automaton-app-logs");
+        try
+        {
+            RunnerLogRoute.Choose(appId, targetId);
+            var path = $"/logs/{appId:D}/targets/{targetId:D}{RunnerLogRoute.RuntimePath}";
+            using var client = new HttpClient();
+
+            async Task<HttpStatusCode> Send(HttpMethod method, string route, string? secret)
+            {
+                handler.Reset();
+                using var request = new HttpRequestMessage(method, gateway.GetRoot(route)) { Content = new StringContent("records") };
+                if (secret is not null) request.Headers.Add(RunnerGatewayAccess.SecretHeader, secret);
+                using var response = await client.SendAsync(request);
+                return response.StatusCode;
+            }
+
+            Assert.That(await Send(HttpMethod.Post, path, GatewaySecret), Is.EqualTo(HttpStatusCode.OK), "the API, Worker and Runner all send this way");
+            Assert.That(handler.Request?.RequestUri?.Host, Is.EqualTo("automaton-app-logs"));
+            Assert.That(handler.Request?.RequestUri?.AbsolutePath, Is.EqualTo(RunnerLogRoute.RuntimePath));
+            Assert.That(handler.Request!.Headers.Contains(RunnerGatewayAccess.SecretHeader), Is.False, "the app never sees the secret");
+
+            Assert.That(await Send(HttpMethod.Post, path, null), Is.EqualTo(HttpStatusCode.Forbidden), "without the secret");
+            Assert.That(await Send(HttpMethod.Post, path, "wrong-secret-wrong-secret"), Is.EqualTo(HttpStatusCode.Forbidden), "wrong secret");
+            Assert.That(await Send(HttpMethod.Post, $"/logs/{appId:D}/targets/{targetId:D}/admin", GatewaySecret), Is.EqualTo(HttpStatusCode.NotFound), "another path");
+            Assert.That(await Send(HttpMethod.Post, $"/logs/{Guid.NewGuid():D}/targets/{targetId:D}{RunnerLogRoute.RuntimePath}", GatewaySecret), Is.EqualTo(HttpStatusCode.NotFound), "another app");
+            Assert.That(await Send(HttpMethod.Get, path, GatewaySecret), Is.EqualTo(HttpStatusCode.MethodNotAllowed), "reading");
+            Assert.That(handler.Request, Is.Null, "nothing refused reached the app");
+            RunnerLogRoute.Clear();
+            Assert.That(await Send(HttpMethod.Post, path, GatewaySecret), Is.EqualTo(HttpStatusCode.NotFound), "no logs app chosen");
+        }
+        finally
+        {
+            RunnerLogRoute.Clear();
+            Environment.SetEnvironmentVariable(RunnerGatewayAccess.SecretEnvironmentVariable, previous);
+        }
+    }
+
     private const string AppServer = """
         import base64,hashlib,http.server,os
         class H(http.server.BaseHTTPRequestHandler):
@@ -344,6 +390,8 @@ public sealed class RunnerRuntimeGatewayServiceTests
         Guid appId,
         Guid targetId) : IAsyncDisposable
     {
+        public Uri GetRoot(string path) => new($"http://127.0.0.1:{port}{path}");
+
         public Uri GetUri(string path) => new(
             $"http://127.0.0.1:{port}/apps/{appId:D}/targets/{targetId:D}{path}");
 
@@ -360,6 +408,7 @@ public sealed class RunnerRuntimeGatewayServiceTests
     private sealed class CapturingHandler : HttpMessageHandler
     {
         public HttpRequestMessage? Request { get; private set; }
+        public void Reset() => Request = null;
         public string? Body { get; private set; }
         public Func<HttpRequestMessage, Task<HttpResponseMessage>> ResponseFactory { get; init; }
             = _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
