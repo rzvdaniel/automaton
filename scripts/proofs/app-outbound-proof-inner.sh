@@ -1,5 +1,4 @@
 #!/bin/bash
-# Runs inside the throwaway container of app-outbound-proof.sh (#2700): everything it changes is inside that container.
 set -u
 P=/proof; T="python3 $P/app-outbound-tools.py"; IMG=curlimages/curl
 : > $P/lookups.log; : > $P/ct-events.log

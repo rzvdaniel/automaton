@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# Proof for #2700 (part of #2693): which outside addresses an app contacts, and what a name allow list stops.
-# Everything runs in a throwaway privileged Docker-in-Docker container with its own daemon, networks and firewall; the host's
-# containers, networks and firewall are not touched. Needs outbound internet (example.com, example.org, 1.1.1.1).
+# Proof for #2700: runs in a throwaway Docker-in-Docker container; the host is untouched. Needs outbound internet.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 command -v docker >/dev/null && docker info >/dev/null 2>&1 || { echo 'needs Docker to start the throwaway container'; exit 2; }
