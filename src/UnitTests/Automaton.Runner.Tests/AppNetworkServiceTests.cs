@@ -269,6 +269,8 @@ public sealed class AppNetworkServiceTests
             var otherIp = (await Docker("inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", apps[1].Name)).Output.Split(' ', StringSplitOptions.RemoveEmptyEntries)[0];
             Assert.That((await Docker("exec", apps[0].Name, "wget", "-q", "-O-", "-T", "3", $"http://{apps[1].Name}:8080/")).Success, Is.False, "by name");
             Assert.That((await Docker("exec", apps[0].Name, "wget", "-q", "-O-", "-T", "3", $"http://{otherIp}:8080/")).Success, Is.False, "by address");
+            Assert.That((await Docker("exec", apps[0].Name, "wget", "-q", "-O-", "-T", "10", "http://example.com/")).Success, "outbound internet from an app");
+
         }
         finally
         {
