@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Before the PR opens: run the checks CI would run for the changed paths, and the merge gate's proof row on the PR draft.
-# Usage: scripts/ci/pre-pr-check.sh [--base <ref>] [--body <pr-body-file>] [--changed <file-of-paths>]
+# Before the PR opens: the merge gate's rows on the PR draft's text. Starts no tests: CI runs the full sets (#2689).
+# Usage: scripts/ci/pre-pr-check.sh --body <pr-body-file> [--base <ref>] [--changed <file-of-paths>]
 set -uo pipefail
 
 root=$(git rev-parse --show-toplevel)
@@ -15,90 +15,22 @@ while [ $# -gt 0 ]; do
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
-cd "$root"
-workflow=${PRE_PR_WORKFLOW:-.github/workflows/tests.yml}
-
+[ -s "$body" ] || { echo "name the PR description file: --body <file>" >&2; exit 2; }
 if [ -n "$changed_file" ]; then
   changed=$(cat "$changed_file")
 else
-  changed=$( { git diff --name-only "$base"...HEAD; git diff --name-only HEAD; git ls-files --others --exclude-standard; } | sort -u)
+  changed=$( { git -C "$root" diff --name-only "$base"...HEAD; git -C "$root" diff --name-only HEAD; git -C "$root" ls-files --others --exclude-standard; } | sort -u)
 fi
 
-failed=0
-fail() { echo "FAIL  $1"; failed=1; }
-
-if grep -Eq '^(docker/|scripts/|\.github/workflows/)' <<<"$changed"; then
-  echo "== Migration script tests (steps of the 'scripts' jobs in $workflow)"
-  steps=$(python3 - "$workflow" <<'PY'
-import re, sys
-lines = open(sys.argv[1]).read().splitlines()
-in_job = False
-i = 0
-while i < len(lines):
-    line = lines[i]
-    if re.match(r"^  \S", line):
-        in_job = re.match(r"^  scripts(-2)?:\s*$", line) is not None
-    elif in_job:
-        m = re.match(r"^\s+- run:\s*(.*)$", line)
-        if m:
-            cmd = m.group(1).strip()
-            if cmd in ("|", ">", "|-"):
-                block = []
-                i += 1
-                while i < len(lines) and re.match(r"^\s{10,}\S", lines[i]):
-                    block.append(lines[i].strip())
-                    i += 1
-                i -= 1
-                for part in block:
-                    print(part)
-            elif cmd:
-                print(cmd)
-    i += 1
-PY
-)
-  while IFS= read -r step; do
-    [ -n "$step" ] || continue
-    case "$step" in
-      *apt-get*) continue ;;
-      *pre-pr-check-test*) continue ;;
-    esac
-    if [[ "$step" == sudo* ]] && ! sudo -n true 2>/dev/null; then
-      echo "SKIP  $step (needs passwordless sudo; CI runs it)"
-      continue
-    fi
-    if bash -c "$step" >/tmp/pre-pr-step.$$ 2>&1; then
-      echo "PASS  $step"
-    else
-      tail -n 20 /tmp/pre-pr-step.$$
-      fail "$step"
-    fi
-  done <<<"$steps"
-  rm -f /tmp/pre-pr-step.$$
-fi
-
-if grep -Eq '^src/Automaton\.(Runner|Api)/' <<<"$changed"; then
-  for project in Runner Api; do
-    grep -q "^src/Automaton\.$project/" <<<"$changed" || continue
-    echo "== dotnet test Automaton.$project.Tests"
-    dotnet test "src/UnitTests/Automaton.$project.Tests" -p:WarningsAsErrors='nullable%3BNU1902%3BNU1903%3BNU1904' >/dev/null 2>&1 \
-      && echo "PASS  Automaton.$project.Tests" || fail "Automaton.$project.Tests"
-  done
-fi
-
-if [ -n "$body" ]; then
-  echo "== merge gate proof row on the PR draft"
-  CHANGED="$changed" python3 - "$root/.agents/tools/merge-gate.py" "$body" <<'PY' || failed=1
+CHANGED="$changed" python3 - "$root/.agents/tools/merge-gate.py" "$body" <<'PY'
 import importlib.util, os, sys
 spec = importlib.util.spec_from_file_location("merge_gate", sys.argv[1])
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
 pr = {"paths": [p for p in os.environ["CHANGED"].splitlines() if p], "author": {}}
-row = gate.proof_row(pr, open(sys.argv[2]).read())
-if row is None:
-    print("PASS  proof: the changed areas need no proof")
-else:
+body = open(sys.argv[2], encoding="utf-8").read()
+rows = [gate.description_row(pr, body), gate.proof_row(pr, body) or ("PASS", "proof", "the changed areas need no proof")]
+for row in rows:
     print(f"{row[0]}  {row[1]}: {row[2]}")
-    sys.exit(1 if row[0] == "FAIL" else 0)
+sys.exit(any(row[0] == "FAIL" for row in rows))
 PY
-fi
-exit "$failed"
