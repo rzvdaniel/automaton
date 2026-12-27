@@ -165,6 +165,31 @@ public class RateLimitingPipelineTests
     }
 
     [Test]
+    public async Task GlobalRateLimiter_DoesNotCountASignedInUserAgainstTheVisitorsOfTheSameAddress()
+    {
+        using var host = await CreateHostAsync(configureOptions: options =>
+        {
+            options.GlobalAnonymous = new RateLimitPolicyOptions(1, 60);
+            options.GlobalAuthenticated = new RateLimitPolicyOptions(3, 60);
+        });
+        var visitor = host.GetTestClient();
+        var user = host.GetTestClient();
+        user.DefaultRequestHeaders.Add("X-Test-User", "user-1");
+
+        await visitor.GetAsync("/test-auth/global-anonymous");
+        var blockedVisitor = await visitor.GetAsync("/test-auth/global-anonymous");
+        var userStatuses = new List<HttpStatusCode>();
+        for (var i = 0; i < 4; i++)
+        {
+            userStatuses.Add((await user.GetAsync("/test-auth/global-authenticated")).StatusCode);
+        }
+
+        Assert.That(blockedVisitor.StatusCode, Is.EqualTo(HttpStatusCode.TooManyRequests));
+        Assert.That(userStatuses.Take(3), Has.All.EqualTo(HttpStatusCode.OK));
+        Assert.That(userStatuses[3], Is.EqualTo(HttpStatusCode.TooManyRequests));
+    }
+
+    [Test]
     public async Task LoginRateLimiter_Returns429AfterFifthRequest()
     {
         using var host = await CreateHostAsync();
@@ -400,9 +425,8 @@ public class RateLimitingPipelineTests
 
     private static void ConfigurePipeline(IApplicationBuilder app)
     {
-        app.UseAuthentication();
         app.UseRouting();
-        app.UseRateLimiter();
+        app.UseAuthenticationAndRateLimiter();
         app.UseAuthorization();
         app.UseEndpoints(endpoints => endpoints.MapControllers());
     }

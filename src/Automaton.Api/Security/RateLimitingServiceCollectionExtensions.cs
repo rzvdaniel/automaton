@@ -40,6 +40,10 @@ public static class RateLimitingServiceCollectionExtensions
         AddApplicationPolicies(options, configuredOptions);
     }
 
+    /// <summary>Authentication comes first: the global limiter counts a signed-in person by user and everyone else by address.</summary>
+    internal static IApplicationBuilder UseAuthenticationAndRateLimiter(this IApplicationBuilder app)
+        => app.UseAuthentication().UseRateLimiter();
+
     private static PartitionedRateLimiter<HttpContext> CreateGlobalLimiter(RateLimitingOptions options)
         => PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
         {
