@@ -716,6 +716,27 @@ listed_safety_backups() { # listed_safety_backups INSTALL_DIR: the names backup.
 }
 # safety-backup:end
 
+network_apps_check() {
+    local apps a_id b_id
+    remote 'export PATH="$HOME/.local/bin:$PATH"; rm -rf /root/hello-b && mkdir /root/hello-b && cd /root/hello-b && automaton new "CI Hello B '"$1"'" --template static && automaton validate && automaton deploy --non-interactive' >/dev/null || return 1
+    apps=$(remote 'export PATH="$HOME/.local/bin:$PATH"; automaton apps --json')
+    a_id=$(jq -r '[.apps[] | select(((.name // .Name) | startswith("CI Hello ")) and ((.name // .Name) | startswith("CI Hello B") | not))][0] | (.id // .Id) // empty' <<< "$apps")
+    b_id=$(app_id_by_name "CI Hello B $1" "$apps")
+    [[ -n "$a_id" && -n "$b_id" ]] || { echo 'the two deployed apps are not listed'; return 1; }
+    remote "bash -s -- $a_id $b_id" < "$(dirname "${BASH_SOURCE[0]}")/app-network-check.sh" || return 1
+    remote 'bash -s' <<'REMOTE'
+v=$(docker ps -q --filter name=victorialogs | head -n1)
+[ -n "$v" ] || { echo 'FAIL: no logs app (VictoriaLogs) is running'; exit 1; }
+docker inspect -f '{{range $k,$_ := .NetworkSettings.Networks}}{{$k}} {{end}}' "$v" | grep -q 'automaton-app-' || { echo 'FAIL: the logs app is not on its own network'; exit 1; }
+for svc in automaton-api automaton-worker automaton-runner; do
+    for i in $(seq 1 24); do
+        n=$(docker exec "$v" wget -q -T 5 -O- --post-data="query=_time:15m service.name:$svc | stats count() c" http://127.0.0.1:9428/select/logsql/query 2>/dev/null | grep -o '"c":"[0-9]*"' | grep -o '[0-9]*' | head -n1)
+        [ "${n:-0}" -gt 0 ] && break; sleep 5
+    done
+    [ "${n:-0}" -gt 0 ] && echo "PASS: the logs app received $n lines from $svc" || { echo "FAIL: the logs app received no lines from $svc"; exit 1; }
+done
+REMOTE
+}
 checks() { # checks LABEL [SMOKE_LABEL]
     step "Checks ($1)"
     local smoke_label="${2:-}"
@@ -868,10 +889,9 @@ REMOTE
             || fail "$1: API role-boundary and catalog checks failed (see the lines above)"
         summary "- $1: API role-boundary and catalog checks passed"
     fi
-    step "App network separation ($1)"
-    remote 'bash -s' < "$(dirname "${BASH_SOURCE[0]}")/app-network-check.sh" \
-        || fail "$1: app network separation check failed (see the lines above)"
-    summary "- $1: apps are on their own networks, apart from each other and the Runner's port 8001"
+    step "App network separation and logs app ($1)"
+    network_apps_check "$1" || fail "$1: app network separation or logs check failed (see the lines above)"
+    summary "- $1: two deployed apps are apart from each other and the Runner's port 8001; the logs app got lines from the API, Worker and Runner"
     echo "Checks passed ($1)"
 }
 
