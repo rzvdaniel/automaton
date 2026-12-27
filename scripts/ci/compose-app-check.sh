@@ -20,7 +20,7 @@ fail() {
     echo "-- server log lines about the app" >&2
     grep -iE 'compose|runner|deploy|restart|network' "$work/api.log" | tail -n 40 | sed -E 's/(key|token|password|secret)[=:" ]+[^ ",]+/\1=***/Ig' >&2 || true
     echo "-- Runner log lines about the app" >&2
-    docker logs --tail 400 "$runner_name" 2>&1 | grep -iE 'compose|deploy|restart|network|warn|fail' | tail -n 40 | sed -E 's/(key|token|password|secret)[=:" ]+[^ ",]+/\1=***/Ig' >&2 || true
+    docker logs --tail 400 "$runner_name" 2>&1 | tail -n 40 | sed -E 's/(key|token|password|secret)[=:" ]+[^ ",]+/\1=***/Ig' >&2 || true
     exit 1
 }
 cleanup() {
@@ -72,8 +72,10 @@ for _ in $(seq 1 30); do
     [[ -n "$enrollment" ]] && break; sleep 1
 done
 [[ -n "$enrollment" ]] || fail 'the server gave no Runner enrollment token'
+env_of() { grep -o "$1='[^']*'" "$work/install.out" | head -n1 | sed "s/.*='//; s/'$//" || true; }
+installation="$(env_of AUTOMATON_RUNNER_INSTALLATION_ID)"; purpose="$(env_of AUTOMATON_RUNNER_PURPOSE)"; profile="$(env_of AUTOMATON_RUNNER_APPLICATION_PROFILE)"
 docker run -d --name "$runner_name" --network host -v /var/run/docker.sock:/var/run/docker.sock -v "$work/ws:/automaton/workspace" \
-    -e AUTOMATON_SERVER_URL="$api_url" -e AUTOMATON_ENROLLMENT_TOKEN="$enrollment" -e AUTOMATON_RUNNER_NAME=compose-check \
+    -e AUTOMATON_SERVER_URL="$api_url" -e AUTOMATON_ENROLLMENT_TOKEN="$enrollment" -e AUTOMATON_RUNNER_INSTALLATION_ID="$installation" -e AUTOMATON_RUNNER_PURPOSE="$purpose" -e AUTOMATON_RUNNER_APPLICATION_PROFILE="$profile" -e AUTOMATON_RUNNER_CAPABILITIES=ApplicationHosting,WorkflowExecution,ManagedContainerExecution -e AUTOMATON_RUNNER_NAME=compose-check \
     -e AUTOMATON_WORKSPACE_ROOT=/automaton/workspace -e AUTOMATON_HOST_WORKSPACE_ROOT="$work/ws" -e DOTNET_ENVIRONMENT=Development \
     compose-check-runner /app/docker-entrypoint.sh >/dev/null
 for _ in $(seq 1 60); do "$cli" runners | grep -qw connected && break; sleep 3; done
