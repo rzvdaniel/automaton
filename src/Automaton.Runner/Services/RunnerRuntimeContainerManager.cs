@@ -383,6 +383,50 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         }
     }
 
+    private readonly HashSet<DeploymentRuntimeKey> notMoved = [];
+    private int moving;
+
+    /// <summary>
+    /// Moves one app that an older Runner started on Docker's default network to its own network, by the normal restart:
+    /// the old container keeps serving until the new one is healthy and comes back when it is not. Paused apps have no
+    /// container and are made on their network when they start. An app that failed is not tried again until the Runner restarts.
+    /// </summary>
+    public async Task<bool> MoveNextToAppNetworkAsync(bool networksActive, CancellationToken cancellationToken)
+    {
+        if (!networksActive || Interlocked.Exchange(ref moving, 1) == 1) return false;
+        try
+        {
+            DeploymentRuntimeKey? next = null;
+            lock (gate)
+                foreach (var registration in registry.Snapshot().Where(r => r.Host is null))
+                {
+                    var key = new DeploymentRuntimeKey(registration.AppId, registration.DeploymentTargetId);
+                    if (active.ContainsKey(key) && !notMoved.Contains(key)) { next = key; break; }
+                }
+            if (next is not { } app) return false;
+            try
+            {
+                if (!await RestartAsync(app.AppId, app.DeploymentTargetId, cancellationToken, replaceCompose: true))
+                    return Failed(app, "the app is not ready to be replaced");
+                lock (gate) if (registry.TryGet(app.AppId, app.DeploymentTargetId, out var moved) && moved.Host is null) notMoved.Add(app);
+                return true;
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                logger.LogWarning(ex, "Could not move {AppId}/{TargetId} to its own network.", app.AppId, app.DeploymentTargetId);
+                return Failed(app, ex.Message);
+            }
+        }
+        finally { Volatile.Write(ref moving, 0); }
+    }
+
+    private bool Failed(DeploymentRuntimeKey app, string reason)
+    {
+        lock (gate) notMoved.Add(app);
+        registry.MarkFailed(app.AppId, app.DeploymentTargetId, $"Could not move the app to its own network: {reason}");
+        return false;
+    }
+
     /// <summary>The live container only; best effort, because the Runner start-up reconcile is the backup.</summary>
     private async Task EnableAutoRestartAsync(Guid appId, Guid targetId, string containerId)
     {
