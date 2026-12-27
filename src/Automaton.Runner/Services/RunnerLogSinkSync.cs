@@ -21,7 +21,7 @@ internal sealed class RunnerLogSinkSync(RunnerRuntimeRegistry? registry, ILogger
         {
             var reports = Reports(registry.Snapshot());
             var assignment = await hub.InvokeAsync<LogSinkAssignment?>("SyncLogSink", reports, cancellationToken);
-            Apply(assignment);
+            Apply(assignment, registry.Snapshot());
             lastFailure = null;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -42,17 +42,19 @@ internal sealed class RunnerLogSinkSync(RunnerRuntimeRegistry? registry, ILogger
         }
     }
 
-    private static void Apply(LogSinkAssignment? assignment)
+    internal static bool Apply(LogSinkAssignment? assignment, IReadOnlyList<RunnerRuntimeRegistration> hosted)
     {
-        if (assignment is null || !AppNetworkService.Active)
+        var local = assignment is not null && hosted.Any(runtime => runtime.AppId == assignment.AppId && runtime.DeploymentTargetId == assignment.DeploymentTargetId);
+        if (assignment is null || !AppNetworkService.Active || !local)
         {
             RunnerLogRoute.Clear();
             LogForwarding.SetAddress(assignment?.Address);
-            return;
+            return false;
         }
 
         RunnerLogRoute.Choose(assignment.AppId, assignment.DeploymentTargetId);
         LogForwarding.SetAddress(RunnerLogRoute.LocalAddress(assignment.AppId, assignment.DeploymentTargetId), RunnerGatewayAccess.Secret);
+        return true;
     }
 
     internal static LogSinkRuntimeReport[] Reports(IReadOnlyList<RunnerRuntimeRegistration> runtimes)

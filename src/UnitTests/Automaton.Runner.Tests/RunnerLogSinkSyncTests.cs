@@ -72,4 +72,32 @@ public sealed class RunnerLogSinkSyncTests
             for (var i = 0; i < names.Length; i++) Environment.SetEnvironmentVariable(names[i], before[i]);
         }
     }
+
+    [Test]
+    public void An_assignment_for_an_app_this_runner_does_not_host_ships_to_the_assignment_address()
+    {
+        var names = new[] { AppNetworkService.SettingName, RunnerGatewayAccess.SecretEnvironmentVariable };
+        var before = names.Select(Environment.GetEnvironmentVariable).ToArray();
+        var inContainer = AppNetworkService.InContainer;
+        try
+        {
+            AppNetworkService.InContainer = () => true;
+            Environment.SetEnvironmentVariable(AppNetworkService.SettingName, "true");
+            Environment.SetEnvironmentVariable(RunnerGatewayAccess.SecretEnvironmentVariable, "a-gateway-secret-of-length");
+            var registry = new RunnerRuntimeRegistry();
+            var (app, target) = (Guid.NewGuid(), Guid.NewGuid());
+            registry.Register(app, target, 8080, "app-0123");
+            var other = new Automaton.Core.Models.LogSinkAssignment(Guid.NewGuid(), Guid.NewGuid(), "http://10.0.0.9:4318");
+
+            Assert.That(RunnerLogSinkSync.Apply(other, registry.Snapshot()), Is.False);
+            Assert.That(RunnerLogSinkSync.Apply(new Automaton.Core.Models.LogSinkAssignment(app, target, "http://10.0.0.9:4318"), registry.Snapshot()), Is.True);
+        }
+        finally
+        {
+            AppNetworkService.InContainer = inContainer;
+            for (var i = 0; i < names.Length; i++) Environment.SetEnvironmentVariable(names[i], before[i]);
+            RunnerLogRoute.Clear();
+            Automaton.Core.Logs.LogForwarding.SetAddress(null);
+        }
+    }
 }
