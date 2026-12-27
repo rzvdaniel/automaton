@@ -7,7 +7,8 @@ namespace Automaton.Runner.Console.Services;
 /// <summary>Runs app Actions only through scoped, resource-bounded Docker jobs.</summary>
 internal sealed class HostContainerActionExecutor(
     Func<IReadOnlyList<string>, TimeSpan, CancellationToken, Task<InfrastructureCommandResponse>> execute,
-    RunnerWorkspaceService workspace)
+    RunnerWorkspaceService workspace,
+    AppNetworkService? appNetworks = null)
 {
     private static readonly TimeSpan CleanupTimeout = TimeSpan.FromSeconds(30);
     private const int MaximumInputBytes = 1_048_576;
@@ -80,7 +81,7 @@ internal sealed class HostContainerActionExecutor(
             if (inputDirectory is not null)
                 await WriteExecutionInputAsync(inputDirectory, request.ActionInputJson!, cancellationToken);
             var arguments = request.Operation == HostContainerOperationKinds.ExecuteAction
-                ? CreateExecutionArguments(request, manifest, containerName)
+                ? CreateExecutionArguments(request, manifest, containerName, await FindAppNetworkAsync(request.Scope, cancellationToken))
                 : CreatePreparationArguments(request, manifest, path, containerName);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(operationTimeout);
@@ -112,14 +113,21 @@ internal sealed class HostContainerActionExecutor(
         return new() { Success = true };
     }
 
+    private async Task<string?> FindAppNetworkAsync(HostContainerScope scope, CancellationToken cancellationToken)
+        => appNetworks is not null && AppNetworkService.Active
+            ? await appNetworks.FindAsync(scope.AppId, scope.DeploymentTargetId, cancellationToken)
+            : null;
+
     private List<string> CreateExecutionArguments(
         HostContainerExecutionRequest request,
         AppActionManifest manifest,
-        string containerName)
+        string containerName,
+        string? appNetwork)
     {
         var app = request.Scope.AppId;
         var target = request.Scope.DeploymentTargetId;
         var arguments = NewBoundedContainerArguments(request, containerName);
+        if (appNetwork is not null) arguments[arguments.IndexOf("bridge")] = appNetwork;
         arguments.Add("--mount");
         arguments.Add(VolumeMount(HostContainerResourcePolicy.VolumeName(request.Scope),
             RunnerWorkspaceService.GetAppActionCurrentVolumeSubpath(app, target, request.ActionKey!),

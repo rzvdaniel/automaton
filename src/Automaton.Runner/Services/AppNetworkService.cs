@@ -88,25 +88,44 @@ internal sealed class AppNetworkService(
     }
 
     /// <summary>Returns the app's network name, creating it on a free /28 when it does not exist.</summary>
-    public async Task<string> CreateOrFindAsync(Guid appId, Guid targetId, CancellationToken token)
+    public Task<string> CreateOrFindAsync(Guid appId, Guid targetId, CancellationToken token)
+        => CreateOrFindNamedAsync(NetworkName(appId, targetId), Labels(appId, targetId), token);
+
+    /// <summary>Creates a network of this name on a free /28, or checks that an existing one carries every given label.</summary>
+    public async Task<string> CreateOrFindNamedAsync(string name, IReadOnlyDictionary<string, string> labels, CancellationToken token)
     {
-        var name = NetworkName(appId, targetId);
         await Gate.WaitAsync(token);
         try
         {
             if (await InspectLabelsAsync(name, token) is { } existing)
             {
-                RequireOwned(name, existing, appId, targetId);
+                RequireLabels(name, existing, labels);
                 return name;
             }
             var subnet = await PickSubnetAsync(token);
             var arguments = new List<string> { "docker", "network", "create", "--driver", "bridge", "--subnet", subnet.ToString() };
-            foreach (var label in Labels(appId, targetId)) { arguments.Add("--label"); arguments.Add($"{label.Key}={label.Value}"); }
+            foreach (var label in labels) { arguments.Add("--label"); arguments.Add($"{label.Key}={label.Value}"); }
             arguments.Add(name);
             Require(await executor(arguments, Timeout, token), "create the app network");
             return name;
         }
         finally { Gate.Release(); }
+    }
+
+    /// <summary>The app's network name when it exists and is this app's, otherwise null.</summary>
+    public async Task<string?> FindAsync(Guid appId, Guid targetId, CancellationToken token)
+    {
+        var name = NetworkName(appId, targetId);
+        if (await InspectLabelsAsync(name, token) is not { } labels) return null;
+        RequireOwned(name, labels, appId, targetId);
+        return name;
+    }
+
+    public async Task JoinRunnerToAsync(string network, CancellationToken token)
+    {
+        if (runnerContainer is null) return;
+        var result = await executor(["docker", "network", "connect", network, runnerContainer], Timeout, token);
+        if (!result.Success && !result.Error.Contains("already exists", StringComparison.OrdinalIgnoreCase)) Require(result, "join the app network");
     }
 
     public Task JoinRunnerAsync(Guid appId, Guid targetId, CancellationToken token)
@@ -148,9 +167,12 @@ internal sealed class AppNetworkService(
     }
 
     private static void RequireOwned(string name, IReadOnlyDictionary<string, string> actual, Guid appId, Guid targetId)
+        => RequireLabels(name, actual, Labels(appId, targetId));
+
+    private static void RequireLabels(string name, IReadOnlyDictionary<string, string> actual, IReadOnlyDictionary<string, string> expected)
     {
-        foreach (var expected in Labels(appId, targetId))
-            if (!actual.TryGetValue(expected.Key, out var value) || value != expected.Value)
+        foreach (var label in expected)
+            if (!actual.TryGetValue(label.Key, out var value) || value != label.Value)
                 throw new InvalidOperationException($"Docker network {name} exists but is not this app's Automaton network; refusing to use it.");
     }
 

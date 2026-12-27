@@ -8,7 +8,8 @@ namespace Automaton.Runner.Console.Services;
 
 internal sealed class HostContainerComposeProjectExecutor(
     Func<IReadOnlyList<string>, TimeSpan, CancellationToken, Task<InfrastructureCommandResponse>> executor,
-    ILogger? logger = null)
+    ILogger? logger = null,
+    AppNetworkService? appNetworks = null)
 {
     private static readonly TimeSpan ComposeOperationTimeout = TimeSpan.FromMinutes(15);
 
@@ -67,13 +68,14 @@ internal sealed class HostContainerComposeProjectExecutor(
                 return Failure("compose_granted_volume", "A data volume granted to this app is missing or is not a managed app volume.");
         }
 
+        var networks = await PrepareNetworksAsync(scope, request.CandidateId, cancellationToken);
         var tempDirectory = Directory.CreateTempSubdirectory("automaton-compose-");
         try
         {
             var file = Path.Combine(tempDirectory.FullName, "compose.yaml");
             await File.WriteAllTextAsync(file, JsonSerializer.Serialize(HostContainerComposeDocumentBuilder.Build(
                 compose, resolvedImages, scope, request.CandidateId, hostAddress, limits,
-                request.SharedMemoryMb!.Value, request.DockerLogMaxSizeMb!.Value, request.DockerLogMaxFiles!.Value, request.GrantedMounts)), cancellationToken);
+                request.SharedMemoryMb!.Value, request.DockerLogMaxSizeMb!.Value, request.DockerLogMaxFiles!.Value, request.GrantedMounts, networks)), cancellationToken);
             var up = await executor(
                 ["docker", "compose", "--project-name", project, "--file", file, "up", "--detach", "--pull", "never"],
                 ComposeOperationTimeout, cancellationToken);
@@ -89,6 +91,16 @@ internal sealed class HostContainerComposeProjectExecutor(
         {
             tempDirectory.Delete(recursive: true);
         }
+    }
+
+    private async Task<ComposeNetworks?> PrepareNetworksAsync(HostContainerScope scope, Guid candidateId, CancellationToken cancellationToken)
+    {
+        if (appNetworks is null || !AppNetworkService.Active) return null;
+        var candidate = await appNetworks.CreateOrFindNamedAsync(HostContainerComposeDocumentBuilder.CandidateNetworkName(scope, candidateId),
+            HostContainerComposeDocumentBuilder.CandidateNetworkLabels(scope, candidateId), cancellationToken);
+        var app = await appNetworks.CreateOrFindAsync(scope.AppId, scope.DeploymentTargetId, cancellationToken);
+        await appNetworks.JoinRunnerToAsync(app, cancellationToken);
+        return new ComposeNetworks(candidate, app);
     }
 
     private async Task<HostContainerExecutionResponse?> FindExistingComposeProjectAsync(
@@ -284,6 +296,9 @@ internal sealed class HostContainerComposeProjectExecutor(
         Dictionary<string, string> labels,
         string expectedAddress)
     {
+        if (labels.ContainsKey(HostContainerRuntimeEndpoint.PortLabel))
+            return HostContainerRuntimeEndpoint.ReadNetworkEndpoint(root, id, running, labels, restarting: false) with
+            { ResolvedImage = labels.GetValueOrDefault("com.automaton.resolved-image", string.Empty) };
         var portBindings = root.GetProperty("NetworkSettings").GetProperty("Ports");
         if (portBindings.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
             return new() { Success = true, Exists = true, Running = running, ContainerId = id, Labels = labels };

@@ -92,7 +92,14 @@ public sealed class AppActionExecutionService
         const string name = "AUTOMATON_APP_INTERNAL_URL";
         request.Secrets.Remove(name);
         request.PlainValueNames.Remove(name);
-        if (runtimeRegistry is null || !runtimeRegistry.TryGet(request.AppId, request.DeploymentTargetId, out var runtime) || runtime.Host is not null) return;
+        if (runtimeRegistry is null || !runtimeRegistry.TryGet(request.AppId, request.DeploymentTargetId, out var runtime)) return;
+        if (runtime.Host is not null)
+        {
+            if (!machineManagement || !AppNetworkService.Active) return;
+            request.Secrets[name] = $"http://{runtime.Host}:{runtime.Port}";
+            request.PlainValueNames.Add(name);
+            return;
+        }
         string host;
         try { host = RunnerRuntimeEndpointConfiguration.HostAddress; }
         catch (InvalidOperationException) { return; }
