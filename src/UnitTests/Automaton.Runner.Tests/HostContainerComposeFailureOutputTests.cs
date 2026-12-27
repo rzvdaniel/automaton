@@ -65,6 +65,63 @@ public sealed class HostContainerComposeFailureOutputTests
     }
 
     [Test]
+    public async Task InspectingARunningProjectAsTheServerSendsIt_ReturnsTheImageOfEveryService()
+    {
+        using var machine = MachineContainerTestEnvironment.Create();
+        using var testWorkspace = RunnerRuntimeContainerTestWorkspace.Create();
+        var scope = MachineContainerTestEnvironment.CurrentScope();
+        var candidate = Guid.NewGuid();
+        var (web, cache) = (new string('b', 64), new string('c', 64));
+        string Container(string id, string name) => System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object>
+        {
+            ["Id"] = id,
+            ["State"] = new { Running = true },
+            ["Config"] = new { Labels = new Dictionary<string, string>
+            {
+                ["com.automaton.managed"] = "true", ["com.automaton.runtime-kind"] = "generic",
+                ["com.automaton.app-id"] = scope.AppId.ToString(),
+                ["com.automaton.deployment-target-id"] = scope.DeploymentTargetId.ToString(),
+                ["com.automaton.machine-runner-id"] = scope.MachineRunnerId.ToString(),
+                ["com.automaton.compose-candidate"] = candidate.ToString("N"),
+                ["com.automaton.resolved-image"] = $"{name}@sha256:{id}",
+                ["com.docker.compose.service"] = name
+            } },
+            ["NetworkSettings"] = new { Ports = new Dictionary<string, object>() }
+        });
+        var service = new HostContainerExecutionService((arguments, _, _) => Task.FromResult(new InfrastructureCommandResponse
+        {
+            Success = true,
+            Output = arguments.Contains("ps") ? $"{web}\n{cache}" : arguments.Contains(web) ? Container(web, "web") : Container(cache, "cache")
+        }));
+        var priorPurpose = Environment.GetEnvironmentVariable("AUTOMATON_RUNNER_PURPOSE");
+        var priorCapabilities = Environment.GetEnvironmentVariable("AUTOMATON_RUNNER_CAPABILITIES");
+        HostContainerExecutionResponse result;
+        try
+        {
+            Environment.SetEnvironmentVariable("AUTOMATON_RUNNER_PURPOSE", RunnerPurposes.Managed);
+            Environment.SetEnvironmentVariable("AUTOMATON_RUNNER_CAPABILITIES", RunnerCapabilities.ManagedContainerExecution);
+            result = await service.ExecuteAsync(new HostContainerExecutionRequest
+            {
+                Scope = scope,
+                Operation = HostContainerOperationKinds.InspectComposeProject,
+                CandidateId = candidate,
+                Compose = new ApplicationComposeSpec
+                {
+                    PublicService = "web",
+                    Services = [new() { Name = "web", Image = "web:latest", Port = 8080 }, new() { Name = "cache", Image = "cache:latest" }]
+                }
+            });
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("AUTOMATON_RUNNER_PURPOSE", priorPurpose);
+            Environment.SetEnvironmentVariable("AUTOMATON_RUNNER_CAPABILITIES", priorCapabilities);
+        }
+        Assert.That(result.Success, Is.True, result.Error);
+        Assert.That(result.ComposeImages, Is.EqualTo(new Dictionary<string, string> { ["web"] = $"web@sha256:{web}", ["cache"] = $"cache@sha256:{cache}" }));
+    }
+
+    [Test]
     public async Task ExitedService_NamesTheServiceAndItsState()
     {
         using var machine = MachineContainerTestEnvironment.Create();
