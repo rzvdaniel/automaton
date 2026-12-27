@@ -190,13 +190,15 @@ public sealed class HostContainerRelayServiceTests
         });
     }
 
-    [Test]
-    public async Task MachineComposeAssignmentCarriesServerDerivedPerContainerLimits()
+    [TestCase("deployment", "execute")]
+    [TestCase("restart", "execute")]
+    [TestCase("old deployment", null)]
+    public async Task MachineComposeAssignmentCarriesServerDerivedPerContainerLimits(string start, string? disposition)
     {
         using var fixture = RelayFixture.Create();
         var ownerId = fixture.AssignMachineRunnerToPersonalWorkspace();
-        var attemptId = Guid.NewGuid();
-        fixture.Target.ActiveDeploymentExecutionAttemptId = attemptId;
+        var attemptId = start == "restart" ? Guid.Empty : Guid.NewGuid();
+        fixture.Target.ActiveDeploymentExecutionAttemptId = start == "deployment" ? attemptId : null;
         await fixture.Db.SaveChangesAsync();
         var request = new HostContainerExecutionRequest
         {
@@ -211,13 +213,18 @@ public sealed class HostContainerRelayServiceTests
             Scope = new(Guid.Empty, Guid.Empty, fixture.App.Id, fixture.Target.Id, attemptId)
         };
 
-        await fixture.Service.SubmitAsync(fixture.MachineApiKeyId, request, CancellationToken.None);
+        var submitted = await fixture.Service.SubmitAsync(fixture.MachineApiKeyId, request, CancellationToken.None);
+        if (disposition is null)
+        {
+            Assert.That(submitted.Result?.ErrorCode, Is.EqualTo("deployment_attempt_mismatch"));
+            return;
+        }
         var assignment = await fixture.RunnerOperations.AssignmentAsync(fixture.MachineApiKeyId,
             fixture.OperationId, CancellationToken.None, authenticatedUserId: ownerId, runnerId: fixture.MachineRunnerId);
 
         Assert.Multiple(() =>
         {
-            Assert.That(assignment.Disposition, Is.EqualTo("execute"));
+            Assert.That(assignment.Disposition, Is.EqualTo(disposition));
             Assert.That(assignment.Request!.HostContainer!.ContainerLimits,
                 Is.EqualTo(new HostContainerResourceLimits(1.0m, 1024, 256)));
             Assert.That(assignment.Request.HostContainer.MinimumFreeDiskMb, Is.EqualTo(1024));

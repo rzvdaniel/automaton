@@ -116,16 +116,19 @@ internal sealed class HostContainerComposeProjectExecutor(
             return Failure("compose_incomplete", "A partial Compose candidate already exists; it was preserved without re-executing service commands.");
 
         HostContainerExecutionResponse? publicResult = null;
+        var images = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var id in ids)
         {
             var inspected = await InspectComposeContainerAsync(id, scope, candidateId, hostAddress, cancellationToken);
             if (!inspected.Success || !inspected.Running)
                 return Failure("compose_incomplete", "An existing Compose candidate is incomplete; it was preserved without re-executing service commands.");
-            if (inspected.Labels!.TryGetValue("com.docker.compose.service", out var service)
-                && string.Equals(service, compose.PublicService, StringComparison.Ordinal))
+            var service = inspected.Labels!.GetValueOrDefault("com.docker.compose.service", string.Empty);
+            images[service] = inspected.Labels!.GetValueOrDefault("com.automaton.resolved-image", string.Empty);
+            if (string.Equals(service, compose.PublicService, StringComparison.Ordinal))
                 publicResult = inspected;
         }
-        return publicResult ?? Failure("compose_public_service", "The running Compose candidate has no identified public service.");
+        if (publicResult is not null) return publicResult with { ComposeImages = images };
+        return Failure("compose_public_service", "The running Compose candidate has no identified public service.");
     }
 
     private async Task<HostContainerExecutionResponse> FindRunningPublicServiceAsync(
@@ -218,6 +221,9 @@ internal sealed class HostContainerComposeProjectExecutor(
         string image,
         CancellationToken cancellationToken)
     {
+        if (HostContainerRuntimeValidation.IsRepoDigest(image)
+            && (await executor(["docker", "image", "inspect", "--format", "{{.Id}}", image], ComposeOperationTimeout, cancellationToken)).Success)
+            return new HostContainerExecutionResponse { Success = true, RequestedImage = image, ResolvedImage = image };
         var pulled = await executor(["docker", "pull", image], ComposeOperationTimeout, cancellationToken);
         if (!pulled.Success) return Failure("compose_image_pull", "Docker could not pull a Compose service image.");
         var inspected = await executor(

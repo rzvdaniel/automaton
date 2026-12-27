@@ -11,15 +11,19 @@ public sealed class HostContainerComposeFailureOutputTests
 {
     private const string Secret = "s3cr3t-value-xyz";
 
-    [Test]
-    public async Task FailingUp_ShowsDockerMessageInLogAndError_WithoutEnvironmentValues()
+    [TestCase("example/app:1", true)]
+    [TestCase("example/app@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", false)]
+    public async Task FailingUp_ShowsDockerMessageInLogAndError_WithoutEnvironmentValues(string image, bool pulls)
     {
         var logger = new CapturingLogger();
+        var pulled = false;
         var service = new HostContainerExecutionService((arguments, _, _) =>
-            Task.FromResult(arguments.Contains("up")
+        {
+            pulled |= arguments.Contains("pull");
+            return Task.FromResult(arguments.Contains("up")
                 ? new InfrastructureCommandResponse { ExitStatus = 1, Error = $"Error response: bind port in use\nenv DB={Secret} rejected" }
-                : new InfrastructureCommandResponse { Success = true, Output = arguments.Contains("ps") ? "" : "example/app@sha256:" + new string('a', 64) }),
-            logger: logger);
+                : new InfrastructureCommandResponse { Success = true, Output = arguments.Contains("ps") ? "" : "example/app@sha256:" + new string('a', 64) });
+        }, logger: logger);
         using var machine = MachineContainerTestEnvironment.Create();
         using var testWorkspace = RunnerRuntimeContainerTestWorkspace.Create();
         var priorPurpose = Environment.GetEnvironmentVariable("AUTOMATON_RUNNER_PURPOSE");
@@ -40,7 +44,7 @@ public sealed class HostContainerComposeFailureOutputTests
             Compose = new ApplicationComposeSpec
             {
                 PublicService = "web",
-                Services = [new() { Name = "web", Image = "example/app:1", Port = 8080, Environment = { ["DB"] = Secret } }]
+                Services = [new() { Name = "web", Image = image, Port = 8080, Environment = { ["DB"] = Secret } }]
             }
         });
         }
@@ -53,6 +57,7 @@ public sealed class HostContainerComposeFailureOutputTests
         {
             Assert.That(result.ErrorCode, Is.EqualTo("compose_start"));
             Assert.That(result.Error, Does.Contain("bind port in use"));
+            Assert.That(pulled, Is.EqualTo(pulls), "an image that is already pinned and on the machine is not downloaded again");
             Assert.That(result.Error, Does.Not.Contain(Secret));
             Assert.That(logger.Text, Does.Contain("bind port in use"));
             Assert.That(logger.Text, Does.Not.Contain(Secret));

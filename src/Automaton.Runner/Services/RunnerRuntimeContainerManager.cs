@@ -415,7 +415,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         string reason;
         try
         {
-            if (await RestartCoreAsync(app.AppId, app.DeploymentTargetId, cancellationToken, replaceCompose: true))
+            if (await RestartCoreAsync(app.AppId, app.DeploymentTargetId, cancellationToken, replaceCompose: true, move: true))
             {
                 if (registry.TryGet(app.AppId, app.DeploymentTargetId, out var registration) && registration.Host is not null) return true;
                 reason = "it started on the shared network again";
@@ -510,7 +510,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         }
     }
 
-    private async Task<bool> RestartCoreAsync(Guid appId, Guid deploymentTargetId, CancellationToken cancellationToken, bool replaceCompose)
+    private async Task<bool> RestartCoreAsync(Guid appId, Guid deploymentTargetId, CancellationToken cancellationToken, bool replaceCompose, bool move = false)
     {
         var metadata = await ReadExistingMetadataAsync(metadataStore.GetPath(appId, deploymentTargetId), cancellationToken);
         // A runtime left "starting" by an interrupted start has no container; a restart recovers it.
@@ -524,12 +524,13 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
             || running && string.IsNullOrWhiteSpace(metadata.ContainerId)
             || !workspace.RuntimeArtifactExists(metadata.ArtifactRoot))
             return false;
+        var contract = await ContractWithRunningImagesAsync(appId, deploymentTargetId, metadata, move, cancellationToken);
         var candidateId = Guid.NewGuid();
         var artifact = workspace.GetAppRuntimeCandidateApplicationDirectory(appId, deploymentTargetId, candidateId);
         try
         {
             RunnerWorkspaceService.CopyRuntimeArtifact(metadata.ArtifactRoot!, artifact);
-            await ApplyAsync(appId, deploymentTargetId, RunnerRuntimeMetadataPolicy.CreateApplicationContract(metadata),
+            await ApplyAsync(appId, deploymentTargetId, contract,
                 cancellationToken, artifact, candidateId);
         }
         catch
@@ -540,6 +541,29 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
             throw;
         }
         return true;
+    }
+
+    /// <summary>A Compose app starts again with the images it runs, because its tags may point to newer versions by now.</summary>
+    private async Task<ApplicationContract> ContractWithRunningImagesAsync(
+        Guid appId, Guid targetId, RunnerRuntimeDeploymentMetadata metadata, bool move, CancellationToken cancellationToken)
+    {
+        var contract = RunnerRuntimeMetadataPolicy.CreateApplicationContract(metadata);
+        if (contract.Compose is null || metadata.ComposeCandidateId is not Guid project) return contract;
+        if (move && contract.Compose.Services.Any(service => service.Mounts.Count > 0))
+            throw new InvalidOperationException("it keeps data in volumes, which the old and the new copy would both write to. Deploy the app to move it.");
+        try
+        {
+            var running = await containers.InspectComposeProjectAsync(appId, targetId, project, contract, cancellationToken);
+            foreach (var service in contract.Compose.Services)
+                service.Image = running?.ComposeImages?.GetValueOrDefault(service.Name) is { Length: > 0 } image
+                    ? image
+                    : throw new InvalidOperationException($"the image that service '{service.Name}' runs is not known. Deploy the app to move it.");
+        }
+        catch (Exception ex) when (!move && ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Could not read the images that {AppId}/{TargetId} runs; it starts again with the images of its Compose file.", appId, targetId);
+        }
+        return contract;
     }
 
     // Shorter values are shown as they are. Short values (a setting such as "20" or "7") are not credentials and would turn every digit of a log line into [REDACTED].
@@ -568,8 +592,10 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         if (metadata is null || metadata.State == RuntimeReadinessState.Paused
             || !RunnerRuntimeMetadataPolicy.IsOciContainer(metadata) || !workspace.RuntimeArtifactExists(metadata.ArtifactRoot))
             return false;
+        var contract = await ContractWithRunningImagesAsync(appId, deploymentTargetId, metadata, move: false, cancellationToken);
         await StopAsync(appId, deploymentTargetId);
         var paused = metadataStore.Clone(metadata);
+        paused.ComposeJson = RunnerRuntimeMetadataPolicy.SerializeCompose(contract.Compose);
         paused.Candidate = null;
         paused.State = RuntimeReadinessState.Paused;
         paused.ContainerId = null;
