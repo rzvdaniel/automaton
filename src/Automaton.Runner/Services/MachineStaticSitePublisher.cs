@@ -15,8 +15,8 @@ public sealed class MachineStaticSitePublisher
     private readonly MachineWorkloadDiskAdmission diskAdmission;
     private readonly Func<HostContainerScope, CancellationToken, Task<MachineStaticServerEndpoint?>> ensureContainer;
     private readonly Func<HostContainerScope, CancellationToken, Task<bool>> reloadContainer;
-    private readonly Func<HostContainerScope, CancellationToken, Task<bool>>? moveContainer;
-    private bool moved;
+    private readonly Func<HostContainerScope, SemaphoreSlim, CancellationToken, Task>? moveContainer;
+    private bool moveTried;
 
     public MachineStaticSitePublisher(
         InfrastructureCommandService docker,
@@ -240,10 +240,9 @@ public sealed class MachineStaticSitePublisher
 
     public async Task MoveToAppNetworkAsync(CancellationToken cancellationToken)
     {
-        if (moved || moveContainer is null || !settings.IsValid()) return;
-        await operationGate.WaitAsync(cancellationToken);
-        try { moved = await moveContainer(CreateScope(CurrentRunnerId(), CurrentRunnerId()), cancellationToken); }
-        finally { operationGate.Release(); }
+        if (moveTried || moveContainer is null || !settings.IsValid()) return;
+        moveTried = true;
+        await moveContainer(CreateScope(CurrentRunnerId(), CurrentRunnerId()), operationGate, cancellationToken);
     }
 
     public async Task<MachineStaticServerEndpoint?> GetEndpointAsync(

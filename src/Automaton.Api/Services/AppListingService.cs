@@ -124,7 +124,7 @@ internal sealed class AppListingService(
             CanDelete = !row.ProjectId.HasValue,
             CanUpdate = canUpdate,
             Runner = row.Runner == null ? null : MapRunner(row.Runner, now),
-            LiveEnvironment = row.LiveTarget == null ? null : MapLiveTarget(row.Id, row.LiveTarget, now),
+            LiveEnvironment = row.LiveTarget == null ? null : MapLiveTarget(row.Id, row.LiveTarget, now, canUpdate),
             ActionsOnly = IsActionsOnly(row.ContractJson),
             Runtime = new AppListRuntimeDto
             {
@@ -146,7 +146,7 @@ internal sealed class AppListingService(
         }
     }
 
-    private static AppListEnvironmentDto MapLiveTarget(Guid appId, AppListTargetRow target, DateTime now)
+    private static AppListEnvironmentDto MapLiveTarget(Guid appId, AppListTargetRow target, DateTime now, bool canUpdate)
         => new()
         {
             Name = target.Name,
@@ -158,7 +158,7 @@ internal sealed class AppListingService(
             GenericRuntimeDeployed = target.GenericRuntimeDeployed,
             LastSuccessfulDeploymentAtUtc = target.LastSuccessfulDeploymentAt?.UtcDateTime,
             LastDeploymentError = target.LastDeploymentError,
-            RuntimeNotice = RuntimeNotices.Get(target.Id, now),
+            RuntimeNotice = canUpdate ? RuntimeNotices.Get(target.Id, now) : null,
             IsStaticHosting = target.Runner == null && target.GenericRuntimeDeployed,
             RoutePath = PublishedAppHostNames.BuildPrivateTargetPath(appId, Guid.Empty, isDefault: true)
         };

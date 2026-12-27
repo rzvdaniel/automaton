@@ -131,6 +131,23 @@ public sealed class RunnerRuntimeMoveTests
     }
 
     [Test]
+    public async Task APauseWhileTheMoveRemovesTheOldContainerPausesTheApp()
+    {
+        var (started, go) = (new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), new TaskCompletionSource());
+        runtime.NextRemoveBlocks = (started, go.Task);
+        var move = MoveAsync();
+        await started.Task;
+        var pause = deployments.PauseRuntimeAsync(appId, targetId, CancellationToken.None);
+
+        go.SetResult();
+
+        await move;
+        Assert.That(await pause, Is.True);
+        Assert.That(runtime.Events, Does.Contain("remove c1").And.Contain("remove c2"));
+        Assert.That(await deployments.ResumeRuntimeAsync(appId, targetId, CancellationToken.None), Is.True);
+    }
+
+    [Test]
     public async Task AMoveSkipsAnAppThatIsBusy()
     {
         var release = new TaskCompletionSource();

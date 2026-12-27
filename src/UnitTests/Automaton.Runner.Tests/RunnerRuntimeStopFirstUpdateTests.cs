@@ -155,6 +155,7 @@ public sealed class RunnerRuntimeStopFirstUpdateTests
         public bool FailNextStart { get; set; }
         public string HostAddress { get; set; } = "127.0.0.1";
         public TaskCompletionSource? NextStartBlocks { get; set; }
+        public (TaskCompletionSource Started, Task Go)? NextRemoveBlocks { get; set; }
         private readonly Dictionary<string, string> hosts = [];
 
         public void Lose(string id)
@@ -209,11 +210,16 @@ public sealed class RunnerRuntimeStopFirstUpdateTests
             return Task.CompletedTask;
         }
 
-        public Task StopAndRemoveAsync(ApplicationContainerScope scope, string id, CancellationToken cancellationToken = default)
+        public async Task StopAndRemoveAsync(ApplicationContainerScope scope, string id, CancellationToken cancellationToken = default)
         {
+            if (NextRemoveBlocks is { } blocked)
+            {
+                NextRemoveBlocks = null;
+                blocked.Started.SetResult();
+                await blocked.Go;
+            }
             Events.Add("remove " + id);
             if (containers.Remove(id, out var state)) state.Listener?.Stop();
-            return Task.CompletedTask;
         }
 
         public Task<DockerContainerIdentity> InspectAsync(ApplicationContainerScope scope, string id, CancellationToken cancellationToken = default)

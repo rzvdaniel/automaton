@@ -12,7 +12,6 @@ internal sealed class MachineStaticServingContainer(
 {
     private static readonly Serilog.ILogger Logger = Serilog.Log.ForContext<MachineStaticServingContainer>();
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(3) };
-    private bool notMoved;
     private bool leftoverChecked;
     private static readonly TimeSpan DockerTimeout = TimeSpan.FromMinutes(5);
     private readonly AppNetworkService appNetworks = new(execute, runnerContainer: AppNetworkService.SelfContainer);
@@ -35,9 +34,8 @@ internal sealed class MachineStaticServingContainer(
         var network = AppNetworkService.Active ? await appNetworks.CreateOrFindNamedAsync(NetworkName(), NetworkLabels(scope), cancellationToken) : null;
         if (network is not null) await appNetworks.JoinRunnerToAsync(network, cancellationToken);
 
-        var inspection = network is null
-            ? await InspectAsync(scope, cancellationToken)
-            : await InspectOrMoveAsync(scope, runtimeHostAddress, network, cancellationToken);
+        if (network is not null) await RecoverInterruptedMoveAsync(cancellationToken);
+        var inspection = await InspectAsync(scope, cancellationToken);
         if (network is null) await JoinExistingNetworkAsync(inspection?.Endpoint, cancellationToken);
         return inspection is { Running: true } ? inspection.Endpoint : await StartAsync(scope, runtimeHostAddress, network, inspection is not null, cancellationToken);
     }
@@ -62,38 +60,47 @@ internal sealed class MachineStaticServingContainer(
         return inspection?.Endpoint;
     }
 
-    public async Task<bool> MoveExistingAsync(HostContainerScope scope, CancellationToken cancellationToken)
+    public async Task MoveExistingAsync(HostContainerScope scope, SemaphoreSlim requests, CancellationToken cancellationToken)
     {
-        if (!IsAuthorized(scope)) return true;
-        await RecoverInterruptedMoveAsync(cancellationToken);
-        if (await InspectAsync(scope, cancellationToken) is not { OnNetwork: false }) return true;
-        await EnsureAsync(scope, cancellationToken);
-        return notMoved || await InspectAsync(scope, cancellationToken) is { OnNetwork: true };
+        if (!IsAuthorized(scope)) return;
+        await requests.WaitAsync(cancellationToken);
+        try { await RecoverInterruptedMoveAsync(cancellationToken); }
+        finally { requests.Release(); }
+        if (await InspectAsync(scope, cancellationToken) is not { OnNetwork: false }) return;
+        var pull = await execute(["docker", "pull", options.Image], DockerTimeout, cancellationToken);
+        if (!pull.Success)
+        {
+            Logger.Warning("The static-site container stays on the shared network, because its image could not be downloaded: {Error}", pull.Error);
+            return;
+        }
+        await requests.WaitAsync(cancellationToken);
+        try
+        {
+            var network = await appNetworks.CreateOrFindNamedAsync(NetworkName(), NetworkLabels(scope), cancellationToken);
+            await EnsureAsync(scope, cancellationToken);
+            if (await InspectAsync(scope, cancellationToken) is { OnNetwork: false }) await MoveAsync(scope, network);
+        }
+        finally { requests.Release(); }
     }
 
-    private async Task<ContainerInspection?> InspectOrMoveAsync(
-        HostContainerScope scope, string runtimeHostAddress, string network, CancellationToken cancellationToken)
+    private async Task MoveAsync(HostContainerScope scope, string network)
     {
-        await RecoverInterruptedMoveAsync(cancellationToken);
-        var inspection = await InspectAsync(scope, cancellationToken);
-        return inspection is { Running: true, OnNetwork: false } && !notMoved
-            ? await MoveAsync(scope, runtimeHostAddress, network, inspection, cancellationToken)
-            : inspection;
-    }
-
-    private async Task<ContainerInspection?> MoveAsync(
-        HostContainerScope scope, string runtimeHostAddress, string network, ContainerInspection current, CancellationToken cancellationToken)
-    {
-        if (!(await execute(["docker", "pull", options.Image], DockerTimeout, cancellationToken)).Success) return current;
-        if (!(await execute(["docker", "rename", ContainerName(), PreviousName()], DockerTimeout, CancellationToken.None)).Success) return current;
+        var runtimeHostAddress = HostContainerRuntimeEndpoint.GetPrivateRuntimeHostAddress();
+        var renamed = await execute(["docker", "rename", ContainerName(), PreviousName()], DockerTimeout, CancellationToken.None);
+        if (!renamed.Success)
+        {
+            Logger.Warning("The static-site container stays on the shared network, because it could not be renamed: {Error}", renamed.Error);
+            return;
+        }
         try
         {
             var run = await execute(BuildRunArguments(scope, runtimeHostAddress, network), DockerTimeout, CancellationToken.None);
             var moved = run.Success ? await InspectAsync(scope, runtimeHostAddress, CancellationToken.None) : null;
             if (moved?.Endpoint is { } endpoint && await (answers ?? AnswersAsync)(endpoint))
             {
-                await execute(["docker", "rm", "--force", PreviousName()], DockerTimeout, CancellationToken.None);
-                return moved;
+                var removed = await execute(["docker", "rm", "--force", PreviousName()], DockerTimeout, CancellationToken.None);
+                if (!removed.Success) Logger.Warning("The previous static-site container {Name} could not be removed and still publishes its port: {Error}", PreviousName(), removed.Error);
+                return;
             }
             Logger.Warning("The static-site container does not answer on its own network, so the previous one stays: {Error}", run.Error);
         }
@@ -101,9 +108,7 @@ internal sealed class MachineStaticServingContainer(
         {
             Logger.Warning(exception, "Could not move the static-site container to its own network; the previous one stays");
         }
-        notMoved = true;
         await RestorePreviousAsync();
-        return current;
     }
 
     private async Task RestorePreviousAsync()
@@ -125,7 +130,8 @@ internal sealed class MachineStaticServingContainer(
 
     private static async Task<bool> AnswersAsync(MachineStaticServerEndpoint endpoint)
     {
-        for (var attempt = 0; attempt < 20; attempt++)
+        var until = DateTimeOffset.UtcNow.AddSeconds(15);
+        while (DateTimeOffset.UtcNow < until)
         {
             try
             {

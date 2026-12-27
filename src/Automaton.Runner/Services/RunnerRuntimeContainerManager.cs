@@ -1016,7 +1016,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         await WritePromotionCheckpointAsync(appId, targetId, previous, readyCandidate, cancellationToken);
         var old = PromoteInMemory(appId, targetId, previous, readyCandidate);
         var warnings = await RemovePreviousRuntimeAsync(appId, targetId, old, previous, candidate);
-        await CompactReadyMetadataAsync(readyCandidate, cancellationToken, warnings);
+        await CompactReadyMetadataAsync(readyCandidate, warnings);
         return warnings.Count == 0 ? null : string.Join(" ", warnings);
     }
 
@@ -1107,10 +1107,9 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
 
     private async Task CompactReadyMetadataAsync(
         RunnerRuntimeDeploymentMetadata readyCandidate,
-        CancellationToken cancellationToken,
         ICollection<string> warnings)
     {
-        try { await metadataStore.WriteAsync(readyCandidate, cancellationToken); }
+        try { await metadataStore.WriteAsync(readyCandidate, CancellationToken.None); }
         catch (Exception ex)
         {
             warnings.Add($"Runtime metadata compaction deferred until Runner reconciliation: {ex.Message}");

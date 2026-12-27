@@ -47,11 +47,11 @@ prepare)
         deploy "$app" "ci-move-$app" > "$dir/$app.log" 2>&1 || { echo "FAIL: $app" >&2; tail -n 30 "$dir/$app.log" >&2; exit 1; }
     done
     curl -fsS "$(cat "$dir/one.url")/keep/before-the-update"; echo
-    docker exec "$(runner)" rm /app/config/app-networks-off
     old=$(on_shared); echo "$old"
     [[ $(wc -l <<< "$old") -ge 4 ]] || { echo 'FAIL: the apps are not on the shared network before the update' >&2; exit 1; }
     ;;
 verify)
+    docker exec "$(runner)" rm -f /app/config/app-networks-off
     for _ in $(seq 1 96); do [[ -z "$(on_shared)" ]] && break; sleep 5; done
     left=$(on_shared)
     [[ -z "$left" ]] || { echo "FAIL: still on the shared network: $left" >&2; "$cli" apps >&2; docker logs --tail 60 "$(runner)" 2>&1 | grep -i 'network' >&2; exit 1; }

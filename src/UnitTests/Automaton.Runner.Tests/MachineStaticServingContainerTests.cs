@@ -79,12 +79,19 @@ public sealed class MachineStaticServingContainerTests
     [TestCase(true)]
     [TestCase(false)]
     public async Task AnOldStaticContainerIsReplacedOnlyWhenTheNewOneAnswers(bool answers)
+        => await MoveStaticContainerAsync(answers, pulls: true, answers ? ["rename", "run", "rm"] : ["rename", "run", "rm", "rename"]);
+
+    [Test]
+    public async Task AnImageThatCannotBeDownloadedLeavesTheOldStaticContainerAndIsNotPulledForARequest()
+        => await MoveStaticContainerAsync(answers: false, pulls: false, []);
+
+    private async Task MoveStaticContainerAsync(bool answers, bool pulls, string[] changes)
     {
         var runnerId = Guid.Parse(Environment.GetEnvironmentVariable("AUTOMATON_RUNNER_ID")!);
         var installationId = Environment.GetEnvironmentVariable("AUTOMATON_RUNNER_INSTALLATION_ID")!;
         var name = $"automaton-static-{installationId[3..]}";
         var scope = new HostContainerScope(Guid.Empty, Guid.Empty, Guid.NewGuid(), Guid.NewGuid(), MachineRunnerId: runnerId);
-        var docker = new FakeDocker(scope, installationId, name);
+        var docker = new FakeDocker(scope, installationId, name) { Pulls = pulls };
         var containers = docker.Containers;
         var previousProbe = AppNetworkService.InContainer;
         Set(AppNetworkService.SettingName, "true");
@@ -94,15 +101,19 @@ public sealed class MachineStaticServingContainerTests
         {
             var container = new MachineStaticServingContainer(docker.ExecuteAsync, new MachineStaticServingOptions(), _ => Task.FromResult(answers));
 
-            Assert.That(await container.MoveExistingAsync(scope, CancellationToken.None), Is.True);
+            await container.EnsureAsync(scope, CancellationToken.None);
+            Assert.That(docker.PullCount, Is.Zero, "a request never moves the container");
+            await container.MoveExistingAsync(scope, new SemaphoreSlim(1, 1), CancellationToken.None);
             var endpoint = await container.EnsureAsync(scope, CancellationToken.None);
 
             Assert.That(containers, Is.EqualTo(new Dictionary<string, bool> { [name] = answers }), "one container is left, under its own name");
             Assert.That(endpoint?.Address, Is.EqualTo(answers ? HostContainerRuntimeEndpoint.NetworkAlias(name) : "172.22.0.1"));
-            Assert.That(docker.Changes, Is.EqualTo(answers ? new[] { "rename", "run", "rm" } : ["rename", "run", "rm", "rename"]));
+            Assert.That(docker.Changes, Is.EqualTo(changes));
+            Assert.That(docker.PullCount, Is.EqualTo(1));
+            docker.Pulls = true;
 
             (containers[$"{name}-previous"], containers[name]) = (false, true);
-            await new MachineStaticServingContainer(docker.ExecuteAsync, new MachineStaticServingOptions(), _ => Task.FromResult(true)).EnsureAsync(scope, CancellationToken.None);
+            await new MachineStaticServingContainer(docker.ExecuteAsync, new MachineStaticServingOptions(), _ => Task.FromResult(true)).MoveExistingAsync(scope, new SemaphoreSlim(1, 1), CancellationToken.None);
             Assert.That(containers, Is.EqualTo(new Dictionary<string, bool> { [name] = true }), "a move that was interrupted is finished");
         }
         finally { AppNetworkService.InContainer = previousProbe; }
@@ -183,9 +194,13 @@ public sealed class MachineStaticServingContainerTests
     {
         public Dictionary<string, bool> Containers { get; } = new() { [name] = false };
         public List<string> Changes { get; } = [];
+        public bool Pulls { get; set; } = true;
+        public int PullCount { get; private set; }
 
         public Task<InfrastructureCommandResponse> ExecuteAsync(IReadOnlyList<string> args, TimeSpan timeout, CancellationToken token)
         {
+            if (args[1] == "pull") PullCount++;
+            if (args[1] == "pull" && !Pulls) return Task.FromResult(new InfrastructureCommandResponse { Error = "registry unavailable" });
             if (args[1] == "container" && !Containers.ContainsKey(args[^1]))
                 return Task.FromResult(new InfrastructureCommandResponse { Error = "No such container" });
             object? output = args[1] switch
