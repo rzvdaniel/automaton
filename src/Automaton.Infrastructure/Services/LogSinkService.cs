@@ -125,7 +125,8 @@ public sealed class LogSinkService(ApplicationDbContext db, TimeProvider? clock 
         if (!IsFresh(stored)) return null;
         if (!await IsReceiverAsync(stored.AppId, stored.DeploymentTargetId, stored.RunnerId, token)) return null;
         if (stored.ProtectedSecret is null) return new LogRoute(stored.Address, null);
-        try { return new LogRoute(stored.Address, protection?.Unprotect(stored.ProtectedSecret)); }
+        if (protection is null) return null;
+        try { return new LogRoute(stored.Address, protection.Unprotect(stored.ProtectedSecret)); }
         catch (Exception exception) when (exception is System.Security.Cryptography.CryptographicException or FormatException) { return null; }
     }
 

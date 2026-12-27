@@ -65,6 +65,7 @@
 /src/Automaton.Infrastructure/Entities/ExecutionSecretGrant.cs  @rzvdaniel
 /src/Automaton.Infrastructure/Entities/SecretDefinition.cs      @rzvdaniel
 /src/Automaton.Infrastructure/Entities/SecretVersion.cs         @rzvdaniel
+/src/Automaton.Infrastructure/Services/LogSinkSecret.cs         @rzvdaniel
 # Workflows that release, deploy or run the reviews, or hold production, backup or repository-secret keys
 /.github/workflows/deploy-production.yml                       @rzvdaniel
 /.github/workflows/deploy-website.yml                          @rzvdaniel

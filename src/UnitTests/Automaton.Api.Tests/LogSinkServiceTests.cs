@@ -65,6 +65,7 @@ public sealed class LogSinkServiceTests
 
         Assert.That((await worker.GetRequiredService<LogSinkService>().ResolveRouteAsync(default))?.GatewaySecret, Is.EqualTo("the-gateway-secret-1234"));
         Assert.That(await stranger.GetRequiredService<LogSinkService>().ResolveRouteAsync(default), Is.Null, "another key reads nothing");
+        Assert.That(await new LogSinkService(f.Db).ResolveRouteAsync(default), Is.Null, "without a key nothing is sent without the secret");
     }
 
     [Test]
