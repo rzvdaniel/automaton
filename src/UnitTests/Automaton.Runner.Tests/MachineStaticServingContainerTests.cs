@@ -30,6 +30,53 @@ public sealed class MachineStaticServingContainerTests
     }
 
     [Test]
+    public async Task WithAppNetworksOffANewRunnerStillJoinsAStaticContainerThatIsOnItsOwnNetwork()
+    {
+        var runnerId = Guid.Parse(Environment.GetEnvironmentVariable("AUTOMATON_RUNNER_ID")!);
+        var installationId = Environment.GetEnvironmentVariable("AUTOMATON_RUNNER_INSTALLATION_ID")!;
+        var calls = new List<IReadOnlyList<string>>();
+        var name = $"automaton-static-{installationId[3..]}";
+        var previousProbe = AppNetworkService.InContainer;
+        Set(AppNetworkService.SettingName, "false");
+        AppNetworkService.InContainer = () => true;
+        try
+        {
+            var container = new MachineStaticServingContainer((args, _, _) =>
+            {
+                calls.Add(args.ToArray());
+                object? output = args[1] switch
+                {
+                    "volume" => new Dictionary<string, string>
+                    {
+                        ["automaton.managed"] = "true", ["automaton.storage-scope"] = "workspace",
+                        ["automaton.resource"] = "machine-workspace-volume", ["automaton.installation-id"] = installationId
+                    },
+                    "container" => new
+                    {
+                        Name = "/" + name,
+                        Config = new { Labels = new Dictionary<string, string>
+                        {
+                            ["automaton.managed"] = "true", ["automaton.machine-runner-id"] = runnerId.ToString("D"),
+                            ["automaton.installation-id"] = installationId, ["automaton.resource"] = "machine-static-server",
+                            [HostContainerRuntimeEndpoint.PortLabel] = "8080"
+                        } },
+                        State = new { Running = true },
+                        HostConfig = new { PortBindings = new { } }
+                    },
+                    _ => null
+                };
+                return Task.FromResult(new InfrastructureCommandResponse { Success = true, Output = output is null ? "" : JsonSerializer.Serialize(output) });
+            }, new MachineStaticServingOptions());
+
+            var endpoint = await container.EnsureAsync(new HostContainerScope(Guid.Empty, Guid.Empty, Guid.NewGuid(), Guid.NewGuid(), MachineRunnerId: runnerId), CancellationToken.None);
+
+            Assert.That(endpoint?.Address, Is.EqualTo(HostContainerRuntimeEndpoint.NetworkAlias(name)));
+            Assert.That(calls.Any(call => call is ["docker", "network", "connect", var network, _] && network == MachineStaticServingContainer.NetworkName()));
+        }
+        finally { AppNetworkService.InContainer = previousProbe; }
+    }
+
+    [Test]
     public async Task EnsureAsync_BindsToConfiguredPrivateAddressAndAllowsImageMetadataLabels()
     {
         var runnerId = Guid.Parse(Environment.GetEnvironmentVariable("AUTOMATON_RUNNER_ID")!);
