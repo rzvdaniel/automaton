@@ -868,6 +868,10 @@ REMOTE
             || fail "$1: API role-boundary and catalog checks failed (see the lines above)"
         summary "- $1: API role-boundary and catalog checks passed"
     fi
+    step "App network separation ($1)"
+    remote 'bash -s' < "$(dirname "${BASH_SOURCE[0]}")/app-network-check.sh" \
+        || fail "$1: app network separation check failed (see the lines above)"
+    summary "- $1: apps are on their own networks, apart from each other and the Runner's port 8001"
     echo "Checks passed ($1)"
 }
 
