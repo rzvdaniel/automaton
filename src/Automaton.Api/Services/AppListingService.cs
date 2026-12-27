@@ -158,6 +158,7 @@ internal sealed class AppListingService(
             GenericRuntimeDeployed = target.GenericRuntimeDeployed,
             LastSuccessfulDeploymentAtUtc = target.LastSuccessfulDeploymentAt?.UtcDateTime,
             LastDeploymentError = target.LastDeploymentError,
+            RuntimeNotice = RuntimeNotices.Get(target.Id, now),
             IsStaticHosting = target.Runner == null && target.GenericRuntimeDeployed,
             RoutePath = PublishedAppHostNames.BuildPrivateTargetPath(appId, Guid.Empty, isDefault: true)
         };

@@ -1237,6 +1237,16 @@ REMOTE
         || { on_failure; fail 'App networks: could not delete the schedule, or the Runner did not reconnect'; }
     summary '- app networks: two apps open and use the API, neither reaches the other or the inner service of the Runner, and logs of the API, Worker and Runner arrive'
 }
+move_running_apps() { # move_running_apps prepare|verify: apps on the shared network before the upgrade, on their own after it (#2692)
+    remote "bash -s -- $1" < "$(dirname "${BASH_SOURCE[0]}")/app-network-move.sh" || { on_failure; fail "Running apps: $1 failed (see the lines above)"; }
+}
+check_moved_apps() {
+    step 'Running apps moved to their own networks'
+    move_running_apps verify
+    remote "bash -s -- $(remote 'cat /root/network-move/ids')" < "$(dirname "${BASH_SOURCE[0]}")/app-network-check.sh" \
+        || { on_failure; fail 'Running apps: moved apps are not separate (see the lines above)'; }
+    summary '- running apps: a web app, a static site and a Compose app moved to their own networks after the upgrade, kept their data and open; apps cannot reach each other'
+}
 check_schedule_and_secret() {
     step 'Schedule and secret change without manual restart'
     remote "bash -s" <<REMOTE || { on_failure; fail 'Schedule or secret check failed (see the lines above)'; }
@@ -1365,6 +1375,11 @@ test -n "\$volume"
 docker run --rm --user 0:0 --entrypoint sh -v "\$volume:/v" "\$helper" -c 'mkdir -p /v/workspace/data/$upgrade_app_id && echo upgrade-marker-$run_id > /v/workspace/data/$upgrade_app_id/ci-upgrade-marker'
 REMOTE
 
+    if $use_bundle; then
+        step 'Put running apps on the shared network before the upgrade'
+        move_running_apps prepare
+    fi
+
     step 'Save backup settings before the upgrade'
     remote "printf 'keep=14\\ntime=01:00\\n' > /etc/automaton/backup-settings" || fail 'Backup settings check: could not save the settings'
 
@@ -1436,6 +1451,7 @@ done
 echo "The hello app at $first_app_url did not answer 200 after Runner upgrade" >&2; exit 1
 REMOTE
     summary "- Runner upgrade: passed"
+    if $use_bundle; then check_moved_apps; fi
 
     remote 'rm -rf /root/hello'
     checks "after the upgrade to $VERSION" upgrade

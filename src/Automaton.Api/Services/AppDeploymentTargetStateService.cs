@@ -29,8 +29,9 @@ public sealed class AppDeploymentTargetStateService(ApplicationDbContext dataCon
         foreach (var target in targets)
         {
             var report = byTarget[target.Id];
-            if (!report.Failed && crashLooping.Contains(target.Id)) continue;
             if (report.AppId != target.WebAppId) continue;
+            RuntimeNotices.Set(target.Id, report.Notice, DateTimeOffset.UtcNow);
+            if (!report.Failed && crashLooping.Contains(target.Id)) continue;
             if (report.Failed && target.Status == DeploymentTargetStatus.Running)
             {
                 target.Status = DeploymentTargetStatus.Failed;

@@ -1,0 +1,146 @@
+using Automaton.Runner.Console.Services;
+using Microsoft.Extensions.Logging.Abstractions;
+using NUnit.Framework;
+using LockingRuntime = Automaton.Runner.Console.Tests.RunnerRuntimeStopFirstUpdateTests.LockingRuntime;
+
+namespace Automaton.Runner.Console.Tests;
+
+[TestFixture]
+[NonParallelizable]
+public sealed class RunnerRuntimeMoveTests
+{
+    private const string OwnNetworkHost = "localhost";
+    private string? originalWorkspace;
+    private string workspaceRoot = string.Empty;
+    private LockingRuntime runtime = null!;
+    private RunnerRuntimeRegistry registry = null!;
+    private RunnerRuntimeContainerManager manager = null!;
+    private RunnerDeploymentService deployments = null!;
+    private Guid appId, targetId;
+
+    [SetUp]
+    public async Task SetUp()
+    {
+        originalWorkspace = Environment.GetEnvironmentVariable("AUTOMATON_WORKSPACE_ROOT");
+        workspaceRoot = Path.Combine(Path.GetTempPath(), "automaton-move", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(workspaceRoot);
+        Environment.SetEnvironmentVariable("AUTOMATON_WORKSPACE_ROOT", workspaceRoot);
+        var workspace = new RunnerWorkspaceService();
+        (runtime, registry, appId, targetId) = (new LockingRuntime(), new RunnerRuntimeRegistry(), Guid.NewGuid(), Guid.NewGuid());
+        manager = new RunnerRuntimeContainerManager(workspace, registry, runtime, NullLogger<RunnerRuntimeContainerManager>.Instance);
+        deployments = new RunnerDeploymentService(workspace, manager, new AppActionDeploymentService(workspace));
+        await manager.StartAsync(CancellationToken.None);
+        await manager.ApplyAsync(appId, targetId, RunnerRuntimeStopFirstUpdateTests.Contract(null));
+        runtime.HostAddress = OwnNetworkHost;
+    }
+
+    [TearDown]
+    public async Task TearDown()
+    {
+        await manager.StopAsync(CancellationToken.None);
+        manager.Dispose();
+        Environment.SetEnvironmentVariable("AUTOMATON_WORKSPACE_ROOT", originalWorkspace);
+        if (Directory.Exists(workspaceRoot)) Directory.Delete(workspaceRoot, true);
+    }
+
+    private Task<bool> MoveAsync(bool active = true) => manager.MoveNextToAppNetworkAsync(active, deployments.TryMoveAsync, CancellationToken.None);
+
+    private RunnerRuntimeStateReport Report() => registry.StateReports().Single(report => report.AppId == appId);
+
+    [Test]
+    public async Task AnAppIsReplacedOnceAndTheOldContainerGoesAfterTheNewOneIsReady()
+    {
+        Assert.That(await MoveAsync(active: false), Is.False);
+        Assert.That(await MoveAsync(), Is.True);
+        Assert.That(await MoveAsync(), Is.False, "an app on its own network is left alone");
+
+        Assert.That(runtime.Events, Is.EqualTo(new[] { "create c1", "start c1", "create c2", "start c2", "remove c1" }));
+        Assert.That(registry.TryGet(appId, targetId, out var registration) && registration.Host == OwnNetworkHost);
+        Assert.That((Report().Failed, Report().Notice), Is.EqualTo((false, (string?)null)));
+    }
+
+    [Test]
+    public async Task OneAppMovesPerCall()
+    {
+        runtime.HostAddress = "127.0.0.1";
+        await manager.ApplyAsync(Guid.NewGuid(), Guid.NewGuid(), RunnerRuntimeStopFirstUpdateTests.Contract(null));
+        runtime.HostAddress = OwnNetworkHost;
+
+        Assert.That(await MoveAsync(), Is.True);
+
+        Assert.That(registry.Snapshot().Count(item => item.Host is null), Is.EqualTo(1));
+    }
+
+    [Test]
+    public async Task AFailedMoveKeepsTheOldContainerAndIsANoticeNotAFailure()
+    {
+        runtime.FailNextStart = true;
+
+        Assert.That(await MoveAsync(), Is.False);
+        Assert.That(await MoveAsync(), Is.False, "not tried again until the Runner restarts");
+
+        Assert.That(runtime.IsRunning("c1"), Is.True);
+        Assert.That(runtime.Events, Is.EqualTo(new[] { "create c1", "start c1", "create c2", "start c2 (fails)", "remove c2" }));
+        Assert.That(Report().Failed, Is.False, "the app still serves");
+        Assert.That(Report().Notice, Does.StartWith("Could not move the app to its own network").And.Contain("flock.lock"));
+        registry.MarkRecovered(appId, targetId);
+        registry.Acknowledge(registry.StateReports());
+        Assert.That(Report().Notice, Is.Not.Null, "the notice stays with every report");
+    }
+
+    [Test]
+    public async Task APausedAppIsLeftAloneAndMovesWhenItIsResumed()
+    {
+        Assert.That(await deployments.PauseRuntimeAsync(appId, targetId, CancellationToken.None), Is.True);
+        var before = runtime.Events.Count;
+
+        Assert.That(await MoveAsync(), Is.False);
+        Assert.That(runtime.Events, Has.Count.EqualTo(before));
+
+        Assert.That(await deployments.ResumeRuntimeAsync(appId, targetId, CancellationToken.None), Is.True);
+        Assert.That(registry.TryGet(appId, targetId, out var registration) && registration.Host == OwnNetworkHost);
+    }
+
+    [Test]
+    public async Task DeletingAnAppStopsItsMoveAndLeavesNothingBehind()
+    {
+        var started = runtime.NextStartBlocks = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var move = MoveAsync();
+        await started.Task;
+
+        await deployments.CleanupTargetAsync(appId, targetId);
+
+        Assert.That(await move, Is.False);
+        Assert.That(runtime.Events, Does.Contain("remove c1").And.Contain("remove c2"));
+        Assert.That(registry.Snapshot(), Is.Empty);
+        Assert.That(await MoveAsync(), Is.False);
+    }
+
+    [Test]
+    public async Task ARestartGoesBeforeAMoveAndTheMoveIsNotCountedAsFailed()
+    {
+        var started = runtime.NextStartBlocks = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var move = MoveAsync();
+        await started.Task;
+
+        Assert.That(await deployments.RestartRuntimeAsync(appId, targetId, CancellationToken.None), Is.True);
+
+        Assert.That(await move, Is.False);
+        Assert.That(runtime.IsRunning("c3"), Is.True);
+        Assert.That(Report().Notice, Is.Null);
+    }
+
+    [Test]
+    public async Task AMoveSkipsAnAppThatIsBusy()
+    {
+        var release = new TaskCompletionSource();
+        var busy = deployments.TryMoveAsync(appId, targetId, _ => release.Task, CancellationToken.None);
+
+        Assert.That(await MoveAsync(), Is.False);
+        Assert.That(runtime.Events, Has.Count.EqualTo(2));
+
+        release.SetResult();
+        await busy;
+        Assert.That(await MoveAsync(), Is.True, "tried again once the app is free");
+    }
+}

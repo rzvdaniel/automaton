@@ -61,7 +61,7 @@ public class HubService : IRuntimeTunnelReconnectRequester
                 if (serviceProvider.GetService<RunnerRuntimeContainerManager>() is { } manager)
                 {
                     await manager.ProbeRestartingAsync(token);
-                    _ = manager.MoveNextToAppNetworkAsync(AppNetworkService.Active, CancellationToken.None);
+                    _ = MoveToAppNetworksAsync(manager);
                 }
                 await new RunnerRuntimeStateSync(registry, logger).SyncAsync(hub, token);
             });
@@ -86,6 +86,18 @@ public class HubService : IRuntimeTunnelReconnectRequester
             exceptionsAllowedBeforeBreaking: 3,
             durationOfBreak: TimeSpan.FromMinutes(2)
         );
+    }
+
+    private async Task MoveToAppNetworksAsync(RunnerRuntimeContainerManager manager)
+    {
+        try
+        {
+            if (serviceProvider.GetService<RunnerDeploymentService>() is { } deployments)
+                await manager.MoveNextToAppNetworkAsync(AppNetworkService.Active, deployments.TryMoveAsync, CancellationToken.None);
+            if (AppNetworkService.Active && serviceProvider.GetService<MachineStaticSitePublisher>() is { } staticSites)
+                await staticSites.MoveToAppNetworkAsync(CancellationToken.None);
+        }
+        catch (Exception exception) { logger.Warning(exception, "Could not move running apps to their own networks"); }
     }
 
     /// <summary>Startup housekeeping must never stop the Runner from connecting.</summary>

@@ -38,7 +38,8 @@ public sealed record DockerApplicationContainer(
     string Id,
     string Name,
     DockerImageIdentity Image,
-    int? HostPort = null);
+    int? HostPort = null,
+    string? HostAddress = null);
 
 public sealed record DockerApplicationComposeRequest(
     Guid AppId,

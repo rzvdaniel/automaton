@@ -7,8 +7,13 @@ namespace Automaton.Runner.Console.Services;
 
 internal sealed class MachineStaticServingContainer(
     Func<IReadOnlyList<string>, TimeSpan, CancellationToken, Task<InfrastructureCommandResponse>> execute,
-    MachineStaticServingOptions options)
+    MachineStaticServingOptions options,
+    Func<MachineStaticServerEndpoint, Task<bool>>? answers = null)
 {
+    private static readonly Serilog.ILogger Logger = Serilog.Log.ForContext<MachineStaticServingContainer>();
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(3) };
+    private bool notMoved;
+    private bool leftoverChecked;
     private static readonly TimeSpan DockerTimeout = TimeSpan.FromMinutes(5);
     private readonly AppNetworkService appNetworks = new(execute, runnerContainer: AppNetworkService.SelfContainer);
 
@@ -30,23 +35,106 @@ internal sealed class MachineStaticServingContainer(
         var network = AppNetworkService.Active ? await appNetworks.CreateOrFindNamedAsync(NetworkName(), NetworkLabels(scope), cancellationToken) : null;
         if (network is not null) await appNetworks.JoinRunnerToAsync(network, cancellationToken);
 
-        var inspection = await InspectAsync(scope, cancellationToken);
-        if (inspection is null)
+        var inspection = network is null
+            ? await InspectAsync(scope, cancellationToken)
+            : await InspectOrMoveAsync(scope, runtimeHostAddress, network, cancellationToken);
+        if (network is null) await JoinExistingNetworkAsync(inspection?.Endpoint, cancellationToken);
+        return inspection is { Running: true } ? inspection.Endpoint : await StartAsync(scope, runtimeHostAddress, network, inspection is not null, cancellationToken);
+    }
+
+    private async Task<MachineStaticServerEndpoint?> StartAsync(
+        HostContainerScope scope, string runtimeHostAddress, string? network, bool exists, CancellationToken cancellationToken)
+    {
+        if (!exists)
         {
             var pull = await execute(["docker", "pull", options.Image], DockerTimeout, cancellationToken);
             if (!pull.Success) return null;
             var run = await execute(BuildRunArguments(scope, runtimeHostAddress, network), DockerTimeout, cancellationToken);
             if (!run.Success) return null;
-            inspection = await InspectAsync(scope, runtimeHostAddress, cancellationToken);
         }
-        else if (!inspection.Running)
+        else
         {
             var start = await execute(["docker", "start", ContainerName()], DockerTimeout, cancellationToken);
             if (!start.Success) return null;
-            inspection = await InspectAsync(scope, runtimeHostAddress, cancellationToken);
         }
+        var inspection = await InspectAsync(scope, runtimeHostAddress, cancellationToken);
         if (network is null) await JoinExistingNetworkAsync(inspection?.Endpoint, cancellationToken);
         return inspection?.Endpoint;
+    }
+
+    public async Task<bool> MoveExistingAsync(HostContainerScope scope, CancellationToken cancellationToken)
+    {
+        if (!IsAuthorized(scope)) return true;
+        await RecoverInterruptedMoveAsync(cancellationToken);
+        if (await InspectAsync(scope, cancellationToken) is not { OnNetwork: false }) return true;
+        await EnsureAsync(scope, cancellationToken);
+        return notMoved || await InspectAsync(scope, cancellationToken) is { OnNetwork: true };
+    }
+
+    private async Task<ContainerInspection?> InspectOrMoveAsync(
+        HostContainerScope scope, string runtimeHostAddress, string network, CancellationToken cancellationToken)
+    {
+        await RecoverInterruptedMoveAsync(cancellationToken);
+        var inspection = await InspectAsync(scope, cancellationToken);
+        return inspection is { Running: true, OnNetwork: false } && !notMoved
+            ? await MoveAsync(scope, runtimeHostAddress, network, inspection, cancellationToken)
+            : inspection;
+    }
+
+    private async Task<ContainerInspection?> MoveAsync(
+        HostContainerScope scope, string runtimeHostAddress, string network, ContainerInspection current, CancellationToken cancellationToken)
+    {
+        if (!(await execute(["docker", "pull", options.Image], DockerTimeout, cancellationToken)).Success) return current;
+        if (!(await execute(["docker", "rename", ContainerName(), PreviousName()], DockerTimeout, CancellationToken.None)).Success) return current;
+        try
+        {
+            var run = await execute(BuildRunArguments(scope, runtimeHostAddress, network), DockerTimeout, CancellationToken.None);
+            var moved = run.Success ? await InspectAsync(scope, runtimeHostAddress, CancellationToken.None) : null;
+            if (moved?.Endpoint is { } endpoint && await (answers ?? AnswersAsync)(endpoint))
+            {
+                await execute(["docker", "rm", "--force", PreviousName()], DockerTimeout, CancellationToken.None);
+                return moved;
+            }
+            Logger.Warning("The static-site container does not answer on its own network, so the previous one stays: {Error}", run.Error);
+        }
+        catch (Exception exception)
+        {
+            Logger.Warning(exception, "Could not move the static-site container to its own network; the previous one stays");
+        }
+        notMoved = true;
+        await RestorePreviousAsync();
+        return current;
+    }
+
+    private async Task RestorePreviousAsync()
+    {
+        await execute(["docker", "rm", "--force", ContainerName()], DockerTimeout, CancellationToken.None);
+        var restored = await execute(["docker", "rename", PreviousName(), ContainerName()], DockerTimeout, CancellationToken.None);
+        if (!restored.Success) throw new InvalidOperationException($"The previous static-serving container could not be restored: {restored.Error}");
+    }
+
+    /// <summary>A Runner that stopped halfway through a move leaves the old container under its other name: the move starts over.</summary>
+    private async Task RecoverInterruptedMoveAsync(CancellationToken cancellationToken)
+    {
+        if (leftoverChecked) return;
+        var leftover = await execute(["docker", "container", "inspect", "--format", "{{.Id}}", PreviousName()], DockerTimeout, cancellationToken);
+        if (leftover.Success) await RestorePreviousAsync();
+        else if (!IsMissingContainer(leftover.Error)) return;
+        leftoverChecked = true;
+    }
+
+    private static async Task<bool> AnswersAsync(MachineStaticServerEndpoint endpoint)
+    {
+        for (var attempt = 0; attempt < 20; attempt++)
+        {
+            try
+            {
+                using var response = await Http.GetAsync(new Uri(endpoint.BaseAddress, "healthz"));
+                return response.IsSuccessStatusCode;
+            }
+            catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException) { await Task.Delay(500); }
+        }
+        return false;
     }
 
     private Task JoinExistingNetworkAsync(MachineStaticServerEndpoint? endpoint, CancellationToken cancellationToken)
@@ -93,7 +181,8 @@ internal sealed class MachineStaticServingContainer(
             throw new UnauthorizedAccessException("The existing static-serving container is not owned by this Machine Management Runner.");
 
         var running = root.GetProperty("State").GetProperty("Running").GetBoolean();
-        return new ContainerInspection(running, running ? ReadEndpoint(root, options.ContainerPort, runtimeHostAddress, labels) : null);
+        return new ContainerInspection(running, running ? ReadEndpoint(root, options.ContainerPort, runtimeHostAddress, labels) : null,
+            labels.ContainsKey(HostContainerRuntimeEndpoint.PortLabel));
     }
 
     private IReadOnlyList<string> BuildRunArguments(HostContainerScope scope, string runtimeHostAddress, string? network)
@@ -162,6 +251,8 @@ internal sealed class MachineStaticServingContainer(
 
     private static string ContainerName() => $"automaton-static-{RequireInstallationId()[3..]}";
 
+    private static string PreviousName() => $"{ContainerName()}-previous";
+
     private static string RequireInstallationId()
     {
         var value = Environment.GetEnvironmentVariable("AUTOMATON_RUNNER_INSTALLATION_ID");
@@ -202,5 +293,5 @@ internal sealed class MachineStaticServingContainer(
         => error.Contains("No such container", StringComparison.OrdinalIgnoreCase)
             || error.Contains("No such object", StringComparison.OrdinalIgnoreCase);
 
-    private sealed record ContainerInspection(bool Running, MachineStaticServerEndpoint? Endpoint);
+    private sealed record ContainerInspection(bool Running, MachineStaticServerEndpoint? Endpoint, bool OnNetwork);
 }

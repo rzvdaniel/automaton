@@ -9,7 +9,7 @@ public sealed record RunnerRuntimeRegistration(
     string? Host = null);
 
 /// <summary>A runtime the Runner could not start (Failed), or one that came back after failing (not Failed, sent once).</summary>
-public sealed record RunnerRuntimeStateReport(Guid AppId, Guid DeploymentTargetId, bool Failed, string? Error);
+public sealed record RunnerRuntimeStateReport(Guid AppId, Guid DeploymentTargetId, bool Failed, string? Error, string? Notice = null);
 
 /// <summary>Runtime-owned mapping from deployed applications to loopback ports.</summary>
 public sealed class RunnerRuntimeRegistry
@@ -17,6 +17,7 @@ public sealed class RunnerRuntimeRegistry
     private readonly object gate = new();
     private readonly Dictionary<DeploymentRuntimeKey, RunnerRuntimeRegistration> registrations = [];
     private readonly Dictionary<DeploymentRuntimeKey, RunnerRuntimeStateReport> reports = [];
+    private readonly Dictionary<DeploymentRuntimeKey, string> notices = [];
 
     public void Register(Guid appId, Guid deploymentTargetId, int port, string? host = null)
     {
@@ -26,6 +27,7 @@ public sealed class RunnerRuntimeRegistry
         lock (gate)
         {
             registrations[key] = new RunnerRuntimeRegistration(appId, deploymentTargetId, port, host);
+            if (host is not null) notices.Remove(key);
             if (reports.TryGetValue(key, out var report) && report.Failed)
                 reports[key] = report with { Failed = false, Error = null };
         }
@@ -49,6 +51,7 @@ public sealed class RunnerRuntimeRegistry
         {
             registrations.Remove(key);
             reports.Remove(key);
+            notices.Remove(key);
         }
     }
 
@@ -69,6 +72,11 @@ public sealed class RunnerRuntimeRegistry
     {
         lock (gate)
             reports[new DeploymentRuntimeKey(appId, deploymentTargetId)] = new(appId, deploymentTargetId, true, error);
+    }
+
+    public void SetNotice(Guid appId, Guid deploymentTargetId, string notice)
+    {
+        lock (gate) notices[new DeploymentRuntimeKey(appId, deploymentTargetId)] = notice;
     }
 
     /// <summary>A probed runtime that is running normally again: a failure recorded by the probe is cleared and sent once.</summary>
@@ -94,7 +102,8 @@ public sealed class RunnerRuntimeRegistry
     {
         lock (gate)
             return reports.Values.Concat(registrations.Keys.Where(key => !reports.ContainsKey(key))
-                .Select(key => new RunnerRuntimeStateReport(key.AppId, key.DeploymentTargetId, false, null))).ToArray();
+                .Select(key => new RunnerRuntimeStateReport(key.AppId, key.DeploymentTargetId, false, null)))
+                .Select(report => report with { Notice = notices.GetValueOrDefault(new DeploymentRuntimeKey(report.AppId, report.DeploymentTargetId)) }).ToArray();
     }
 
     /// <summary>Drops the recovered entries the server has received; a failed one is sent again until the runtime is back.</summary>

@@ -28,6 +28,7 @@ public static class HomeCardKeys
     public const string ServerUpdate = "server-update";
     public const string RunnerUpdate = "runner-update";
     public const string AppFailed = "app-failed";
+    public const string AppNotice = "app-notice";
     public const string InstalledForYou = "installed-for-you";
     public const string RecommendedApp = "recommended-app";
     public const string DiskLow = "disk-low";
