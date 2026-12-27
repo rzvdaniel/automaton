@@ -63,7 +63,7 @@ public sealed class RunnerLogSinkSyncTests
             Environment.SetEnvironmentVariable(AppNetworkService.SettingName, "true");
             Assert.That(RunnerLogSinkSync.Reports(registry.Snapshot()).Select(r => r.Address), Is.EqualTo(new[] { Automaton.Core.Models.LogSinkRuntimeReport.ViaGateway }));
 
-            Environment.SetEnvironmentVariable(AppNetworkService.SettingName, null);
+            Environment.SetEnvironmentVariable(AppNetworkService.SettingName, "false");
             Assert.That(RunnerLogSinkSync.Reports(registry.Snapshot()), Is.Empty, "off: a networked runtime has no machine address, as before");
         }
         finally

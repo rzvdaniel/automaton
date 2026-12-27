@@ -54,6 +54,9 @@ internal static class RunnerUninstallCommand
             if printf '%s\n' "$containers" | grep -Fxq '{{{staticContainer}}}'; then
               docker rm --force '{{{staticContainer}}}'
             fi
+            for app_network in $(docker network ls --quiet --filter 'label=com.automaton.machine-runner-id={{{runnerId:D}}}'); do
+              docker network rm "$app_network"
+            done
             volumes=$(docker volume ls --format '{{.Name}}')
             if printf '%s\n' "$volumes" | grep -Fxq '{{{volume}}}'; then
               identity=$(docker volume inspect --format '{{index .Labels "automaton.installation-id"}}' '{{{volume}}}')

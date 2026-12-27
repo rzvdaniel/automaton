@@ -204,10 +204,45 @@ public sealed class AppNetworkServiceTests
     }
 
     [Test]
-    public void SettingIsOffByDefault()
+    public void SettingIsOnByDefaultAndOffOnlyWhenFalse()
     {
-        Assert.That(Environment.GetEnvironmentVariable(AppNetworkService.SettingName), Is.Null);
-        Assert.That(AppNetworkService.Enabled, Is.False);
+        var previous = Environment.GetEnvironmentVariable(AppNetworkService.SettingName);
+        var previousFile = AppNetworkService.OffFile;
+        try
+        {
+            Environment.SetEnvironmentVariable(AppNetworkService.SettingName, null);
+            Assert.That(AppNetworkService.Enabled, Is.True);
+            Environment.SetEnvironmentVariable(AppNetworkService.SettingName, "false");
+            Assert.That(AppNetworkService.Enabled, Is.False);
+            Environment.SetEnvironmentVariable(AppNetworkService.SettingName, null);
+            AppNetworkService.OffFile = typeof(AppNetworkServiceTests).Assembly.Location;
+            Assert.That(AppNetworkService.Enabled, Is.False, "an administrator created the file");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(AppNetworkService.SettingName, previous);
+            AppNetworkService.OffFile = previousFile;
+        }
+    }
+
+    [Test]
+    public async Task ANewNetworkCarriesTheRunnerSoTheUninstallerFindsIt()
+    {
+        var previous = Environment.GetEnvironmentVariable("AUTOMATON_RUNNER_ID");
+        var runner = Guid.NewGuid();
+        IReadOnlyList<string>? create = null;
+        Environment.SetEnvironmentVariable("AUTOMATON_RUNNER_ID", runner.ToString("N"));
+        try
+        {
+            await new AppNetworkService((args, _, _) =>
+            {
+                if (args is [_, "network", "create", ..]) create = args;
+                var inspect = args is [_, "network", "inspect", ..];
+                return Task.FromResult(new InfrastructureCommandResponse { Success = !inspect, Error = inspect ? "Error: No such network: x" : "" });
+            }, _ => Task.FromResult<IReadOnlyList<AppNetworkSubnet>>([])).CreateOrFindAsync(Guid.NewGuid(), Guid.NewGuid(), default);
+        }
+        finally { Environment.SetEnvironmentVariable("AUTOMATON_RUNNER_ID", previous); }
+        Assert.That(create, Does.Contain($"com.automaton.machine-runner-id={runner:D}"));
     }
 
     [Test]

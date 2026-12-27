@@ -25,7 +25,7 @@ public sealed class MachineActionContainerIsolationTests
     {
         var previousSetting = Environment.GetEnvironmentVariable(AppNetworkService.SettingName);
         var previousProbe = AppNetworkService.InContainer;
-        Environment.SetEnvironmentVariable(AppNetworkService.SettingName, settingOn ? "true" : null);
+        Environment.SetEnvironmentVariable(AppNetworkService.SettingName, settingOn ? "true" : "false");
         Environment.SetEnvironmentVariable(RunnerGatewayAccess.SecretEnvironmentVariable, "test-secret");
         AppNetworkService.InContainer = () => true;
         try

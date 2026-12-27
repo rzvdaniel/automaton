@@ -88,5 +88,13 @@ grep -q 'container d1' /out || { echo 'FAIL: stuck container not named'; fail=1;
 t test -e /srv/d/marker-file; t running d1
 t un --install-dir /srv/d --config-dir /srv/dcfg
 no running d1; no test -e /srv/d/marker-file
+mk /srv/e /srv/ecfg e.test
+rid=sh_0123456789abcdef0123456789abcdef; guid=11111111-2222-3333-4444-555555555555
+mkdir -p "/opt/automaton/self-hosted-runners/$rid"; printf '{"RunnerId":"%s"}' "$guid" > "/opt/automaton/self-hosted-runners/$rid/runner.json"
+docker network create --label "com.automaton.machine-runner-id=$guid" automaton-app-mine >/dev/null
+docker network create --label com.automaton.machine-runner-id=99999999-2222-3333-4444-555555555555 automaton-app-other >/dev/null
+docker run -d --name "automaton-self-hosted-${rid:3:12}" --network automaton-app-mine -e AUTOMATON_SERVER_URL=https://api.e.test -e "AUTOMATON_RUNNER_INSTALLATION_ID=$rid" busybox:1.37 sleep 3600 >/dev/null
+t un --install-dir /srv/e --config-dir /srv/ecfg
+no docker network inspect automaton-app-mine; t docker network inspect automaton-app-other
 [[ $fail -eq 0 ]] && echo ok; exit $fail
 INNER

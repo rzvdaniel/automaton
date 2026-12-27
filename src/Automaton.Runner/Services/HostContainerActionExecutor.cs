@@ -115,7 +115,7 @@ internal sealed class HostContainerActionExecutor(
 
     private async Task<string?> FindAppNetworkAsync(HostContainerScope scope, CancellationToken cancellationToken)
         => appNetworks is not null && AppNetworkService.Active
-            ? await appNetworks.FindAsync(scope.AppId, scope.DeploymentTargetId, cancellationToken)
+            ? await appNetworks.CreateOrFindAsync(scope.AppId, scope.DeploymentTargetId, cancellationToken)
             : null;
 
     private List<string> CreateExecutionArguments(

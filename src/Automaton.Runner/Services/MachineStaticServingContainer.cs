@@ -45,8 +45,12 @@ internal sealed class MachineStaticServingContainer(
             if (!start.Success) return null;
             inspection = await InspectAsync(scope, runtimeHostAddress, cancellationToken);
         }
+        if (network is null) await JoinExistingNetworkAsync(inspection?.Endpoint, cancellationToken);
         return inspection?.Endpoint;
     }
+
+    private Task JoinExistingNetworkAsync(MachineStaticServerEndpoint? endpoint, CancellationToken cancellationToken)
+        => endpoint is null || IPAddress.TryParse(endpoint.Address, out _) ? Task.CompletedTask : appNetworks.JoinRunnerToAsync(NetworkName(), cancellationToken);
 
     public async Task<bool> ReloadAsync(HostContainerScope scope, CancellationToken cancellationToken)
     {

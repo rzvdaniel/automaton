@@ -1055,8 +1055,8 @@ check_runner_backup() {
     local started=$SECONDS
     step 'Runner backup and restore of one app through the installed Runner'
     local app_id token body
-    app_id=$(remote 'export PATH="$HOME/.local/bin:$PATH"; automaton apps --json' | jq -r '[.apps[] | select((.name // .Name) | startswith("CI Hello"))][0] | (.id // .Id) // empty')
-    [[ -n "$app_id" ]] || fail 'Runner backup: the CI Hello app is not on this install'
+    app_id=$(remote 'export PATH="$HOME/.local/bin:$PATH"; automaton apps --json' | jq -r '[.apps[] | select((.name // .Name) | test("^CI (Neighbour|Hello)"))] | sort_by((.name // .Name) != "CI Neighbour")[0] | (.id // .Id) // empty')
+    [[ -n "$app_id" ]] || fail 'Runner backup: neither CI Neighbour nor CI Hello is on this install'
     token=$(curl -fsS -X POST "https://api.$domain/api/Account/LoginUser" -H 'Content-Type: application/json' \
         -d "$(jq -n --arg e "$email" --arg p "$password" '{email:$e,password:$p}')" | jq -r '.accessToken // .AccessToken // empty')
     [[ -n "$token" ]] || fail 'Runner backup: could not sign in as the administrator'
@@ -1080,6 +1080,8 @@ REMOTE
         -H 'Content-Type: application/json' -d '{"source":"local"}' >/dev/null || fail 'Runner backup: the restore of the app was refused or failed'
     helper_run "grep -qx runner-backup-$run_id /v/workspace/data/$app_id/ci-backup-marker" \
         || fail 'Runner backup: the restored app data does not hold the file that was backed up'
+    remote 'url=$(cat /root/ci-neighbour-url 2>/dev/null) || exit 0; for i in $(seq 1 30); do [ "$(curl -s -o /dev/null -w "%{http_code}" "$url")" = 200 ] && exit 0; sleep 4; done; exit 1' \
+        || fail 'Runner backup: the restored app does not open'
     summary '- Runner backup and restore: one app file was backed up and restored through the installed Runner'
     body=$(post_backup_run "https://api.$domain/api/admin/installation/backup-storage/drills/run" -H "Authorization: Bearer $token") \
         || fail 'Runner restore drill: the drill was refused'
@@ -1194,6 +1196,46 @@ check_two_factor() {
         RESET_COMMAND="ssh ${ssh_opts[*]} root@$ip bash /opt/automaton-server/reset-two-factor.sh" \
         bash "$(dirname "${BASH_SOURCE[0]}")/two-factor-check.sh" | tee "$work/two-factor.log" || fail 'Two-factor check failed (see the lines above)'
     summary "- two-factor: $(sed -n 's/^PASS: //p' "$work/two-factor.log" | paste -sd ';' | sed 's/;/; /g')"
+}
+check_app_networks() {
+    step 'Apps on their own networks'
+    remote "bash -s" <<REMOTE || { on_failure; fail 'App networks: the second app does not work (see the lines above)'; }
+set -euo pipefail
+export PATH="\$HOME/.local/bin:\$PATH"
+rm -rf /root/hello-neighbour && mkdir /root/hello-neighbour && cd /root/hello-neighbour
+automaton new "CI Neighbour" --template node
+cat > server.mjs <<'JS'
+import { createServer } from 'node:http';
+createServer(async (request, response) => {
+  if (request.url === '/api-status') {
+    try { response.statusCode = (await fetch(process.env.AUTOMATON_API_URL + '/api/install/status')).status; }
+    catch (error) { response.statusCode = 502; return response.end(String(error.cause ?? error)); }
+  }
+  response.end('Hello from CI Neighbour!');
+}).listen(Number(process.env.AUTOMATON_PORT), '0.0.0.0');
+JS
+automaton validate
+automaton deploy --non-interactive
+publish=\$(timeout 600 automaton publish --yes --slug "ci-neighbour-\$RANDOM")
+url=\$(grep -oE 'https://[^ ]+' <<< "\$publish" | head -1)
+test -n "\$url"
+echo "\$url" > /root/ci-neighbour-url
+for i in \$(seq 1 60); do [ "\$(curl -s -o /dev/null -w '%{http_code}' "\$url")" = 200 ] && break; sleep 5; done
+[ "\$(curl -s -o /dev/null -w '%{http_code}' "\$url")" = 200 ] || { echo "The app at \$url did not answer 200" >&2; exit 1; }
+[ "\$(curl -s -o /dev/null -w '%{http_code}' "\${url%/}/api-status")" = 200 ] || { echo "The app cannot use the Automaton API: \$(curl -s "\${url%/}/api-status" | head -c 300)" >&2; exit 1; }
+REMOTE
+    local apps probe neighbour logs schedule
+    apps=$(remote 'export PATH="$HOME/.local/bin:$PATH"; automaton apps --json')
+    probe=$(app_id_by_name 'CI Probe' "$apps"); neighbour=$(app_id_by_name 'CI Neighbour' "$apps"); logs=$(app_id_by_name 'VictoriaLogs' "$apps")
+    [[ -n "$probe" && -n "$neighbour" && -n "$logs" ]] || fail "App networks: an app is missing (CI Probe '$probe', CI Neighbour '$neighbour', VictoriaLogs '$logs')"
+    schedule=$(remote 'export PATH="$HOME/.local/bin:$PATH"; cd /root/hello-probe && automaton action schedule add tick --cron "* * * * *" --name ci-minute' | sed -n 's/^Created schedule \([^ ]*\) .*/\1/p') || true
+    [[ -n "$schedule" ]] || fail 'App networks: could not add the schedule'
+    remote "bash -s -- $probe $neighbour $logs" < "$(dirname "${BASH_SOURCE[0]}")/app-network-check.sh" \
+        || { on_failure; fail 'App networks: apps are not separate, or logs are missing (see the lines above)'; }
+    wait_healthy
+    remote "export PATH=\"\$HOME/.local/bin:\$PATH\"; cd /root/hello-probe && automaton action schedule delete $schedule --yes && for i in \$(seq 1 30); do automaton runners | grep -w main | grep -qw connected && exit 0; sleep 3; done; exit 1" >/dev/null \
+        || { on_failure; fail 'App networks: could not delete the schedule, or the Runner did not reconnect'; }
+    summary '- app networks: two apps open and use the API, neither reaches the other or the inner service of the Runner, and logs of the API, Worker and Runner arrive'
 }
 check_schedule_and_secret() {
     step 'Schedule and secret change without manual restart'
@@ -1536,6 +1578,7 @@ scan "$mode" "$([[ "$mode" == fresh ]] && echo api)"
 if [[ "$mode" == fresh ]] || { [[ "$mode" == upgrade ]] && depth_is_full; }; then
     check_email_delivery
     check_schedule_and_secret
+    [[ "$mode" == fresh ]] && $use_bundle && check_app_networks
     check_restore_check
     [[ "$mode" == fresh ]] && check_runner_backup
 fi

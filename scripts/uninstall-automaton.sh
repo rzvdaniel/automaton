@@ -190,8 +190,6 @@ for i in "${!runner_ids[@]}"; do
         for label in "com.automaton.machine-runner-id=$guid" "automaton.machine-runner-id=$guid" "automaton.machine-runner-id=${guid//-/}"; do
             list_ids c ps -aq --filter "label=$label"
             remove_ids container "${c[@]}"
-            list_ids n network ls -q --filter "label=$label"
-            remove_ids network "${n[@]}"
             list_ids v volume ls -q --filter "label=$label"
             volumes_to_delete+=("${v[@]}")
         done
@@ -199,6 +197,12 @@ for i in "${!runner_ids[@]}"; do
     for c in "automaton-self-hosted-$short" "automaton-static-${id:3}"; do
         docker inspect "$c" >/dev/null 2>&1 && remove_ids container "$c"
     done
+    if [[ -n "$guid" ]]; then
+        for label in "com.automaton.machine-runner-id=$guid" "automaton.machine-runner-id=$guid" "automaton.machine-runner-id=${guid//-/}"; do
+            list_ids n network ls -q --filter "label=$label"
+            remove_ids network "${n[@]}"
+        done
+    fi
     docker network inspect "automaton-self-hosted-$id-runtime" >/dev/null 2>&1 && remove_ids network "automaton-self-hosted-$id-runtime"
     volumes_to_delete+=("automaton-machine-runner-$id-workspace")
     [[ -d "$runners_dir/$id" ]] && runner_dirs+=("$runners_dir/$id")
