@@ -57,7 +57,7 @@ step 'Build the CLI and the Runner image'
 dotnet publish "$repo/src/Automaton.Cli" -c Release -o "$work/cli" >/dev/null
 docker build -q -t compose-check-runner -f "$repo/src/Automaton.Runner/Dockerfile" "$repo" >/dev/null
 js() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);console.log(eval(process.argv[1])||"")})' "$1"; }
-token="$(curl -fs -H 'content-type: application/json' -d "{\"email\":\"$admin_email\",\"password\":\"$admin_password\"}" "$api_url/api/Auth/login" | js 'j.accessToken||j.token')" || true
+token="$(curl -fs -H 'content-type: application/json' -d "{\"email\":\"$admin_email\",\"password\":\"$admin_password\"}" "$api_url/api/Account/LoginUser" | js 'j.accessToken||j.token')" || true
 [[ -n "$token" ]] || fail 'signing in as the administrator failed'
 dev_key="$(curl -fs -H "authorization: Bearer $token" -H 'content-type: application/json' -d "{\"name\":\"ci-cli-$(rand)\",\"scope\":7}" "$api_url/api/ApiKeys" | js 'j.apiKey')" || true
 [[ -n "$dev_key" ]] || fail 'could not create the CLI API key'
