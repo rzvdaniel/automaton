@@ -21,7 +21,7 @@ internal sealed class RunnerLogSinkSync(RunnerRuntimeRegistry? registry, ILogger
         {
             var reports = Reports(registry.Snapshot());
             var assignment = await hub.InvokeAsync<LogSinkAssignment?>("SyncLogSink", reports, cancellationToken);
-            LogForwarding.SetAddress(assignment?.Address);
+            Apply(assignment, registry.Snapshot());
             lastFailure = null;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -32,6 +32,7 @@ internal sealed class RunnerLogSinkSync(RunnerRuntimeRegistry? registry, ILogger
         {
             // An older server does not know the method, or the server is unreachable: stop sending until it answers again.
             LogForwarding.SetAddress(null);
+            RunnerLogRoute.Clear();
             // Warn once per distinct failure, not every heartbeat; a later success re-arms it.
             if (lastFailure != exception.Message)
             {
@@ -41,8 +42,25 @@ internal sealed class RunnerLogSinkSync(RunnerRuntimeRegistry? registry, ILogger
         }
     }
 
+    internal static bool Apply(LogSinkAssignment? assignment, IReadOnlyList<RunnerRuntimeRegistration> hosted)
+    {
+        var local = assignment is not null && hosted.Any(runtime => runtime.AppId == assignment.AppId && runtime.DeploymentTargetId == assignment.DeploymentTargetId);
+        if (assignment is null || !AppNetworkService.Active || !local)
+        {
+            RunnerLogRoute.Clear();
+            LogForwarding.SetAddress(assignment?.Address);
+            return false;
+        }
+
+        RunnerLogRoute.Choose(assignment.AppId, assignment.DeploymentTargetId);
+        LogForwarding.SetAddress(RunnerLogRoute.LocalAddress(assignment.AppId, assignment.DeploymentTargetId), RunnerGatewayAccess.Secret);
+        return true;
+    }
+
     internal static LogSinkRuntimeReport[] Reports(IReadOnlyList<RunnerRuntimeRegistration> runtimes)
     {
+        if (AppNetworkService.Active)
+            return runtimes.Select(runtime => new LogSinkRuntimeReport(runtime.AppId, runtime.DeploymentTargetId, LogSinkRuntimeReport.ViaGateway)).ToArray();
         string host;
         try { host = RunnerRuntimeEndpointConfiguration.HostAddress; }
         catch (InvalidOperationException) { return []; }

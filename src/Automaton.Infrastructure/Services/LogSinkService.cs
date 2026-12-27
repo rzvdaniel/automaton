@@ -6,6 +6,7 @@ using Automaton.Api.Entities;
 using Automaton.Api.Enums;
 using Automaton.Core.Logs;
 using Automaton.Core.Models;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -18,7 +19,7 @@ namespace Automaton.Api.Services;
 /// app reports its runtimes; the server keeps the address of the approved one in a setting, and the API and Worker read
 /// it. Pausing, uninstalling or revoking the permission ends it; so does a Runner that stops reporting.
 /// </summary>
-public sealed class LogSinkService(ApplicationDbContext db, TimeProvider? clock = null, ILogger<LogSinkService>? logger = null)
+public sealed class LogSinkService(ApplicationDbContext db, TimeProvider? clock = null, ILogger<LogSinkService>? logger = null, IDataProtectionProvider? protection = null)
 {
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, bool> WarnedRunners = new();
     public const string SettingKey = "Logging.Sink";
@@ -29,7 +30,10 @@ public sealed class LogSinkService(ApplicationDbContext db, TimeProvider? clock 
     private const int MaxReports = 200;
     private readonly TimeProvider clock = clock ?? TimeProvider.System;
 
-    private sealed record Stored(Guid AppId, Guid DeploymentTargetId, Guid RunnerId, string Address, DateTime ReportedAtUtc);
+    private sealed record Stored(Guid AppId, Guid DeploymentTargetId, Guid RunnerId, string Address, DateTime ReportedAtUtc, string? ProtectedSecret = null);
+
+    /// <summary>Where to ship logs, and the Runner gateway secret to send with them when the route goes through the gateway.</summary>
+    public sealed record LogRoute(string Address, string? GatewaySecret);
 
     /// <summary>
     /// Called by a Runner with the app runtimes it hosts. <paramref name="runnerHost"/> is the host address the server
@@ -37,10 +41,10 @@ public sealed class LogSinkService(ApplicationDbContext db, TimeProvider? clock 
     /// cannot point the server's logs at another machine. Records the approved log-receiving app (if any) and returns
     /// it, or clears this Runner's earlier record when there is none.
     /// </summary>
-    public async Task<LogSinkAssignment?> SyncAsync(Guid runnerId, string? runnerHost, IReadOnlyList<LogSinkRuntimeReport>? running, CancellationToken token)
+    public async Task<LogSinkAssignment?> SyncAsync(Guid runnerId, string? runnerHost, IReadOnlyList<LogSinkRuntimeReport>? running, CancellationToken token, (string Url, string Secret)? gateway = null)
     {
         var reports = (running ?? []).Take(MaxReports)
-            .Select(report => (Report: report, Address: NormalizeAddress(report.Address, runnerHost)))
+            .Select(report => (Report: report, Address: ReportedAddress(report, runnerHost, gateway)))
             .Where(item => item.Address is not null)
             .OrderBy(item => item.Report.AppId).ThenBy(item => item.Report.DeploymentTargetId)
             .ToList();
@@ -55,7 +59,7 @@ public sealed class LogSinkService(ApplicationDbContext db, TimeProvider? clock 
             && await IsReceiverAsync(stored.AppId, stored.DeploymentTargetId, stored.RunnerId, token))
             return null;
 
-        if (chosen is not null) await StoreAsync(existing, stored, runnerId, chosen, token);
+        if (chosen is not null) await StoreAsync(existing, stored, runnerId, chosen, gateway, token);
         else if (existing is not null && stored?.RunnerId == runnerId)
         {
             db.Settings.Remove(existing);
@@ -86,7 +90,10 @@ public sealed class LogSinkService(ApplicationDbContext db, TimeProvider? clock 
         return null;
     }
 
-    private async Task StoreAsync(Setting? existing, Stored? stored, Guid runnerId, LogSinkAssignment chosen, CancellationToken token)
+    private string? ReportedAddress(LogSinkRuntimeReport report, string? runnerHost, (string Url, string Secret)? gateway)
+        => report.Address == LogSinkRuntimeReport.ViaGateway ? GatewayRoute(report, gateway) : NormalizeAddress(report.Address, runnerHost);
+
+    private async Task StoreAsync(Setting? existing, Stored? stored, Guid runnerId, LogSinkAssignment chosen, (string Url, string Secret)? gateway, CancellationToken token)
     {
         var now = clock.GetUtcNow().UtcDateTime;
         // A Runner reports every 30 seconds; the record is rewritten only when it changed or is about to look stale.
@@ -94,7 +101,8 @@ public sealed class LogSinkService(ApplicationDbContext db, TimeProvider? clock 
             && stored.DeploymentTargetId == chosen.DeploymentTargetId && stored.Address == chosen.Address
             && now - stored.ReportedAtUtc < Freshness / 3;
         if (unchanged) return;
-        var value = JsonSerializer.Serialize(new Stored(chosen.AppId, chosen.DeploymentTargetId, runnerId, chosen.Address, now));
+        var secret = gateway is { } route && chosen.Address.StartsWith(route.Url, StringComparison.Ordinal) ? protection?.CreateProtector(SecretPurpose).Protect(route.Secret) : null;
+        var value = JsonSerializer.Serialize(new Stored(chosen.AppId, chosen.DeploymentTargetId, runnerId, chosen.Address, now, secret));
         if (existing is null)
             db.Settings.Add(new Setting { Key = SettingKey, Value = value, Description = "The app that receives the server's logs (logs:receive)." });
         else
@@ -108,13 +116,26 @@ public sealed class LogSinkService(ApplicationDbContext db, TimeProvider? clock 
     private bool IsFresh(Stored stored) => clock.GetUtcNow().UtcDateTime - stored.ReportedAtUtc <= Freshness;
 
     /// <summary>The address to ship logs to now, or null when no approved, running, unpaused app receives them.</summary>
-    public async Task<string?> ResolveAddressAsync(CancellationToken token)
+    public async Task<string?> ResolveAddressAsync(CancellationToken token) => (await ResolveRouteAsync(token))?.Address;
+
+    public async Task<LogRoute?> ResolveRouteAsync(CancellationToken token)
     {
         var setting = await db.Settings.AsNoTracking().SingleOrDefaultAsync(item => item.Key == SettingKey, token);
         if (setting is null || Read(setting) is not { } stored) return null;
         if (!IsFresh(stored)) return null;
-        return await IsReceiverAsync(stored.AppId, stored.DeploymentTargetId, stored.RunnerId, token) ? stored.Address : null;
+        if (!await IsReceiverAsync(stored.AppId, stored.DeploymentTargetId, stored.RunnerId, token)) return null;
+        if (stored.ProtectedSecret is null) return new LogRoute(stored.Address, null);
+        try { return new LogRoute(stored.Address, protection?.CreateProtector(SecretPurpose).Unprotect(stored.ProtectedSecret)); }
+        catch (System.Security.Cryptography.CryptographicException) { return null; }
     }
+
+    private const string SecretPurpose = "Automaton.LogSink.GatewaySecret";
+
+    /// <summary>The log route through the Runner's gateway for an app on its own network; null without a verified gateway or a way to protect the secret.</summary>
+    private string? GatewayRoute(LogSinkRuntimeReport report, (string Url, string Secret)? gateway)
+        => gateway is { } route && protection is not null
+            ? $"{route.Url.TrimEnd('/')}/logs/{report.AppId:D}/targets/{report.DeploymentTargetId:D}/insert/opentelemetry/v1/logs"
+            : null;
 
     private async Task<bool> IsReceiverAsync(Guid appId, Guid targetId, Guid runnerId, CancellationToken token)
     {
@@ -176,7 +197,8 @@ public sealed class LogForwardingService(IServiceScopeFactory scopes, ILogger<Lo
             try
             {
                 using var scope = scopes.CreateScope();
-                LogForwarding.SetAddress(await scope.ServiceProvider.GetRequiredService<LogSinkService>().ResolveAddressAsync(stoppingToken));
+                var route = await scope.ServiceProvider.GetRequiredService<LogSinkService>().ResolveRouteAsync(stoppingToken);
+                LogForwarding.SetAddress(route?.Address, route?.GatewaySecret);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
@@ -198,7 +220,7 @@ public static class LogForwardingRegistration
 {
     public static IServiceCollection AddAutomatonLogForwarding(this IServiceCollection services)
     {
-        services.AddScoped<LogSinkService>(provider => new LogSinkService(provider.GetRequiredService<ApplicationDbContext>(), null, provider.GetService<ILogger<LogSinkService>>()));
+        services.AddScoped<LogSinkService>(provider => new LogSinkService(provider.GetRequiredService<ApplicationDbContext>(), null, provider.GetService<ILogger<LogSinkService>>(), provider.GetService<IDataProtectionProvider>()));
         services.AddHostedService<LogForwardingService>();
         return services;
     }

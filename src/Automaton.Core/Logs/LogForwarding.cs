@@ -17,27 +17,30 @@ public static class LogForwarding
     internal static void Install(LogForwardingSink? sink) => Volatile.Write(ref current, sink);
 
     /// <summary>Ships logs to <paramref name="address"/> (a bare http(s) address gets the OTLP logs path), or stops for null or an invalid value.</summary>
-    public static void SetAddress(string? address) => Volatile.Read(ref current)?.SetEndpoint(OtlpLogShipping.ResolveEndpoint(address));
+    public static void SetAddress(string? address, string? gatewaySecret = null)
+        => Volatile.Read(ref current)?.SetEndpoint(OtlpLogShipping.ResolveEndpoint(address), gatewaySecret);
 }
 
 /// <summary>A Serilog sink that forwards to an OTLP sink for the current endpoint, and drops events while there is none.</summary>
-internal sealed class LogForwardingSink(Func<string, ILogEventSink> create) : ILogEventSink, IDisposable
+internal sealed class LogForwardingSink(Func<string, string?, ILogEventSink> create) : ILogEventSink, IDisposable
 {
     private readonly object gate = new();
     private string? endpoint;
+    private string? secret;
     private ILogEventSink? inner;
 
-    public void SetEndpoint(string? value) => SetEndpoint(value, disposeInBackground: true);
+    public void SetEndpoint(string? value, string? gatewaySecret = null) => SetEndpoint(value, gatewaySecret, disposeInBackground: true);
 
-    private void SetEndpoint(string? value, bool disposeInBackground)
+    private void SetEndpoint(string? value, string? gatewaySecret, bool disposeInBackground)
     {
         ILogEventSink? old;
         lock (gate)
         {
-            if (value == endpoint) return;
+            if (value == endpoint && gatewaySecret == secret) return;
             old = inner;
-            inner = value is null ? null : create(value);
+            inner = value is null ? null : create(value, gatewaySecret);
             endpoint = value;
+            secret = gatewaySecret;
         }
         if (old is not IDisposable disposable) return;
         // Disposing flushes what is queued for the old address. When that address no longer answers (its app was
@@ -55,5 +58,5 @@ internal sealed class LogForwardingSink(Func<string, ILogEventSink> create) : IL
 
     public void Emit(LogEvent logEvent) => Volatile.Read(ref inner)?.Emit(logEvent);
 
-    public void Dispose() => SetEndpoint(null, disposeInBackground: false);
+    public void Dispose() => SetEndpoint(null, null, disposeInBackground: false);
 }

@@ -13,6 +13,7 @@ namespace Automaton.Core.Logs;
 public static class OtlpLogShipping
 {
     public const string EndpointKey = "Logging:Otlp:Endpoint";
+    public const string GatewaySecretHeader = "X-Automaton-Gateway-Secret";
     private const string LogsPath = "/insert/opentelemetry/v1/logs";
 
     /// <summary>
@@ -50,13 +51,17 @@ public static class OtlpLogShipping
         }
 
         // Nothing set: an installed app that receives logs is picked up while the process runs.
-        var forwarding = new LogForwardingSink(address => CreateInner(address, serviceName));
+        var forwarding = new LogForwardingSink((address, secret) => CreateInner(address, secret, serviceName));
         LogForwarding.Install(forwarding);
         return logConfig.WriteTo.Masked(sinks => sinks.Sink(forwarding));
     }
 
-    private static ILogEventSink CreateInner(string endpoint, string serviceName)
-        => new LoggerConfiguration().WriteTo.OpenTelemetry(options => Configure(options, endpoint, serviceName)).CreateLogger();
+    private static ILogEventSink CreateInner(string endpoint, string? gatewaySecret, string serviceName)
+        => new LoggerConfiguration().WriteTo.OpenTelemetry(options =>
+        {
+            Configure(options, endpoint, serviceName);
+            if (gatewaySecret is not null) options.Headers[GatewaySecretHeader] = gatewaySecret;
+        }).CreateLogger();
 
     private static void Configure(BatchedOpenTelemetrySinkOptions options, string endpoint, string serviceName)
     {

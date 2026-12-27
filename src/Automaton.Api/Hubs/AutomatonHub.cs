@@ -149,11 +149,12 @@ public class AutomatonHub : Hub
         }
 
         // Only a Runner whose gateway the server probed has a verified host; any other Runner receives nothing.
-        var host = services.GetRequiredService<RunnerGatewayRegistry>().Find(runner.Id)?.Url.Host;
+        var gateway = services.GetRequiredService<RunnerGatewayRegistry>().Find(runner.Id);
+        var host = gateway?.Url.Host;
         if (host is null && runtimes is { Length: > 0 } && LogSinkWarnings.FirstMissingGateway(runner.Id))
             logger.LogWarning("Runner {RunnerId} reported {Count} runtimes for the log receiver, but the server has no verified gateway host for it, so none is used", runner.Id, runtimes.Length);
         else if (host is not null) LogSinkWarnings.GatewayFound(runner.Id);
-        return await services.GetRequiredService<LogSinkService>().SyncAsync(runner.Id, host, runtimes, Context.ConnectionAborted);
+        return await services.GetRequiredService<LogSinkService>().SyncAsync(runner.Id, host, runtimes, Context.ConnectionAborted, gateway is null ? null : (gateway.Url.GetLeftPart(UriPartial.Authority), gateway.Secret));
     }
 
     /// <summary>Runner → API: runtimes it could not start (and ones that came back), so Studio shows them down instead of live.</summary>

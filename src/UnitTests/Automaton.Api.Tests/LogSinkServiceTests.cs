@@ -47,6 +47,24 @@ public sealed class LogSinkServiceTests
     }
 
     [Test]
+    public async Task Logs_app_on_its_own_network_is_reached_through_the_gateway_with_the_secret_kept_only_protected()
+    {
+        var f = await CreateAsync();
+        var service = new LogSinkService(f.Db, f.Clock, null, new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider());
+        var gateway = ("http://172.19.0.1:8081", "the-gateway-secret-1234");
+        var viaGateway = f.Report(LogSinkRuntimeReport.ViaGateway);
+        var route = $"http://172.19.0.1:8081/logs/{f.AppId:D}/targets/{f.TargetId:D}/insert/opentelemetry/v1/logs";
+
+        var assignment = await service.SyncAsync(f.RunnerId, Host, [viaGateway], default, gateway);
+
+        Assert.That(assignment?.Address, Is.EqualTo(route));
+        Assert.That(await service.ResolveRouteAsync(default), Is.EqualTo(new LogSinkService.LogRoute(route, "the-gateway-secret-1234")));
+        Assert.That((await f.Db.Settings.SingleAsync(item => item.Key == LogSinkService.SettingKey)).Value, Does.Not.Contain("the-gateway-secret-1234"));
+
+        Assert.That(await new LogSinkService(f.Db, f.Clock).SyncAsync(f.RunnerId, Host, [viaGateway], default, null), Is.Null, "no verified gateway: no route");
+    }
+
+    [Test]
     public async Task Approved_app_on_the_reporting_runner_receives_logs_and_is_resolved_for_API_and_Worker()
     {
         var f = await CreateAsync();

@@ -36,6 +36,17 @@ public sealed class RunnerRuntimeGatewayService : IHostedService
         // The server probes this to learn the secret works; it never answers without it.
         app.MapGet("/gateway-check", (HttpContext context) =>
             RunnerGatewayAccess.HasSecret(context, RunnerGatewayAccess.Secret) ? Results.NoContent() : Results.Unauthorized());
+        app.Map("/logs", branch => branch.Run(async context =>
+        {
+            var status = RunnerLogRoute.Check(context, RunnerGatewayAccess.Secret, out var appId, out var targetId);
+            if (status != 0)
+            {
+                context.Response.StatusCode = status;
+                return;
+            }
+
+            await proxy.ProxyAsync(context, appId, targetId, RunnerLogRoute.RuntimePath);
+        }));
         app.Map("/apps", branch => branch.Run(async context =>
         {
             if (!RunnerGatewayAccess.IsAllowed(context))
