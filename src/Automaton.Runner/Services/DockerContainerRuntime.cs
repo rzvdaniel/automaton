@@ -39,7 +39,8 @@ public sealed record DockerApplicationContainer(
     string Name,
     DockerImageIdentity Image,
     int? HostPort = null,
-    string? HostAddress = null);
+    string? HostAddress = null,
+    IReadOnlyDictionary<string, string>? ComposeImages = null);
 
 public sealed record DockerApplicationComposeRequest(
     Guid AppId,

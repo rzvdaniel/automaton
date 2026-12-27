@@ -239,6 +239,27 @@ public sealed class RunnerRuntimeStopFirstUpdateTests
         public Task<string> GetLogsAsync(ApplicationContainerScope scope, string id, CancellationToken cancellationToken = default)
             => Task.FromResult(string.Empty);
 
+        public List<string> ComposeStarts { get; } = [];
+        private readonly Dictionary<Guid, DockerApplicationContainer> projects = [];
+
+        public async Task<DockerApplicationContainer> CreateComposeProjectAsync(Guid appId, Guid targetId, Guid candidateId, ApplicationContract contract, Guid? attemptId = null, CancellationToken cancellationToken = default)
+        {
+            var services = contract.Compose!.Services;
+            ComposeStarts.Add(string.Join(' ', services.Select(service => service.Image)));
+            var id = "c" + ++sequence;
+            var started = await StartApplicationAsync(new ApplicationContainerScope(appId, targetId), id, cancellationToken);
+            return projects[candidateId] = new(id, id, new(services[0].Image, services[0].Image), started.HostPort, started.HostAddress,
+                services.ToDictionary(service => service.Name, service => $"{service.Name}@sha256:{new string('a', 64)}"));
+        }
+
+        public Task<DockerApplicationContainer?> InspectComposeProjectAsync(Guid appId, Guid targetId, Guid candidateId, ApplicationContract contract, CancellationToken cancellationToken = default)
+            => Task.FromResult(projects.GetValueOrDefault(candidateId));
+
+        public async Task RemoveComposeProjectAsync(ApplicationContainerScope scope, Guid candidateId, CancellationToken cancellationToken = default)
+        {
+            if (projects.Remove(candidateId, out var project)) await StopAndRemoveAsync(scope, project.Id, cancellationToken);
+        }
+
         public Task<DockerImageIdentity> ResolveImageAsync(string image, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task RunBuildAsync(DockerBuildRequest request, IReadOnlyDictionary<string, string> environment, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<DockerApplicationContainer> StartApplicationAsync(DockerApplicationContainerRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();

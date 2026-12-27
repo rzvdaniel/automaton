@@ -120,6 +120,7 @@ public sealed record HostContainerExecutionResponse
     public string Error { get; init; } = string.Empty;
     public string RequestedImage { get; init; } = string.Empty;
     public string ResolvedImage { get; init; } = string.Empty;
+    public IReadOnlyDictionary<string, string>? ComposeImages { get; init; }
     public string ContainerId { get; init; } = string.Empty;
     public string ContainerName { get; init; } = string.Empty;
     public bool Running { get; init; }

@@ -1,3 +1,4 @@
+using Automaton.Core.Models;
 using Automaton.Runner.Console.Services;
 using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
@@ -57,6 +58,55 @@ public sealed class RunnerRuntimeMoveTests
         Assert.That(runtime.Events, Is.EqualTo(new[] { "create c1", "start c1", "create c2", "start c2", "remove c1" }));
         Assert.That(registry.TryGet(appId, targetId, out var registration) && registration.Host == OwnNetworkHost);
         Assert.That((Report().Failed, Report().Notice), Is.EqualTo((false, (string?)null)));
+    }
+
+    private const string RunningImages = "web@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa cache@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    private async Task DeployComposeAsync(bool keepsData = false)
+    {
+        runtime.HostAddress = "127.0.0.1";
+        var cache = new ApplicationComposeService { Name = "cache", Image = "cache:latest" };
+        if (keepsData) cache.Mounts.Add(new() { Name = "data", Target = "/data" });
+        await manager.ApplyAsync(appId, targetId, new ApplicationContract
+        {
+            Health = new() { StartupTimeoutSeconds = 1 },
+            Compose = new() { PublicService = "web", Services = [new() { Name = "web", Image = "web:latest", Port = 8080 }, cache], Volumes = keepsData ? ["data"] : [] }
+        });
+        runtime.HostAddress = OwnNetworkHost;
+    }
+
+    [Test]
+    public async Task AComposeAppMovesWithTheImagesItRuns()
+    {
+        await DeployComposeAsync();
+
+        Assert.That(await MoveAsync(), Is.True);
+
+        Assert.That(runtime.ComposeStarts, Is.EqualTo(new[] { "web:latest cache:latest", RunningImages }));
+        Assert.That(registry.TryGet(appId, targetId, out var registration) && registration.Host == OwnNetworkHost);
+    }
+
+    [Test]
+    public async Task AComposeAppWithDataIsNotMovedAndTheNoticeSaysToDeployIt()
+    {
+        await DeployComposeAsync(keepsData: true);
+
+        Assert.That(await MoveAsync(), Is.False);
+
+        Assert.That(runtime.ComposeStarts, Has.Count.EqualTo(1));
+        Assert.That(Report().Failed, Is.False);
+        Assert.That(Report().Notice, Does.Contain("Deploy the app to move it"));
+    }
+
+    [Test]
+    public async Task APausedComposeAppResumesWithTheImagesItRan()
+    {
+        await DeployComposeAsync(keepsData: true);
+
+        Assert.That(await deployments.PauseRuntimeAsync(appId, targetId, CancellationToken.None), Is.True);
+        Assert.That(await deployments.ResumeRuntimeAsync(appId, targetId, CancellationToken.None), Is.True);
+
+        Assert.That(runtime.ComposeStarts, Is.EqualTo(new[] { "web:latest cache:latest", RunningImages }));
     }
 
     [Test]
