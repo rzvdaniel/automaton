@@ -1,0 +1,161 @@
+using System.Net;
+using System.Text.Json;
+using Automaton.Core.Models;
+
+namespace Automaton.Runner.Console.Services;
+
+internal sealed record AppNetworkSubnet(uint Start, int PrefixLength)
+{
+    public uint End => Start + (uint)((1L << (32 - PrefixLength)) - 1);
+    public bool Overlaps(AppNetworkSubnet other) => Start <= other.End && other.Start <= End;
+    public override string ToString() => $"{new IPAddress(ToBytes(Start))}/{PrefixLength}";
+
+    public static AppNetworkSubnet? TryParse(string text)
+    {
+        var parts = text.Split('/');
+        if (parts.Length != 2 || !IPAddress.TryParse(parts[0], out var address) || address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork
+            || !int.TryParse(parts[1], out var prefix) || prefix is < 0 or > 32) return null;
+        var bytes = address.GetAddressBytes();
+        var value = (uint)(bytes[0] << 24 | bytes[1] << 16 | bytes[2] << 8 | bytes[3]);
+        var mask = prefix == 0 ? 0u : uint.MaxValue << (32 - prefix);
+        return new AppNetworkSubnet(value & mask, prefix);
+    }
+
+    private static byte[] ToBytes(uint value) => [(byte)(value >> 24), (byte)(value >> 16), (byte)(value >> 8), (byte)value];
+}
+
+/// <summary>Creates, joins and removes the small Docker network of one app deployment target (#2694).</summary>
+internal sealed class AppNetworkService(
+    Func<IReadOnlyList<string>, TimeSpan, CancellationToken, Task<InfrastructureCommandResponse>> executor,
+    Func<IReadOnlyList<AppNetworkSubnet>> hostRoutes)
+{
+    public const string SettingName = "AUTOMATON_APP_NETWORKS";
+    private const int PrefixLength = 28;
+    private static readonly AppNetworkSubnet Pool = new(0x0AC80000, 16);
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
+    private static readonly SemaphoreSlim Gate = new(1, 1);
+
+    public static bool Enabled => string.Equals(Environment.GetEnvironmentVariable(SettingName), "true", StringComparison.OrdinalIgnoreCase);
+
+    public static string NetworkName(Guid appId, Guid targetId) => $"automaton-app-{appId:N}-{targetId:N}"[..44];
+
+    public static IReadOnlyDictionary<string, string> Labels(Guid appId, Guid targetId) => new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["com.automaton.managed"] = "true",
+        ["com.automaton.runtime-kind"] = "app-network",
+        ["com.automaton.app-id"] = appId.ToString(),
+        ["com.automaton.deployment-target-id"] = targetId.ToString()
+    };
+
+    public static IReadOnlyList<AppNetworkSubnet> ReadHostRoutes()
+    {
+        try
+        {
+            return File.ReadLines("/proc/net/route").Skip(1).Select(line => line.Split('\t', StringSplitOptions.RemoveEmptyEntries))
+                .Where(f => f.Length > 7 && uint.TryParse(f[1], System.Globalization.NumberStyles.HexNumber, null, out _))
+                .Select(f => ToSubnet(f[1], f[7])).OfType<AppNetworkSubnet>().ToList();
+        }
+        catch (IOException) { return []; }
+    }
+
+    private static AppNetworkSubnet? ToSubnet(string destination, string mask)
+    {
+        var d = uint.Parse(destination, System.Globalization.NumberStyles.HexNumber);
+        var m = uint.Parse(mask, System.Globalization.NumberStyles.HexNumber);
+        var prefix = System.Numerics.BitOperations.PopCount(System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(m));
+        var host = System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(d);
+        return prefix == 0 ? null : new AppNetworkSubnet(host, prefix);
+    }
+
+    /// <summary>Returns the app's network name, creating it on a free /28 when it does not exist.</summary>
+    public async Task<string> CreateOrFindAsync(Guid appId, Guid targetId, CancellationToken token)
+    {
+        var name = NetworkName(appId, targetId);
+        await Gate.WaitAsync(token);
+        try
+        {
+            if (await InspectLabelsAsync(name, token) is { } existing)
+            {
+                RequireOwned(name, existing, appId, targetId);
+                return name;
+            }
+            var subnet = await PickSubnetAsync(token);
+            var arguments = new List<string> { "docker", "network", "create", "--driver", "bridge", "--subnet", subnet.ToString() };
+            foreach (var label in Labels(appId, targetId)) { arguments.Add("--label"); arguments.Add($"{label.Key}={label.Value}"); }
+            arguments.Add(name);
+            Require(await executor(arguments, Timeout, token), "create the app network");
+            return name;
+        }
+        finally { Gate.Release(); }
+    }
+
+    public async Task JoinAsync(Guid appId, Guid targetId, string container, CancellationToken token)
+    {
+        var name = await RequireOwnedAsync(appId, targetId, token);
+        var result = await executor(["docker", "network", "connect", name, container], Timeout, token);
+        if (!result.Success && !result.Error.Contains("already exists", StringComparison.OrdinalIgnoreCase)) Require(result, "join the app network");
+    }
+
+    public async Task LeaveAsync(Guid appId, Guid targetId, string container, CancellationToken token)
+    {
+        var name = await RequireOwnedAsync(appId, targetId, token);
+        var result = await executor(["docker", "network", "disconnect", "--force", name, container], Timeout, token);
+        if (!result.Success && !result.Error.Contains("is not connected", StringComparison.OrdinalIgnoreCase)) Require(result, "leave the app network");
+    }
+
+    public async Task RemoveAsync(Guid appId, Guid targetId, CancellationToken token)
+    {
+        var name = NetworkName(appId, targetId);
+        if (await InspectLabelsAsync(name, token) is not { } labels) return;
+        RequireOwned(name, labels, appId, targetId);
+        Require(await executor(["docker", "network", "rm", name], Timeout, token), "remove the app network");
+    }
+
+    private async Task<string> RequireOwnedAsync(Guid appId, Guid targetId, CancellationToken token)
+    {
+        var name = NetworkName(appId, targetId);
+        var labels = await InspectLabelsAsync(name, token) ?? throw new InvalidOperationException("The app network does not exist.");
+        RequireOwned(name, labels, appId, targetId);
+        return name;
+    }
+
+    private static void RequireOwned(string name, IReadOnlyDictionary<string, string> actual, Guid appId, Guid targetId)
+    {
+        foreach (var expected in Labels(appId, targetId))
+            if (!actual.TryGetValue(expected.Key, out var value) || value != expected.Value)
+                throw new InvalidOperationException($"Docker network {name} exists but is not this app's Automaton network; refusing to use it.");
+    }
+
+    private async Task<Dictionary<string, string>?> InspectLabelsAsync(string name, CancellationToken token)
+    {
+        var result = await executor(["docker", "network", "inspect", "--format", "{{json .Labels}}", name], Timeout, token);
+        if (!result.Success) return null;
+        return JsonSerializer.Deserialize<Dictionary<string, string>>(result.Output.Trim()) ?? [];
+    }
+
+    private async Task<AppNetworkSubnet> PickSubnetAsync(CancellationToken token)
+    {
+        var used = hostRoutes().ToList();
+        var listed = await executor(["docker", "network", "ls", "--quiet", "--no-trunc"], Timeout, token);
+        Require(listed, "list Docker networks");
+        var ids = listed.Output.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (ids.Length > 0)
+        {
+            var inspected = await executor(["docker", "network", "inspect", "--format", "{{range .IPAM.Config}}{{.Subnet}} {{end}}", .. ids], Timeout, token);
+            Require(inspected, "read Docker network subnets");
+            used.AddRange(inspected.Output.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select(AppNetworkSubnet.TryParse).OfType<AppNetworkSubnet>());
+        }
+        var size = 1u << (32 - PrefixLength);
+        for (var start = Pool.Start; start <= Pool.End - (size - 1); start += size)
+        {
+            var candidate = new AppNetworkSubnet(start, PrefixLength);
+            if (!used.Any(candidate.Overlaps)) return candidate;
+        }
+        throw new InvalidOperationException("No free subnet is left for an app network; remove unused app networks or free the 10.200.0.0/16 range.");
+    }
+
+    private static void Require(InfrastructureCommandResponse result, string action)
+    {
+        if (!result.Success) throw new InvalidOperationException($"Docker could not {action}: {result.Error.Trim()}");
+    }
+}
