@@ -41,10 +41,7 @@ public static class RateLimitingServiceCollectionExtensions
         AddApplicationPolicies(options, configuredOptions);
     }
 
-    /// <summary>
-    /// Reads who is signed in before counting, so the global limiter counts a person by user and everyone else by address.
-    /// UseAuthentication must stay after this: it answers the company sign-in callbacks itself, and those need the limit too.
-    /// </summary>
+    // UseAuthentication stays after this: it answers the company sign-in callbacks itself, and they need the limit too.
     internal static IApplicationBuilder UseRateLimiterPerUser(this IApplicationBuilder app)
         => app.Use(async (context, next) =>
         {
