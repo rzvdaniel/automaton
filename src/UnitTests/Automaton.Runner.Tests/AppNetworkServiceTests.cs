@@ -297,6 +297,9 @@ public sealed class AppNetworkServiceTests
         Assert.That(left.Output.Trim(), Is.Empty);
     }
 
+    private static async Task<string> DefaultRoute(string container)
+        => string.Join('\n', (await Docker("exec", container, "ip", "route")).Output.Split('\n').Where(line => line.StartsWith("default")).Select(line => line.Trim()));
+
     [Test]
     public async Task RealDocker_TwoAppsOnTheirOwnNetworks_AreReachedByTheRunnerAndNotByEachOther()
     {
@@ -315,7 +318,7 @@ public sealed class AppNetworkServiceTests
         {
             Assert.That((await Docker("network", "create", ownNetwork)).Success);
             Assert.That((await Docker("run", "-d", "--name", runner, "--network", ownNetwork, "busybox", "sleep", "120")).Success);
-            var route = (await Docker("exec", runner, "ip", "route", "show", "default")).Output;
+            var route = await DefaultRoute(runner);
             Assert.That(route, Does.Contain("default via"));
             foreach (var app in apps)
             {
@@ -325,7 +328,7 @@ public sealed class AppNetworkServiceTests
                 await service.JoinRunnerAsync(app.Id, target, default);
             }
             await Task.Delay(1000);
-            Assert.That((await Docker("exec", runner, "ip", "route", "show", "default")).Output, Is.EqualTo(route),
+            Assert.That(await DefaultRoute(runner), Is.EqualTo(route),
                 "joining an app's network must not move the Runner's connection to the server");
             foreach (var app in apps)
             {
