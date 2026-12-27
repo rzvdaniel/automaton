@@ -53,6 +53,8 @@ public sealed class RunnerUninstallCommandTests
             Assert.That(calls, Does.Contain($"rm --force automaton-self-hosted-{installation[3..15]}"));
             Assert.That(calls, Does.Contain($"rm --force automaton-static-{installation[3..]}"));
             Assert.That(calls, Does.Contain($"volume rm automaton-machine-runner-{installation}-workspace"));
+            Assert.That(calls.IndexOf("network rm own-app-network", StringComparison.Ordinal),
+                Is.GreaterThan(calls.IndexOf("rm --force automaton-self-hosted-", StringComparison.Ordinal)), "after the Runner, which is connected to it");
             Assert.That(calls, Does.Contain($"rm -rf -- /opt/automaton/self-hosted-runners/{installation}"));
         }
         else
@@ -118,7 +120,9 @@ public sealed class RunnerUninstallCommandTests
               *) echo "$INSTALLATION" ;;
             esac ;;
           'network ls')
-            if [ "$MODE" != missing ]; then echo "automaton-self-hosted-$INSTALLATION-runtime"; fi ;;
+            if [ "${3-}" = --quiet ]; then
+              if [ "$MODE" != missing ] && [ "$5" = "label=com.automaton.machine-runner-id=$RUNNER_ID" ]; then echo own-app-network; fi
+            elif [ "$MODE" != missing ]; then echo "automaton-self-hosted-$INSTALLATION-runtime"; fi ;;
         esac
         """;
 }

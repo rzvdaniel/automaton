@@ -186,7 +186,7 @@ for i in "${!runner_ids[@]}"; do
     id=${runner_ids[$i]}; guid=${runner_guids[$i]}; short=${id:3:12}
     filters=()
     if [[ -n "$guid" ]]; then
-        # App, build and Action containers of this Runner (labels carry its Runner id).
+        # App, build and Action containers and networks of this Runner (labels carry its Runner id).
         for label in "com.automaton.machine-runner-id=$guid" "automaton.machine-runner-id=$guid" "automaton.machine-runner-id=${guid//-/}"; do
             list_ids c ps -aq --filter "label=$label"
             remove_ids container "${c[@]}"
