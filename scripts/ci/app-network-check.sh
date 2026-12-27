@@ -16,7 +16,7 @@ refused() { [[ "$(answers "$1" "$2")" == no ]] && echo yes || echo no; }
 a=$(container "$a_id"); b=$(container "$b_id")
 [[ -n "$a" && -n "$b" && -n "$runner" ]] || { echo "FAIL: no running container for app A ($a), app B ($b) or the Runner ($runner)" >&2; exit 1; }
 net_a=$(networks "$a"); net_b=$(networks "$b")
-[[ "$net_a" =~ ^automaton-app-[0-9a-f]+$ && "$net_b" =~ ^automaton-app-[0-9a-f]+$ && "$net_a" != "$net_b" ]] && own=yes || own=no
+[[ "$net_a" =~ ^automaton-workload-[0-9a-f]+$ && "$net_b" =~ ^automaton-workload-[0-9a-f]+$ && "$net_a" != "$net_b" ]] && own=yes || own=no
 verdict "$own" "each app is only on its own network ($net_a, $net_b)"
 [[ "$own" == yes ]] || exit 1
 [[ -z "$(docker port "$a")$(docker port "$b")" ]] && closed=yes || closed=no
@@ -32,13 +32,17 @@ verdict "$(answers "$runner" http://127.0.0.1:8001/)" "the Runner's inner servic
 runner_ip=$(address "$runner" "$net_a")
 [[ -n "$runner_ip" ]] && joined=yes || joined=no
 verdict "$joined" "the Runner is on app A's network"
+own_gateways=$(docker inspect -f '{{range $name, $n := .NetworkSettings.Networks}}{{$name}} {{$n.Gateway}}{{println}}{{end}}' "$runner" | awk '$1 !~ /^automaton-(workload|static)-/ {print $2}')
+route=$(inside "$runner" ip route show default | awk '{print $3; exit}')
+[[ -n "$route" ]] && grep -qxF "$route" <<< "$own_gateways" && kept=yes || kept=no
+verdict "$kept" "the Runner still reaches the internet through its own network ($route)"
 [[ "$joined" == yes ]] && verdict "$(refused "$a" "http://$runner_ip:8001/")" "app A cannot reach the Runner's inner service"
 
 if [[ -n "$logs_id" ]]; then
     for _ in $(seq 1 36); do logs=$(container "$logs_id"); [[ -n "$logs" ]] && break; sleep 5; done
     [[ -n "$logs" ]] || { echo 'FAIL: the logs app is not running' >&2; exit 1; }
     net_logs=$(networks "$logs")
-    [[ "$net_logs" == automaton-app-* ]] && own=yes || own=no
+    [[ "$net_logs" == automaton-workload-* ]] && own=yes || own=no
     verdict "$own" "the logs app is on its own network ($net_logs)"
     lines() {
         curl -s -m 5 "http://$(address "$logs" "${net_logs%% *}"):$(port "$logs")/select/logsql/query" \
@@ -46,7 +50,7 @@ if [[ -n "$logs_id" ]]; then
     }
     for service in automaton-api automaton-worker automaton-runner; do
         count=0
-        for i in $(seq 1 36); do
+        for i in $(seq 1 72); do
             count=$(lines "$service"); [[ "${count:-0}" -gt 0 ]] && break
             # A quiet Runner logs nothing; losing the API for a moment makes it write a line.
             if [[ "$service" == automaton-runner && $((i % 12)) == 1 ]]; then

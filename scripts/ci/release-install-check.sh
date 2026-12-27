@@ -1228,7 +1228,7 @@ REMOTE
     apps=$(remote 'export PATH="$HOME/.local/bin:$PATH"; automaton apps --json')
     probe=$(app_id_by_name 'CI Probe' "$apps"); neighbour=$(app_id_by_name 'CI Neighbour' "$apps"); logs=$(app_id_by_name 'VictoriaLogs' "$apps")
     [[ -n "$probe" && -n "$neighbour" && -n "$logs" ]] || fail "App networks: an app is missing (CI Probe '$probe', CI Neighbour '$neighbour', VictoriaLogs '$logs')"
-    schedule=$(remote 'export PATH="$HOME/.local/bin:$PATH"; cd /root/hello-probe && automaton action schedule add tick --cron "* * * * *" --name ci-minute' | sed -n 's/^Created schedule \([^ ]*\) .*/\1/p') || true
+    schedule=$(remote 'export PATH="$HOME/.local/bin:$PATH"; cd /root/hello-probe && automaton action schedule add tick --cron "*/5 * * * *" --name ci-logs' | sed -n 's/^Created schedule \([^ ]*\) .*/\1/p') || true
     [[ -n "$schedule" ]] || fail 'App networks: could not add the schedule'
     remote "bash -s -- $probe $neighbour $logs" < "$(dirname "${BASH_SOURCE[0]}")/app-network-check.sh" \
         || { on_failure; fail 'App networks: apps are not separate, or logs are missing (see the lines above)'; }

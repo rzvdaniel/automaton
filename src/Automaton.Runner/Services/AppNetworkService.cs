@@ -35,6 +35,8 @@ internal sealed class AppNetworkService(
     private static readonly AppNetworkSubnet Pool = new(0x0AC80000, 16);
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
     private static readonly SemaphoreSlim Gate = new(1, 1);
+    private const int RemoveAttempts = 5;
+    private static readonly TimeSpan RemoveRetryDelay = TimeSpan.FromMilliseconds(500);
 
     /// <summary>An administrator creates this file to turn app networks off; it stays when the Runner is upgraded.</summary>
     internal static string OffFile { get; set; } = "/app/config/app-networks-off";
@@ -43,7 +45,8 @@ internal sealed class AppNetworkService(
 
     private const string RunnerLabel = "com.automaton.machine-runner-id";
 
-    public static string NetworkName(Guid appId, Guid targetId) => "automaton-app-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.ASCII.GetBytes($"{appId:N}-{targetId:N}")))[..24].ToLowerInvariant();
+    // Must sort after automaton-self-hosted-*: Docker sends the Runner's traffic through the first network by name.
+    public static string NetworkName(Guid appId, Guid targetId) => "automaton-workload-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.ASCII.GetBytes($"{appId:N}-{targetId:N}")))[..24].ToLowerInvariant();
 
     public static IReadOnlyDictionary<string, string> Labels(Guid appId, Guid targetId) => new Dictionary<string, string>(StringComparer.Ordinal)
     {
@@ -161,8 +164,17 @@ internal sealed class AppNetworkService(
         var name = NetworkName(appId, targetId);
         if (await InspectLabelsAsync(name, token) is not { } labels) return;
         RequireOwned(name, labels, appId, targetId);
-        if (runnerContainer is not null) await LeaveAsync(appId, targetId, runnerContainer, token);
-        Require(await executor(["docker", "network", "rm", name], Timeout, token), "remove the app network");
+        for (var attempt = 1; ; attempt++)
+        {
+            if (runnerContainer is not null) await LeaveAsync(appId, targetId, runnerContainer, token);
+            var removed = await executor(["docker", "network", "rm", name], Timeout, token);
+            if (attempt == RemoveAttempts || removed.Success || !removed.Error.Contains("active endpoints", StringComparison.OrdinalIgnoreCase))
+            {
+                Require(removed, "remove the app network");
+                return;
+            }
+            await Task.Delay(RemoveRetryDelay, token);
+        }
     }
 
     private async Task<string> RequireOwnedAsync(Guid appId, Guid targetId, CancellationToken token)

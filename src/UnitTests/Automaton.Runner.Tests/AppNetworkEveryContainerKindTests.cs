@@ -192,7 +192,7 @@ public sealed class AppNetworkEveryContainerKindTests
         {
             var result = await HostContainerExecutionScenarios.RunLabeledMachineVolumeBuildAsync();
             Assert.That(result.BuildCommand, Does.Contain("--network bridge"));
-            Assert.That(result.BuildCommand, Does.Not.Contain("automaton-app-"));
+            Assert.That(result.BuildCommand, Does.Not.Contain("automaton-workload-"));
         }
         finally { Environment.SetEnvironmentVariable(AppNetworkService.SettingName, previous); }
     }

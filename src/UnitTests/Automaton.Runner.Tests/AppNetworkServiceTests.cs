@@ -152,6 +152,28 @@ public sealed class AppNetworkServiceTests
     }
 
     [Test]
+    public async Task Remove_TriesAgainWhenAStatusCheckConnectsTheRunnerDuringTheDelete()
+    {
+        var docker = new FakeDocker();
+        var connected = false;
+        var statusChecks = 1;
+        var service = new AppNetworkService((args, timeout, token) =>
+        {
+            if (args[2] == "connect") connected = true;
+            if (args[2] == "disconnect") connected = statusChecks-- > 0;
+            return args[2] == "rm" && connected
+                ? Task.FromResult(new InfrastructureCommandResponse { Error = "error while removing network: network x has active endpoints" })
+                : docker.Run(args, timeout, token);
+        }, _ => Task.FromResult<IReadOnlyList<AppNetworkSubnet>>([]), "runner-1");
+        await service.CreateOrFindAsync(App, Target, default);
+        await service.JoinRunnerAsync(App, Target, default);
+
+        await service.RemoveAsync(App, Target, default);
+
+        Assert.That(docker.Networks, Is.Empty);
+    }
+
+    [Test]
     public async Task Remove_ReportsADockerErrorInsteadOfSucceeding()
     {
         var docker = new FakeDocker();
@@ -200,6 +222,7 @@ public sealed class AppNetworkServiceTests
     [Test]
     public void TwoTargetsOfOneApp_GetDifferentNames()
     {
+        Assert.That(AppNetworkService.NetworkName(App, Target), Is.GreaterThan("automaton-self-hosted-sh_").Using((IComparer<string>)StringComparer.Ordinal));
         Assert.That(AppNetworkService.NetworkName(App, Target), Is.Not.EqualTo(AppNetworkService.NetworkName(App, Guid.NewGuid())));
     }
 
@@ -284,12 +307,16 @@ public sealed class AppNetworkServiceTests
         }
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var runner = "automaton-appnet-runner-" + suffix;
+        var ownNetwork = $"automaton-self-hosted-sh_{suffix}-runtime";
         var target = Guid.NewGuid();
         var apps = new[] { Guid.NewGuid(), Guid.NewGuid() }.Select(id => (Id: id, Name: $"automaton-app-{id:N}-{target:N}-{Guid.NewGuid():N}")).ToArray();
         var service = new AppNetworkService(async (args, timeout, token) => await Docker(args.Skip(1).ToArray()), runnerContainer: runner);
         try
         {
-            Assert.That((await Docker("run", "-d", "--name", runner, "busybox", "sleep", "120")).Success);
+            Assert.That((await Docker("network", "create", ownNetwork)).Success);
+            Assert.That((await Docker("run", "-d", "--name", runner, "--network", ownNetwork, "busybox", "sleep", "120")).Success);
+            var route = (await Docker("exec", runner, "ip", "route", "show", "default")).Output;
+            Assert.That(route, Does.Contain("default via"));
             foreach (var app in apps)
             {
                 var network = await service.CreateOrFindAsync(app.Id, target, default);
@@ -298,6 +325,8 @@ public sealed class AppNetworkServiceTests
                 await service.JoinRunnerAsync(app.Id, target, default);
             }
             await Task.Delay(1000);
+            Assert.That((await Docker("exec", runner, "ip", "route", "show", "default")).Output, Is.EqualTo(route),
+                "joining an app's network must not move the Runner's connection to the server");
             foreach (var app in apps)
             {
                 using var inspected = JsonDocument.Parse((await Docker("inspect", app.Name)).Output);
@@ -317,6 +346,7 @@ public sealed class AppNetworkServiceTests
         {
             await Docker("rm", "-f", runner, apps[0].Name, apps[1].Name);
             foreach (var app in apps) await service.RemoveAsync(app.Id, target, default);
+            await Docker("network", "rm", ownNetwork);
         }
         var left = await Docker("network", "ls", "--quiet", "--filter", $"label=com.automaton.deployment-target-id={target}");
         Assert.That(left.Output.Trim(), Is.Empty);
