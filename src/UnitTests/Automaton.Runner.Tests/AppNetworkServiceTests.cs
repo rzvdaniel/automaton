@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using Automaton.Core.Models;
 using Automaton.Runner.Console.Services;
 using NUnit.Framework;
@@ -248,8 +249,8 @@ public sealed class AppNetworkServiceTests
         }
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var runner = "automaton-appnet-runner-" + suffix;
-        var apps = new[] { (Id: Guid.NewGuid(), Name: "automaton-appnet-a-" + suffix), (Id: Guid.NewGuid(), Name: "automaton-appnet-b-" + suffix) };
         var target = Guid.NewGuid();
+        var apps = new[] { Guid.NewGuid(), Guid.NewGuid() }.Select(id => (Id: id, Name: $"automaton-app-{id:N}-{target:N}-{Guid.NewGuid():N}")).ToArray();
         var service = new AppNetworkService(async (args, timeout, token) => await Docker(args.Skip(1).ToArray()), runnerContainer: runner);
         try
         {
@@ -257,17 +258,23 @@ public sealed class AppNetworkServiceTests
             foreach (var app in apps)
             {
                 var network = await service.CreateOrFindAsync(app.Id, target, default);
-                Assert.That((await Docker("run", "-d", "--name", app.Name, "--network", network, "busybox", "sh", "-c",
-                    $"echo {app.Name} > /index.html; httpd -f -p 8080 -h /")).Success);
+                Assert.That((await Docker(["run", "-d", "--name", app.Name, .. HostContainerRuntimeEndpoint.NetworkArguments(network, app.Name, 8080), "busybox", "sh", "-c",
+                    $"echo {app.Name} > /index.html; httpd -f -p 8080 -h /"])).Success);
                 await service.JoinRunnerAsync(app.Id, target, default);
             }
             await Task.Delay(1000);
             foreach (var app in apps)
-                Assert.That((await Docker("exec", runner, "wget", "-q", "-O-", "-T", "5", $"http://{app.Name}:8080/index.html")).Output, Does.Contain(app.Name));
+            {
+                using var inspected = JsonDocument.Parse((await Docker("inspect", app.Name)).Output);
+                var root = inspected.RootElement[0];
+                var labels = root.GetProperty("Config").GetProperty("Labels").Deserialize<Dictionary<string, string>>()!;
+                var endpoint = HostContainerRuntimeEndpoint.Read(root, app.Name, true, labels, appNetwork: AppNetworkService.NetworkName(app.Id, target));
+                Assert.That((await Docker("exec", runner, "wget", "-q", "-O-", "-T", "5", $"http://{endpoint.HostAddress}:{endpoint.HostPort}/index.html")).Output, Does.Contain(app.Name));
+            }
             Assert.That((await Docker("exec", runner, "wget", "-q", "-O-", "-T", "10", "http://example.com/")).Success, "outbound internet");
 
             var otherIp = (await Docker("inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", apps[1].Name)).Output.Split(' ', StringSplitOptions.RemoveEmptyEntries)[0];
-            Assert.That((await Docker("exec", apps[0].Name, "wget", "-q", "-O-", "-T", "3", $"http://{apps[1].Name}:8080/")).Success, Is.False, "by name");
+            Assert.That((await Docker("exec", apps[0].Name, "wget", "-q", "-O-", "-T", "3", $"http://{HostContainerRuntimeEndpoint.NetworkAlias(apps[1].Name)}:8080/")).Success, Is.False, "by name");
             Assert.That((await Docker("exec", apps[0].Name, "wget", "-q", "-O-", "-T", "3", $"http://{otherIp}:8080/")).Success, Is.False, "by address");
             Assert.That((await Docker("exec", apps[0].Name, "wget", "-q", "-O-", "-T", "10", "http://example.com/")).Success, "outbound internet from an app");
         }

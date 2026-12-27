@@ -29,7 +29,7 @@ public sealed partial class HostContainerExecutionService
         if (!resolved.Success || string.IsNullOrWhiteSpace(resolved.ResolvedImage))
             return resolved;
         var args = new List<string> { "docker", "create", "--name", name };
-        try { await AddNetworkArgumentsAsync(args, request, hostAddress, cancellationToken); }
+        try { await AddNetworkArgumentsAsync(args, request, name, hostAddress, cancellationToken); }
         catch (InvalidOperationException ex) { return Failure("host_port", ex.Message); }
         args.AddRange(new[]
         {
@@ -93,14 +93,14 @@ public sealed partial class HostContainerExecutionService
     }
 
     private async Task AddNetworkArgumentsAsync(
-        List<string> args, HostContainerExecutionRequest request, string hostAddress, CancellationToken cancellationToken)
+        List<string> args, HostContainerExecutionRequest request, string containerName, string hostAddress, CancellationToken cancellationToken)
     {
         var scope = request.Scope;
         if (AppNetworkService.Active)
         {
             var network = await appNetworks.CreateOrFindAsync(scope.AppId, scope.DeploymentTargetId, cancellationToken);
             await appNetworks.JoinRunnerAsync(scope.AppId, scope.DeploymentTargetId, cancellationToken);
-            args.AddRange(["--network", network, "--label", $"{HostContainerRuntimeEndpoint.PortLabel}={request.ContainerPort}"]);
+            args.AddRange(HostContainerRuntimeEndpoint.NetworkArguments(network, containerName, request.ContainerPort));
             return;
         }
         var hostPort = await ReserveHostPortAsync(scope, hostAddress, cancellationToken);

@@ -42,6 +42,13 @@ internal static class HostContainerRuntimeEndpoint
 
     public const string PortLabel = "automaton.container-port";
 
+    /// <summary>The name the Runner reaches the container by. Container names are longer than the 63 characters DNS allows.</summary>
+    public static string NetworkAlias(string containerName)
+        => "app-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(containerName)))[..32].ToLowerInvariant();
+
+    public static string[] NetworkArguments(string network, string containerName, int containerPort)
+        => ["--network", network, "--network-alias", NetworkAlias(containerName), "--label", $"{PortLabel}={containerPort}"];
+
     public static bool IsOnNetwork(JsonElement root, string network)
         => root.GetProperty("HostConfig").GetProperty("NetworkMode").GetString() == network;
 
@@ -57,7 +64,7 @@ internal static class HostContainerRuntimeEndpoint
         return new HostContainerExecutionResponse
         {
             Success = true, Exists = true, Running = running, Restarting = restarting, ContainerId = id, Labels = labels,
-            ContainerPort = containerPort, HostPort = containerPort, HostAddress = name
+            ContainerPort = containerPort, HostPort = containerPort, HostAddress = NetworkAlias(name)
         };
     }
 

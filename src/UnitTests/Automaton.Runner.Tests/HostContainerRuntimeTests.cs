@@ -476,6 +476,7 @@ public sealed class HostContainerRuntimeTests
         var previousSetting = Environment.GetEnvironmentVariable(AppNetworkService.SettingName);
         var previousProbe = AppNetworkService.InContainer;
         Environment.SetEnvironmentVariable(AppNetworkService.SettingName, "true");
+        Environment.SetEnvironmentVariable(RunnerGatewayAccess.SecretEnvironmentVariable, "test-secret");
         AppNetworkService.InContainer = () => true;
         try
         {
@@ -487,11 +488,15 @@ public sealed class HostContainerRuntimeTests
             Assert.That(create, Does.Not.Contain("--publish"));
             Assert.That(create[create.IndexOf("--network") + 1], Is.EqualTo(AppNetworkService.NetworkName(scope.AppId, scope.DeploymentTargetId)));
             Assert.That(create, Does.Contain("automaton.container-port=8080"));
+            var alias = create[create.IndexOf("--network-alias") + 1];
+            Assert.That(alias, Is.EqualTo(HostContainerRuntimeEndpoint.NetworkAlias(create[create.IndexOf("--name") + 1])));
+            Assert.That(alias, Has.Length.LessThanOrEqualTo(63));
             Assert.That(calls.Any(x => x[1] == "network" && x[2] == "connect" && x[^1] == Environment.MachineName));
         }
         finally
         {
             Environment.SetEnvironmentVariable(AppNetworkService.SettingName, previousSetting);
+            Environment.SetEnvironmentVariable(RunnerGatewayAccess.SecretEnvironmentVariable, null);
             AppNetworkService.InContainer = previousProbe;
         }
     }
@@ -518,18 +523,22 @@ public sealed class HostContainerRuntimeTests
         onNetwork["Config"]!["ExposedPorts"] = new JsonObject { ["80/tcp"] = new JsonObject(), ["443/tcp"] = new JsonObject() };
         onNetwork["Config"]!["Labels"]!["automaton.container-port"] = "8080";
         var joined = false;
-        var network = await Service(args =>
+        var previousProbe = AppNetworkService.InContainer;
+        AppNetworkService.InContainer = () => true;
+        var runner = Service(args =>
         {
             if (args[1] == "network") { joined |= args[2] == "connect"; return new() { Success = true, Output = JsonSerializer.Serialize(Labels(args)) }; }
             return new() { Success = true, Output = onNetwork.ToJsonString() };
-        }).ExecuteAsync(Operation(HostContainerOperationKinds.InspectContainer));
+        });
+        AppNetworkService.InContainer = previousProbe;
+        var network = await runner.ExecuteAsync(Operation(HostContainerOperationKinds.InspectContainer));
         var published = await Service(_ => new() { Success = true, Output = Inspection().ToJsonString() })
             .ExecuteAsync(Operation(HostContainerOperationKinds.InspectContainer));
 
         Assert.That(network.Success, Is.True, network.Error);
-        Assert.That((network.HostAddress, network.HostPort), Is.EqualTo(("automaton-app-x", (int?)8080)));
+        Assert.That((network.HostAddress, network.HostPort), Is.EqualTo((HostContainerRuntimeEndpoint.NetworkAlias("automaton-app-x"), (int?)8080)));
         Assert.That((published.HostAddress, published.HostPort), Is.EqualTo(("172.17.0.1", (int?)49152)));
-        Assert.That(joined, Is.False, "off: the Runner is not in a container here");
+        Assert.That(joined, "the restarted Runner joins the app's network again");
     }
 
     private InfrastructureCommandResponse Default(IReadOnlyList<string> args) => new()

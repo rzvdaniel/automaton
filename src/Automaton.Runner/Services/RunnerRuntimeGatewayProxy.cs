@@ -53,6 +53,7 @@ internal sealed class RunnerRuntimeGatewayProxy(
                     && await portRefresher.RefreshPortAsync(appId, deploymentTargetId, port, context.RequestAborted) is { } fresh)
                 {
                     port = fresh;
+                    if (runtimeRegistry.TryGet(appId, deploymentTargetId, out var moved)) runtime = moved;
                     continue;
                 }
                 await WriteUnavailableResponseAsync(context);

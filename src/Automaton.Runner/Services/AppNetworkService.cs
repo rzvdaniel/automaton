@@ -48,7 +48,7 @@ internal sealed class AppNetworkService(
         ["com.automaton.deployment-target-id"] = targetId.ToString()
     };
 
-    public static bool Active => Enabled && RunsInContainer;
+    public static bool Active => Enabled && RunsInContainer && RunnerGatewayAccess.Secret is not null;
 
     internal static Func<bool> InContainer { get; set; } = () => File.Exists("/.dockerenv");
 
@@ -71,7 +71,7 @@ internal sealed class AppNetworkService(
             if (runnerContainer is null) return ParseRoutes(await File.ReadAllTextAsync("/proc/net/route", token));
             var image = await executor(["docker", "container", "inspect", "--format", "{{.Image}}", runnerContainer], Timeout, token);
             Require(image, "read the Runner's image");
-            var routes = await executor(["docker", "run", "--rm", "--network", "host", "--pull", "never", "--entrypoint", "cat", image.Output.Trim(), "/proc/net/route"], Timeout, token);
+            var routes = await executor(["docker", "run", "--rm", "--network", "host", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--pull", "never", "--entrypoint", "cat", image.Output.Trim(), "/proc/net/route"], Timeout, token);
             Require(routes, "read the machine's routes");
             return ParseRoutes(routes.Output);
         }
