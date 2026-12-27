@@ -161,7 +161,8 @@ internal static class InventoryCommands
                 ? CliAppUrlBuilder.BuildPublishedUrl(server, app.PublicUrl)
                 : null,
             error = app.LiveEnvironment?.LastDeploymentError,
-            hasRunningVersion = app.LiveEnvironment?.LastSuccessfulDeploymentAtUtc is not null
+            hasRunningVersion = app.LiveEnvironment?.LastSuccessfulDeploymentAtUtc is not null,
+            notice = NoticeOf(app)
         }).ToArray();
         if (asJson)
         {
@@ -174,9 +175,18 @@ internal static class InventoryCommands
         WritePausedReasons(apps.Select(app => (app.Name, app.pausedReason)));
         foreach (var app in apps.Where(app => app.error is { Length: > 0 }))
             Console.WriteLine(DescribeFailedDeploy(app.Name, app.error!, app.hasRunningVersion));
+        WriteNotices(apps.Select(app => (app.Name, app.notice)));
     }
 
     private static string? PausedReasonOf(AppInventoryItem app) => app.IsPaused ? app.PausedReason : null;
+
+    private static string? NoticeOf(AppInventoryItem app) => app.LiveEnvironment?.RuntimeNotice;
+
+    internal static void WriteNotices(IEnumerable<(string Name, string? Notice)> apps)
+    {
+        foreach (var (name, notice) in apps.Where(app => app.Notice is { Length: > 0 }))
+            Console.WriteLine($"\n{name}: {StripControlCharacters(notice!)}");
+    }
 
     private static void WritePausedReasons(IEnumerable<(string Name, string? Reason)> apps)
     {

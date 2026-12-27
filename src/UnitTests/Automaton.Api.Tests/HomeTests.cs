@@ -62,6 +62,21 @@ public sealed class HomeTests
         return (db, controller);
     }
 
+    [Test]
+    public void AnAppThatRunsButCouldNotMoveIsANoticeNotAFailure()
+    {
+        Models.AppListItemDto App(bool canUpdate) => new()
+        {
+            Id = Guid.NewGuid(), Name = "Notes", CanUpdate = canUpdate,
+            LiveEnvironment = new() { Status = "Running", RuntimeNotice = "Could not move the app to its own network: no free subnet" }
+        };
+
+        var card = HomeNeedsYouService.NoticeCards([App(true), App(false)]).Single();
+
+        Assert.That((card.Kind, card.Severity, card.Detail), Is.EqualTo(("app-notice", "warn", "Could not move the app to its own network: no free subnet")));
+        Assert.That(HomeNeedsYouService.AppCards([App(true)]), Is.Empty);
+    }
+
     private static void MakeSystemAdministrator(ApplicationDbContext db, Guid userId)
     {
         var role = new ApplicationRole { Id = Guid.NewGuid(), Name = UserRole.SystemAdministrator, NormalizedName = "SYSADMIN" };

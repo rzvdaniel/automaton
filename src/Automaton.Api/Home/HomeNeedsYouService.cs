@@ -126,6 +126,11 @@ public class HomeNeedsYouService(
         }
     }
 
+    public static IEnumerable<HomeCard> NoticeCards(IEnumerable<Models.AppListItemDto> apps) => apps
+        .Where(app => app is { CanUpdate: true, IsPaused: false, LiveEnvironment.RuntimeNotice: not null })
+        .Select(app => new HomeCard($"{HomeCardKeys.AppNotice}:{app.Id}", HomeCardKeys.AppNotice, "warn", $"{app.Name} needs a look",
+            ShortReason(app.LiveEnvironment!.RuntimeNotice)!, "Open app", $"/apps/{app.Id}", false, app.Id));
+
     /// <summary>One short line of a deployment error: its first line and, when it has more, the last (a traceback ends with the cause).</summary>
     internal static string? ShortReason(string? error)
     {

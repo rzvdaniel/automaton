@@ -18,7 +18,7 @@ internal sealed class RunnerRuntimeStateSync(RunnerRuntimeRegistry? registry, IL
         try
         {
             await hub.InvokeAsync("ReportRuntimeStates",
-                pending.Select(item => new RuntimeStateReport(item.AppId, item.DeploymentTargetId, item.Failed, item.Error)).ToArray(),
+                pending.Select(item => new RuntimeStateReport(item.AppId, item.DeploymentTargetId, item.Failed, item.Error, item.Notice)).ToArray(),
                 cancellationToken);
             registry.Acknowledge(pending);
         }

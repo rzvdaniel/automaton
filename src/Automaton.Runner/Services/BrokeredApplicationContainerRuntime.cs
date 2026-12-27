@@ -82,7 +82,7 @@ public sealed class BrokeredApplicationContainerRuntime : IApplicationContainerR
             throw new InvalidOperationException("Docker Compose did not return a public runtime endpoint.");
         var service = compose.Services.Single(item => item.Name == compose.PublicService);
         return new(result.ContainerId, result.ContainerId,
-            new(service.Image, result.ResolvedImage), result.HostPort);
+            new(service.Image, result.ResolvedImage), result.HostPort, result.HostAddress);
     }
 
     public async Task<DockerApplicationContainer?> InspectComposeProjectAsync(
@@ -107,7 +107,7 @@ public sealed class BrokeredApplicationContainerRuntime : IApplicationContainerR
             throw new InvalidOperationException("Docker Compose did not return a public runtime endpoint.");
         var service = compose.Services.Single(item => item.Name == compose.PublicService);
         return new(result.ContainerId, result.ContainerId,
-            new(service.Image, result.ResolvedImage), result.HostPort);
+            new(service.Image, result.ResolvedImage), result.HostPort, result.HostAddress);
     }
 
     public async Task RemoveComposeProjectAsync(

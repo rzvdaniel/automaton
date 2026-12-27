@@ -49,6 +49,7 @@ public sealed class HomeService(
             needsYouCards.AddRange(await needsYou.ReadinessCardsAsync(token));
         }
         needsYouCards.AddRange(HomeNeedsYouService.AppCards(listed));
+        needsYouCards.AddRange(HomeNeedsYouService.NoticeCards(listed));
         var dismissed = await db.UserHomeDismissals.AsNoTracking().Where(item => item.UserId == userId)
             .Select(item => item.CardKey).ToListAsync(token);
         var listView = await db.UserHomeSettings.AsNoTracking().Where(item => item.UserId == userId).Select(item => item.ListView).SingleOrDefaultAsync(token);

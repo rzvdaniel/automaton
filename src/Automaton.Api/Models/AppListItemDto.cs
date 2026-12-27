@@ -59,6 +59,7 @@ public sealed class AppListEnvironmentDto
     public bool IsStaticHosting { get; init; }
     /// <summary>Why the last deploy failed, while the live target is Failed; the app still runs the previous version.</summary>
     public string? LastDeploymentError { get; init; }
+    public string? RuntimeNotice { get; init; }
     /// <summary>Path relative to the app-specific private host, not the shared apps domain.</summary>
     public string RoutePath { get; init; } = string.Empty;
 }

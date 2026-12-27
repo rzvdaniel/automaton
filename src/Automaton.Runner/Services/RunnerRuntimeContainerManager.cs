@@ -117,6 +117,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
             candidate.ContainerName = resumed.Name;
             candidate.ResolvedRuntimeImage = resumed.Image.ResolvedReference;
             candidate.EffectivePort = resumed.HostPort;
+            candidate.EffectiveHost = NetworkHost(resumed.HostAddress);
             await metadataStore.WriteAsync(metadata, cancellationToken);
         }
         var identity = await InspectAsync(appId, targetId, candidate.ContainerId ?? candidate.ContainerName!, cancellationToken);
@@ -387,7 +388,8 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
     private int moving;
 
     /// <summary>Moves one app an older Runner started on the default network to its own network by the normal restart.</summary>
-    public async Task<bool> MoveNextToAppNetworkAsync(bool networksActive, CancellationToken cancellationToken)
+    public async Task<bool> MoveNextToAppNetworkAsync(
+        bool networksActive, Func<Guid, Guid, Func<CancellationToken, Task>, CancellationToken, Task<bool>> exclusive, CancellationToken cancellationToken)
     {
         if (!networksActive || Interlocked.Exchange(ref moving, 1) == 1) return false;
         try
@@ -400,26 +402,42 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
                     if (active.ContainsKey(key) && !notMoved.Contains(key)) { next = key; break; }
                 }
             if (next is not { } app) return false;
-            try
-            {
-                if (!await RestartAsync(app.AppId, app.DeploymentTargetId, cancellationToken, replaceCompose: true))
-                    return Failed(app, "the app is not ready to be replaced");
-                lock (gate) if (registry.TryGet(app.AppId, app.DeploymentTargetId, out var moved) && moved.Host is null) notMoved.Add(app);
-                return true;
-            }
-            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
-            {
-                logger.LogWarning(ex, "Could not move {AppId}/{TargetId} to its own network.", app.AppId, app.DeploymentTargetId);
-                return Failed(app, ex.Message);
-            }
+            using var stopping = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, reconciliationCts.Token);
+            var moved = false;
+            await exclusive(app.AppId, app.DeploymentTargetId, async token => moved = await MoveAsync(app, token), stopping.Token);
+            return moved;
         }
         finally { Volatile.Write(ref moving, 0); }
     }
 
-    private bool Failed(DeploymentRuntimeKey app, string reason)
+    private async Task<bool> MoveAsync(DeploymentRuntimeKey app, CancellationToken cancellationToken)
     {
-        lock (gate) notMoved.Add(app);
-        registry.MarkFailed(app.AppId, app.DeploymentTargetId, $"Could not move the app to its own network: {reason}");
+        string reason;
+        try
+        {
+            if (await RestartCoreAsync(app.AppId, app.DeploymentTargetId, cancellationToken, replaceCompose: true))
+            {
+                if (registry.TryGet(app.AppId, app.DeploymentTargetId, out var registration) && registration.Host is not null) return true;
+                reason = "it started on the shared network again";
+            }
+            else reason = "it is not ready to be replaced";
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Could not move {AppId}/{TargetId} to its own network.", app.AppId, app.DeploymentTargetId);
+            reason = ex.Message;
+        }
+        ActiveContainer? current;
+        lock (gate)
+        {
+            notMoved.Add(app);
+            active.TryGetValue(app, out current);
+        }
+        var text = $"Could not move the app to its own network: {reason}";
+        if (current is not null && await IsRunningAsync(app.AppId, app.DeploymentTargetId, current.ContainerId, cancellationToken))
+            registry.SetNotice(app.AppId, app.DeploymentTargetId, text);
+        else
+            registry.MarkFailed(app.AppId, app.DeploymentTargetId, text);
         return false;
     }
 
@@ -484,6 +502,16 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
     /// </summary>
     public async Task<bool> RestartAsync(Guid appId, Guid deploymentTargetId, CancellationToken cancellationToken, bool replaceCompose = false)
     {
+        try { return await RestartCoreAsync(appId, deploymentTargetId, cancellationToken, replaceCompose); }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            registry.MarkFailed(appId, deploymentTargetId, $"The restart failed: {error.Message}");
+            throw;
+        }
+    }
+
+    private async Task<bool> RestartCoreAsync(Guid appId, Guid deploymentTargetId, CancellationToken cancellationToken, bool replaceCompose)
+    {
         var metadata = await ReadExistingMetadataAsync(metadataStore.GetPath(appId, deploymentTargetId), cancellationToken);
         // A runtime left "starting" by an interrupted start has no container; a restart recovers it.
         var stuckStarting = metadata is { State: RuntimeReadinessState.Starting } && string.IsNullOrWhiteSpace(metadata.ContainerId);
@@ -503,15 +531,6 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
             RunnerWorkspaceService.CopyRuntimeArtifact(metadata.ArtifactRoot!, artifact);
             await ApplyAsync(appId, deploymentTargetId, RunnerRuntimeMetadataPolicy.CreateApplicationContract(metadata),
                 cancellationToken, artifact, candidateId);
-        }
-        catch (Exception error) when (error is not OperationCanceledException)
-        {
-            var warnings = new List<string>();
-            RunnerWorkspaceService.TryDeletePreviousRuntimeArtifact(
-                workspace.GetAppRuntimeCandidateDirectory(appId, deploymentTargetId, candidateId), warnings);
-            // Studio shows the app as failing until a start works again; the previous container keeps serving meanwhile.
-            registry.MarkFailed(appId, deploymentTargetId, $"The restart failed: {error.Message}");
-            throw;
         }
         catch
         {
@@ -794,6 +813,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
             attempt.Candidate.ContainerName = composeCandidate.Name;
             attempt.Candidate.ResolvedRuntimeImage = composeCandidate.Image.ResolvedReference;
             attempt.Candidate.EffectivePort = composeCandidate.HostPort;
+            attempt.Candidate.EffectiveHost = attempt.EffectiveHost = NetworkHost(composeCandidate.HostAddress);
             await metadataStore.WriteAsync(attempt.Pending, cancellationToken);
             return composeCandidate;
         }
@@ -996,7 +1016,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         await WritePromotionCheckpointAsync(appId, targetId, previous, readyCandidate, cancellationToken);
         var old = PromoteInMemory(appId, targetId, previous, readyCandidate);
         var warnings = await RemovePreviousRuntimeAsync(appId, targetId, old, previous, candidate);
-        await CompactReadyMetadataAsync(readyCandidate, cancellationToken, warnings);
+        await CompactReadyMetadataAsync(readyCandidate, warnings);
         return warnings.Count == 0 ? null : string.Join(" ", warnings);
     }
 
@@ -1087,10 +1107,9 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
 
     private async Task CompactReadyMetadataAsync(
         RunnerRuntimeDeploymentMetadata readyCandidate,
-        CancellationToken cancellationToken,
         ICollection<string> warnings)
     {
-        try { await metadataStore.WriteAsync(readyCandidate, cancellationToken); }
+        try { await metadataStore.WriteAsync(readyCandidate, CancellationToken.None); }
         catch (Exception ex)
         {
             warnings.Add($"Runtime metadata compaction deferred until Runner reconciliation: {ex.Message}");

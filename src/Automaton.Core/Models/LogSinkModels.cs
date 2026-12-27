@@ -8,7 +8,7 @@ public sealed record LogSinkRuntimeReport(Guid AppId, Guid DeploymentTargetId, s
 }
 
 /// <summary>A runtime its Runner could not start (<paramref name="Failed"/>), or one that came back after failing.</summary>
-public sealed record RuntimeStateReport(Guid AppId, Guid DeploymentTargetId, bool Failed, string? Error);
+public sealed record RuntimeStateReport(Guid AppId, Guid DeploymentTargetId, bool Failed, string? Error, string? Notice = null);
 
 /// <summary>The approved app that receives this server's logs, and where the Runner reaches it.</summary>
 public sealed record LogSinkAssignment(Guid AppId, Guid DeploymentTargetId, string Address);

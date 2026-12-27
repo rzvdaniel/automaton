@@ -34,6 +34,27 @@ public sealed class BrokeredApplicationContainerRuntimeTests
     }
 
     [Test]
+    public async Task AComposeAppIsReachedByTheNameItHasOnItsOwnNetwork()
+    {
+        var digest = "example/web@sha256:" + new string('a', 64);
+        var runtime = Runtime(_ => new()
+        {
+            Success = true, Exists = true, Running = true, ContainerId = new string('b', 64), ResolvedImage = digest,
+            HostAddress = "app-0123", HostPort = 8080, ContainerPort = 8080
+        });
+        var contract = new ApplicationContract
+        {
+            Compose = new() { PublicService = "web", Services = [new() { Name = "web", Image = "example/web:1", Port = 8080 }] }
+        };
+
+        var created = await runtime.CreateComposeProjectAsync(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), contract);
+        var found = await runtime.InspectComposeProjectAsync(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), contract);
+
+        Assert.That((created.HostAddress, created.HostPort), Is.EqualTo(("app-0123", (int?)8080)));
+        Assert.That(found!.HostAddress, Is.EqualTo("app-0123"));
+    }
+
+    [Test]
     public async Task CreateSendsTypedCandidateAndOriginalStorageWithoutResourcesOrPhysicalPaths()
     {
         var appId = Guid.NewGuid();

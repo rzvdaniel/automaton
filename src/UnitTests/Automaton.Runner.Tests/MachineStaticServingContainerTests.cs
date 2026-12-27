@@ -76,6 +76,49 @@ public sealed class MachineStaticServingContainerTests
         finally { AppNetworkService.InContainer = previousProbe; }
     }
 
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task AnOldStaticContainerIsReplacedOnlyWhenTheNewOneAnswers(bool answers)
+        => await MoveStaticContainerAsync(answers, pulls: true, answers ? ["rename", "run", "rm"] : ["rename", "run", "rm", "rename"]);
+
+    [Test]
+    public async Task AnImageThatCannotBeDownloadedLeavesTheOldStaticContainerAndIsNotPulledForARequest()
+        => await MoveStaticContainerAsync(answers: false, pulls: false, []);
+
+    private async Task MoveStaticContainerAsync(bool answers, bool pulls, string[] changes)
+    {
+        var runnerId = Guid.Parse(Environment.GetEnvironmentVariable("AUTOMATON_RUNNER_ID")!);
+        var installationId = Environment.GetEnvironmentVariable("AUTOMATON_RUNNER_INSTALLATION_ID")!;
+        var name = $"automaton-static-{installationId[3..]}";
+        var scope = new HostContainerScope(Guid.Empty, Guid.Empty, Guid.NewGuid(), Guid.NewGuid(), MachineRunnerId: runnerId);
+        var docker = new FakeDocker(scope, installationId, name) { Pulls = pulls };
+        var containers = docker.Containers;
+        var previousProbe = AppNetworkService.InContainer;
+        Set(AppNetworkService.SettingName, "true");
+        Set(RunnerGatewayAccess.SecretEnvironmentVariable, "test-secret");
+        AppNetworkService.InContainer = () => true;
+        try
+        {
+            var container = new MachineStaticServingContainer(docker.ExecuteAsync, new MachineStaticServingOptions(), _ => Task.FromResult(answers));
+
+            await container.EnsureAsync(scope, CancellationToken.None);
+            Assert.That(docker.PullCount, Is.Zero, "a request never moves the container");
+            await container.MoveExistingAsync(scope, new SemaphoreSlim(1, 1), CancellationToken.None);
+            var endpoint = await container.EnsureAsync(scope, CancellationToken.None);
+
+            Assert.That(containers, Is.EqualTo(new Dictionary<string, bool> { [name] = answers }), "one container is left, under its own name");
+            Assert.That(endpoint?.Address, Is.EqualTo(answers ? HostContainerRuntimeEndpoint.NetworkAlias(name) : "172.22.0.1"));
+            Assert.That(docker.Changes, Is.EqualTo(changes));
+            Assert.That(docker.PullCount, Is.EqualTo(1));
+            docker.Pulls = true;
+
+            (containers[$"{name}-previous"], containers[name]) = (false, true);
+            await new MachineStaticServingContainer(docker.ExecuteAsync, new MachineStaticServingOptions(), _ => Task.FromResult(true)).MoveExistingAsync(scope, new SemaphoreSlim(1, 1), CancellationToken.None);
+            Assert.That(containers, Is.EqualTo(new Dictionary<string, bool> { [name] = true }), "a move that was interrupted is finished");
+        }
+        finally { AppNetworkService.InContainer = previousProbe; }
+    }
+
     [Test]
     public async Task EnsureAsync_BindsToConfiguredPrivateAddressAndAllowsImageMetadataLabels()
     {
@@ -145,5 +188,57 @@ public sealed class MachineStaticServingContainerTests
     {
         previousEnvironment[name] = Environment.GetEnvironmentVariable(name);
         Environment.SetEnvironmentVariable(name, value);
+    }
+
+    private sealed class FakeDocker(HostContainerScope scope, string installationId, string name)
+    {
+        public Dictionary<string, bool> Containers { get; } = new() { [name] = false };
+        public List<string> Changes { get; } = [];
+        public bool Pulls { get; set; } = true;
+        public int PullCount { get; private set; }
+
+        public Task<InfrastructureCommandResponse> ExecuteAsync(IReadOnlyList<string> args, TimeSpan timeout, CancellationToken token)
+        {
+            if (args[1] == "pull") PullCount++;
+            if (args[1] == "pull" && !Pulls) return Task.FromResult(new InfrastructureCommandResponse { Error = "registry unavailable" });
+            if (args[1] == "container" && !Containers.ContainsKey(args[^1]))
+                return Task.FromResult(new InfrastructureCommandResponse { Error = "No such container" });
+            object? output = args[1] switch
+            {
+                "volume" => new Dictionary<string, string>
+                {
+                    ["automaton.managed"] = "true", ["automaton.storage-scope"] = "workspace",
+                    ["automaton.resource"] = "machine-workspace-volume", ["automaton.installation-id"] = installationId
+                },
+                "network" when args[2] == "inspect" => MachineStaticServingContainer.NetworkLabels(scope),
+                "container" => Inspect(args[^1]),
+                _ => null
+            };
+            Change(args);
+            return Task.FromResult(new InfrastructureCommandResponse { Success = true, Output = output is null ? "" : JsonSerializer.Serialize(output) });
+        }
+
+        private void Change(IReadOnlyList<string> args)
+        {
+            if (args[1] is not ("rename" or "rm" or "run")) return;
+            Changes.Add(args[1]);
+            if (args[1] == "run") Containers.Add(name, true);
+            else if (Containers.Remove(args[1] == "rm" ? args[^1] : args[2], out var state) && args[1] == "rename") Containers[args[3]] = state;
+        }
+
+        private object Inspect(string container)
+        {
+            var labels = new Dictionary<string, string>
+            {
+                ["automaton.managed"] = "true", ["automaton.machine-runner-id"] = scope.MachineRunnerId.ToString("D"),
+                ["automaton.installation-id"] = installationId, ["automaton.resource"] = "machine-static-server"
+            };
+            if (Containers[container]) labels[HostContainerRuntimeEndpoint.PortLabel] = "8080";
+            return new
+            {
+                Name = "/" + container, Config = new { Labels = labels }, State = new { Running = true }, HostConfig = new { PortBindings = new { } },
+                NetworkSettings = new { Ports = new Dictionary<string, object[]> { ["8080/tcp"] = [new { HostIp = "172.22.0.1", HostPort = "43210" }] } }
+            };
+        }
     }
 }

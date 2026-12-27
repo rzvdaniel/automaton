@@ -135,7 +135,7 @@ public sealed class RunnerRuntimeStopFirstUpdateTests
         return (manager, appId, targetId, registry);
     }
 
-    private static ApplicationContract Contract(string? update) => new()
+    internal static ApplicationContract Contract(string? update) => new()
     {
         Runtime = new ApplicationRuntimeSpec
         {
@@ -146,13 +146,17 @@ public sealed class RunnerRuntimeStopFirstUpdateTests
     };
 
     /// <summary>Containers share one data folder lock: a second running container is a violation, like VictoriaLogs' flock.</summary>
-    private sealed class LockingRuntime : IApplicationContainerRuntime, IStagedApplicationContainerRuntime, IScopedApplicationContainerRuntime
+    internal sealed class LockingRuntime : IApplicationContainerRuntime, IStagedApplicationContainerRuntime, IScopedApplicationContainerRuntime
     {
         private readonly Dictionary<string, (bool Running, int Port, TcpListener? Listener)> containers = [];
         private int sequence;
         public List<string> Events { get; } = [];
         public int LockViolations { get; private set; }
         public bool FailNextStart { get; set; }
+        public string HostAddress { get; set; } = "127.0.0.1";
+        public TaskCompletionSource? NextStartBlocks { get; set; }
+        public (TaskCompletionSource Started, Task Go)? NextRemoveBlocks { get; set; }
+        private readonly Dictionary<string, string> hosts = [];
 
         public void Lose(string id)
         {
@@ -171,8 +175,14 @@ public sealed class RunnerRuntimeStopFirstUpdateTests
             return Task.FromResult(new DockerApplicationContainer(id, request.Name, new(request.Image, request.Image + "@sha256:" + new string('a', 64))));
         }
 
-        public Task<ApplicationContainerStartResult> StartApplicationAsync(ApplicationContainerScope scope, string id, CancellationToken cancellationToken = default)
+        public async Task<ApplicationContainerStartResult> StartApplicationAsync(ApplicationContainerScope scope, string id, CancellationToken cancellationToken = default)
         {
+            if (NextStartBlocks is { } blocked)
+            {
+                NextStartBlocks = null;
+                blocked.SetResult();
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
             var fails = FailNextStart && id == "c2";
             if (containers.Values.Any(c => c.Running)) LockViolations++;
             if (fails)
@@ -183,11 +193,12 @@ public sealed class RunnerRuntimeStopFirstUpdateTests
             }
             Events.Add("start " + id);
             // Docker assigns a fresh host port at every start.
-            var listener = new TcpListener(IPAddress.Loopback, 0);
+            var listener = new TcpListener(HostAddress == "localhost" && Socket.OSSupportsIPv6 ? IPAddress.IPv6Loopback : IPAddress.Loopback, 0);
             listener.Start();
             var port = ((IPEndPoint)listener.LocalEndpoint).Port;
             containers[id] = (true, port, listener);
-            return Task.FromResult(new ApplicationContainerStartResult(true, "127.0.0.1", port, 8080));
+            hosts[id] = HostAddress;
+            return new ApplicationContainerStartResult(true, HostAddress, port, 8080);
         }
 
         public Task StopAsync(ApplicationContainerScope scope, string id, CancellationToken cancellationToken = default)
@@ -199,11 +210,16 @@ public sealed class RunnerRuntimeStopFirstUpdateTests
             return Task.CompletedTask;
         }
 
-        public Task StopAndRemoveAsync(ApplicationContainerScope scope, string id, CancellationToken cancellationToken = default)
+        public async Task StopAndRemoveAsync(ApplicationContainerScope scope, string id, CancellationToken cancellationToken = default)
         {
+            if (NextRemoveBlocks is { } blocked)
+            {
+                NextRemoveBlocks = null;
+                blocked.Started.SetResult();
+                await blocked.Go;
+            }
             Events.Add("remove " + id);
             if (containers.Remove(id, out var state)) state.Listener?.Stop();
-            return Task.CompletedTask;
         }
 
         public Task<DockerContainerIdentity> InspectAsync(ApplicationContainerScope scope, string id, CancellationToken cancellationToken = default)
@@ -214,7 +230,7 @@ public sealed class RunnerRuntimeStopFirstUpdateTests
                 ["com.automaton.managed"] = "true", ["com.automaton.runtime-kind"] = "generic",
                 ["com.automaton.app-id"] = scope.AppId.ToString(), ["com.automaton.deployment-target-id"] = scope.DeploymentTargetId.ToString()
             };
-            return Task.FromResult(new DockerContainerIdentity(id, exists, exists && state.Running, labels, "127.0.0.1", state.Port, 8080));
+            return Task.FromResult(new DockerContainerIdentity(id, exists, exists && state.Running, labels, hosts.GetValueOrDefault(id, HostAddress), state.Port, 8080));
         }
 
         public async Task<bool> IsRunningAsync(ApplicationContainerScope scope, string id, CancellationToken cancellationToken = default)

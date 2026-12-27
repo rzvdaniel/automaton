@@ -137,7 +137,9 @@ public class AppDeploymentTargetStateServiceTests
         await service.ApplyRuntimeReportsAsync(target.ExecutionRunnerId!.Value, [new(app.Id, target.Id, true, "could not start")]);
         Assert.That((await db.AppDeploymentTargets.FindAsync(target.Id))!.Status, Is.EqualTo(DeploymentTargetStatus.Failed));
 
-        await service.ApplyRuntimeReportsAsync(target.ExecutionRunnerId!.Value, [new(app.Id, target.Id, false, null)]);
+        await service.ApplyRuntimeReportsAsync(target.ExecutionRunnerId!.Value, [new(app.Id, target.Id, false, null, "moved badly")]);
+        Assert.That(RuntimeNotices.Get(target.Id, DateTimeOffset.UtcNow), Is.EqualTo("moved badly"));
+        Assert.That(RuntimeNotices.Get(target.Id, DateTimeOffset.UtcNow + RuntimeNotices.Lifetime * 2), Is.Null, "an old notice expires");
         Assert.That((await db.AppDeploymentTargets.FindAsync(target.Id))!.Status, Is.EqualTo(DeploymentTargetStatus.Running));
     }
 
@@ -154,7 +156,8 @@ public class AppDeploymentTargetStateServiceTests
         await db.SaveChangesAsync();
         var service = new AppDeploymentTargetStateService(db);
 
-        await service.ApplyRuntimeReportsAsync(Guid.NewGuid(), [new(app.Id, target.Id, true, "x")]);
+        await service.ApplyRuntimeReportsAsync(Guid.NewGuid(), [new(app.Id, target.Id, true, "x", "notice")]);
+        Assert.That(RuntimeNotices.Get(target.Id, DateTimeOffset.UtcNow), Is.Null);
         await service.ApplyRuntimeReportsAsync(deploying.ExecutionRunnerId ?? Guid.NewGuid(), [new(app.Id, deploying.Id, true, "x")]);
 
         Assert.That((await db.AppDeploymentTargets.FindAsync(target.Id))!.Status, Is.EqualTo(DeploymentTargetStatus.Running));
