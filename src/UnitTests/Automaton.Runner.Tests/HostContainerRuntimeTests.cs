@@ -486,7 +486,7 @@ public sealed class HostContainerRuntimeTests
             var create = calls.Single(x => x[1] == "create").ToList();
             Assert.That(create, Does.Not.Contain("--publish"));
             Assert.That(create[create.IndexOf("--network") + 1], Is.EqualTo(AppNetworkService.NetworkName(scope.AppId, scope.DeploymentTargetId)));
-            Assert.That(create[create.IndexOf("--expose") + 1], Is.EqualTo("8080/tcp"));
+            Assert.That(create, Does.Contain("automaton.container-port=8080"));
             Assert.That(calls.Any(x => x[1] == "network" && x[2] == "connect" && x[^1] == Environment.MachineName));
         }
         finally
@@ -515,7 +515,8 @@ public sealed class HostContainerRuntimeTests
         var onNetwork = Inspection();
         onNetwork["Name"] = "/automaton-app-x";
         onNetwork["HostConfig"] = new JsonObject { ["NetworkMode"] = networkName, ["PortBindings"] = new JsonObject() };
-        onNetwork["Config"]!["ExposedPorts"] = new JsonObject { ["8080/tcp"] = new JsonObject() };
+        onNetwork["Config"]!["ExposedPorts"] = new JsonObject { ["80/tcp"] = new JsonObject(), ["443/tcp"] = new JsonObject() };
+        onNetwork["Config"]!["Labels"]!["automaton.container-port"] = "8080";
         var joined = false;
         var network = await Service(args =>
         {

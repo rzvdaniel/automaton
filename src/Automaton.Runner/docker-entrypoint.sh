@@ -36,8 +36,8 @@ if [ -n "$(echo "$ALL_PKGS" | tr -d ' ')" ]; then
 fi
 
 # Start FastAPI backend on port 8001.
-# In the container we bind to 0.0.0.0 so internal reverse proxies such as Traefik can reach it.
-export RUNNER_FASTAPI_HOST="${RUNNER_FASTAPI_HOST:-0.0.0.0}"
+# Only the Runner in this container uses it; apps share a network with this container and must not reach it.
+export RUNNER_FASTAPI_HOST="${RUNNER_FASTAPI_HOST:-127.0.0.1}"
 cd /app/fastapi_server
 echo "Starting FastAPI backend..."
 python main.py &

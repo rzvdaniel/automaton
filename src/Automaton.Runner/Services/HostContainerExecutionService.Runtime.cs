@@ -100,7 +100,7 @@ public sealed partial class HostContainerExecutionService
         {
             var network = await appNetworks.CreateOrFindAsync(scope.AppId, scope.DeploymentTargetId, cancellationToken);
             await appNetworks.JoinRunnerAsync(scope.AppId, scope.DeploymentTargetId, cancellationToken);
-            args.AddRange(["--network", network, "--expose", $"{request.ContainerPort}/tcp"]);
+            args.AddRange(["--network", network, "--label", $"{HostContainerRuntimeEndpoint.PortLabel}={request.ContainerPort}"]);
             return;
         }
         var hostPort = await ReserveHostPortAsync(scope, hostAddress, cancellationToken);

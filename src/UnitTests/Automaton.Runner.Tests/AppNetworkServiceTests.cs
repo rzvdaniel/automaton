@@ -270,7 +270,6 @@ public sealed class AppNetworkServiceTests
             Assert.That((await Docker("exec", apps[0].Name, "wget", "-q", "-O-", "-T", "3", $"http://{apps[1].Name}:8080/")).Success, Is.False, "by name");
             Assert.That((await Docker("exec", apps[0].Name, "wget", "-q", "-O-", "-T", "3", $"http://{otherIp}:8080/")).Success, Is.False, "by address");
             Assert.That((await Docker("exec", apps[0].Name, "wget", "-q", "-O-", "-T", "10", "http://example.com/")).Success, "outbound internet from an app");
-
         }
         finally
         {
@@ -281,7 +280,16 @@ public sealed class AppNetworkServiceTests
         Assert.That(left.Output.Trim(), Is.Empty);
     }
 
-    private static async Task<InfrastructureCommandResponse> Docker(params string[] args)
+    [Test]
+    public void TheRunnersInnerServiceListensOnlyInsideItsOwnContainer()
+    {
+        var directory = new DirectoryInfo(TestContext.CurrentContext.TestDirectory);
+        while (!File.Exists(Path.Combine(directory!.FullName, "src", "Automaton.Runner", "docker-entrypoint.sh"))) directory = directory.Parent;
+        Assert.That(File.ReadAllText(Path.Combine(directory.FullName, "src", "Automaton.Runner", "docker-entrypoint.sh")),
+            Does.Contain("RUNNER_FASTAPI_HOST:-127.0.0.1"));
+    }
+
+    internal static async Task<InfrastructureCommandResponse> Docker(params string[] args)
     {
         var info = new ProcessStartInfo("docker") { RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var a in args) info.ArgumentList.Add(a);

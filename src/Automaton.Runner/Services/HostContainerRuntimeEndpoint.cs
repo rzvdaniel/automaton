@@ -40,6 +40,8 @@ internal static class HostContainerRuntimeEndpoint
         };
     }
 
+    public const string PortLabel = "automaton.container-port";
+
     public static bool IsOnNetwork(JsonElement root, string network)
         => root.GetProperty("HostConfig").GetProperty("NetworkMode").GetString() == network;
 
@@ -48,9 +50,8 @@ internal static class HostContainerRuntimeEndpoint
     {
         if (root.GetProperty("HostConfig").GetProperty("PortBindings").EnumerateObject().Any())
             throw new JsonException("An app on its own network must not publish a port.");
-        var exposed = root.GetProperty("Config").GetProperty("ExposedPorts").EnumerateObject().ToArray();
-        if (exposed.Length != 1 || !TryParseTcpPort(exposed[0].Name, out var containerPort))
-            throw new JsonException("Expected one exposed TCP port.");
+        if (!int.TryParse(labels.GetValueOrDefault(PortLabel), out var containerPort) || containerPort is < 1 or > 65535)
+            throw new JsonException("The container has no valid port label.");
         var name = root.GetProperty("Name").GetString()?.TrimStart('/');
         if (string.IsNullOrEmpty(name)) throw new JsonException("Container has no name.");
         return new HostContainerExecutionResponse
