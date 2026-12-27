@@ -229,6 +229,64 @@ public sealed class RunnerRuntimeContainerManagerTests
     }
 
     [Test]
+    public async Task MoveToAppNetwork_ReplacesTheContainerAndRemovesTheOldOne_OneAppPerCall()
+    {
+        var fake = new FakeContainerRuntime();
+        var registry = new RunnerRuntimeRegistry();
+        var manager = CreateManager(fake, registry);
+        var (first, second, target) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        await manager.StartAsync(CancellationToken.None);
+        await manager.ApplyAsync(first, target, Contract(19061));
+        await manager.ApplyAsync(second, target, Contract(19062));
+
+        Assert.That(await manager.MoveNextToAppNetworkAsync(false, CancellationToken.None), Is.False, "Networks off: nothing moves.");
+        Assert.That(fake.StoppedContainers, Is.Empty);
+        Assert.That(await manager.MoveNextToAppNetworkAsync(true, CancellationToken.None), Is.True);
+
+        Assert.That(fake.StartCalls, Is.EqualTo(3), "One app was replaced, the other was left for the next call.");
+        Assert.That(fake.StoppedContainers, Has.Count.EqualTo(1));
+        await manager.StopAsync(CancellationToken.None);
+    }
+
+    [Test]
+    public async Task MoveToAppNetwork_KeepsTheOldContainerAndListsTheReasonWhenTheNewOneIsNotHealthy()
+    {
+        var fake = new FakeContainerRuntime();
+        var registry = new RunnerRuntimeRegistry();
+        var manager = CreateManager(fake, registry);
+        var (appId, targetId) = (Guid.NewGuid(), Guid.NewGuid());
+        await manager.StartAsync(CancellationToken.None);
+        await manager.ApplyAsync(appId, targetId, Contract(19063));
+        fake.StartReady = false;
+
+        Assert.That(await manager.MoveNextToAppNetworkAsync(true, CancellationToken.None), Is.False);
+
+        Assert.That(fake.Running["container-1"], Is.True, "The old container still runs.");
+        Assert.That(registry.PendingReports().Single(r => r.AppId == appId).Error, Does.StartWith("Could not move the app to its own network"));
+        fake.StartReady = true;
+        Assert.That(await manager.MoveNextToAppNetworkAsync(true, CancellationToken.None), Is.False, "A failed app is not tried again until the Runner restarts.");
+        Assert.That(fake.StartCalls, Is.EqualTo(2));
+        await manager.StopAsync(CancellationToken.None);
+    }
+
+    [Test]
+    public async Task MoveToAppNetwork_LeavesAPausedAppAlone()
+    {
+        var fake = new FakeContainerRuntime();
+        var manager = CreateManager(fake, new RunnerRuntimeRegistry());
+        var (appId, targetId) = (Guid.NewGuid(), Guid.NewGuid());
+        await manager.StartAsync(CancellationToken.None);
+        await manager.ApplyAsync(appId, targetId, Contract(19064));
+        Assert.That(await manager.PauseAsync(appId, targetId, CancellationToken.None), Is.True);
+        var starts = fake.StartCalls;
+
+        Assert.That(await manager.MoveNextToAppNetworkAsync(true, CancellationToken.None), Is.False);
+
+        Assert.That(fake.StartCalls, Is.EqualTo(starts));
+        await manager.StopAsync(CancellationToken.None);
+    }
+
+    [Test]
     public async Task CrashingAppDeployFailureIncludesTheLastOutputLines()
     {
         var fake = new FakeContainerRuntime { StartReady = false, Logs = "starting\nKeyError: DATA_DIR is not set\n" };
