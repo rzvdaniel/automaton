@@ -49,7 +49,11 @@ if [[ -n "$logs_id" ]]; then
         for i in $(seq 1 36); do
             count=$(lines "$service"); [[ "${count:-0}" -gt 0 ]] && break
             # A quiet Runner logs nothing; losing the API for a moment makes it write a line.
-            [[ "$service" == automaton-runner && $((i % 12)) == 1 ]] && docker restart "$(docker ps -q --filter label=com.docker.compose.service=api | head -n1)" >/dev/null
+            if [[ "$service" == automaton-runner && $((i % 12)) == 1 ]]; then
+                since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+                docker restart "$(docker ps -q --filter label=com.docker.compose.service=api | head -n1)" >/dev/null
+                for _ in $(seq 1 30); do docker logs --since "$since" "$runner" 2>&1 | grep -q 'Reconnected to server' && break; sleep 3; done
+            fi
             sleep 5
         done
         [[ "${count:-0}" -gt 0 ]] && arrived=yes || arrived=no

@@ -1224,13 +1224,17 @@ for i in \$(seq 1 60); do [ "\$(curl -s -o /dev/null -w '%{http_code}' "\$url")"
 [ "\$(curl -s -o /dev/null -w '%{http_code}' "\$url")" = 200 ] || { echo "The app at \$url did not answer 200" >&2; exit 1; }
 [ "\$(curl -s -o /dev/null -w '%{http_code}' "\${url%/}/api-status")" = 200 ] || { echo "The app cannot use the Automaton API: \$(curl -s "\${url%/}/api-status" | head -c 300)" >&2; exit 1; }
 REMOTE
-    local apps probe neighbour logs
+    local apps probe neighbour logs schedule
     apps=$(remote 'export PATH="$HOME/.local/bin:$PATH"; automaton apps --json')
     probe=$(app_id_by_name 'CI Probe' "$apps"); neighbour=$(app_id_by_name 'CI Neighbour' "$apps"); logs=$(app_id_by_name 'VictoriaLogs' "$apps")
     [[ -n "$probe" && -n "$neighbour" && -n "$logs" ]] || fail "App networks: an app is missing (CI Probe '$probe', CI Neighbour '$neighbour', VictoriaLogs '$logs')"
+    schedule=$(remote 'export PATH="$HOME/.local/bin:$PATH"; cd /root/hello-probe && automaton action schedule add tick --cron "* * * * *" --name ci-minute' | sed -n 's/^Created schedule \([^ ]*\) .*/\1/p')
+    [[ -n "$schedule" ]] || fail 'App networks: could not add the schedule'
     remote "bash -s -- $probe $neighbour $logs" < "$(dirname "${BASH_SOURCE[0]}")/app-network-check.sh" \
         || { on_failure; fail 'App networks: apps are not separate, or logs are missing (see the lines above)'; }
     wait_healthy
+    remote "export PATH=\"\$HOME/.local/bin:\$PATH\"; cd /root/hello-probe && automaton action schedule delete $schedule --yes && for i in \$(seq 1 30); do automaton runners | grep -w main | grep -qw connected && exit 0; sleep 3; done; exit 1" >/dev/null \
+        || { on_failure; fail 'App networks: could not delete the schedule, or the Runner did not reconnect'; }
     summary '- app networks: two apps open and use the API, neither reaches the other or the inner service of the Runner, and logs of the API, Worker and Runner arrive'
 }
 check_schedule_and_secret() {

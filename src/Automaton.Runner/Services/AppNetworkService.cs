@@ -36,7 +36,12 @@ internal sealed class AppNetworkService(
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
     private static readonly SemaphoreSlim Gate = new(1, 1);
 
-    public static bool Enabled => !string.Equals(Environment.GetEnvironmentVariable(SettingName), "false", StringComparison.OrdinalIgnoreCase);
+    /// <summary>An administrator creates this file to turn app networks off; it stays when the Runner is upgraded.</summary>
+    internal static string OffFile { get; set; } = "/app/config/app-networks-off";
+
+    public static bool Enabled => !string.Equals(Environment.GetEnvironmentVariable(SettingName), "false", StringComparison.OrdinalIgnoreCase) && !File.Exists(OffFile);
+
+    private const string RunnerLabel = "com.automaton.machine-runner-id";
 
     public static string NetworkName(Guid appId, Guid targetId) => "automaton-app-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.ASCII.GetBytes($"{appId:N}-{targetId:N}")))[..24].ToLowerInvariant();
 
@@ -105,6 +110,8 @@ internal sealed class AppNetworkService(
             var subnet = await PickSubnetAsync(token);
             var arguments = new List<string> { "docker", "network", "create", "--driver", "bridge", "--subnet", subnet.ToString() };
             foreach (var label in labels) { arguments.Add("--label"); arguments.Add($"{label.Key}={label.Value}"); }
+            if (!labels.ContainsKey(RunnerLabel) && Guid.TryParse(Environment.GetEnvironmentVariable("AUTOMATON_RUNNER_ID"), out var runnerId))
+                arguments.AddRange(["--label", $"{RunnerLabel}={runnerId:D}"]);
             arguments.Add(name);
             Require(await executor(arguments, Timeout, token), "create the app network");
             return name;
