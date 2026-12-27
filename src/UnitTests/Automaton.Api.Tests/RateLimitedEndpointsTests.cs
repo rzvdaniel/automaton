@@ -10,6 +10,7 @@ public class RateLimitedEndpointsTests
 {
     [TestCase(typeof(OrganizationsController), "AcceptInvitation", RateLimitPolicyNames.InvitationAccept)]
     [TestCase(typeof(CliAuthorizationController), "Approve", RateLimitPolicyNames.CliApproval)]
+    [TestCase(typeof(AccountController), "UpdateUserPassword", RateLimitPolicyNames.AuthTwoFactor)]
     [TestCase(typeof(TwoFactorController), "Status", RateLimitPolicyNames.AuthStateRead)]
     [TestCase(typeof(TwoFactorController), "Verify", null)]
     [TestCase(typeof(CompanySignInController), "PublicInfo", RateLimitPolicyNames.AuthStateRead)]
