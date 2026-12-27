@@ -57,6 +57,7 @@ public class AccountController : BaseController
     }
 
     [HttpPut]
+    [EnableRateLimiting(RateLimitPolicyNames.AuthTwoFactor)]
     public async Task<IActionResult> UpdateUserPassword(UpdateUserPasswordCommand passwordUpdateCommand, CancellationToken cancellationToken)
     {
         if (!await confirmedEmailGuardService.IsConfirmedAsync(GetUserId()))

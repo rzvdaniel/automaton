@@ -1,5 +1,6 @@
 using Automaton.Api.Constants;
 using Automaton.Api.Middleware;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
 using System.Security.Claims;
@@ -40,9 +41,17 @@ public static class RateLimitingServiceCollectionExtensions
         AddApplicationPolicies(options, configuredOptions);
     }
 
-    /// <summary>Authentication comes first: the global limiter counts a signed-in person by user and everyone else by address.</summary>
-    internal static IApplicationBuilder UseAuthenticationAndRateLimiter(this IApplicationBuilder app)
-        => app.UseAuthentication().UseRateLimiter();
+    /// <summary>
+    /// Reads who is signed in before counting, so the global limiter counts a person by user and everyone else by address.
+    /// UseAuthentication must stay after this: it answers the company sign-in callbacks itself, and those need the limit too.
+    /// </summary>
+    internal static IApplicationBuilder UseRateLimiterPerUser(this IApplicationBuilder app)
+        => app.Use(async (context, next) =>
+        {
+            var signIn = await context.AuthenticateAsync();
+            if (signIn.Succeeded) context.User = signIn.Principal;
+            await next(context);
+        }).UseRateLimiter();
 
     private static PartitionedRateLimiter<HttpContext> CreateGlobalLimiter(RateLimitingOptions options)
         => PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
