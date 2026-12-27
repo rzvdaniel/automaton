@@ -130,7 +130,6 @@ internal sealed class AppNetworkService(
             && !result.Error.Contains("No such container", StringComparison.OrdinalIgnoreCase)) Require(result, "leave the app network");
     }
 
-    /// <summary>The Runner leaves the app's network and removes it; nothing happens when the app has none.</summary>
     public async Task RemoveAsync(Guid appId, Guid targetId, CancellationToken token)
     {
         var name = NetworkName(appId, targetId);
