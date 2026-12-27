@@ -2,7 +2,7 @@
 set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 api_url="http://127.0.0.1:5091"; work="$(mktemp -d)"; pids=(); started=$SECONDS
-export HOME="$work/home"; mkdir -p "$HOME" "$work/ws"
+export HOME="$work/home"; mkdir -p "$HOME" "$work/ws"; chmod 777 "$work/ws"
 cli="$work/cli/automaton"; runner_name="compose-check-runner"
 
 rand() { openssl rand -hex 12; }
