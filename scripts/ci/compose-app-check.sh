@@ -73,7 +73,7 @@ for _ in $(seq 1 30); do
 done
 [[ -n "$enrollment" ]] || fail 'the server gave no Runner enrollment token'
 docker run -d --name "$runner_name" --network host -v /var/run/docker.sock:/var/run/docker.sock -v "$work/ws:/automaton/workspace" \
-    -e AUTOMATON_SERVER_URL="$api_url" -e AUTOMATON_API_KEY="$runner_key" -e AUTOMATON_RUNNER_NAME=compose-check \
+    -e AUTOMATON_SERVER_URL="$api_url" -e AUTOMATON_ENROLLMENT_TOKEN="$enrollment" -e AUTOMATON_RUNNER_NAME=compose-check \
     -e AUTOMATON_WORKSPACE_ROOT=/automaton/workspace -e AUTOMATON_HOST_WORKSPACE_ROOT="$work/ws" -e DOTNET_ENVIRONMENT=Development \
     compose-check-runner /app/docker-entrypoint.sh >/dev/null
 for _ in $(seq 1 60); do "$cli" runners | grep -qw connected && break; sleep 3; done
