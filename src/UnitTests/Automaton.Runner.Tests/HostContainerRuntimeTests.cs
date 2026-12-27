@@ -355,6 +355,7 @@ public sealed class HostContainerRuntimeTests
         var removed = false;
         var service = Service(args =>
         {
+            if (args[1] == "network") return new() { Error = "Error: No such network: x" };
             if (args[1] == "ps") return new() { Success = scenario != "list-failure", Output = removed ? "" : ContainerId };
             if (args[1] == "rm")
             {
@@ -451,6 +452,101 @@ public sealed class HostContainerRuntimeTests
         Assert.That(creates.Select(x => x[x.IndexOf("--publish") + 1]).Distinct().Single(), Does.Match(@"^172\.17\.0\.1:\d+:8080$"));
         Assert.That(creates.Select(x => x[x.IndexOf("--name") + 1]).Distinct().Count(), Is.EqualTo(2));
     }
+
+    private InfrastructureCommandResponse NetworkDocker(IReadOnlyList<string> args, ref bool created)
+    {
+        if (args[1] == "network" && args[2] == "inspect" && args[3] == "--format" && args[4].Contains(".Labels"))
+            return created ? new() { Success = true, Output = JsonSerializer.Serialize(Labels(args)) } : new() { Error = "Error: No such network: x" };
+        if (args[1] == "network" && args[2] == "create") { created = true; return new() { Success = true }; }
+        if (args[1] == "network") return new() { Success = true, Output = "" };
+        if (args[1] == "container" && args[2] == "inspect" && args[4] == "{{.Image}}") return new() { Success = true, Output = "sha256:runner" };
+        if (args[1] == "run") return new() { Success = true, Output = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\n" };
+        return null!;
+    }
+
+    private Dictionary<string, string> Labels(IReadOnlyList<string> _) => new()
+    {
+        ["com.automaton.managed"] = "true", ["com.automaton.runtime-kind"] = "app-network",
+        ["com.automaton.app-id"] = scope.AppId.ToString(), ["com.automaton.deployment-target-id"] = scope.DeploymentTargetId.ToString()
+    };
+
+    [Test]
+    public async Task WithAppNetworksOn_TheContainerJoinsItsNetworkAndPublishesNothing()
+    {
+        var previousSetting = Environment.GetEnvironmentVariable(AppNetworkService.SettingName);
+        var previousProbe = AppNetworkService.InContainer;
+        Environment.SetEnvironmentVariable(AppNetworkService.SettingName, "true");
+        Environment.SetEnvironmentVariable(RunnerGatewayAccess.SecretEnvironmentVariable, "test-secret");
+        AppNetworkService.InContainer = () => true;
+        try
+        {
+            var created = false;
+            var result = await Service(args => NetworkDocker(args, ref created) ?? Default(args)).ExecuteAsync(CreateRequest());
+
+            Assert.That(result.Success, Is.True, result.Error);
+            var create = calls.Single(x => x[1] == "create").ToList();
+            Assert.That(create, Does.Not.Contain("--publish"));
+            Assert.That(create[create.IndexOf("--network") + 1], Is.EqualTo(AppNetworkService.NetworkName(scope.AppId, scope.DeploymentTargetId)));
+            Assert.That(create, Does.Contain("automaton.container-port=8080"));
+            var alias = create[create.IndexOf("--network-alias") + 1];
+            Assert.That(alias, Is.EqualTo(HostContainerRuntimeEndpoint.NetworkAlias(create[create.IndexOf("--name") + 1])));
+            Assert.That(alias, Has.Length.LessThanOrEqualTo(63));
+            Assert.That(calls.Any(x => x[1] == "network" && x[2] == "connect" && x[^1] == Environment.MachineName));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(AppNetworkService.SettingName, previousSetting);
+            Environment.SetEnvironmentVariable(RunnerGatewayAccess.SecretEnvironmentVariable, null);
+            AppNetworkService.InContainer = previousProbe;
+        }
+    }
+
+    [Test]
+    public async Task WithAppNetworksOff_TheContainerPublishesAndNoNetworkIsMade()
+    {
+        var result = await Service().ExecuteAsync(CreateRequest());
+
+        Assert.That(result.Success, Is.True, result.Error);
+        var create = calls.Single(x => x[1] == "create").ToList();
+        Assert.That(create, Does.Contain("--publish"));
+        Assert.That(create[create.IndexOf("--network") + 1], Is.EqualTo("bridge"));
+        Assert.That(calls.Any(x => x[1] == "network"), Is.False);
+    }
+
+    [Test]
+    public async Task ARestartedRunnerReadsBothAnAppOnItsOwnNetworkAndAPublishedOne()
+    {
+        var networkName = AppNetworkService.NetworkName(scope.AppId, scope.DeploymentTargetId);
+        var onNetwork = Inspection();
+        onNetwork["Name"] = "/automaton-app-x";
+        onNetwork["HostConfig"] = new JsonObject { ["NetworkMode"] = networkName, ["PortBindings"] = new JsonObject() };
+        onNetwork["Config"]!["ExposedPorts"] = new JsonObject { ["80/tcp"] = new JsonObject(), ["443/tcp"] = new JsonObject() };
+        onNetwork["Config"]!["Labels"]!["automaton.container-port"] = "8080";
+        var joined = false;
+        var previousProbe = AppNetworkService.InContainer;
+        AppNetworkService.InContainer = () => true;
+        var runner = Service(args =>
+        {
+            if (args[1] == "network") { joined |= args[2] == "connect"; return new() { Success = true, Output = JsonSerializer.Serialize(Labels(args)) }; }
+            return new() { Success = true, Output = onNetwork.ToJsonString() };
+        });
+        AppNetworkService.InContainer = previousProbe;
+        var network = await runner.ExecuteAsync(Operation(HostContainerOperationKinds.InspectContainer));
+        var published = await Service(_ => new() { Success = true, Output = Inspection().ToJsonString() })
+            .ExecuteAsync(Operation(HostContainerOperationKinds.InspectContainer));
+
+        Assert.That(network.Success, Is.True, network.Error);
+        Assert.That((network.HostAddress, network.HostPort), Is.EqualTo((HostContainerRuntimeEndpoint.NetworkAlias("automaton-app-x"), (int?)8080)));
+        Assert.That((published.HostAddress, published.HostPort), Is.EqualTo(("172.17.0.1", (int?)49152)));
+        Assert.That(joined, "the restarted Runner joins the app's network again");
+    }
+
+    private InfrastructureCommandResponse Default(IReadOnlyList<string> args) => new()
+    {
+        Success = !(args.Count > 3 && args[1] == "container" && args[2] == "inspect" && args[^1].StartsWith("automaton-app-", StringComparison.Ordinal)),
+        Error = $"Error: No such object: {args[^1]}",
+        Output = args[1] == "volume" ? VolumeLabels() : args[1] == "image" ? Digest : args[1] == "create" ? ContainerId : Inspection().ToJsonString()
+    };
 
     [Test]
     public async Task RetriedApplicationCreateReusesOwnedCandidateInsteadOfCreatingAnotherContainer()

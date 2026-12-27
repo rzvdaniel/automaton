@@ -28,21 +28,19 @@ public sealed partial class HostContainerExecutionService
         var resolved = await ResolveImageAsync(request, cancellationToken);
         if (!resolved.Success || string.IsNullOrWhiteSpace(resolved.ResolvedImage))
             return resolved;
-        int hostPort;
-        try { hostPort = await ReserveHostPortAsync(scope, hostAddress, cancellationToken); }
+        var args = new List<string> { "docker", "create", "--name", name };
+        try { await AddNetworkArgumentsAsync(args, request, name, hostAddress, cancellationToken); }
         catch (InvalidOperationException ex) { return Failure("host_port", ex.Message); }
-        var args = new List<string>
+        args.AddRange(new[]
         {
-            "docker", "create", "--name", name, "--network", "bridge",
             "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
-            "--publish", $"{FormatPublishAddress(hostAddress)}:{hostPort}:{request.ContainerPort}",
             "--mount", VolumeMount(volume,
                 RunnerWorkspaceService.GetRuntimeCandidateVolumeSubpath(scope.AppId, scope.DeploymentTargetId, request.CandidateId),
                 "/automaton/app", readOnly: true),
             "--mount", VolumeMount(volume,
                 RunnerWorkspaceService.GetApplicationDataVolumeSubpath(scope.AppId, request.Storage!.DataDirectory),
                 "/automaton/data", readOnly: false)
-        };
+        });
         HostContainerResourcePolicy.AddContainerLimits(args, request.ContainerLimits);
         if (request.User is not null)
         {
@@ -92,6 +90,21 @@ public sealed partial class HostContainerExecutionService
             RequestedImage = request.RequestedImage!, ResolvedImage = resolved.ResolvedImage,
             Labels = RuntimeLabels(scope)
         };
+    }
+
+    private async Task AddNetworkArgumentsAsync(
+        List<string> args, HostContainerExecutionRequest request, string containerName, string hostAddress, CancellationToken cancellationToken)
+    {
+        var scope = request.Scope;
+        if (AppNetworkService.Active)
+        {
+            var network = await appNetworks.CreateOrFindAsync(scope.AppId, scope.DeploymentTargetId, cancellationToken);
+            await appNetworks.JoinRunnerAsync(scope.AppId, scope.DeploymentTargetId, cancellationToken);
+            args.AddRange(HostContainerRuntimeEndpoint.NetworkArguments(network, containerName, request.ContainerPort));
+            return;
+        }
+        var hostPort = await ReserveHostPortAsync(scope, hostAddress, cancellationToken);
+        args.AddRange(["--network", "bridge", "--publish", $"{FormatPublishAddress(hostAddress)}:{hostPort}:{request.ContainerPort}"]);
     }
 
     internal const string EnvironmentHashLabel = "automaton.environment-hash";
@@ -252,7 +265,11 @@ public sealed partial class HostContainerExecutionService
                 return HostContainerComposeProjectExecutor.ReadComposeEndpoint(
                     root, inspection.Id!, inspection.Running, inspection.Labels,
                     HostContainerRuntimeEndpoint.GetPrivateRuntimeHostAddress());
-            return HostContainerRuntimeEndpoint.Read(root, inspection.Id!, inspection.Running, inspection.Labels!, inspection.Restarting) with { RestartCount = restartCount };
+            var appNetwork = AppNetworkService.NetworkName(scope.AppId, scope.DeploymentTargetId);
+            var endpoint = HostContainerRuntimeEndpoint.Read(root, inspection.Id!, inspection.Running, inspection.Labels!, inspection.Restarting, appNetwork);
+            if (HostContainerRuntimeEndpoint.IsOnNetwork(root, appNetwork))
+                await appNetworks.JoinRunnerAsync(scope.AppId, scope.DeploymentTargetId, cancellationToken);
+            return endpoint with { RestartCount = restartCount };
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
         {

@@ -138,13 +138,13 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         if (!identity.Exists || !identity.Running || !RunnerRuntimeMetadataPolicy.HasExpectedIdentity(identity, appId, targetId)
             || !string.Equals(candidate.State, RuntimeReadinessState.Ready, StringComparison.Ordinal))
             return false;
-        if (identity.HostPort is > 0) candidate.EffectivePort = identity.HostPort;
+        if (identity.HostPort is > 0) { candidate.EffectivePort = identity.HostPort; candidate.EffectiveHost = NetworkHost(identity.HostAddress); }
         await RemovePreviousCandidateContainerAsync(metadata, candidate, appId, targetId, currentIsOci, cancellationToken);
         var promoted = metadataStore.Clone(candidate);
         promoted.Candidate = null;
         promoted.State = RuntimeReadinessState.Ready;
         await metadataStore.WriteAsync(promoted, cancellationToken);
-        Register(appId, targetId, identity.Id, promoted.ContainerName, promoted.EffectivePort, promoted.ComposeCandidateId);
+        Register(appId, targetId, identity.Id, promoted.ContainerName, promoted.EffectivePort, promoted.ComposeCandidateId, promoted.EffectiveHost);
         return true;
     }
 
@@ -219,9 +219,9 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         var identity = await InspectAsync(appId, targetId, metadata.ContainerId, cancellationToken);
         if (identity.Exists && identity.Running && RunnerRuntimeMetadataPolicy.HasExpectedIdentity(identity, appId, targetId))
         {
-            if (identity.HostPort is > 0) metadata.EffectivePort = identity.HostPort;
+            if (identity.HostPort is > 0) { metadata.EffectivePort = identity.HostPort; metadata.EffectiveHost = NetworkHost(identity.HostAddress); }
             await metadataStore.WriteAsync(metadata, cancellationToken);
-            Register(appId, targetId, identity.Id, metadata.ContainerName, metadata.EffectivePort, metadata.ComposeCandidateId);
+            Register(appId, targetId, identity.Id, metadata.ContainerName, metadata.EffectivePort, metadata.ComposeCandidateId, metadata.EffectiveHost);
             // Containers made before the restart policy existed get it here, so an upgraded server is covered without a redeploy.
             if (metadata.ComposeCandidateId is null) await EnableAutoRestartAsync(appId, targetId, identity.Id);
             return;
@@ -272,8 +272,13 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         {
             logger.LogInformation("Starting stopped container {ContainerId} of {AppId}/{TargetId}.", identity.Id, appId, targetId);
             int? port;
+            string? host = null;
             if (containers is IScopedApplicationContainerRuntime scoped)
-                port = (await scoped.StartApplicationAsync(new(appId, targetId), identity.Id, cancellationToken)).HostPort;
+            {
+                var started = await scoped.StartApplicationAsync(new(appId, targetId), identity.Id, cancellationToken);
+                port = started.HostPort;
+                host = NetworkHost(started.HostAddress);
+            }
             else
             {
                 await ((IStagedApplicationContainerRuntime)containers).StartApplicationAsync(identity.Id, cancellationToken);
@@ -282,8 +287,9 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
             if (port is not > 0) throw new InvalidOperationException("The started container has no published port.");
             // Docker assigns a new host port when a container starts again; the log sink and routes follow it.
             metadata.EffectivePort = port;
+            metadata.EffectiveHost = host;
             await metadataStore.WriteAsync(metadata, cancellationToken);
-            Register(appId, targetId, identity.Id, metadata.ContainerName, port);
+            Register(appId, targetId, identity.Id, metadata.ContainerName, port, host: host);
             await EnableAutoRestartAsync(appId, targetId, identity.Id);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
@@ -308,9 +314,10 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
             if (metadata is not null && metadata.ContainerId == current.ContainerId)
             {
                 metadata.EffectivePort = identity.HostPort;
+                metadata.EffectiveHost = NetworkHost(identity.HostAddress);
                 await metadataStore.WriteAsync(metadata, cancellationToken);
             }
-            Register(appId, deploymentTargetId, current.ContainerId, current.ContainerName, identity.HostPort);
+            Register(appId, deploymentTargetId, current.ContainerId, current.ContainerName, identity.HostPort, host: NetworkHost(identity.HostAddress));
             logger.LogInformation("Container {ContainerId} of {AppId}/{TargetId} moved to host port {Port}.", current.ContainerId, appId, deploymentTargetId, identity.HostPort);
             return identity.HostPort;
         }
@@ -511,6 +518,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         paused.ComposeProjectId = null;
         paused.ComposeCandidateId = null;
         paused.EffectivePort = null;
+        paused.EffectiveHost = null;
         await metadataStore.WriteAsync(paused, CancellationToken.None);
         return true;
     }
@@ -685,7 +693,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
             }
             await StartCandidateRuntimeAsync(attempt, started, cancellationToken);
             await networkPolicy.WaitForReadinessAsync(attempt.EffectivePort, attempt.Contract.Health, cancellationToken,
-                token => IsRunningAsync(attempt.AppId, attempt.TargetId, started.Id, token));
+                token => IsRunningAsync(attempt.AppId, attempt.TargetId, started.Id, token), attempt.EffectiveHost);
             if (!await IsRunningAsync(attempt.AppId, attempt.TargetId, started.Id, cancellationToken))
                 throw new InvalidOperationException("The runtime container exited after readiness and before promotion.");
             var warning = await PromoteAsync(attempt.AppId, attempt.TargetId, previous, attempt.Candidate, cancellationToken);
@@ -721,7 +729,8 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
                 new(attempt.AppId, attempt.TargetId), previous.ContainerId!, CancellationToken.None);
             // Docker assigns a new host port when a container starts again.
             previous.EffectivePort = endpoint.HostPort;
-            Register(attempt.AppId, attempt.TargetId, previous.ContainerId!, previous.ContainerName, endpoint.HostPort);
+            previous.EffectiveHost = NetworkHost(endpoint.HostAddress);
+            Register(attempt.AppId, attempt.TargetId, previous.ContainerId!, previous.ContainerName, endpoint.HostPort, host: previous.EffectiveHost);
             return string.Empty;
         }
         catch (Exception restartError)
@@ -793,7 +802,9 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
             var endpoint = await attempt.ScopedRuntime.StartApplicationAsync(
                 new(attempt.AppId, attempt.TargetId), started.Id, cancellationToken);
             attempt.Candidate.EffectivePort = endpoint.HostPort;
+            attempt.Candidate.EffectiveHost = NetworkHost(endpoint.HostAddress);
             attempt.EffectivePort = endpoint.HostPort;
+            attempt.EffectiveHost = attempt.Candidate.EffectiveHost;
             await metadataStore.WriteAsync(attempt.Pending, cancellationToken);
         }
     }
@@ -997,7 +1008,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
             active[key] = new ActiveContainer(
                 appId, targetId, readyCandidate.ContainerId!, readyCandidate.ContainerName!, readyCandidate.EffectivePort!.Value,
                 readyCandidate.ComposeCandidateId);
-            registry.Register(appId, targetId, readyCandidate.EffectivePort.Value);
+            registry.Register(appId, targetId, readyCandidate.EffectivePort.Value, readyCandidate.EffectiveHost);
             return old;
         }
     }
@@ -1160,12 +1171,15 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         }
     }
 
-    private void Register(Guid appId, Guid targetId, string id, string? name, int? port, Guid? composeCandidateId = null)
+    private void Register(Guid appId, Guid targetId, string id, string? name, int? port, Guid? composeCandidateId = null, string? host = null)
     {
         if (port is not > 0) return;
         lock (gate) active[new DeploymentRuntimeKey(appId, targetId)] = new ActiveContainer(appId, targetId, id, name ?? id, port.Value, composeCandidateId);
-        registry.Register(appId, targetId, port.Value);
+        registry.Register(appId, targetId, port.Value, host);
     }
+
+    private static string? NetworkHost(string? hostAddress)
+        => hostAddress is not null && !System.Net.IPAddress.TryParse(hostAddress, out _) ? hostAddress : null;
 
     private Task<DockerContainerIdentity> InspectAsync(Guid appId, Guid targetId, string id, CancellationToken cancellationToken)
         => containers is IScopedApplicationContainerRuntime scoped

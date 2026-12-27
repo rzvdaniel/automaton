@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using Automaton.Core.Models;
 using Automaton.Runner.Console.Services;
 using NUnit.Framework;
@@ -40,7 +41,7 @@ public sealed class AppNetworkServiceTests
     private static readonly Guid App = Guid.NewGuid();
     private static readonly Guid Target = Guid.NewGuid();
 
-    private static AppNetworkService Service(FakeDocker docker, params AppNetworkSubnet[] routes) => new(docker.Run, () => routes);
+    private static AppNetworkService Service(FakeDocker docker, params AppNetworkSubnet[] routes) => new(docker.Run, _ => Task.FromResult<IReadOnlyList<AppNetworkSubnet>>(routes));
 
     [Test]
     public async Task Create_UsesLabelsAndASmallSubnet()
@@ -106,6 +107,86 @@ public sealed class AppNetworkServiceTests
         Assert.That(docker.Networks, Is.Empty);
     }
 
+    private const string RouteHeader = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\n";
+
+    [Test]
+    public async Task InAContainer_TheMachinesRoutesAreReadOnTheHostNetworkAndAvoided()
+    {
+        var docker = new FakeDocker();
+        var machineRoute = RouteHeader + "eth0\t0000C80A\t00000000\t0001\t0\t0\t0\tF0FFFFFF\n";
+        var service = new AppNetworkService((args, timeout, token) =>
+        {
+            if (args[2] == "inspect" && args[4] == "{{.Image}}") return Task.FromResult(new InfrastructureCommandResponse { Success = true, Output = "sha256:runner\n" });
+            if (args[1] == "run")
+            {
+                Assert.That(args, Does.Contain("host").And.Contain("/proc/net/route"));
+                return Task.FromResult(new InfrastructureCommandResponse { Success = true, Output = machineRoute });
+            }
+            return docker.Run(args, timeout, token);
+        }, runnerContainer: "runner-1");
+
+        await service.CreateOrFindAsync(App, Target, default);
+
+        Assert.That(docker.Calls.Single(c => c[2] == "create"), Does.Contain("10.200.0.16/28"));
+    }
+
+    [Test]
+    public void ParseRoutes_ReadsDestinationAndMask()
+    {
+        var routes = AppNetworkService.ParseRoutes(RouteHeader + "eth0\t0000C80A\t00000000\t0001\t0\t0\t0\tF0FFFFFF\neth0\t00000000\t0102A8C0\t0003\t0\t0\t0\t00000000\n");
+        Assert.That(routes.Select(r => r.ToString()), Is.EqualTo(new[] { "10.200.0.0/28" }));
+    }
+
+    [Test]
+    public async Task Remove_LeavesTheNetworkWithTheRunnerAndRemovesIt()
+    {
+        var docker = new FakeDocker();
+        var service = new AppNetworkService(docker.Run, _ => Task.FromResult<IReadOnlyList<AppNetworkSubnet>>([]), "runner-1");
+        var name = await service.CreateOrFindAsync(App, Target, default);
+        await service.JoinRunnerAsync(App, Target, default);
+
+        await service.RemoveAsync(App, Target, default);
+
+        Assert.That(docker.Calls.Any(c => c[2] == "disconnect" && c[^2] == name && c[^1] == "runner-1"));
+        Assert.That(docker.Networks, Is.Empty);
+    }
+
+    [Test]
+    public async Task Remove_ReportsADockerErrorInsteadOfSucceeding()
+    {
+        var docker = new FakeDocker();
+        var failRemoval = false;
+        var service = new AppNetworkService((args, timeout, token) => failRemoval && args[2] == "rm"
+            ? Task.FromResult(new InfrastructureCommandResponse { Error = "network has active endpoints" })
+            : docker.Run(args, timeout, token), _ => Task.FromResult<IReadOnlyList<AppNetworkSubnet>>([]));
+        await service.CreateOrFindAsync(App, Target, default);
+        failRemoval = true;
+
+        var error = Assert.ThrowsAsync<InvalidOperationException>(() => service.RemoveAsync(App, Target, default));
+        Assert.That(error!.Message, Does.Contain("active endpoints"));
+    }
+
+    [Test]
+    public void Inspect_OtherDockerErrorsAreNotMissingNetworks()
+    {
+        var service = new AppNetworkService((_, _, _) => Task.FromResult(new InfrastructureCommandResponse { Error = "Cannot connect to the Docker daemon" }),
+            _ => Task.FromResult<IReadOnlyList<AppNetworkSubnet>>([]));
+
+        Assert.ThrowsAsync<InvalidOperationException>(() => service.RemoveAsync(App, Target, default));
+    }
+
+    [Test]
+    public async Task ContainerNamesStartingWithADashAreRefused()
+    {
+        var docker = new FakeDocker();
+        var service = Service(docker);
+        await service.CreateOrFindAsync(App, Target, default);
+
+        Assert.ThrowsAsync<ArgumentException>(() => service.JoinAsync(App, Target, "--help", default));
+        Assert.ThrowsAsync<ArgumentException>(() => service.LeaveAsync(App, Target, "-f", default));
+        Assert.That(docker.Calls.Any(c => c[2] is "connect" or "disconnect"), Is.False);
+    }
+
     [Test]
     public void NoFreeSubnet_FailsWithAClearMessage()
     {
@@ -137,7 +218,7 @@ public sealed class AppNetworkServiceTests
             if (Environment.GetEnvironmentVariable("CI") is not null) Assert.Fail("Docker is required in CI for this proof.");
             Assert.Ignore("Docker is not available on this host.");
         }
-        var service = new AppNetworkService(async (args, timeout, token) => await Docker(args.Skip(1).ToArray()), AppNetworkService.ReadHostRoutes);
+        var service = new AppNetworkService(async (args, timeout, token) => await Docker(args.Skip(1).ToArray()));
         var target = Guid.NewGuid();
         var apps = Enumerable.Range(0, 40).Select(_ => Guid.NewGuid()).ToList();
         var container = "automaton-appnet-test-" + Guid.NewGuid().ToString("N")[..8];
@@ -158,7 +239,64 @@ public sealed class AppNetworkServiceTests
         Assert.That(left.Output.Trim(), Is.Empty);
     }
 
-    private static async Task<InfrastructureCommandResponse> Docker(params string[] args)
+    [Test]
+    public async Task RealDocker_TwoAppsOnTheirOwnNetworks_AreReachedByTheRunnerAndNotByEachOther()
+    {
+        if (!await Docker("info", "--format", "{{.ServerVersion}}").ContinueWith(t => !t.IsFaulted && t.Result.Success))
+        {
+            if (Environment.GetEnvironmentVariable("CI") is not null) Assert.Fail("Docker is required in CI for this proof.");
+            Assert.Ignore("Docker is not available on this host.");
+        }
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var runner = "automaton-appnet-runner-" + suffix;
+        var target = Guid.NewGuid();
+        var apps = new[] { Guid.NewGuid(), Guid.NewGuid() }.Select(id => (Id: id, Name: $"automaton-app-{id:N}-{target:N}-{Guid.NewGuid():N}")).ToArray();
+        var service = new AppNetworkService(async (args, timeout, token) => await Docker(args.Skip(1).ToArray()), runnerContainer: runner);
+        try
+        {
+            Assert.That((await Docker("run", "-d", "--name", runner, "busybox", "sleep", "120")).Success);
+            foreach (var app in apps)
+            {
+                var network = await service.CreateOrFindAsync(app.Id, target, default);
+                Assert.That((await Docker(["run", "-d", "--name", app.Name, .. HostContainerRuntimeEndpoint.NetworkArguments(network, app.Name, 8080), "busybox", "sh", "-c",
+                    $"echo {app.Name} > /index.html; httpd -f -p 8080 -h /"])).Success);
+                await service.JoinRunnerAsync(app.Id, target, default);
+            }
+            await Task.Delay(1000);
+            foreach (var app in apps)
+            {
+                using var inspected = JsonDocument.Parse((await Docker("inspect", app.Name)).Output);
+                var root = inspected.RootElement[0];
+                var labels = root.GetProperty("Config").GetProperty("Labels").Deserialize<Dictionary<string, string>>()!;
+                var endpoint = HostContainerRuntimeEndpoint.Read(root, app.Name, true, labels, appNetwork: AppNetworkService.NetworkName(app.Id, target));
+                Assert.That((await Docker("exec", runner, "wget", "-q", "-O-", "-T", "5", $"http://{endpoint.HostAddress}:{endpoint.HostPort}/index.html")).Output, Does.Contain(app.Name));
+            }
+            Assert.That((await Docker("exec", runner, "wget", "-q", "-O-", "-T", "10", "http://example.com/")).Success, "outbound internet");
+
+            var otherIp = (await Docker("inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", apps[1].Name)).Output.Split(' ', StringSplitOptions.RemoveEmptyEntries)[0];
+            Assert.That((await Docker("exec", apps[0].Name, "wget", "-q", "-O-", "-T", "3", $"http://{HostContainerRuntimeEndpoint.NetworkAlias(apps[1].Name)}:8080/")).Success, Is.False, "by name");
+            Assert.That((await Docker("exec", apps[0].Name, "wget", "-q", "-O-", "-T", "3", $"http://{otherIp}:8080/")).Success, Is.False, "by address");
+            Assert.That((await Docker("exec", apps[0].Name, "wget", "-q", "-O-", "-T", "10", "http://example.com/")).Success, "outbound internet from an app");
+        }
+        finally
+        {
+            await Docker("rm", "-f", runner, apps[0].Name, apps[1].Name);
+            foreach (var app in apps) await service.RemoveAsync(app.Id, target, default);
+        }
+        var left = await Docker("network", "ls", "--quiet", "--filter", $"label=com.automaton.deployment-target-id={target}");
+        Assert.That(left.Output.Trim(), Is.Empty);
+    }
+
+    [Test]
+    public void TheRunnersInnerServiceListensOnlyInsideItsOwnContainer()
+    {
+        var directory = new DirectoryInfo(TestContext.CurrentContext.TestDirectory);
+        while (!File.Exists(Path.Combine(directory!.FullName, "src", "Automaton.Runner", "docker-entrypoint.sh"))) directory = directory.Parent;
+        Assert.That(File.ReadAllText(Path.Combine(directory.FullName, "src", "Automaton.Runner", "docker-entrypoint.sh")),
+            Does.Contain("RUNNER_FASTAPI_HOST:-127.0.0.1"));
+    }
+
+    internal static async Task<InfrastructureCommandResponse> Docker(params string[] args)
     {
         var info = new ProcessStartInfo("docker") { RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var a in args) info.ArgumentList.Add(a);

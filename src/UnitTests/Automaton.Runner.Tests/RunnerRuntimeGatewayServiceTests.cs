@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
+using System.Net.WebSockets;
 using System.Text;
 using Automaton.Runner.Console.Services;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -35,6 +36,94 @@ public sealed class RunnerRuntimeGatewayServiceTests
             Assert.That(handler.Request?.RequestUri?.PathAndQuery,
                 Is.EqualTo("/orders/42?expand=items%2Fsummary"));
         });
+    }
+
+    [Test]
+    public async Task GatewayReachesAnAppOnItsOwnNetworkByContainerNameAndPort()
+    {
+        var appId = Guid.NewGuid();
+        var targetId = Guid.NewGuid();
+        var handler = new CapturingHandler();
+        await using var gateway = await StartGatewayAsync(appId, targetId, handler, "172.30.0.1", "automaton-app-x");
+
+        using var client = new HttpClient();
+        using var response = await client.GetAsync(gateway.GetUri("/health"));
+
+        Assert.That(handler.Request?.RequestUri?.Host, Is.EqualTo("automaton-app-x"));
+        Assert.That(handler.Request?.RequestUri?.Port, Is.EqualTo(18_321));
+    }
+
+    private const string AppServer = """
+        import base64,hashlib,http.server,os
+        class H(http.server.BaseHTTPRequestHandler):
+            protocol_version='HTTP/1.1'
+            def do_GET(s):
+                name=os.environ['NAME'].encode(); key=s.headers.get('Sec-WebSocket-Key')
+                if not key:
+                    s.send_response(200); s.send_header('Content-Length',str(len(name))); s.end_headers(); s.wfile.write(name); return
+                s.send_response(101); s.send_header('Upgrade','websocket'); s.send_header('Connection','Upgrade')
+                s.send_header('Sec-WebSocket-Accept',base64.b64encode(hashlib.sha1((key+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode()).digest()).decode()); s.end_headers()
+                s.wfile.write(bytes([0x81,len(name)])+name); s.wfile.flush(); s.rfile.read(1)
+        http.server.ThreadingHTTPServer(('',8080),H).serve_forever()
+        """;
+
+    [Test, NonParallelizable]
+    public async Task RealDocker_AppsOnTheirOwnNetworksAnswerThroughTheGatewayAndNotEachOther()
+    {
+        if (!OperatingSystem.IsLinux()) Assert.Ignore("Only a Linux host reaches container addresses.");
+        if (Environment.GetEnvironmentVariable("CI") is null && !File.Exists("/var/run/docker.sock")) Assert.Ignore("Docker is not available on this host.");
+        var networks = new AppNetworkService((args, _, _) => AppNetworkServiceTests.Docker(args.Skip(1).ToArray()));
+        var target = Guid.NewGuid();
+        var apps = new[] { Guid.NewGuid(), Guid.NewGuid() }.Select(id => (Id: id, Name: $"automaton-gateway-test-{id:N}")).ToArray();
+        var addresses = new List<string>();
+        try
+        {
+            foreach (var app in apps)
+            {
+                var network = await networks.CreateOrFindAsync(app.Id, target, default);
+                var run = await AppNetworkServiceTests.Docker("run", "-d", "--name", app.Name, "--network", network, "-e", $"NAME={app.Name}", "python:3-alpine", "python", "-c", AppServer);
+                Assert.That(run.Success, run.Error);
+                addresses.Add((await AppNetworkServiceTests.Docker("inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{.Gateway}}{{end}}", app.Name)).Output.Trim());
+            }
+            for (var i = 0; i < apps.Length; i++)
+            {
+                var address = addresses[i].Split(' ')[0];
+                await WaitForPortAsync(address, 8080);
+                await using var gateway = await StartGatewayAsync(apps[i].Id, target, new SocketsHttpHandler(), appHost: address, appPort: 8080);
+                using var client = new HttpClient();
+                Assert.That(await client.GetStringAsync(gateway.GetUri("/")), Is.EqualTo(apps[i].Name));
+                using var socket = new ClientWebSocket();
+                await socket.ConnectAsync(new UriBuilder(gateway.GetUri("/live")) { Scheme = "ws" }.Uri, default);
+                var buffer = new byte[256];
+                var frame = await socket.ReceiveAsync(buffer, default);
+                Assert.That(Encoding.UTF8.GetString(buffer, 0, frame.Count), Is.EqualTo(apps[i].Name));
+            }
+            var hostAddresses = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+                .SelectMany(x => x.GetIPProperties().UnicastAddresses).Select(x => x.Address)
+                .Where(x => x.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(x)).Select(x => x.ToString());
+            foreach (var address in hostAddresses.Append(addresses[1].Split(' ')[0]).Append(apps[1].Name).Distinct())
+            {
+                var reply = await AppNetworkServiceTests.Docker("exec", apps[0].Name, "wget", "-q", "-O-", "-T", "2", $"http://{address}:8080/");
+                Assert.That(reply.Output, Does.Not.Contain(apps[1].Name), address);
+            }
+        }
+        finally
+        {
+            foreach (var app in apps)
+            {
+                await AppNetworkServiceTests.Docker("rm", "-f", app.Name);
+                await networks.RemoveAsync(app.Id, target, default);
+            }
+        }
+    }
+
+    private static async Task WaitForPortAsync(string address, int port)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try { using var probe = new TcpClient(); await probe.ConnectAsync(address, port); return; }
+            catch (SocketException) when (attempt < 50) { await Task.Delay(200); }
+        }
     }
 
     [Test]
@@ -204,11 +293,13 @@ public sealed class RunnerRuntimeGatewayServiceTests
     private static async Task<GatewayHarness> StartGatewayAsync(
         Guid appId,
         Guid targetId,
-        CapturingHandler handler,
-        string? runtimeHostAddress = null)
+        HttpMessageHandler handler,
+        string? runtimeHostAddress = null,
+        string? appHost = null,
+        int appPort = 18_321)
     {
         var registry = new RunnerRuntimeRegistry();
-        registry.Register(appId, targetId, 18_321);
+        registry.Register(appId, targetId, appPort, appHost);
         var gateway = new RunnerRuntimeGatewayService(
             registry,
             new HttpClient(handler),

@@ -5,7 +5,8 @@ public readonly record struct DeploymentRuntimeKey(Guid AppId, Guid DeploymentTa
 public sealed record RunnerRuntimeRegistration(
     Guid AppId,
     Guid DeploymentTargetId,
-    int Port);
+    int Port,
+    string? Host = null);
 
 /// <summary>A runtime the Runner could not start (Failed), or one that came back after failing (not Failed, sent once).</summary>
 public sealed record RunnerRuntimeStateReport(Guid AppId, Guid DeploymentTargetId, bool Failed, string? Error);
@@ -17,14 +18,14 @@ public sealed class RunnerRuntimeRegistry
     private readonly Dictionary<DeploymentRuntimeKey, RunnerRuntimeRegistration> registrations = [];
     private readonly Dictionary<DeploymentRuntimeKey, RunnerRuntimeStateReport> reports = [];
 
-    public void Register(Guid appId, Guid deploymentTargetId, int port)
+    public void Register(Guid appId, Guid deploymentTargetId, int port, string? host = null)
     {
         if (port is < 1 or > 65535)
             throw new ArgumentOutOfRangeException(nameof(port));
         var key = new DeploymentRuntimeKey(appId, deploymentTargetId);
         lock (gate)
         {
-            registrations[key] = new RunnerRuntimeRegistration(appId, deploymentTargetId, port);
+            registrations[key] = new RunnerRuntimeRegistration(appId, deploymentTargetId, port, host);
             if (reports.TryGetValue(key, out var report) && report.Failed)
                 reports[key] = report with { Failed = false, Error = null };
         }
