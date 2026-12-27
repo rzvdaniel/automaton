@@ -114,7 +114,7 @@ public class ApiKeyAuthenticationHandler : AuthenticationHandler<ApiKeyAuthentic
         var result = await CreateAuthenticationResultAsync(apiKeyEntity, userId, user);
         if (result.Succeeded)
         {
-            // Lets the rate limiter, which runs before authentication, recognise a key that has been checked.
+            // Lets the rate limiter, which runs before API key authentication, recognise a key that has been checked.
             Automaton.Api.Security.RateLimitedApiKeys.Remember(cache, apiKey);
         }
 

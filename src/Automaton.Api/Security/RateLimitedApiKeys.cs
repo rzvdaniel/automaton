@@ -6,7 +6,7 @@ namespace Automaton.Api.Security;
 
 /// <summary>
 /// Remembers, for a few minutes, API keys that authentication has accepted, by hash. The rate limiter runs before
-/// authentication, so this is how it tells a real Runner key (own, larger bucket) from any header value (normal bucket).
+/// API key authentication, so this is how it tells a real Runner key (own, larger bucket) from any header value (normal bucket).
 /// </summary>
 internal static class RateLimitedApiKeys
 {

@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.TestHost;
@@ -162,6 +163,49 @@ public class RateLimitingPipelineTests
 
         Assert.That(firstResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         Assert.That(secondResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+    }
+
+    [Test]
+    public async Task GlobalRateLimiter_DoesNotCountASignedInUserAgainstTheVisitorsOfTheSameAddress()
+    {
+        using var host = await CreateHostAsync(configureOptions: options =>
+        {
+            options.GlobalAnonymous = new RateLimitPolicyOptions(1, 60);
+            options.GlobalAuthenticated = new RateLimitPolicyOptions(3, 60);
+        });
+        var visitor = host.GetTestClient();
+        var user = host.GetTestClient();
+        user.DefaultRequestHeaders.Add("X-Test-User", "user-1");
+
+        await visitor.GetAsync("/test-auth/global-anonymous");
+        var blockedVisitor = await visitor.GetAsync("/test-auth/global-anonymous");
+        var userStatuses = new List<HttpStatusCode>();
+        for (var i = 0; i < 4; i++)
+        {
+            userStatuses.Add((await user.GetAsync("/test-auth/global-authenticated")).StatusCode);
+        }
+
+        Assert.That(blockedVisitor.StatusCode, Is.EqualTo(HttpStatusCode.TooManyRequests));
+        Assert.That(userStatuses.Take(3), Has.All.EqualTo(HttpStatusCode.OK));
+        Assert.That(userStatuses[3], Is.EqualTo(HttpStatusCode.TooManyRequests));
+    }
+
+    [Test]
+    public async Task GlobalRateLimiter_CoversACallbackThatAuthenticationAnswersItself()
+    {
+        using var host = await CreateHostAsync(configureOptions: options =>
+        {
+            options.GlobalAnonymous = new RateLimitPolicyOptions(2, 60);
+        });
+        var client = host.GetTestClient();
+
+        var statuses = new List<HttpStatusCode>();
+        for (var i = 0; i < 3; i++)
+        {
+            statuses.Add((await client.GetAsync(TestCallbackHandler.Path)).StatusCode);
+        }
+
+        Assert.That(statuses, Is.EqualTo(new[] { HttpStatusCode.Accepted, HttpStatusCode.Accepted, HttpStatusCode.TooManyRequests }));
     }
 
     [Test]
@@ -388,7 +432,8 @@ public class RateLimitingPipelineTests
             .AddAuthentication(TestAuthenticationHandler.SchemeName)
             .AddScheme<AuthenticationSchemeOptions, TestAuthenticationHandler>(
                 TestAuthenticationHandler.SchemeName,
-                _ => { });
+                _ => { })
+            .AddScheme<AuthenticationSchemeOptions, TestCallbackHandler>("callback", _ => { });
         services.AddAuthorization();
         services.AddControllers().AddApplicationPart(typeof(TestAuthRateLimitController).Assembly);
         services.AddAutomatonRateLimiting();
@@ -400,9 +445,9 @@ public class RateLimitingPipelineTests
 
     private static void ConfigurePipeline(IApplicationBuilder app)
     {
-        app.UseAuthentication();
         app.UseRouting();
-        app.UseRateLimiter();
+        app.UseRateLimiterPerUser();
+        app.UseAuthentication();
         app.UseAuthorization();
         app.UseEndpoints(endpoints => endpoints.MapControllers());
     }
@@ -572,4 +617,19 @@ public class TestAuthenticationHandler : AuthenticationHandler<AuthenticationSch
 
         return Task.FromResult(AuthenticateResult.Success(ticket));
     }
+}
+
+public class TestCallbackHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
+    : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder), IAuthenticationRequestHandler
+{
+    public const string Path = "/test-auth/callback";
+
+    public Task<bool> HandleRequestAsync()
+    {
+        if (Request.Path != Path) return Task.FromResult(false);
+        Response.StatusCode = StatusCodes.Status202Accepted;
+        return Task.FromResult(true);
+    }
+
+    protected override Task<AuthenticateResult> HandleAuthenticateAsync() => Task.FromResult(AuthenticateResult.NoResult());
 }

@@ -36,8 +36,8 @@ internal static class ApiApplicationPipelineExtensions
         });
         ApiRequestLoggingMiddleware.Configure(app, logSuccessfulRequests);
         app.UseMiddleware<ApiKeyFailureMiddleware>();
-        app.UseRateLimiter();
         app.UseMiddleware<ExceptionHandlingMiddleware>();
+        app.UseRateLimiterPerUser();
         ApiEnvironmentMiddleware.Configure(app);
         ApiStaticFileMiddleware.Configure(app);
         ApiCorsMiddleware.Configure(app, corsOrigins);

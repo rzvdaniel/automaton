@@ -20,7 +20,7 @@ const docs: Record<string, { label: string; href: string }> = {
 const docOf = (id: string) => docs[id]
 const route = useRoute()
 const router = useRouter()
-const { guide, load, setHidden, setNotNeeded } = useSetupGuide()
+const { guide, load, refresh, setHidden, setNotNeeded } = useSetupGuide()
 const busy = ref(false)
 const showInvite = ref(false)
 const teams = ref<OrganizationListItem[]>([])
@@ -53,7 +53,7 @@ async function run(action: () => Promise<void>) {
 }
 
 async function moveOn() {
-  await load()
+  await refresh()
   const next = guide.value?.steps.find((step) => step.state === 'open')
   if (next) open(next.id)
   else leave()
@@ -92,8 +92,8 @@ const nextStep = () => { const steps = guide.value?.steps ?? []; if (steps.lengt
 
         <BackupKeyStep v-if="current.id === 'backup-key'" :key="current.id" :done="current.state === 'done'" @accepted="moveOn" />
         <TwoFactorSection v-else-if="current.id === 'two-factor'" @enabled="moveOn" />
-        <SmtpSettingsForm v-else-if="current.id === 'email'" @saved="load" />
-        <BackupStoragePanel v-else-if="current.id === 'off-site'" :keep="7" :nightly-time="null" :schedule-available="false" hide-schedule @saved="load" />
+        <SmtpSettingsForm v-else-if="current.id === 'email'" @saved="refresh" />
+        <BackupStoragePanel v-else-if="current.id === 'off-site'" :keep="7" :nightly-time="null" :schedule-available="false" hide-schedule @saved="refresh" />
         <div v-else-if="current.id === 'people'" class="guide-stack">
           <p>The person gets an email with a link to join. Without email on this server, use Create with password instead.</p>
           <div><Button label="Invite people" data-testid="guide-invite" @click="showInvite = true" /></div>

@@ -22,6 +22,14 @@ function guide(states: string[], hidden = false): SetupGuide {
   return { steps, doneCount: settled, total: 6, hidden, finished: settled === 6 }
 }
 
+it('asks the server once when two parts of the page load the guide together', async () => {
+  setActivePinia(createPinia())
+  useAuthStore().user = { roles: ['SysAdmin'] } as never
+  service.get.mockReset().mockResolvedValue(guide(['open', 'open', 'open', 'open', 'open', 'open']))
+  await Promise.all([useSetupGuide().load(), useSetupGuide().load()])
+  expect(service.get).toHaveBeenCalledTimes(1)
+})
+
 async function show(answer: SetupGuide) {
   service.get.mockResolvedValue(answer)
   const { load } = useSetupGuide()
