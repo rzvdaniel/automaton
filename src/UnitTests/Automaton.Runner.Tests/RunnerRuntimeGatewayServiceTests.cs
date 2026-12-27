@@ -38,6 +38,21 @@ public sealed class RunnerRuntimeGatewayServiceTests
     }
 
     [Test]
+    public async Task GatewayReachesAnAppOnItsOwnNetworkByContainerNameAndPort()
+    {
+        var appId = Guid.NewGuid();
+        var targetId = Guid.NewGuid();
+        var handler = new CapturingHandler();
+        await using var gateway = await StartGatewayAsync(appId, targetId, handler, "172.30.0.1", "automaton-app-x");
+
+        using var client = new HttpClient();
+        using var response = await client.GetAsync(gateway.GetUri("/health"));
+
+        Assert.That(handler.Request?.RequestUri?.Host, Is.EqualTo("automaton-app-x"));
+        Assert.That(handler.Request?.RequestUri?.Port, Is.EqualTo(18_321));
+    }
+
+    [Test]
     public async Task GatewayUsesConfiguredRuntimeHostAddress()
     {
         var appId = Guid.NewGuid();
@@ -205,10 +220,11 @@ public sealed class RunnerRuntimeGatewayServiceTests
         Guid appId,
         Guid targetId,
         CapturingHandler handler,
-        string? runtimeHostAddress = null)
+        string? runtimeHostAddress = null,
+        string? appHost = null)
     {
         var registry = new RunnerRuntimeRegistry();
-        registry.Register(appId, targetId, 18_321);
+        registry.Register(appId, targetId, 18_321, appHost);
         var gateway = new RunnerRuntimeGatewayService(
             registry,
             new HttpClient(handler),

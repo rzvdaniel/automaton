@@ -30,14 +30,14 @@ internal sealed class RunnerRuntimeGatewayProxy(
 
         if (context.WebSockets.IsWebSocketRequest)
         {
-            await ProxyWebSocketAsync(context, runtime.Port, path);
+            await ProxyWebSocketAsync(context, runtime.Host ?? RunnerRuntimeEndpointConfiguration.HostAddress, runtime.Port, path);
             return;
         }
 
         var port = runtime.Port;
         for (var attempt = 0; ; attempt++)
         {
-            using var request = CreateRequest(context, port, path);
+            using var request = CreateRequest(context, runtime.Host ?? RunnerRuntimeEndpointConfiguration.HostAddress, port, path);
             try
             {
                 using var response = await runtimeClient.SendAsync(
@@ -66,7 +66,7 @@ internal sealed class RunnerRuntimeGatewayProxy(
 
     // Connects to the app first so a refused upgrade is reported with a real status; only then is the visitor's
     // socket accepted and both directions are relayed. The same header and cookie rules as plain requests apply.
-    private static async Task ProxyWebSocketAsync(HttpContext context, int port, string? path)
+    private static async Task ProxyWebSocketAsync(HttpContext context, string host, int port, string? path)
     {
         using var upstream = new ClientWebSocket();
         upstream.Options.CollectHttpResponseDetails = true;
@@ -89,7 +89,7 @@ internal sealed class RunnerRuntimeGatewayProxy(
         foreach (var subProtocol in context.WebSockets.WebSocketRequestedProtocols)
             upstream.Options.AddSubProtocol(subProtocol);
 
-        var target = new UriBuilder("ws", RunnerRuntimeEndpointConfiguration.HostAddress, port)
+        var target = new UriBuilder("ws", host, port)
         {
             Path = NormalizePath(path),
             Query = context.Request.QueryString.Value?.TrimStart('?') ?? string.Empty
@@ -129,9 +129,9 @@ internal sealed class RunnerRuntimeGatewayProxy(
         }
     }
 
-    private static HttpRequestMessage CreateRequest(HttpContext context, int port, string? path)
+    private static HttpRequestMessage CreateRequest(HttpContext context, string host, int port, string? path)
     {
-        var target = new UriBuilder("http", RunnerRuntimeEndpointConfiguration.HostAddress, port)
+        var target = new UriBuilder("http", host, port)
         {
             Path = NormalizePath(path),
             Query = context.Request.QueryString.Value?.TrimStart('?') ?? string.Empty

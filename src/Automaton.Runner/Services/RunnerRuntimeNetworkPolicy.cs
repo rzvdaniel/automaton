@@ -26,15 +26,17 @@ internal sealed class RunnerRuntimeNetworkPolicy
         int port,
         ApplicationHealthSpec health,
         CancellationToken cancellationToken,
-        Func<CancellationToken, Task<bool>>? isStillRunning = null)
+        Func<CancellationToken, Task<bool>>? isStillRunning = null,
+        string? host = null)
     {
+        host ??= runtimeHostAddress;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(health.StartupTimeoutSeconds));
         using var client = health.Path is null ? null : new HttpClient { Timeout = TimeSpan.FromMilliseconds(500) };
         var nextAliveCheck = DateTime.UtcNow.AddSeconds(2);
         while (!timeout.IsCancellationRequested)
         {
-            if (await IsReadyAsync(port, health.Path, client, timeout.Token, cancellationToken)) return;
+            if (await IsReadyAsync(host, port, health.Path, client, timeout.Token, cancellationToken)) return;
             // A container that already exited will never answer: fail now with its exit, not after the whole startup timeout.
             if (isStillRunning is not null && DateTime.UtcNow >= nextAliveCheck)
             {
@@ -47,7 +49,7 @@ internal sealed class RunnerRuntimeNetworkPolicy
             }
             if (!await DelayBeforeReadinessRetryAsync(timeout.Token, cancellationToken)) break;
         }
-        throw new TimeoutException($"Runtime container did not become ready on {runtimeHostAddress}:{port}.");
+        throw new TimeoutException($"Runtime container did not become ready on {host}:{port}.");
     }
 
     /// <summary>The app's own fixed host port that its running container does not use (#1791).</summary>
@@ -74,7 +76,8 @@ internal sealed class RunnerRuntimeNetworkPolicy
         throw new InvalidOperationException("No managed runtime ports are available.");
     }
 
-    private async Task<bool> IsReadyAsync(
+    private static async Task<bool> IsReadyAsync(
+        string host,
         int port,
         string? healthPath,
         HttpClient? client,
@@ -86,12 +89,12 @@ internal sealed class RunnerRuntimeNetworkPolicy
             if (healthPath is null)
             {
                 using var tcp = new TcpClient();
-                await tcp.ConnectAsync(runtimeHostAddress, port, timeoutToken);
+                await tcp.ConnectAsync(host, port, timeoutToken);
                 return true;
             }
 
             using var response = await client!.GetAsync(
-                new UriBuilder("http", runtimeHostAddress, port) { Path = healthPath }.Uri,
+                new UriBuilder("http", host, port) { Path = healthPath }.Uri,
                 timeoutToken);
             return (int)response.StatusCode is >= 200 and < 300;
         }

@@ -20,6 +20,7 @@ public sealed partial class HostContainerExecutionService
     private readonly RunnerWorkspaceService workspace;
     private readonly MachineWorkloadDiskAdmission diskAdmission;
     private readonly AppHostPortLedger portLedger;
+    private readonly AppNetworkService appNetworks;
 
     public HostContainerExecutionService(
         InfrastructureCommandService infrastructureCommandService,
@@ -36,6 +37,7 @@ public sealed partial class HostContainerExecutionService
         this.executor = executor;
         workspace = new RunnerWorkspaceService();
         portLedger = AppHostPortLedger.ForWorkspace(workspace);
+        appNetworks = new AppNetworkService(executor, runnerContainer: AppNetworkService.SelfContainer);
         this.diskAdmission = diskAdmission ?? new MachineWorkloadDiskAdmission();
         buildExecutor = new HostContainerBuildExecutor(executor);
         actionExecutor = new HostContainerActionExecutor(executor, workspace);
@@ -73,7 +75,10 @@ public sealed partial class HostContainerExecutionService
         {
             var removed = await new HostContainerRuntimeCleanup(executor, ExecuteContainerOperationAsync)
                 .ExecuteAsync(request, RuntimeLabels(request.Scope), cancellationToken);
-            if (removed.Success) portLedger.Release(request.Scope.AppId, request.Scope.DeploymentTargetId);
+            if (!removed.Success) return removed;
+            portLedger.Release(request.Scope.AppId, request.Scope.DeploymentTargetId);
+            try { await appNetworks.RemoveAsync(request.Scope.AppId, request.Scope.DeploymentTargetId, cancellationToken); }
+            catch (InvalidOperationException ex) { return Failure("network_remove", ex.Message); }
             return removed;
         }
         return request.Operation == HostContainerOperationKinds.CreateApplicationContainer

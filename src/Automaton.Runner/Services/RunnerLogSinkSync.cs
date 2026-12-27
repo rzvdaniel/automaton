@@ -46,6 +46,6 @@ internal sealed class RunnerLogSinkSync(RunnerRuntimeRegistry? registry, ILogger
         string host;
         try { host = RunnerRuntimeEndpointConfiguration.HostAddress; }
         catch (InvalidOperationException) { return []; }
-        return runtimes.Select(runtime => new LogSinkRuntimeReport(runtime.AppId, runtime.DeploymentTargetId, $"http://{host}:{runtime.Port}")).ToArray();
+        return runtimes.Where(runtime => runtime.Host is null).Select(runtime => new LogSinkRuntimeReport(runtime.AppId, runtime.DeploymentTargetId, $"http://{host}:{runtime.Port}")).ToArray();
     }
 }

@@ -19,4 +19,5 @@ internal sealed record RuntimeApplyAttempt(
     RunnerRuntimeDeploymentMetadata? Previous)
 {
     public int EffectivePort { get; set; } = InitialPort;
+    public string? EffectiveHost { get; set; }
 }

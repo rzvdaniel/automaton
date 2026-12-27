@@ -24,8 +24,11 @@ internal static class HostContainerRuntimeEndpoint
         string id,
         bool running,
         Dictionary<string, string> labels,
-        bool restarting = false)
+        bool restarting = false,
+        string? appNetwork = null)
     {
+        if (appNetwork is not null && IsOnNetwork(root, appNetwork))
+            return ReadNetworkEndpoint(root, id, running, labels, restarting);
         var address = GetPrivateRuntimeHostAddress();
         var portBinding = ReadRequestedPortBinding(root, address);
         var hostPort = ReadEffectiveHostPort(root, portBinding.BindingName, address);
@@ -34,6 +37,26 @@ internal static class HostContainerRuntimeEndpoint
         {
             Success = true, Exists = true, Running = running, Restarting = restarting, ContainerId = id, Labels = labels,
             ContainerPort = portBinding.ContainerPort, HostPort = hostPort, HostAddress = hostPort.HasValue ? address : null
+        };
+    }
+
+    public static bool IsOnNetwork(JsonElement root, string network)
+        => root.GetProperty("HostConfig").GetProperty("NetworkMode").GetString() == network;
+
+    private static HostContainerExecutionResponse ReadNetworkEndpoint(
+        JsonElement root, string id, bool running, Dictionary<string, string> labels, bool restarting)
+    {
+        if (root.GetProperty("HostConfig").GetProperty("PortBindings").EnumerateObject().Any())
+            throw new JsonException("An app on its own network must not publish a port.");
+        var exposed = root.GetProperty("Config").GetProperty("ExposedPorts").EnumerateObject().ToArray();
+        if (exposed.Length != 1 || !TryParseTcpPort(exposed[0].Name, out var containerPort))
+            throw new JsonException("Expected one exposed TCP port.");
+        var name = root.GetProperty("Name").GetString()?.TrimStart('/');
+        if (string.IsNullOrEmpty(name)) throw new JsonException("Container has no name.");
+        return new HostContainerExecutionResponse
+        {
+            Success = true, Exists = true, Running = running, Restarting = restarting, ContainerId = id, Labels = labels,
+            ContainerPort = containerPort, HostPort = containerPort, HostAddress = name
         };
     }
 

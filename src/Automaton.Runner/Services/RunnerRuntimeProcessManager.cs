@@ -560,6 +560,7 @@ public sealed class RunnerRuntimeProcessManager : IAppRuntimeProcessManager, IHo
             Health = previous?.Health,
             Storage = previous?.Storage,
             EffectivePort = previous?.EffectivePort,
+            EffectiveHost = previous?.EffectiveHost,
             ProcessId = previous?.ProcessId,
             ProcessStartTimeUtc = previous?.ProcessStartTimeUtc,
             StartedAtUtc = previous?.StartedAtUtc,
@@ -766,6 +767,7 @@ public sealed class RunnerRuntimeDeploymentMetadata
     public Guid? ComposeCandidateId { get; set; }
     public Guid? DeploymentAttemptId { get; set; }
     public int? EffectivePort { get; set; }
+    public string? EffectiveHost { get; set; }
     public int? ProcessId { get; set; }
     public DateTimeOffset? ProcessStartTimeUtc { get; set; }
     public string? ContainerId { get; set; }
