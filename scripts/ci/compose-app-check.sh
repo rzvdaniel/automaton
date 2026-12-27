@@ -82,11 +82,11 @@ for _ in $(seq 1 60); do "$cli" runners | grep -qw connected && break; sleep 3; 
 "$cli" runners | grep -qw connected || fail 'the Runner did not connect'
 docker exec "$runner_name" touch /app/config/app-networks-off
 
-mkdir "$work/app" "$work/store"
-printf '%s\n' 'services:' '  web:' '    image: nginxinc/nginx-unprivileged:alpine' '    ports:' '      - "8080"' '  helper:' '    image: busybox:stable' '    command: ["sleep", "3600"]' > "$work/app/compose.yaml"
-printf '%s\n' 'services:' '  store:' '    image: busybox:stable' '    command: ["sleep", "3600"]' '    volumes:' '      - data:/data' 'volumes:' '  data:' > "$work/store/compose.yaml"
+mkdir "$work/app" "$work/store" "$work/src"
+printf '%s\n' 'services:' '  web:' '    image: nginxinc/nginx-unprivileged:alpine' '    ports:' '      - "8080"' '  helper:' '    image: busybox:stable' '    command: ["sleep", "3600"]' > "$work/src/app.yaml"
+printf '%s\n' 'services:' '  store:' '    image: busybox:stable' '    command: ["sleep", "3600"]' '    volumes:' '      - data:/data' 'volumes:' '  data:' > "$work/src/store.yaml"
 for name in app store; do
-    "$cli" import-compose "$work/$name/compose.yaml" --out "$work/$name" --name "CI Compose $name" </dev/null >/dev/null
+    "$cli" import-compose "$work/src/$name.yaml" --out "$work/$name" --name "CI Compose $name" </dev/null >/dev/null
     (cd "$work/$name" && "$cli" create </dev/null >/dev/null)
 done
 
