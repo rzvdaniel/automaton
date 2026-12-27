@@ -117,6 +117,12 @@ public sealed class AppNetworkServiceTests
     }
 
     [Test]
+    public void TwoTargetsOfOneApp_GetDifferentNames()
+    {
+        Assert.That(AppNetworkService.NetworkName(App, Target), Is.Not.EqualTo(AppNetworkService.NetworkName(App, Guid.NewGuid())));
+    }
+
+    [Test]
     public void SettingIsOffByDefault()
     {
         Assert.That(Environment.GetEnvironmentVariable(AppNetworkService.SettingName), Is.Null);
@@ -127,7 +133,10 @@ public sealed class AppNetworkServiceTests
     public async Task RealDocker_FortyNetworksOneContainerAllRemoved()
     {
         if (!await Docker("info", "--format", "{{.ServerVersion}}").ContinueWith(t => !t.IsFaulted && t.Result.Success))
+        {
+            if (Environment.GetEnvironmentVariable("CI") is not null) Assert.Fail("Docker is required in CI for this proof.");
             Assert.Ignore("Docker is not available on this host.");
+        }
         var service = new AppNetworkService(async (args, timeout, token) => await Docker(args.Skip(1).ToArray()), AppNetworkService.ReadHostRoutes);
         var target = Guid.NewGuid();
         var apps = Enumerable.Range(0, 40).Select(_ => Guid.NewGuid()).ToList();
@@ -135,10 +144,10 @@ public sealed class AppNetworkServiceTests
         try
         {
             foreach (var app in apps) await service.CreateOrFindAsync(app, target, default);
-            Assert.That((await Docker("run", "-d", "--name", container, "--network", "none", "alpine:3", "sleep", "60")).Success
-                || (await Docker("run", "-d", "--name", container, "--network", "none", "busybox", "sleep", "60")).Success);
-            foreach (var app in apps.Take(5)) await service.JoinAsync(app, target, container, default);
-            foreach (var app in apps.Take(5)) await service.LeaveAsync(app, target, container, default);
+            Assert.That((await Docker("run", "-d", "--name", container, "alpine:3", "sleep", "60")).Success
+                || (await Docker("run", "-d", "--name", container, "busybox", "sleep", "60")).Success);
+            foreach (var app in apps) await service.JoinAsync(app, target, container, default);
+            foreach (var app in apps) await service.LeaveAsync(app, target, container, default);
         }
         finally
         {
