@@ -257,13 +257,18 @@ public sealed class AppNetworkEveryContainerKindTests
             var appNetwork = AppNetworkService.NetworkName(scope.AppId, scope.DeploymentTargetId);
             var otherNetwork = await otherNetworks.CreateOrFindAsync(other.AppId, other.DeploymentTargetId, default);
             Assert.That((await AppNetworkServiceTests.Docker("run", "-d", "--name", $"{longName}-{suffix}-other", "--network", otherNetwork, "busybox:1.37", "sh", "-c", "echo other > /tmp/index.html; httpd -f -p 8080 -h /tmp")).Success);
-            await Task.Delay(1000);
 
             async Task<InfrastructureCommandResponse> FromAction(string network, string url) => await AppNetworkServiceTests.Docker(
                 "run", "--rm", "--network", network, "busybox:1.37", "wget", "-q", "-O-", "-T", "4", url);
             Assert.That((await FromAction(appNetwork, $"http://{applied.HostAddress}:8080/")).Output.Trim(), Is.EqualTo("web"), "an Action reaches its own app");
             var otherIp = (await AppNetworkServiceTests.Docker("inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", $"{longName}-{suffix}-other")).Output.Trim();
-            Assert.That((await FromAction(otherNetwork, $"http://{otherIp}:8080/")).Output.Trim(), Is.EqualTo("other"), "the other app answers on its own network");
+            var answer = "";
+            for (var attempt = 0; attempt < 10 && answer != "other"; attempt++)
+            {
+                if (attempt > 0) await Task.Delay(500);
+                answer = (await FromAction(otherNetwork, $"http://{otherIp}:8080/")).Output.Trim();
+            }
+            Assert.That(answer, Is.EqualTo("other"), "the other app answers on its own network");
             Assert.That((await FromAction(appNetwork, $"http://{otherIp}:8080/")).Success, Is.False, "an Action reaches no other app");
             Assert.That((await FromAction("bridge", $"http://{applied.HostAddress}:8080/")).Success, Is.False, "a build reaches no app by name");
             var webIp = (await AppNetworkServiceTests.Docker("inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", $"{project}-web-1")).Output.Split(' ', StringSplitOptions.RemoveEmptyEntries);
