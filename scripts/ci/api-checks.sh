@@ -308,7 +308,7 @@ else
                 pass_count=$((pass_count + 1))
                 created_catalog_app_id=''
             else
-                printf 'FAIL %-13s %-5s %-8s DELETE /api/apps/%s -> got %s, expected 204\n' catalog delete sysadmin "$created_catalog_app_id" "$delete_code"
+                printf 'FAIL %-13s %-5s %-8s DELETE /api/apps/%s -> got %s, expected 204: %s\n' catalog delete sysadmin "$created_catalog_app_id" "$delete_code" "$(head -c 400 "$work/resp")"
                 fail_count=$((fail_count + 1))
             fi
         else
