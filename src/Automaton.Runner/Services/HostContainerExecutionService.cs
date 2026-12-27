@@ -40,8 +40,8 @@ public sealed partial class HostContainerExecutionService
         appNetworks = new AppNetworkService(executor, runnerContainer: AppNetworkService.SelfContainer);
         this.diskAdmission = diskAdmission ?? new MachineWorkloadDiskAdmission();
         buildExecutor = new HostContainerBuildExecutor(executor);
-        actionExecutor = new HostContainerActionExecutor(executor, workspace);
-        composeExecutor = new HostContainerComposeProjectExecutor(executor, logger);
+        actionExecutor = new HostContainerActionExecutor(executor, workspace, appNetworks);
+        composeExecutor = new HostContainerComposeProjectExecutor(executor, logger, appNetworks);
     }
 
     public async Task<HostContainerExecutionResponse> ExecuteAsync(

@@ -262,9 +262,13 @@ public sealed partial class HostContainerExecutionService
             var restartCount = root.TryGetProperty("RestartCount", out var count) && count.TryGetInt32(out var n) ? n : 0;
             if (!discoverEndpoint) return CreateInspectionResponse(inspection.Id!, inspection.Running, inspection.Labels!, inspection.Restarting) with { RestartCount = restartCount };
             if (inspection.Labels!.ContainsKey("com.automaton.compose-candidate"))
+            {
+                if (inspection.Labels.ContainsKey(HostContainerRuntimeEndpoint.PortLabel))
+                    await appNetworks.JoinRunnerAsync(scope.AppId, scope.DeploymentTargetId, cancellationToken);
                 return HostContainerComposeProjectExecutor.ReadComposeEndpoint(
                     root, inspection.Id!, inspection.Running, inspection.Labels,
                     HostContainerRuntimeEndpoint.GetPrivateRuntimeHostAddress());
+            }
             var appNetwork = AppNetworkService.NetworkName(scope.AppId, scope.DeploymentTargetId);
             var endpoint = HostContainerRuntimeEndpoint.Read(root, inspection.Id!, inspection.Running, inspection.Labels!, inspection.Restarting, appNetwork);
             if (HostContainerRuntimeEndpoint.IsOnNetwork(root, appNetwork))

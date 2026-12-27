@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Automaton.Core.Models;
 using Automaton.Runner.Console.Services;
 using NUnit.Framework;
@@ -16,6 +17,44 @@ public sealed class MachineActionContainerIsolationTests
 
         Assert.That(response.Success, Is.True);
         fixture.AssertDockerArguments(operation);
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task AnActionJoinsItsAppsNetworkOnlyWithTheSettingOn(bool settingOn)
+    {
+        var previousSetting = Environment.GetEnvironmentVariable(AppNetworkService.SettingName);
+        var previousProbe = AppNetworkService.InContainer;
+        Environment.SetEnvironmentVariable(AppNetworkService.SettingName, settingOn ? "true" : null);
+        Environment.SetEnvironmentVariable(RunnerGatewayAccess.SecretEnvironmentVariable, "test-secret");
+        AppNetworkService.InContainer = () => true;
+        try
+        {
+            await using var fixture = await MachineActionContainerFixture.CreateAsync(HostContainerOperationKinds.ExecuteAction);
+            Assert.That((await fixture.RunAsync()).Success, Is.True);
+            var run = fixture.DockerRun;
+            Assert.That(run[run.ToList().IndexOf("--network") + 1], Is.EqualTo(settingOn ? fixture.AppNetwork : "bridge"));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(AppNetworkService.SettingName, previousSetting);
+            Environment.SetEnvironmentVariable(RunnerGatewayAccess.SecretEnvironmentVariable, null);
+            AppNetworkService.InContainer = previousProbe;
+        }
+    }
+
+    [Test]
+    public async Task PreparingActionDependenciesNeverJoinsAnAppNetwork()
+    {
+        var previousSetting = Environment.GetEnvironmentVariable(AppNetworkService.SettingName);
+        Environment.SetEnvironmentVariable(AppNetworkService.SettingName, "true");
+        try
+        {
+            await using var fixture = await MachineActionContainerFixture.CreateAsync(HostContainerOperationKinds.PrepareActionDependencies);
+            Assert.That((await fixture.RunAsync()).Success, Is.True);
+            Assert.That(fixture.DockerRun, Does.Contain("bridge"));
+        }
+        finally { Environment.SetEnvironmentVariable(AppNetworkService.SettingName, previousSetting); }
     }
 
     [Test]
@@ -39,6 +78,9 @@ internal sealed class MachineActionContainerFixture : IAsyncDisposable
     private readonly List<IReadOnlyList<string>> commands = [];
     private readonly Dictionary<string, string?> priorEnvironment = [];
 
+    private readonly Guid appId = Guid.NewGuid();
+    private readonly Guid targetId = Guid.NewGuid();
+
     private MachineActionContainerFixture(string operation, string? input = null)
     {
         this.operation = operation;
@@ -48,8 +90,6 @@ internal sealed class MachineActionContainerFixture : IAsyncDisposable
         SetEnvironment("AUTOMATON_WORKSPACE_ROOT", root);
         SetEnvironment("AUTOMATON_RUNNER_INSTALLATION_ID", installationId);
 
-        var appId = Guid.NewGuid();
-        var targetId = Guid.NewGuid();
         var executionId = Guid.NewGuid();
         const string actionKey = "bounded-action";
         var workspace = new RunnerWorkspaceService();
@@ -71,7 +111,7 @@ internal sealed class MachineActionContainerFixture : IAsyncDisposable
         if (operation == HostContainerOperationKinds.PrepareActionDependencies)
             File.WriteAllText(Path.Combine(actionPath, "requirements.txt"), "fixture-package==1.0");
 
-        executor = new HostContainerActionExecutor(ExecuteDockerAsync, workspace);
+        executor = new HostContainerActionExecutor(ExecuteDockerAsync, workspace, new AppNetworkService(ExecuteDockerAsync));
         Request = new HostContainerExecutionRequest
         {
             Scope = new(Guid.Empty, Guid.Empty, appId, targetId, MachineRunnerId: runnerId),
@@ -114,6 +154,8 @@ internal sealed class MachineActionContainerFixture : IAsyncDisposable
         _ = timeout;
         _ = cancellationToken;
         commands.Add(arguments);
+        if (arguments is ["docker", "network", "inspect", ..])
+            return Task.FromResult(new InfrastructureCommandResponse { Success = true, Output = JsonSerializer.Serialize(AppNetworkService.Labels(appId, targetId)) });
         var labels = arguments.Contains("volume", StringComparer.Ordinal)
             ? $$"""{"automaton.managed":"true","automaton.resource":"machine-workspace-volume","automaton.installation-id":"{{installationId}}","automaton.storage-scope":"workspace"}"""
             : "{}";
@@ -140,6 +182,10 @@ internal sealed class MachineActionContainerFixture : IAsyncDisposable
                 ? "pip install" : "/automaton/action/main.py"));
         });
     }
+
+    public IReadOnlyList<string> DockerRun => commands.Single(arguments => arguments.Count > 1 && arguments[1] == "run").ToList();
+
+    public string AppNetwork => AppNetworkService.NetworkName(appId, targetId);
 
     public void AssertInputUsesFileMount()
     {

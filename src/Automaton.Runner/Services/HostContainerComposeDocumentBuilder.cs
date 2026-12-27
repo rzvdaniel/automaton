@@ -5,6 +5,8 @@ using Automaton.Core.Models;
 
 namespace Automaton.Runner.Console.Services;
 
+internal sealed record ComposeNetworks(string Candidate, string App);
+
 internal static class HostContainerComposeDocumentBuilder
 {
     public static object Build(
@@ -17,12 +19,14 @@ internal static class HostContainerComposeDocumentBuilder
         int sharedMemoryMb,
         int logMaxSizeMb,
         int logMaxFiles,
-        IReadOnlyList<HostContainerGrantedMount>? grantedMounts = null)
+        IReadOnlyList<HostContainerGrantedMount>? grantedMounts = null,
+        ComposeNetworks? networks = null)
     {
         grantedMounts ??= [];
         var services = compose.Services.ToDictionary(service => service.Name,
             service => CreateService(service, compose, resolvedImages, scope, candidateId, address,
-                limits, sharedMemoryMb, logMaxSizeMb, logMaxFiles, grantedMounts), StringComparer.Ordinal);
+                limits, sharedMemoryMb, logMaxSizeMb, logMaxFiles, grantedMounts, networks is not null,
+                ProjectName(scope, candidateId)), StringComparer.Ordinal);
         var volumes = compose.Volumes.ToDictionary(name => name,
             name => (object)new { name = VolumeName(scope, name), external = true }, StringComparer.Ordinal);
         foreach (var grant in grantedMounts)
@@ -33,9 +37,23 @@ internal static class HostContainerComposeDocumentBuilder
         {
             services,
             volumes,
-            networks = new { @default = new { labels = NetworkLabels(scope, candidateId) } }
+            networks = networks is null
+                ? new Dictionary<string, object> { ["default"] = new { labels = NetworkLabels(scope, candidateId) } }
+                : new Dictionary<string, object>
+                {
+                    ["default"] = new { name = networks.Candidate, external = true },
+                    [AppNetworkKey] = new { name = networks.App, external = true }
+                }
         };
     }
+
+    private const string AppNetworkKey = "app";
+
+    public static string CandidateNetworkName(HostContainerScope scope, Guid candidateId)
+        => ProjectName(scope, candidateId) + "_default";
+
+    public static IReadOnlyDictionary<string, string> CandidateNetworkLabels(HostContainerScope scope, Guid candidateId)
+        => NetworkLabels(scope, candidateId);
 
     public static string ProjectName(HostContainerScope scope, Guid candidateId)
         => "automaton-" + StableHash($"{scope.AppId:N}:{scope.DeploymentTargetId:N}:{candidateId:N}")[..24];
@@ -63,7 +81,9 @@ internal static class HostContainerComposeDocumentBuilder
         int sharedMemoryMb,
         int logMaxSizeMb,
         int logMaxFiles,
-        IReadOnlyList<HostContainerGrantedMount> grantedMounts)
+        IReadOnlyList<HostContainerGrantedMount> grantedMounts,
+        bool ownNetwork,
+        string project)
     {
         var image = resolvedImages[service.Name];
         var config = new Dictionary<string, object>(StringComparer.Ordinal)
@@ -82,9 +102,22 @@ internal static class HostContainerComposeDocumentBuilder
         };
         var isPublic = string.Equals(service.Name, compose.PublicService, StringComparison.Ordinal);
         AddOptionalConfiguration(config, service, scope, isPublic ? grantedMounts : []);
-        if (isPublic)
+        if (isPublic && ownNetwork)
+            AddOwnNetwork(config, service, project);
+        else if (isPublic)
             config["ports"] = new[] { new { target = service.Port!.Value, host_ip = address, protocol = "tcp" } };
         return config;
+    }
+
+    private static void AddOwnNetwork(Dictionary<string, object> config, ApplicationComposeService service, string project)
+    {
+        var labels = (Dictionary<string, string>)config["labels"];
+        labels[HostContainerRuntimeEndpoint.PortLabel] = service.Port!.Value.ToString(CultureInfo.InvariantCulture);
+        config["networks"] = new Dictionary<string, object>
+        {
+            ["default"] = new { },
+            [AppNetworkKey] = new { aliases = new[] { HostContainerRuntimeEndpoint.NetworkAlias($"{project}-{service.Name}-1") } }
+        };
     }
 
     private static void AddOptionalConfiguration(

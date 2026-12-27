@@ -10,6 +10,7 @@ internal sealed class MachineStaticServingContainer(
     MachineStaticServingOptions options)
 {
     private static readonly TimeSpan DockerTimeout = TimeSpan.FromMinutes(5);
+    private readonly AppNetworkService appNetworks = new(execute, runnerContainer: AppNetworkService.SelfContainer);
 
     public MachineStaticServingContainer(
         InfrastructureCommandService infrastructureCommandService,
@@ -26,13 +27,15 @@ internal sealed class MachineStaticServingContainer(
         if (!IsAuthorized(scope) || !options.IsValid()) return null;
         if (!await HostContainerResourcePolicy.EnsureVolumeAsync(scope, execute, cancellationToken)) return null;
         var runtimeHostAddress = HostContainerRuntimeEndpoint.GetPrivateRuntimeHostAddress();
+        var network = AppNetworkService.Active ? await appNetworks.CreateOrFindNamedAsync(NetworkName(), NetworkLabels(scope), cancellationToken) : null;
+        if (network is not null) await appNetworks.JoinRunnerToAsync(network, cancellationToken);
 
         var inspection = await InspectAsync(scope, cancellationToken);
         if (inspection is null)
         {
             var pull = await execute(["docker", "pull", options.Image], DockerTimeout, cancellationToken);
             if (!pull.Success) return null;
-            var run = await execute(BuildRunArguments(scope, runtimeHostAddress), DockerTimeout, cancellationToken);
+            var run = await execute(BuildRunArguments(scope, runtimeHostAddress, network), DockerTimeout, cancellationToken);
             if (!run.Success) return null;
             inspection = await InspectAsync(scope, runtimeHostAddress, cancellationToken);
         }
@@ -86,10 +89,10 @@ internal sealed class MachineStaticServingContainer(
             throw new UnauthorizedAccessException("The existing static-serving container is not owned by this Machine Management Runner.");
 
         var running = root.GetProperty("State").GetProperty("Running").GetBoolean();
-        return new ContainerInspection(running, running ? ReadEndpoint(root, options.ContainerPort, runtimeHostAddress) : null);
+        return new ContainerInspection(running, running ? ReadEndpoint(root, options.ContainerPort, runtimeHostAddress, labels) : null);
     }
 
-    private IReadOnlyList<string> BuildRunArguments(HostContainerScope scope, string runtimeHostAddress)
+    private IReadOnlyList<string> BuildRunArguments(HostContainerScope scope, string runtimeHostAddress, string? network)
     {
         var installationId = RequireInstallationId();
         var volume = HostContainerResourcePolicy.VolumeName(scope);
@@ -113,9 +116,11 @@ internal sealed class MachineStaticServingContainer(
             "--pids-limit", limits.PidsLimit.ToString(CultureInfo.InvariantCulture),
             "--mount", VolumeMount(volume, "workspace/published-static/sites", "/sites"),
             "--mount", VolumeMount(volume, "workspace/published-static/metadata/nginx", "/etc/nginx/conf.d"),
-            "--publish", $"{FormatDockerHostAddress(runtimeHostAddress)}::{options.ContainerPort}/tcp",
-            options.Image
         };
+        arguments.AddRange(network is null
+            ? ["--publish", $"{FormatDockerHostAddress(runtimeHostAddress)}::{options.ContainerPort}/tcp"]
+            : HostContainerRuntimeEndpoint.NetworkArguments(network, ContainerName(), options.ContainerPort));
+        arguments.Add(options.Image);
         return arguments;
     }
 
@@ -141,6 +146,16 @@ internal sealed class MachineStaticServingContainer(
             ["automaton.resource"] = "machine-static-server"
         };
 
+    internal static string NetworkName() => $"automaton-static-net-{RequireInstallationId()[3..]}";
+
+    internal static Dictionary<string, string> NetworkLabels(HostContainerScope scope)
+        => new(StringComparer.Ordinal)
+        {
+            ["com.automaton.managed"] = "true",
+            ["com.automaton.runtime-kind"] = "static-site-network",
+            ["com.automaton.machine-runner-id"] = scope.MachineRunnerId.ToString("D")
+        };
+
     private static string ContainerName() => $"automaton-static-{RequireInstallationId()[3..]}";
 
     private static string RequireInstallationId()
@@ -158,8 +173,13 @@ internal sealed class MachineStaticServingContainer(
             "type=volume", $"source={volume}", $"target={target}", $"volume-subpath={subpath}", "volume-nocopy", "readonly"
         }.Select(value => "\"" + value.Replace("\"", "\"\"", StringComparison.Ordinal) + "\""));
 
-    private static MachineStaticServerEndpoint ReadEndpoint(JsonElement root, int containerPort, string runtimeHostAddress)
+    private static MachineStaticServerEndpoint ReadEndpoint(JsonElement root, int containerPort, string runtimeHostAddress, Dictionary<string, string> labels)
     {
+        if (labels.ContainsKey(HostContainerRuntimeEndpoint.PortLabel))
+        {
+            var own = HostContainerRuntimeEndpoint.ReadNetworkEndpoint(root, string.Empty, true, labels, false);
+            return new MachineStaticServerEndpoint(own.HostAddress!, own.HostPort!.Value);
+        }
         var bindings = root.GetProperty("NetworkSettings").GetProperty("Ports")
             .GetProperty($"{containerPort}/tcp");
         if (bindings.ValueKind != JsonValueKind.Array || bindings.GetArrayLength() != 1)

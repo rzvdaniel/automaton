@@ -52,7 +52,7 @@ internal static class HostContainerRuntimeEndpoint
     public static bool IsOnNetwork(JsonElement root, string network)
         => root.GetProperty("HostConfig").GetProperty("NetworkMode").GetString() == network;
 
-    private static HostContainerExecutionResponse ReadNetworkEndpoint(
+    internal static HostContainerExecutionResponse ReadNetworkEndpoint(
         JsonElement root, string id, bool running, Dictionary<string, string> labels, bool restarting)
     {
         if (root.GetProperty("HostConfig").GetProperty("PortBindings").EnumerateObject().Any())
