@@ -5,7 +5,7 @@
 # AGENT_RECORD=1: post one line on the issue with the tool, model, minutes and whether the Claude fallback ran (#1864).
 # With agy, a failed run, a usage limit or a run that leaves no pull request for the issue runs once more on claude.
 set -euo pipefail
-export PATH=$HOME/.local/bin:$HOME/.dotnet/tools:$PATH DOTNET_ROOT=$HOME/.dotnet
+export PATH=$HOME/.local/bin:$HOME/.dotnet:$HOME/.dotnet/tools:$PATH DOTNET_ROOT=$HOME/.dotnet
 unset CLAUDE_CONFIG_DIR
 # The shared checkout stays on main: it holds this script and agent-board.sh. Each run works in its own worktree.
 base="${AGENT_WORKDIR:-$HOME/automaton}"
