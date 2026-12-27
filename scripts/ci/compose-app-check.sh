@@ -68,7 +68,7 @@ step 'Start the Runner'
 pids+=($!)
 enrollment=""
 for _ in $(seq 1 30); do
-    enrollment="$(grep -o "AUTOMATON_ENROLLMENT_TOKEN='[^']*'" "$work/install.out" 2>/dev/null | head -n1 | sed "s/.*='//; s/'$//")"
+    enrollment="$(grep -o "AUTOMATON_ENROLLMENT_TOKEN='[^']*'" "$work/install.out" 2>/dev/null | head -n1 | sed "s/.*='//; s/'$//")"|| true
     [[ -n "$enrollment" ]] && break; sleep 1
 done
 [[ -n "$enrollment" ]] || fail 'the server gave no Runner enrollment token'
