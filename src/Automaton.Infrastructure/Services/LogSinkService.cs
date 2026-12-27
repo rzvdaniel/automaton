@@ -6,8 +6,8 @@ using Automaton.Api.Entities;
 using Automaton.Api.Enums;
 using Automaton.Core.Logs;
 using Automaton.Core.Models;
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -19,7 +19,7 @@ namespace Automaton.Api.Services;
 /// app reports its runtimes; the server keeps the address of the approved one in a setting, and the API and Worker read
 /// it. Pausing, uninstalling or revoking the permission ends it; so does a Runner that stops reporting.
 /// </summary>
-public sealed class LogSinkService(ApplicationDbContext db, TimeProvider? clock = null, ILogger<LogSinkService>? logger = null, IDataProtectionProvider? protection = null)
+public sealed class LogSinkService(ApplicationDbContext db, TimeProvider? clock = null, ILogger<LogSinkService>? logger = null, LogSinkSecret? protection = null)
 {
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, bool> WarnedRunners = new();
     public const string SettingKey = "Logging.Sink";
@@ -101,7 +101,7 @@ public sealed class LogSinkService(ApplicationDbContext db, TimeProvider? clock 
             && stored.DeploymentTargetId == chosen.DeploymentTargetId && stored.Address == chosen.Address
             && now - stored.ReportedAtUtc < Freshness / 3;
         if (unchanged) return;
-        var secret = gateway is { } route && chosen.Address.StartsWith(route.Url, StringComparison.Ordinal) ? protection?.CreateProtector(SecretPurpose).Protect(route.Secret) : null;
+        var secret = gateway is { } route && chosen.Address.StartsWith(route.Url, StringComparison.Ordinal) ? protection?.Protect(route.Secret) : null;
         var value = JsonSerializer.Serialize(new Stored(chosen.AppId, chosen.DeploymentTargetId, runnerId, chosen.Address, now, secret));
         if (existing is null)
             db.Settings.Add(new Setting { Key = SettingKey, Value = value, Description = "The app that receives the server's logs (logs:receive)." });
@@ -125,11 +125,10 @@ public sealed class LogSinkService(ApplicationDbContext db, TimeProvider? clock 
         if (!IsFresh(stored)) return null;
         if (!await IsReceiverAsync(stored.AppId, stored.DeploymentTargetId, stored.RunnerId, token)) return null;
         if (stored.ProtectedSecret is null) return new LogRoute(stored.Address, null);
-        try { return new LogRoute(stored.Address, protection?.CreateProtector(SecretPurpose).Unprotect(stored.ProtectedSecret)); }
-        catch (System.Security.Cryptography.CryptographicException) { return null; }
+        if (protection is null) return null;
+        try { return new LogRoute(stored.Address, protection.Unprotect(stored.ProtectedSecret)); }
+        catch (Exception exception) when (exception is System.Security.Cryptography.CryptographicException or FormatException) { return null; }
     }
-
-    private const string SecretPurpose = "Automaton.LogSink.GatewaySecret";
 
     /// <summary>The log route through the Runner's gateway for an app on its own network; null without a verified gateway or a way to protect the secret.</summary>
     private string? GatewayRoute(LogSinkRuntimeReport report, (string Url, string Secret)? gateway)
@@ -220,7 +219,7 @@ public static class LogForwardingRegistration
 {
     public static IServiceCollection AddAutomatonLogForwarding(this IServiceCollection services)
     {
-        services.AddScoped<LogSinkService>(provider => new LogSinkService(provider.GetRequiredService<ApplicationDbContext>(), null, provider.GetService<ILogger<LogSinkService>>(), provider.GetService<IDataProtectionProvider>()));
+        services.AddScoped<LogSinkService>(provider => new LogSinkService(provider.GetRequiredService<ApplicationDbContext>(), null, provider.GetService<ILogger<LogSinkService>>(), LogSinkSecret.FromConfiguration(provider.GetRequiredService<IConfiguration>())));
         services.AddHostedService<LogForwardingService>();
         return services;
     }

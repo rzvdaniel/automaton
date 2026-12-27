@@ -4,7 +4,10 @@ using Automaton.Api.Enums;
 using Automaton.Api.Services;
 using Automaton.Core.Enums;
 using Automaton.Core.Models;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using NUnit.Framework;
 
 namespace Automaton.Api.Tests;
@@ -47,10 +50,29 @@ public sealed class LogSinkServiceTests
     }
 
     [Test]
+    public async Task The_worker_reads_the_route_the_api_stored_although_each_has_its_own_data_protection_keys()
+    {
+        var f = await CreateAsync();
+        ServiceProvider Process(string key) => new ServiceCollection().AddSingleton(f.Db).AddLogging()
+            .AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider())
+            .AddSingleton<IConfiguration>(new ConfigurationBuilder().AddInMemoryCollection([new("AppConfig:AiApiEncryptionKey", key)]).Build())
+            .AddAutomatonLogForwarding().BuildServiceProvider();
+        using var api = Process(new string('a', 32));
+        using var worker = Process(new string('a', 32));
+        using var stranger = Process(new string('b', 32));
+
+        await api.GetRequiredService<LogSinkService>().SyncAsync(f.RunnerId, Host, [f.Report(LogSinkRuntimeReport.ViaGateway)], default, ("http://172.19.0.1:8081", "the-gateway-secret-1234"));
+
+        Assert.That((await worker.GetRequiredService<LogSinkService>().ResolveRouteAsync(default))?.GatewaySecret, Is.EqualTo("the-gateway-secret-1234"));
+        Assert.That(await stranger.GetRequiredService<LogSinkService>().ResolveRouteAsync(default), Is.Null, "another key reads nothing");
+        Assert.That(await new LogSinkService(f.Db).ResolveRouteAsync(default), Is.Null, "without a key nothing is sent without the secret");
+    }
+
+    [Test]
     public async Task Logs_app_on_its_own_network_is_reached_through_the_gateway_with_the_secret_kept_only_protected()
     {
         var f = await CreateAsync();
-        var service = new LogSinkService(f.Db, f.Clock, null, new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider());
+        var service = new LogSinkService(f.Db, f.Clock, null, new LogSinkSecret(new string('k', 32)));
         var gateway = ("http://172.19.0.1:8081", "the-gateway-secret-1234");
         var viaGateway = f.Report(LogSinkRuntimeReport.ViaGateway);
         var route = $"http://172.19.0.1:8081/logs/{f.AppId:D}/targets/{f.TargetId:D}/insert/opentelemetry/v1/logs";
