@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Sends one small Compose app through a real server and a containerised Runner built from this checkout (#2729):
-# deploy, pause, resume, restart without a deployment (a data grant), and the move to its own network.
-# Needs PostgreSQL on localhost:5432 (automaton/automaton/ci), RabbitMQ on localhost (automaton/automaton), docker, dotnet, node, curl, sudo.
-# Passwords and keys are generated per run and never printed.
 set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 api_url="http://127.0.0.1:5091"; work="$(mktemp -d)"; pids=(); started=$SECONDS
@@ -60,12 +56,22 @@ unset AuthenticationSettings__RsaSettings__RsaPrivateKey AuthenticationSettings_
 step 'Build the CLI and the Runner image'
 dotnet publish "$repo/src/Automaton.Cli" -c Release -o "$work/cli" >/dev/null
 docker build -q -t compose-check-runner -f "$repo/src/Automaton.Runner/Dockerfile" "$repo" >/dev/null
-runner_key="$("$cli" keys create --name "ci-runner-$(rand)" --scope runner --email "$admin_email" --json <<< "$admin_password" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);console.log(j.key||j.apiKey||"")})')"
-dev_key="$("$cli" keys create --name "ci-cli-$(rand)" --scope developer --email "$admin_email" --json <<< "$admin_password" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);console.log(j.key||j.apiKey||"")})')"
-[[ -n "$runner_key" && -n "$dev_key" ]] || fail 'could not create the API keys'
+js() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);console.log(eval(process.argv[1])||"")})' "$1"; }
+token="$(curl -fs -H 'content-type: application/json' -d "{\"email\":\"$admin_email\",\"password\":\"$admin_password\"}" "$api_url/api/Auth/login" | js 'j.accessToken||j.token')" || true
+[[ -n "$token" ]] || fail 'signing in as the administrator failed'
+dev_key="$(curl -fs -H "authorization: Bearer $token" -H 'content-type: application/json' -d "{\"name\":\"ci-cli-$(rand)\",\"scope\":7}" "$api_url/api/ApiKeys" | js 'j.apiKey')" || true
+[[ -n "$dev_key" ]] || fail 'could not create the CLI API key'
 "$cli" login --server "$api_url" --key "$dev_key" >/dev/null
 
 step 'Start the Runner'
+"$cli" runners install --name compose-check --print-command --yes --timeout 600 </dev/null >"$work/install.out" 2>/dev/null &
+pids+=($!)
+enrollment=""
+for _ in $(seq 1 30); do
+    enrollment="$(grep -o "AUTOMATON_ENROLLMENT_TOKEN='[^']*'" "$work/install.out" 2>/dev/null | head -n1 | sed "s/.*='//; s/'$//")"
+    [[ -n "$enrollment" ]] && break; sleep 1
+done
+[[ -n "$enrollment" ]] || fail 'the server gave no Runner enrollment token'
 docker run -d --name "$runner_name" --network host -v /var/run/docker.sock:/var/run/docker.sock -v "$work/ws:/automaton/workspace" \
     -e AUTOMATON_SERVER_URL="$api_url" -e AUTOMATON_API_KEY="$runner_key" -e AUTOMATON_RUNNER_NAME=compose-check \
     -e AUTOMATON_WORKSPACE_ROOT=/automaton/workspace -e AUTOMATON_HOST_WORKSPACE_ROOT="$work/ws" -e DOTNET_ENVIRONMENT=Development \
@@ -99,14 +105,17 @@ opens Resume
 [[ "$(images)" == "$before" ]] || fail "Resume: the images changed ($(images))"
 
 step 'Restart without a deployment'
-token="$(curl -fs -H 'content-type: application/json' -d "{\"email\":\"$admin_email\",\"password\":\"$admin_password\"}" "$api_url/api/Auth/login" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);console.log(j.accessToken||j.token||"")})')"
+started_at() { docker inspect -f '{{.State.StartedAt}}' "$(web)" 2>/dev/null; }
+restarted() { for _ in $(seq 1 36); do [[ "$(started_at)" != "$1" ]] && return 0; sleep 5; done; fail "$2: the app was not restarted"; }
+t0="$(started_at)"
 grant="$(curl -fs -H "authorization: Bearer $token" -H 'content-type: application/json' -d "{\"granteeAppId\":\"$id\",\"volume\":\"data\"}" "$api_url/api/apps/$store_id/data-grants")" \
     || fail 'Restart: the server refused the data grant'
 grant_id="$(node -e 'const j=JSON.parse(process.argv[1]);console.log((j.grantedOut[0]||{}).id||"")' "$grant")"
-sleep 5; opens Restart
+restarted "$t0" Restart; opens Restart
 [[ "$(images)" == "$before" ]] || fail "Restart: the images changed ($(images))"
+t1="$(started_at)"
 curl -fs -X DELETE -H "authorization: Bearer $token" "$api_url/api/apps/$store_id/data-grants/$grant_id" >/dev/null || fail 'Restart: the server refused to remove the grant'
-sleep 5; opens 'Restart after removing the grant'
+restarted "$t1" 'Restart after removing the grant'; opens 'Restart after removing the grant'
 
 step 'Move'
 [[ -n "$(docker port "$(web)")" ]] || fail 'Move: with app networks off the app publishes no port'
