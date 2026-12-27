@@ -1,0 +1,65 @@
+name: Compose app check
+
+on:
+  pull_request:
+    paths:
+      - 'src/Automaton.Runner/**'
+      - 'src/Automaton.Messaging/**'
+      - 'src/Automaton.Core/Models/HostContainer*'
+      - 'src/Automaton.Core/Models/ApplicationContract*'
+      - 'src/Automaton.Api/Hubs/**'
+      - 'src/Automaton.Api/Services/**/*HostContainer*'
+      - 'src/Automaton.Api/Services/**/*RunnerOperation*'
+      - 'src/Automaton.Api/Services/**/*RunnerFileTransfer*'
+      - 'src/Automaton.Api/Services/**/*MachineDeployment*'
+      - 'src/Automaton.Api/Services/**/*DeploymentOperation*'
+      - 'src/Automaton.Api/Services/**/*AppRuntime*'
+      - 'src/Automaton.Api/Services/**/*AppsRuntime*'
+      - 'src/Automaton.Api/Services/**/*AppDataGrant*'
+      - 'src/Automaton.Api/Controllers/**/*HostContainer*'
+      - 'src/Automaton.Api/Controllers/**/*RunnerOperation*'
+      - 'src/Automaton.Api/Controllers/**/*RunnerFileTransfer*'
+      - 'src/Automaton.Api/Controllers/**/*MachineDeployment*'
+      - 'src/Automaton.Api/Controllers/**/*DeploymentOperation*'
+      - 'src/Automaton.Api/Controllers/**/*AppRuntime*'
+      - 'src/Automaton.Api/Controllers/**/*AppsRuntime*'
+      - 'src/Automaton.Api/Controllers/**/*AppDataGrant*'
+      - 'docker/runner/**'
+      - 'scripts/ci/compose-app-check.sh'
+      - '.github/workflows/compose-app-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compose-app:
+    name: A Compose app deploys, pauses, resumes, restarts and moves
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: automaton
+          POSTGRES_USER: automaton
+          POSTGRES_PASSWORD: ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U automaton -d automaton" --health-interval 5s --health-timeout 5s --health-retries 20
+      rabbitmq:
+        image: rabbitmq:3.13
+        env:
+          RABBITMQ_DEFAULT_USER: automaton
+          RABBITMQ_DEFAULT_PASS: automaton
+        ports: ['5672:5672']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run the check
+        run: bash scripts/ci/compose-app-check.sh

@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# Sends one small Compose app through a real server and a containerised Runner built from this checkout (#2729):
+# deploy, pause, resume, restart without a deployment (a data grant), and the move to its own network.
+# Needs PostgreSQL on localhost:5432 (automaton/automaton/ci), RabbitMQ on localhost (automaton/automaton), docker, dotnet, node, curl, sudo.
+# Passwords and keys are generated per run and never printed.
+set -euo pipefail
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+api_url="http://127.0.0.1:5091"; work="$(mktemp -d)"; pids=(); started=$SECONDS
+export HOME="$work/home"; mkdir -p "$HOME" "$work/ws"
+cli="$work/cli/automaton"; runner_name="compose-check-runner"
+
+rand() { openssl rand -hex 12; }
+admin_email="admin-$(rand)@example.test"; admin_password="Ci-$(rand)-aA1!"
+step() { echo "== $* ($((SECONDS - started))s)"; }
+runner_id() { docker ps -q --filter "name=^$runner_name$"; }
+app_id() { "$cli" apps | awk -F'\t' -v name="$1" '$2 == name { print $1 }'; }
+web() { docker ps -q --filter label=com.docker.compose.service=web | head -n1; }
+images() { docker ps --filter label=com.docker.compose.service --format '{{.Image}}' | sort | xargs; }
+code() { local pid; pid=$(docker inspect -f '{{.State.Pid}}' "$1"); sudo nsenter -t "$pid" -n curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/ || true; }
+opens() { for _ in $(seq 1 36); do local c; c=$(web); [[ -n "$c" && "$(code "$c")" == 200 ]] && return 0; sleep 5; done; fail "$1: the app does not open"; }
+closed() { for _ in $(seq 1 36); do [[ -z "$(web)" ]] && return 0; sleep 5; done; fail "$1: the app still runs"; }
+fail() {
+    echo "FAIL: $*" >&2
+    echo "-- server log lines about the app" >&2
+    grep -iE 'compose|runner|deploy|restart|network' "$work/api.log" | tail -n 40 | sed -E 's/(key|token|password|secret)[=:" ]+[^ ",]+/\1=***/Ig' >&2 || true
+    echo "-- Runner log lines about the app" >&2
+    docker logs --tail 400 "$runner_name" 2>&1 | grep -iE 'compose|deploy|restart|network|warn|fail' | tail -n 40 | sed -E 's/(key|token|password|secret)[=:" ]+[^ ",]+/\1=***/Ig' >&2 || true
+    exit 1
+}
+cleanup() {
+    for pid in "${pids[@]:-}"; do [[ -n "$pid" ]] && kill "$pid" 2>/dev/null || true; done
+    docker ps -aq --filter label=com.docker.compose.service | xargs -r docker rm -f >/dev/null 2>&1 || true
+    docker rm -f "$runner_name" >/dev/null 2>&1 || true
+    docker network ls -q --filter name=automaton-workload- | xargs -r docker network rm >/dev/null 2>&1 || true
+    sudo rm -rf "$work"
+}
+trap cleanup EXIT
+
+step 'Start the server'
+export ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS="http://0.0.0.0:5091"
+export ConnectionStrings__PostgreSqlConnection="Host=localhost;Port=5432;Database=automaton;Username=automaton;Password=ci"
+export AppConfig__WebsiteUrl="http://127.0.0.1:5173" AppConfig__ApiUrl="$api_url" JwtOptions__Issuer="$api_url"
+export AuthenticationSettings__RsaSettings__IsIssuer=true
+AuthenticationSettings__RsaSettings__RsaPrivateKey="$(node "$repo/scripts/ci/company-sign-in/rsa-key-xml.mjs")"
+export AuthenticationSettings__RsaSettings__RsaPrivateKey
+export AuthenticationSettings__RsaSettings__RsaPublicKey="$AuthenticationSettings__RsaSettings__RsaPrivateKey"
+export Bootstrap__Token="" Bootstrap__TokenFile="" RateLimiting__RunnerApi__PermitLimit=1000000
+dotnet run --project "$repo/src/Automaton.Api" -c Release --no-launch-profile >"$work/api.log" 2>&1 &
+pids+=($!)
+for _ in $(seq 1 120); do
+    curl -fs -o /dev/null "$api_url/api/Install/status" && break
+    kill -0 "${pids[0]}" 2>/dev/null || fail 'the server stopped'
+    sleep 2
+done
+curl -fs -o /dev/null "$api_url/api/Install/status" || fail 'the server did not start'
+install_body="$(node -e 'console.log(JSON.stringify({name:"CI Administrator",email:process.argv[1],password:process.argv[2]}))' "$admin_email" "$admin_password")"
+curl -fs -o /dev/null -H 'content-type: application/json' -d "$install_body" "$api_url/api/Install" || fail 'creating the first administrator failed'
+unset AuthenticationSettings__RsaSettings__RsaPrivateKey AuthenticationSettings__RsaSettings__RsaPublicKey
+
+step 'Build the CLI and the Runner image'
+dotnet publish "$repo/src/Automaton.Cli" -c Release -o "$work/cli" >/dev/null
+docker build -q -t compose-check-runner -f "$repo/src/Automaton.Runner/Dockerfile" "$repo" >/dev/null
+runner_key="$("$cli" keys create --name "ci-runner-$(rand)" --scope runner --email "$admin_email" --json <<< "$admin_password" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);console.log(j.key||j.apiKey||"")})')"
+dev_key="$("$cli" keys create --name "ci-cli-$(rand)" --scope developer --email "$admin_email" --json <<< "$admin_password" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);console.log(j.key||j.apiKey||"")})')"
+[[ -n "$runner_key" && -n "$dev_key" ]] || fail 'could not create the API keys'
+"$cli" login --server "$api_url" --key "$dev_key" >/dev/null
+
+step 'Start the Runner'
+docker run -d --name "$runner_name" --network host -v /var/run/docker.sock:/var/run/docker.sock -v "$work/ws:/automaton/workspace" \
+    -e AUTOMATON_SERVER_URL="$api_url" -e AUTOMATON_API_KEY="$runner_key" -e AUTOMATON_RUNNER_NAME=compose-check \
+    -e AUTOMATON_WORKSPACE_ROOT=/automaton/workspace -e AUTOMATON_HOST_WORKSPACE_ROOT="$work/ws" -e DOTNET_ENVIRONMENT=Development \
+    compose-check-runner /app/docker-entrypoint.sh >/dev/null
+for _ in $(seq 1 60); do "$cli" runners | grep -qw connected && break; sleep 3; done
+"$cli" runners | grep -qw connected || fail 'the Runner did not connect'
+docker exec "$runner_name" touch /app/config/app-networks-off
+
+mkdir "$work/app" "$work/store"
+printf '%s\n' 'services:' '  web:' '    image: nginxinc/nginx-unprivileged:alpine' '    ports:' '      - "8080"' '  helper:' '    image: busybox:stable' '    command: ["sleep", "3600"]' > "$work/app/compose.yaml"
+printf '%s\n' 'services:' '  store:' '    image: busybox:stable' '    command: ["sleep", "3600"]' '    volumes:' '      - data:/data' 'volumes:' '  data:' > "$work/store/compose.yaml"
+for name in app store; do
+    "$cli" import-compose "$work/$name/compose.yaml" --out "$work/$name" --name "CI Compose $name" </dev/null >/dev/null
+    (cd "$work/$name" && "$cli" create </dev/null >/dev/null)
+done
+
+step 'Deploy'
+(cd "$work/store" && "$cli" deploy --non-interactive </dev/null >/dev/null) || fail 'deploying the data app'
+(cd "$work/app" && "$cli" deploy --non-interactive </dev/null >"$work/deploy.log" 2>&1) || { tail -n 20 "$work/deploy.log" >&2; fail 'deploy'; }
+opens Deploy
+before="$(images)"; id="$(app_id 'CI Compose app')"; store_id="$(app_id 'CI Compose store')"
+[[ -n "$id" && -n "$store_id" ]] || fail 'the apps are not listed'
+
+step 'Pause'
+"$cli" apps pause "$id" </dev/null >/dev/null
+closed Pause
+
+step 'Resume'
+"$cli" apps resume "$id" </dev/null >/dev/null
+opens Resume
+[[ "$(images)" == "$before" ]] || fail "Resume: the images changed ($(images))"
+
+step 'Restart without a deployment'
+token="$(curl -fs -H 'content-type: application/json' -d "{\"email\":\"$admin_email\",\"password\":\"$admin_password\"}" "$api_url/api/Auth/login" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);console.log(j.accessToken||j.token||"")})')"
+grant="$(curl -fs -H "authorization: Bearer $token" -H 'content-type: application/json' -d "{\"granteeAppId\":\"$id\",\"volume\":\"data\"}" "$api_url/api/apps/$store_id/data-grants")" \
+    || fail 'Restart: the server refused the data grant'
+grant_id="$(node -e 'const j=JSON.parse(process.argv[1]);console.log((j.grantedOut[0]||{}).id||"")' "$grant")"
+sleep 5; opens Restart
+[[ "$(images)" == "$before" ]] || fail "Restart: the images changed ($(images))"
+curl -fs -X DELETE -H "authorization: Bearer $token" "$api_url/api/apps/$store_id/data-grants/$grant_id" >/dev/null || fail 'Restart: the server refused to remove the grant'
+sleep 5; opens 'Restart after removing the grant'
+
+step 'Move'
+[[ -n "$(docker port "$(web)")" ]] || fail 'Move: with app networks off the app publishes no port'
+docker exec "$runner_name" rm -f /app/config/app-networks-off
+docker restart "$runner_name" >/dev/null
+for _ in $(seq 1 60); do [[ -z "$(docker port "$(web)" 2>/dev/null)" ]] && docker inspect -f '{{range $n, $_ := .NetworkSettings.Networks}}{{$n}} {{end}}' "$(web)" | grep -q 'automaton-workload-' && break; sleep 5; done
+networks="$(docker inspect -f '{{range $n, $_ := .NetworkSettings.Networks}}{{$n}} {{end}}' "$(web)")"
+[[ "$networks" =~ ^automaton-workload-[0-9a-f]+\ $ && -z "$(docker port "$(web)")" ]] || fail "Move: the app is on '$networks' or publishes a port"
+opens Move
+echo "PASS: the Compose app deployed, paused, resumed, restarted and moved in $((SECONDS - started)) seconds"
