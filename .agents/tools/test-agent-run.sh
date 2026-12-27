@@ -15,8 +15,9 @@ mkdir "$t/bin" "$t/work"; mkdir "$t/work/stale" "$t/work/dead" "$t/work/live"
 # #2118: a worktree of a dead run (dead PID) and a stale folder go; one of a live run stays
 echo 999999999 > "$t/work/dead.pid"; sleep 300 & livepid=$!; echo "$livepid" > "$t/work/live.pid"
 trap 'kill $livepid 2>/dev/null; rm -rf "$t"' EXIT
-printf '#!/bin/sh\npwd > "%s/cwd"\ngit checkout -q -b job-branch\n' "$t" > "$t/bin/claude"; chmod +x "$t/bin/claude"
+printf '#!/bin/sh\npwd > "%s/cwd"\necho "$BASH_DEFAULT_TIMEOUT_MS $BASH_MAX_TIMEOUT_MS" > "%s/timeouts"\ngit checkout -q -b job-branch\n' "$t" "$t" > "$t/bin/claude"; chmod +x "$t/bin/claude"
 HOME="$t/home" PATH="$t/bin:$PATH" AGENT_WORKDIR="$t/base" AGENT_WORK_ROOT="$t/work" PROMPT_FILE=prompt.md GITHUB_RUN_ID=7 bash "$tools/agent-run.sh"
+[ "$(cat "$t/timeouts")" = "900000 1800000" ] || { echo "FAIL: command time limits: $(cat "$t/timeouts")"; exit 1; }
 [[ "$(cat "$t/cwd")" == "$t/work/7-1-"* ]] || { echo "FAIL: ran in $(cat "$t/cwd")"; exit 1; }
 [ "$(git -C "$t/base" branch --show-current)" = main ] || { echo "FAIL: shared checkout not on main"; exit 1; }
 [ "$(ls "$t/work" | tr '\n' ' ')" = "live live.pid " ] || { echo "FAIL: expected only the live run left: $(ls "$t/work")"; exit 1; }

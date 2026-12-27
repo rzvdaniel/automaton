@@ -21,6 +21,7 @@ the area skills that `AGENTS.md` lists for the code you touch; this skill is onl
   parts; don't print large logs, whole transcripts or lock files into the conversation.
 - **Never end your turn on a wait.** Wait for CI and releases in the foreground (`gh pr checks <N> --watch`,
   `gh run watch`). A turn that ends while a background job runs leaves the task idle until someone notices.
+  Run tests and builds in the foreground, and never wait with `pgrep -f`: it finds its own shell and does not end.
   Do the work itself in the foreground too: if you hand a part to a subagent, wait for its result before you end. A run
   that ends while a background subagent works finishes with nothing done, and the run ends with nothing done (#1625).
   Never dispatch an install check on a branch (#2034): the gate has no install-check rule; the release check is the only one.
