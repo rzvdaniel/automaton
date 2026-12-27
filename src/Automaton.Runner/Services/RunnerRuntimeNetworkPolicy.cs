@@ -32,7 +32,7 @@ internal sealed class RunnerRuntimeNetworkPolicy
         host ??= runtimeHostAddress;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(health.StartupTimeoutSeconds));
-        using var client = health.Path is null ? null : new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromMilliseconds(500) };
+        using var client = health.Path is null ? null : new HttpClient { Timeout = TimeSpan.FromMilliseconds(500) };
         var nextAliveCheck = DateTime.UtcNow.AddSeconds(2);
         while (!timeout.IsCancellationRequested)
         {
@@ -96,7 +96,7 @@ internal sealed class RunnerRuntimeNetworkPolicy
             using var response = await client!.GetAsync(
                 new UriBuilder("http", host, port) { Path = healthPath }.Uri,
                 timeoutToken);
-            return (int)response.StatusCode is >= 200 and < 400;
+            return (int)response.StatusCode is >= 200 and < 300;
         }
         catch (Exception ex) when (IsReadinessProbeFailure(ex, callerToken))
         {

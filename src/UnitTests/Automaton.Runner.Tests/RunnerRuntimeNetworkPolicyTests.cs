@@ -29,30 +29,6 @@ public sealed class RunnerRuntimeNetworkPolicyTests
     }
 
     [Test]
-    public async Task ReadinessAcceptsARedirectWithoutFollowingIt()
-    {
-        using var app = new TcpListener(System.Net.IPAddress.Loopback, 0);
-        using var elsewhere = new TcpListener(System.Net.IPAddress.Loopback, 0);
-        app.Start();
-        elsewhere.Start();
-        var target = ((System.Net.IPEndPoint)elsewhere.LocalEndpoint).Port;
-        var answer = Task.Run(async () =>
-        {
-            using var client = await app.AcceptTcpClientAsync();
-            var stream = client.GetStream();
-            _ = await stream.ReadAsync(new byte[4096]);
-            await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes($"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{target}/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
-        });
-
-        await new RunnerRuntimeNetworkPolicy(new RunnerRuntimeRegistry()).WaitForReadinessAsync(
-            ((System.Net.IPEndPoint)app.LocalEndpoint).Port, new Automaton.Core.Models.ApplicationHealthSpec { Path = "/", StartupTimeoutSeconds = 10 },
-            CancellationToken.None, host: "127.0.0.1");
-        await answer;
-
-        Assert.That(elsewhere.Pending(), Is.False);
-    }
-
-    [Test]
     public void ReadinessFailsAtOnceWhenTheContainerHasExited_NotAfterTheStartupTimeout()
     {
         var policy = new RunnerRuntimeNetworkPolicy(new RunnerRuntimeRegistry());
