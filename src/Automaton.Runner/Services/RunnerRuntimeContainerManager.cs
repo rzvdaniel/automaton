@@ -386,11 +386,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
     private readonly HashSet<DeploymentRuntimeKey> notMoved = [];
     private int moving;
 
-    /// <summary>
-    /// Moves one app that an older Runner started on Docker's default network to its own network, by the normal restart:
-    /// the old container keeps serving until the new one is healthy and comes back when it is not. Paused apps have no
-    /// container and are made on their network when they start. An app that failed is not tried again until the Runner restarts.
-    /// </summary>
+    /// <summary>Moves one app an older Runner started on the default network to its own network by the normal restart.</summary>
     public async Task<bool> MoveNextToAppNetworkAsync(bool networksActive, CancellationToken cancellationToken)
     {
         if (!networksActive || Interlocked.Exchange(ref moving, 1) == 1) return false;
