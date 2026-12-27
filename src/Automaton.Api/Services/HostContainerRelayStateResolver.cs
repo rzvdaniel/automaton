@@ -54,7 +54,9 @@ public sealed class HostContainerRelayStateResolver(
         if (target is null || target.ExecutionRunnerId != caller.Id)
             return HostContainerRelayResolution.Rejected(
                 Failure("app_assignment_mismatch", "The target is not assigned to this machine Runner."));
+        var restartsCompose = request.Operation == HostContainerOperationKinds.ApplyComposeProject && request.Scope.DeploymentAttemptId == Guid.Empty;
         if ((request.Operation is HostContainerOperationKinds.RunBuild or HostContainerOperationKinds.ApplyComposeProject)
+            && !restartsCompose
             && target.ActiveDeploymentExecutionAttemptId != request.Scope.DeploymentAttemptId)
             return HostContainerRelayResolution.Rejected(
                 Failure("deployment_attempt_mismatch", "The build attempt is not the active deployment attempt."));
