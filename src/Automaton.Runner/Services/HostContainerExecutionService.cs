@@ -105,7 +105,6 @@ public sealed partial class HostContainerExecutionService
     {
         if (request.Operation is not (HostContainerOperationKinds.RunBuild or HostContainerOperationKinds.CreateApplicationContainer
             or HostContainerOperationKinds.ApplyComposeProject
-            or HostContainerOperationKinds.InspectComposeProject
             or HostContainerOperationKinds.PrepareActionDependencies or HostContainerOperationKinds.ExecuteAction))
             return null;
 
@@ -161,6 +160,7 @@ public sealed partial class HostContainerExecutionService
             or HostContainerOperationKinds.RunBuild
             or HostContainerOperationKinds.CreateApplicationContainer
             or HostContainerOperationKinds.ApplyComposeProject
+            or HostContainerOperationKinds.InspectComposeProject
             or HostContainerOperationKinds.RemoveComposeProject
             or HostContainerOperationKinds.StartContainer
             or HostContainerOperationKinds.StopContainer
