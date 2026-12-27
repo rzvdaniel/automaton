@@ -36,7 +36,7 @@ internal sealed class AppNetworkService(
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
     private static readonly SemaphoreSlim Gate = new(1, 1);
 
-    public static bool Enabled => string.Equals(Environment.GetEnvironmentVariable(SettingName), "true", StringComparison.OrdinalIgnoreCase);
+    public static bool Enabled => !string.Equals(Environment.GetEnvironmentVariable(SettingName), "false", StringComparison.OrdinalIgnoreCase);
 
     public static string NetworkName(Guid appId, Guid targetId) => "automaton-app-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.ASCII.GetBytes($"{appId:N}-{targetId:N}")))[..24].ToLowerInvariant();
 

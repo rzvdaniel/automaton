@@ -204,10 +204,17 @@ public sealed class AppNetworkServiceTests
     }
 
     [Test]
-    public void SettingIsOffByDefault()
+    public void SettingIsOnByDefaultAndOffOnlyWhenFalse()
     {
-        Assert.That(Environment.GetEnvironmentVariable(AppNetworkService.SettingName), Is.Null);
-        Assert.That(AppNetworkService.Enabled, Is.False);
+        var previous = Environment.GetEnvironmentVariable(AppNetworkService.SettingName);
+        try
+        {
+            Environment.SetEnvironmentVariable(AppNetworkService.SettingName, null);
+            Assert.That(AppNetworkService.Enabled, Is.True);
+            Environment.SetEnvironmentVariable(AppNetworkService.SettingName, "false");
+            Assert.That(AppNetworkService.Enabled, Is.False);
+        }
+        finally { Environment.SetEnvironmentVariable(AppNetworkService.SettingName, previous); }
     }
 
     [Test]
