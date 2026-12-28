@@ -55,6 +55,7 @@ public sealed class RunnerUninstallCommandTests
             Assert.That(calls, Does.Contain($"rm --force automaton-static-{installation[3..]}"));
             Assert.That(calls.IndexOf($"rm --force automaton-gateway-{installation[3..]}", StringComparison.Ordinal),
                 Is.GreaterThan(calls.IndexOf("rm --force automaton-self-hosted-", StringComparison.Ordinal)), "after the Runner, which would start it again");
+            Assert.That(calls, Does.Contain($"rm --force automaton-gateway-{installation[3..]}-previous"));
             Assert.That(calls, Does.Contain($"volume rm automaton-machine-runner-{installation}-workspace"));
             Assert.That(calls.IndexOf("network rm own-app-network", StringComparison.Ordinal),
                 Is.GreaterThan(calls.IndexOf("rm --force automaton-self-hosted-", StringComparison.Ordinal)), "after the Runner, which is connected to it");
@@ -95,6 +96,7 @@ public sealed class RunnerUninstallCommandTests
               printf 'automaton-self-hosted-%.12s\n' "${INSTALLATION#sh_}"
               printf 'automaton-static-%s\n' "${INSTALLATION#sh_}"
               printf 'automaton-gateway-%s\n' "${INSTALLATION#sh_}"
+              printf 'automaton-gateway-%s-previous\n' "${INSTALLATION#sh_}"
             fi ;;
           'inspect --format')
             case "$3" in

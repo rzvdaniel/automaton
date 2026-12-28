@@ -194,7 +194,7 @@ for i in "${!runner_ids[@]}"; do
             volumes_to_delete+=("${v[@]}")
         done
     fi
-    for c in "automaton-self-hosted-$short" "automaton-static-${id:3}" "automaton-gateway-${id:3}"; do
+    for c in "automaton-self-hosted-$short" "automaton-static-${id:3}" "automaton-gateway-${id:3}" "automaton-gateway-${id:3}-next" "automaton-gateway-${id:3}-previous"; do
         docker inspect "$c" >/dev/null 2>&1 && remove_ids container "$c"
     done
     if [[ -n "$guid" ]]; then

@@ -23,6 +23,8 @@ public sealed class AppGatewayServiceTests
     private List<string?> reported = null!;
     private AppGatewayService service = null!;
     private bool on;
+    private string image = "sha256:runner";
+    private TimeSpan drainTime = TimeSpan.FromMinutes(10);
     private bool serverHears;
 
     [SetUp]
@@ -43,6 +45,7 @@ public sealed class AppGatewayServiceTests
         docker = new FakeDocker(file);
         reported = [];
         on = serverHears = true;
+        (image, drainTime) = ("sha256:runner", TimeSpan.FromMinutes(10));
         RunnerLogRoute.Clear();
         service = Service();
     }
@@ -60,12 +63,12 @@ public sealed class AppGatewayServiceTests
     {
         AppGatewayService created = null!;
         created = new AppGatewayService(
-            new AppGatewayContainer(docker.Execute, _ => Task.FromResult<AppGatewaySetup?>(new("sha256:runner", "runner-net", ["--mount", "routes"], new GatewayFallback("172.30.0.1", 22158)))),
+            new AppGatewayContainer(docker.Execute, _ => Task.FromResult<AppGatewaySetup?>(new(image, "runner-net", ["--mount", "routes"], new GatewayFallback("172.30.0.1", 22158)))) { CheckPublishedAddress = true },
             new GatewayRouteWriter(file, registry, (_, _) => pending, NullLogger.Instance),
             new AppNetworkService((arguments, _, token) => docker.Execute(arguments, default, token)),
             _ => { reported.Add(created.CurrentUrl); return Task.FromResult(serverHears); },
             NullLogger.Instance, () => on)
-        { SwitchTimeout = TimeSpan.FromMilliseconds(500), RouteChangeTime = TimeSpan.Zero };
+        { SwitchTimeout = TimeSpan.FromMilliseconds(500), RouteChangeTime = TimeSpan.Zero, DrainTime = drainTime };
         return created;
     }
 
@@ -109,12 +112,12 @@ public sealed class AppGatewayServiceTests
         await service.WaitUntilSwitchedAsync(default);
         Assert.That(reported, Has.Count.EqualTo(1), "the gateway took the route");
 
-        docker.FixedVersion = 1;
+        docker.Main.FixedVersion = 1;
         registry.Register(App, Target, 8080, "app-v3");
         await service.WaitUntilSwitchedAsync(default);
         Assert.That(reported, Is.EqualTo(new[] { docker.Url, null }));
 
-        docker.FixedVersion = null;
+        docker.Main.FixedVersion = null;
         await service.RunOnceAsync(check: true, default);
         Assert.That(reported, Is.EqualTo(new[] { docker.Url, null, docker.Url }), "used again once it answers");
     }
@@ -123,7 +126,7 @@ public sealed class AppGatewayServiceTests
     public async Task AGatewayThatStopsAnsweringIsLeftAfterTwoChecks()
     {
         await service.RunOnceAsync(check: true, default);
-        docker.FixedVersion = -1;
+        docker.Main.FixedVersion = -1;
         await service.RunOnceAsync(check: true, default);
         Assert.That(reported, Has.Count.EqualTo(1));
         await service.RunOnceAsync(check: true, default);
@@ -135,7 +138,7 @@ public sealed class AppGatewayServiceTests
     {
         registry.Register(App, Target, 8080, "app");
         await service.StartAsync(default);
-        Assert.That(() => service.CurrentUrl, Is.EqualTo(docker.Url).After(5000, 50));
+        Assert.That(() => service.CurrentUrl, Is.Not.Null.After(5000, 50));
         await service.StopAsync(default);
         registry.Remove(App, Target);
         Assert.That(GatewayRouteFile.Parse(File.ReadAllText(file)).Routes, Has.Count.EqualTo(1));
@@ -148,7 +151,7 @@ public sealed class AppGatewayServiceTests
         Assert.That(restarted.CurrentUrl, Is.EqualTo(docker.Url));
         await Task.Delay(600);
         await restarted.StopAsync(default);
-        Assert.That(reported, Is.Empty);
+        Assert.That(reported, Has.All.EqualTo(docker.Url));
         Assert.That(GatewayRouteFile.Parse(File.ReadAllText(file)).Routes, Has.Count.EqualTo(1));
     }
 
@@ -156,9 +159,10 @@ public sealed class AppGatewayServiceTests
     public async Task SwitchedOffTheRunnerTakesOverAndTheGatewayIsRemoved()
     {
         await service.RunOnceAsync(check: true, default);
+        var url = docker.Url;
         on = false;
         await service.RunOnceAsync(check: true, default);
-        Assert.That(reported, Is.EqualTo(new[] { docker.Url, null }));
+        Assert.That(reported, Is.EqualTo(new[] { url, null }));
         Assert.That(docker.Exists, Is.False);
         var calls = docker.Calls.Count;
         await service.RunOnceAsync(check: true, default);
@@ -170,24 +174,140 @@ public sealed class AppGatewayServiceTests
     public async Task AnAddressTheServerMissedIsSentAgainAndTheGatewayStaysUntilThen()
     {
         await service.RunOnceAsync(check: true, default);
+        var url = docker.Url;
         (on, serverHears) = (false, false);
         await service.RunOnceAsync(check: true, default);
         Assert.That(docker.Exists, Is.True, "visitors may still be sent to it");
         serverHears = true;
         await service.RunOnceAsync(check: true, default);
-        Assert.That(reported, Is.EqualTo(new[] { docker.Url, null, null }));
+        Assert.That(reported, Is.EqualTo(new[] { url, null, null }));
+        Assert.That(docker.Exists, Is.False);
+    }
+
+    [Test]
+    public async Task ANewImageGetsAGatewayBesideTheOldOneWhichFinishesItsConnections()
+    {
+        registry.Register(App, Target, 8080, "app");
+        await service.RunOnceAsync(check: true, default);
+        var old = docker.Main;
+        (image, drainTime) = ("sha256:newer", TimeSpan.FromMilliseconds(300));
+        using var upgraded = Service();
+        reported.Clear();
+        await upgraded.RunOnceAsync(check: true, default);
+
+        Assert.That(docker.Main.Image, Is.EqualTo("sha256:newer"));
+        Assert.That(old.Name, Is.EqualTo(AppGatewayContainer.PreviousName));
+        Assert.That(reported, Is.EqualTo(new[] { old.Url, docker.Url }));
+        Assert.That(upgraded.Problem, Is.Null);
+        Assert.That(docker.Calls.Count(call => call.StartsWith("docker network connect", StringComparison.Ordinal) && call.EndsWith(docker.Main.Id, StringComparison.Ordinal)), Is.EqualTo(1));
+
+        await upgraded.RunOnceAsync(check: true, default);
+        Assert.That(docker.Gateways, Has.Count.EqualTo(2), "still finishing");
+        await Task.Delay(400);
+        await upgraded.RunOnceAsync(check: true, default);
+        Assert.That(docker.Gateways.Single().Image, Is.EqualTo("sha256:newer"));
+    }
+
+    [Test]
+    public async Task ANewGatewayThatDoesNotAnswerLeavesTheOldOneAndIsReported()
+    {
+        await service.RunOnceAsync(check: true, default);
+        var old = docker.Main;
+        (image, docker.NewOnesAnswer) = ("sha256:broken", false);
+        using var upgraded = Service();
+        await upgraded.RunOnceAsync(check: true, default);
+
+        Assert.That(docker.Gateways, Is.EqualTo(new[] { old }));
+        Assert.That(old.Name, Is.EqualTo(AppGatewayContainer.Name));
+        Assert.That(upgraded.CurrentUrl, Is.EqualTo(old.Url));
+        Assert.That(upgraded.Problem, Is.Not.Null);
+        var runs = docker.Calls.Count(call => call.StartsWith("docker run", StringComparison.Ordinal));
+        await upgraded.RunOnceAsync(check: true, default);
+        Assert.That(docker.Calls.Count(call => call.StartsWith("docker run", StringComparison.Ordinal)), Is.EqualTo(runs), "not tried again at once");
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task ARunnerStoppedInTheMiddleOfAReplacementFinishesIt(bool oldOneRenamed)
+    {
+        image = "sha256:newer";
+        docker.Add(oldOneRenamed ? AppGatewayContainer.PreviousName : AppGatewayContainer.Name!, "sha256:runner");
+        var next = docker.Add(AppGatewayContainer.NextName, image);
+        await service.RunOnceAsync(check: true, default);
+
+        Assert.That(docker.Main, Is.SameAs(next), "visitors may already use it");
+        Assert.That(docker.Gateways.Select(gateway => gateway.Name), Is.EquivalentTo(new[] { AppGatewayContainer.Name, AppGatewayContainer.PreviousName }));
+        Assert.That(service.CurrentUrl, Is.EqualTo(docker.Url));
+    }
+
+    [Test]
+    public async Task AnUnfinishedGatewayOfAnotherVersionIsRemovedOnlyAfterTheServerLeftIt()
+    {
+        image = "sha256:newest";
+        docker.Add(AppGatewayContainer.Name!, "sha256:runner");
+        var unfinished = docker.Add(AppGatewayContainer.NextName, "sha256:newer");
+        serverHears = false;
+        await service.RunOnceAsync(check: true, default);
+        Assert.That(docker.Gateways, Does.Contain(unfinished));
+        serverHears = true;
+        await service.RunOnceAsync(check: true, default);
+        Assert.That(docker.Gateways, Does.Not.Contain(unfinished));
+        Assert.That(docker.Main.Image, Is.EqualTo("sha256:newest"));
+    }
+
+    [Test]
+    public async Task AfterARestartOfTheGatewayDeploysUseItsNewAddress()
+    {
+        registry.Register(App, Target, 8080, "app-v1");
+        await service.RunOnceAsync(check: true, default);
+        docker.Main.MoveToAnotherPort();
+        await service.RunOnceAsync(check: true, default);
+        registry.Register(App, Target, 8080, "app-v2");
+        await service.WaitUntilSwitchedAsync(default);
+        Assert.That(service.CurrentUrl, Is.EqualTo(docker.Url));
+    }
+
+    [Test]
+    public async Task AnOldGatewayThatDoesNotStartIsReplacedByTheNewVersion()
+    {
+        docker.Add(AppGatewayContainer.Name!, "sha256:older").Running = false;
+        await service.RunOnceAsync(check: true, default);
+        Assert.That(docker.Gateways.Single().Image, Is.EqualTo(image));
+        Assert.That(service.CurrentUrl, Is.EqualTo(docker.Url));
+    }
+
+    [Test]
+    public async Task ADeployRightAfterSwitchingOffStillWaitsForTheGatewayInUse()
+    {
+        registry.Register(App, Target, 8080, "app-v1");
+        await service.RunOnceAsync(check: true, default);
+        on = false;
+        registry.Register(App, Target, 8080, "app-v2");
+        await service.WaitUntilSwitchedAsync(default);
+        Assert.That(GatewayRouteFile.Parse(File.ReadAllText(file)).Routes.Single().Host, Is.EqualTo("app-v2"));
+    }
+
+    [Test]
+    public async Task SwitchedOffWhileTheRunnerWasAwayTheGatewayStaysUntilTheServerHears()
+    {
+        docker.Add(AppGatewayContainer.Name!, image);
+        (on, serverHears) = (false, false);
+        await service.RunOnceAsync(check: true, default);
+        Assert.That(docker.Exists, Is.True);
+        serverHears = true;
+        await service.RunOnceAsync(check: true, default);
         Assert.That(docker.Exists, Is.False);
     }
 
     [Test]
     public async Task AContainerOfSomeoneElseIsNotTouched()
     {
-        docker.Exists = true;
+        docker.Add(AppGatewayContainer.Name!, image);
         docker.InstallationLabel = "sh_ffffffffffffffffffffffffffffffff";
         await service.RunOnceAsync(check: true, default);
         on = false;
         await service.RunOnceAsync(check: true, default);
-        Assert.That(reported, Is.Empty);
+        Assert.That(reported, Has.All.Null);
         Assert.That(docker.Calls, Has.All.StartsWith("docker container inspect"));
     }
 
@@ -202,27 +322,36 @@ public sealed class AppGatewayServiceTests
         Assert.That(hosted.IndexOf(typeof(AppGatewayService)), Is.EqualTo(hosted.IndexOf(typeof(RunnerRuntimeContainerHostedService)) + 1), "hosted services stop in the reverse order");
     }
 
-    private sealed class FakeDocker : IDisposable
+    private sealed class FakeGateway(string name, string image, string file) : IDisposable
     {
         private readonly HttpListener listener = new();
-        private readonly int port;
-        private readonly string file;
+        public string Name { get; set; } = name;
+        public string Image => image;
+        public string Id { get; } = Guid.NewGuid().ToString("N");
+        public int Port { get; private set; }
+        public string Url => $"http://127.0.0.1:{Port}";
+        public long? FixedVersion { get; set; }
+        public bool Running { get; set; } = true;
 
-        public FakeDocker(string file)
+        public void MoveToAnotherPort()
         {
-            this.file = file;
-            using (var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0)) { probe.Start(); port = ((IPEndPoint)probe.LocalEndpoint).Port; }
-            listener.Prefixes.Add($"http://127.0.0.1:{port}/");
-            listener.Start();
-            _ = Task.Run(AnswerAsync);
+            listener.Prefixes.Clear();
+            Listen();
         }
 
-        public string Url => $"http://127.0.0.1:{port}";
-        public List<string> Calls { get; } = [];
-        public bool Exists { get; set; }
-        public bool NetworksExist { get; set; } = true;
-        public long? FixedVersion { get; set; }
-        public string InstallationLabel { get; set; } = Installation;
+        public FakeGateway Start()
+        {
+            listener.Start();
+            Listen();
+            _ = Task.Run(AnswerAsync);
+            return this;
+        }
+
+        private void Listen()
+        {
+            using (var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0)) { probe.Start(); Port = ((IPEndPoint)probe.LocalEndpoint).Port; }
+            listener.Prefixes.Add($"http://127.0.0.1:{Port}/");
+        }
 
         private async Task AnswerAsync()
         {
@@ -237,15 +366,44 @@ public sealed class AppGatewayServiceTests
             }
         }
 
+        public void Dispose() => listener.Close();
+    }
+
+    private sealed class FakeDocker(string file) : IDisposable
+    {
+        public List<FakeGateway> Gateways { get; } = [];
+        public List<string> Calls { get; } = [];
+        public bool NetworksExist { get; set; } = true;
+        public bool NewOnesAnswer { get; set; } = true;
+        public string InstallationLabel { get; set; } = Installation;
+        public FakeGateway Main => Gateways.Single(gateway => gateway.Name == AppGatewayContainer.Name);
+        public string Url => Main.Url;
+        public bool Exists => Gateways.Count > 0;
+
+        public FakeGateway Add(string name, string image)
+        {
+            var added = new FakeGateway(name, image, file) { FixedVersion = NewOnesAnswer ? null : -1 }.Start();
+            Gateways.Add(added);
+            return added;
+        }
+
         public Task<InfrastructureCommandResponse> Execute(IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken token)
         {
             var call = string.Join(' ', arguments);
             lock (Calls) Calls.Add(call);
+            var found = Gateways.SingleOrDefault(gateway => gateway.Name == arguments[^1] || gateway.Id == arguments[^1]);
             if (call.StartsWith("docker container inspect", StringComparison.Ordinal))
-                return Task.FromResult(Exists ? Success($$$"""{"Id":"g1","Config":{"Labels":{"automaton.managed":"true","automaton.installation-id":"{{{InstallationLabel}}}","automaton.resource":"app-gateway"}},"HostConfig":{"PortBindings":{"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"{{{port}}}"}]}},"State":{"Running":true}}""")
-                    : Failure("Error: No such container: x"));
-            if (call.StartsWith("docker run", StringComparison.Ordinal)) Exists = true;
-            if (call.StartsWith("docker rm", StringComparison.Ordinal)) Exists = false;
+                return Task.FromResult(found is null ? Failure("Error: No such container: x") : Success(System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    found.Id, found.Image, State = new { found.Running },
+                    Config = new { Labels = new Dictionary<string, string> { ["automaton.managed"] = "true", ["automaton.installation-id"] = InstallationLabel, ["automaton.resource"] = "app-gateway" } },
+                    HostConfig = new { NetworkMode = "runner-net", PortBindings = new Dictionary<string, object> { ["8080/tcp"] = new[] { new { HostIp = "127.0.0.1", HostPort = found.Port.ToString() } } } },
+                    NetworkSettings = new { Networks = new Dictionary<string, object> { ["runner-net"] = new { IPAddress = "127.0.0.1" } } }
+                })));
+            if (call.StartsWith("docker run", StringComparison.Ordinal)) Add(arguments[arguments.ToList().IndexOf("--name") + 1], arguments[^4]);
+            if (call.StartsWith("docker start", StringComparison.Ordinal)) return Task.FromResult(Failure("it does not start"));
+            if (call.StartsWith("docker rename", StringComparison.Ordinal)) Gateways.Single(gateway => gateway.Id == arguments[2]).Name = arguments[3];
+            if (call.StartsWith("docker rm", StringComparison.Ordinal)) { Gateways.Remove(found!); found!.Dispose(); }
             if (call.StartsWith("docker network inspect", StringComparison.Ordinal))
                 return Task.FromResult(NetworksExist ? Success(System.Text.Json.JsonSerializer.Serialize(AppNetworkService.Labels(App, Target))) : Failure("No such network"));
             return Task.FromResult(Success(string.Empty));
@@ -255,6 +413,6 @@ public sealed class AppGatewayServiceTests
 
         private static InfrastructureCommandResponse Failure(string error) => new() { Success = false, Output = string.Empty, Error = error };
 
-        public void Dispose() => listener.Close();
+        public void Dispose() => Gateways.ForEach(gateway => gateway.Dispose());
     }
 }

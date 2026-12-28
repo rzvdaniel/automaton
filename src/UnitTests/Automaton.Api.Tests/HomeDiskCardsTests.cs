@@ -36,6 +36,19 @@ public class HomeDiskCardsTests
     }
 
     [Test]
+    public void AGatewayProblemShowsUntilTheRunnerClearsItOrStopsReporting()
+    {
+        var (runner, now) = (Guid.NewGuid(), DateTimeOffset.UtcNow);
+        (Guid, string)[] runners = [(Guid.NewGuid(), "Healthy"), (runner, "Main server")];
+        Assert.That(HomeNeedsYouService.GatewayCard(runners, now), Is.Null);
+        Automaton.Api.Services.RuntimeNotices.Set(runner, "Apps keep working.", now);
+        Assert.That(HomeNeedsYouService.GatewayCard(runners, now)?.Title, Does.Contain("Main server"));
+        Assert.That(HomeNeedsYouService.GatewayCard(runners, now.AddMinutes(4)), Is.Null);
+        Automaton.Api.Services.RuntimeNotices.Set(runner, null, now);
+        Assert.That(HomeNeedsYouService.GatewayCard(runners, now), Is.Null);
+    }
+
+    [Test]
     public void HealthyDisksAndNoReportGiveNoCards()
     {
         Assert.That(HomeNeedsYouService.DiskCards([Host(new HostDisk("/", 100 * Gib, 50 * Gib)), null]), Is.Empty);

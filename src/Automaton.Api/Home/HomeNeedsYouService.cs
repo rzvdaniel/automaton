@@ -29,6 +29,7 @@ public class HomeNeedsYouService(
                 "No Runner is connected, so apps have nowhere to run.", "Add a Runner", "/server", false));
         if (await ServerUpdateAsync(token) is { } update) cards.Add(update);
         if (await RunnerUpdatesAsync(token) is { } runnerUpdate) cards.Add(runnerUpdate);
+        if (await GatewayCardAsync(token) is { } gateway) cards.Add(gateway);
         cards.AddRange(await DiskCardsAsync(token));
         var waiting = await appDirectory.WaitingByAppAsync(token);
         if (waiting.Count > 0)
@@ -191,6 +192,21 @@ public class HomeNeedsYouService(
             + (main ? " A server update needs 10 GiB free." : "");
         return new($"{HomeCardKeys.DiskLowPrefix}{disk.MountPoint}", HomeCardKeys.DiskLow, "warn",
             single ? "The disk is low" : main ? "The main disk is low" : "The Docker disk is low", detail, "Open server", "/server", false);
+    }
+
+    private async Task<HomeCard?> GatewayCardAsync(CancellationToken token)
+    {
+        var runners = await db.Runners.AsNoTracking().Where(runner => runner.DeletionRequestedAtUtc == null)
+            .Select(runner => new { runner.Id, runner.Name }).ToListAsync(token);
+        return GatewayCard(runners.Select(runner => (runner.Id, runner.Name)), DateTimeOffset.UtcNow);
+    }
+
+    internal static HomeCard? GatewayCard(IEnumerable<(Guid Id, string Name)> runners, DateTimeOffset now)
+    {
+        foreach (var (id, name) in runners)
+            if (RuntimeNotices.Get(id, now) is { } problem)
+                return new(HomeCardKeys.GatewayUpdate, HomeCardKeys.GatewayUpdate, "warn", $"The app gateway of {name} was not updated", problem, "Open server", "/server", false);
+        return null;
     }
 
     private async Task<HomeCard?> RunnerUpdatesAsync(CancellationToken token)

@@ -23,19 +23,27 @@ internal sealed class AppGatewayService(
     private static readonly TimeSpan JoinAgainAfter = TimeSpan.FromMinutes(1);
     private readonly HttpClient http = new(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(3) };
     private readonly SemaphoreSlim routes = new(1, 1);
-    private readonly HashSet<DeploymentRuntimeKey> joined = [];
-    private AppGatewayInstance? instance;
-    private GatewayFallback? runner;
+    private readonly HashSet<(string Gateway, DeploymentRuntimeKey App)> joined = [];
+    private volatile AppGatewayInstance[] serving = [];
+    private AppGatewayInstance? draining;
+    private DateTime drainingSince;
+    private DateTime replaceAfter;
+    private AppGatewaySetup? setup;
     private volatile string? currentUrl;
     private int failedChecks;
     private DateTime joinedSince;
     private string? lastProblem;
     private bool switchedOff;
-    private volatile bool reported = true;
+    private volatile bool reported;
+    private readonly TaskCompletionSource started = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     internal static string OnFile { get; set; } = "/app/config/app-gateway-on";
 
     internal TimeSpan SwitchTimeout { get; init; } = TimeSpan.FromSeconds(10);
+
+    internal TimeSpan DrainTime { get; init; } = TimeSpan.FromMinutes(10);
+
+    internal TimeSpan ReplaceAgainAfter { get; init; } = TimeSpan.FromMinutes(10);
 
     internal TimeSpan RouteChangeTime { get; init; } = TimeSpan.FromSeconds(5);
 
@@ -47,6 +55,8 @@ internal sealed class AppGatewayService(
 
     public string? CurrentUrl => currentUrl;
 
+    public string? Problem { get; private set; }
+
     public override async Task StartAsync(CancellationToken cancellationToken)
     {
         // Before the Runner connects: the first address the server hears must already be the gateway's.
@@ -54,10 +64,11 @@ internal sealed class AppGatewayService(
         {
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             limit.CancelAfter(SwitchTimeout);
-            if (On && await container.FindAsync(limit.Token) is { Running: true } found && await VersionAsync(found, limit.Token) > 0)
-                (instance, currentUrl) = (found, found.Url);
+            if (On && await FindServingAsync(limit.Token) is { Running: true } found && await VersionAsync(found, limit.Token) > 0)
+                (serving, currentUrl) = ([found], found.Url);
         }
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested) { Report(exception); }
+        started.TrySetResult();
         await base.StartAsync(cancellationToken);
     }
 
@@ -78,12 +89,17 @@ internal sealed class AppGatewayService(
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
     }
 
+    private async Task<AppGatewayInstance?> FindServingAsync(CancellationToken token)
+        => AppGatewayContainer.Name is not { } name ? null
+            : await container.FindAsync(name, token) ?? await container.FindAsync(AppGatewayContainer.NextName, token);
+
     internal async Task RunOnceAsync(bool check, CancellationToken token)
     {
+        started.TrySetResult();
         try
         {
             if (check) await CheckAsync(token);
-            else if (instance is not null && On) await SyncAsync(token);
+            else if (serving.Length > 0 && On) await SyncAsync(token);
         }
         catch (Exception exception) when (!token.IsCancellationRequested)
         {
@@ -101,33 +117,107 @@ internal sealed class AppGatewayService(
         }
         switchedOff = false;
         writer.CreateFolder();
-        var ensured = await container.EnsureAsync(token);
-        if (ensured?.Id != instance?.Id)
-        {
-            await routes.WaitAsync(token);
-            try { joined.Clear(); (instance, runner) = (ensured, null); }
-            finally { routes.Release(); }
-        }
-        if (ensured is null) return;
-        if (await SyncAsync(token) is { } version && await ReachesAsync(ensured, version, token))
+        setup ??= await container.SetupAsync(token);
+        if (setup is null) return;
+        var wantedImage = setup.ImageId ?? setup.Image;
+        if (await FindOrStartAsync(wantedImage, token) is not { } gateway) return;
+        if (serving is not [var known] || known != gateway) await ServeAsync(token, gateway);
+        await FinishDrainingAsync(token);
+        if (await SyncAsync(token) is { } version && await ReachesAsync(gateway, version, token))
         {
             (failedChecks, lastProblem) = (0, null);
-            await UseAsync(ensured.Url, token);
+            await UseAsync(gateway.Url, token);
         }
         else await CountFailureAsync(token);
+        if (gateway.Image == wantedImage) Problem = null;
+        else if (DateTime.UtcNow >= replaceAfter) await ReplaceAsync(gateway, token);
+    }
+
+    private async Task<AppGatewayInstance?> FindOrStartAsync(string wantedImage, CancellationToken token)
+    {
+        var name = AppGatewayContainer.RequireName();
+        var found = await container.FindAsync(name, token);
+        if (found is null && await container.FindAsync(AppGatewayContainer.NextName, token) is { } unfinished)
+            await container.RenameAsync(unfinished, name, token);
+        if (found is { Running: false } && found.Image != wantedImage) await container.RemoveAsync(name, token);
+        return await container.EnsureAsync(name, token);
+    }
+
+    private async Task ServeAsync(CancellationToken token, params AppGatewayInstance[] gateways)
+    {
+        await routes.WaitAsync(token);
+        try { serving = gateways; }
+        finally { routes.Release(); }
+    }
+
+    private async Task ReplaceAsync(AppGatewayInstance old, CancellationToken token)
+    {
+        // An interrupted replacement may have sent visitors to the unfinished gateway already.
+        if (!reported) return;
+        replaceAfter = DateTime.UtcNow + ReplaceAgainAfter;
+        var nextName = AppGatewayContainer.NextName;
+        try
+        {
+            if (await container.FindAsync(nextName, token) is { } unfinished && unfinished.Image != (setup!.ImageId ?? setup.Image))
+            {
+                await Task.Delay(RouteChangeTime, token);
+                await container.RemoveAsync(nextName, token);
+            }
+            if (await container.EnsureAsync(nextName, token) is not { } next) return;
+            await ServeAsync(token, old, next);
+            if (await SyncAsync(token) is not { } version || !await ReachesAsync(next, version, token))
+                throw new InvalidOperationException("The new app gateway does not answer.");
+            await UseAsync(next.Url, token);
+            if (!reported) throw new InvalidOperationException("The server did not accept the new app gateway's address.");
+            await Task.Delay(RouteChangeTime, token);
+            await container.RemoveAsync(AppGatewayContainer.PreviousName, token);
+            await container.RenameAsync(old, AppGatewayContainer.PreviousName, token);
+            await container.RenameAsync(next, AppGatewayContainer.RequireName(), token);
+            await ServeAsync(token, next with { Name = AppGatewayContainer.RequireName() });
+            Problem = null;
+            logger.LogInformation("The app gateway was replaced; the old one finishes its open connections.");
+        }
+        catch (Exception exception) when (!token.IsCancellationRequested)
+        {
+            Problem = "Apps keep working through the previous one. The Runner tries again every 10 minutes; its log says what went wrong.";
+            logger.LogWarning(exception, "The new app gateway did not start, so the old one keeps running. It is tried again in {Minutes} minutes.", ReplaceAgainAfter.TotalMinutes);
+            await RestoreAsync(old, token);
+        }
+    }
+
+    private async Task RestoreAsync(AppGatewayInstance old, CancellationToken token)
+    {
+        if (await container.FindAsync(AppGatewayContainer.RequireName(), token) is not { } current || current.Id != old.Id) return;
+        await UseAsync(old.Url, token);
+        await ServeAsync(token, old);
+        if (!reported) return;
+        await Task.Delay(RouteChangeTime, token);
+        await container.RemoveAsync(AppGatewayContainer.NextName, token);
+    }
+
+    private async Task FinishDrainingAsync(CancellationToken token)
+    {
+        var found = await container.FindAsync(AppGatewayContainer.PreviousName, token);
+        if (found?.Id != draining?.Id) (draining, drainingSince) = (found, DateTime.UtcNow);
+        if (draining is null || DateTime.UtcNow - drainingSince < DrainTime) return;
+        await container.RemoveAsync(AppGatewayContainer.PreviousName, token);
+        draining = null;
     }
 
     private async Task SwitchOffAsync(CancellationToken token)
     {
         if (switchedOff || AppGatewayContainer.Name is null || AppNetworkService.SelfContainer is null && isEnabled is null) return;
-        await UseAsync(null, token);
-        if (!reported) return;
-        if (await container.FindAsync(token) is not null)
+        var found = new List<string>();
+        foreach (var name in AppGatewayContainer.AllNames)
+            if (await container.FindAsync(name, token) is not null) found.Add(name);
+        if (currentUrl is not null || found.Count > 0)
         {
-            await Task.Delay(RouteChangeTime, token);
-            await container.RemoveAsync(token);
+            await UseAsync(null, token);
+            if (!reported) return;
         }
-        (instance, switchedOff) = (null, true);
+        if (found.Count > 0) await Task.Delay(RouteChangeTime, token);
+        foreach (var name in found) await container.RemoveAsync(name, token);
+        (serving, draining, switchedOff, Problem) = ([], null, true, null);
     }
 
     private async Task CountFailureAsync(CancellationToken token)
@@ -148,37 +238,45 @@ internal sealed class AppGatewayService(
         await routes.WaitAsync(token);
         try
         {
-            runner ??= await container.RunnerAddressAsync(token);
-            var wanted = writer.Current(runner);
+            setup ??= await container.SetupAsync(token);
+            var wanted = writer.Current(setup?.Runner);
             if (DateTime.UtcNow - joinedSince > JoinAgainAfter) { joined.Clear(); joinedSince = DateTime.UtcNow; }
-            joined.IntersectWith(wanted.Routes.Select(route => new DeploymentRuntimeKey(route.AppId, route.TargetId)));
+            joined.RemoveWhere(entry => !wanted.Routes.Any(route => route.AppId == entry.App.AppId && route.TargetId == entry.App.DeploymentTargetId));
             var reachable = new List<GatewayRoute>();
             foreach (var route in wanted.Routes)
-            {
-                var key = new DeploymentRuntimeKey(route.AppId, route.TargetId);
-                if (!joined.Contains(key))
-                {
-                    try { await appNetworks.JoinAsync(route.AppId, route.TargetId, AppGatewayContainer.Name!, token); }
-                    catch (Exception exception) when (exception is InvalidOperationException or JsonException)
-                    {
-                        Report(exception);
-                        continue;
-                    }
-                    joined.Add(key);
-                }
-                reachable.Add(route);
-            }
+                if (await JoinAsync(route, token)) reachable.Add(route);
             return writer.Write(wanted with { Routes = reachable });
         }
         finally { routes.Release(); }
     }
 
+    private async Task<bool> JoinAsync(GatewayRoute route, CancellationToken token)
+    {
+        foreach (var gateway in serving)
+        {
+            var key = (gateway.Id, new DeploymentRuntimeKey(route.AppId, route.TargetId));
+            if (joined.Contains(key)) continue;
+            try { await appNetworks.JoinAsync(route.AppId, route.TargetId, gateway.Id, token); }
+            catch (Exception exception) when (exception is InvalidOperationException or JsonException)
+            {
+                Report(exception);
+                return false;
+            }
+            joined.Add(key);
+        }
+        return true;
+    }
+
     public async Task WaitUntilSwitchedAsync(CancellationToken token)
     {
-        if (currentUrl is null || instance is not { } used) return;
+        if (!On && currentUrl is null) return;
+        try { await started.Task.WaitAsync(SwitchTimeout, token); }
+        catch (TimeoutException) { return; }
+        if (currentUrl is null || serving is not { Length: > 0 }) return;
         try
         {
-            if (await SyncAsync(token) is { } version && await ReachesAsync(used, version, token)) return;
+            if (await SyncAsync(token) is { } version
+                && (await Task.WhenAll(serving.Select(gateway => ReachesAsync(gateway, version, token)))).All(reached => reached)) return;
         }
         catch (Exception exception) when (!token.IsCancellationRequested) { Report(exception); }
         logger.LogWarning("The app gateway did not take the new routes in time; the Runner carries the app traffic until it does.");
@@ -201,7 +299,7 @@ internal sealed class AppGatewayService(
     {
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, $"{gateway.Url}/gateway-routes");
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"{gateway.CheckUrl}/gateway-routes");
             request.Headers.Add(RunnerGatewayAccess.SecretHeader, RunnerGatewayAccess.Secret);
             using var response = await http.SendAsync(request, token);
             if (!response.IsSuccessStatusCode) return -1;

@@ -654,6 +654,30 @@ public sealed class RunnerRuntimeContainerManagerTests
     }
 
     [Test]
+    public async Task AfterAnInterruptedDeployTheOldContainerIsRemovedOnlyAfterVisitorsReachTheNewOne()
+    {
+        var fake = new FakeContainerRuntime();
+        var workspace = new RunnerWorkspaceService();
+        var registry = new RunnerRuntimeRegistry();
+        var (appId, targetId) = (Guid.NewGuid(), Guid.NewGuid());
+        fake.AddRunning("current", appId, targetId, 19023);
+        fake.AddRunning("candidate", appId, targetId, 19024);
+        var metadata = OciMetadata(appId, targetId, "current", 19023, RuntimeReadinessState.Starting);
+        metadata.Candidate = OciMetadata(appId, targetId, "candidate", 19024, RuntimeReadinessState.Ready);
+        await WriteMetadataAsync(workspace, metadata);
+        var seen = new List<(int Port, int Stopped)>();
+        var gateway = new RecordingRouteSwitch(() => seen.Add((registry.Snapshot().Single().Port, fake.StoppedContainers.Count)));
+
+        var manager = new RunnerRuntimeContainerManager(workspace, registry, fake, NullLogger<RunnerRuntimeContainerManager>.Instance, routeSwitch: () => gateway);
+        await manager.StartAsync(CancellationToken.None);
+
+        Assert.That(seen, Is.EqualTo(new[] { (19024, 0) }));
+        Assert.That(fake.StoppedContainers, Is.EqualTo(new[] { "current" }));
+        Assert.That((await ReadMetadataAsync(workspace, appId, targetId)).ContainerId, Is.EqualTo("candidate"));
+        await manager.StopAsync(appId, targetId);
+    }
+
+    [Test]
     public async Task ReadyCandidateRecoveryDoesNotRemovePreviousContainerWithMismatchedLabels()
     {
         var fake = new FakeContainerRuntime();
