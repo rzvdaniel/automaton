@@ -308,7 +308,7 @@ def reviewed_certs_mount(volume):
 def comparable(name, service):
     if not isinstance(service, dict):
         return service
-    service = {key: value for key, value in service.items() if key != 'image'}  # images are checked against the release manifest above
+    service = {key: value for key, value in service.items() if key != 'image'}
     if name != 'traefik':
         return service
     environment = dict(service.get('environment') or {})

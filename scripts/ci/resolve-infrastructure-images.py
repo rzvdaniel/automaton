@@ -1,8 +1,4 @@
 #!/usr/bin/env python3
-"""Pick the newest patch of each infrastructure image inside its allowed line (#2156).
-
-Writes the *_IMAGE lines for release.env and a Markdown list of what changed and which services restart.
-"""
 import argparse
 import datetime
 import json
