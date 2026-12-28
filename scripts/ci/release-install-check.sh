@@ -1370,7 +1370,7 @@ probe_start() { # probe_start PHASE: asks the public app, Studio and the API eve
     local app_url
     app_url=$(remote 'cat /root/ci-app-url 2>/dev/null' || true)
     local targets=("studio=https://studio.$domain/" "api=https://api.$domain/health")
-    [[ -z "$app_url" ]] || targets+=("public app=$app_url")
+    [[ -z "$app_url" ]] || targets+=("public-app=$app_url")
     python3 "$(dirname "${BASH_SOURCE[0]}")/availability-probe.py" probe --out "$probe_file" "${targets[@]}" &
     probe_pid=$!
     probe_phase="$1"
