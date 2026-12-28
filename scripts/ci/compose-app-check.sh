@@ -13,7 +13,7 @@ web() { docker ps -q --filter label=com.docker.compose.service=web | head -n1; }
 images() { docker ps --filter label=com.docker.compose.service --format '{{.Image}}' | sort | xargs; }
 code() { local pid; pid=$(docker inspect -f '{{.State.Pid}}' "$1"); sudo nsenter -t "$pid" -n curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/ || true; }
 opens() { for _ in $(seq 1 36); do local c; c=$(web); [[ -n "$c" && "$(code "$c")" == 200 ]] && return 0; sleep 5; done; fail "$1: the app does not open"; }
-pinned() { ! docker logs "$runner_name" 2>&1 | grep -q 'Could not read the images' || fail "$1: the Runner could not read the images of the running app"; }
+pinned() { local logs; logs="$(docker logs "$runner_name" 2>&1)" || fail "$1: the Runner's log could not be read"; [[ "$logs" != *'Could not read the images'* ]] || fail "$1: the Runner could not read the images of the running app"; }
 closed() { for _ in $(seq 1 36); do [[ -z "$(web)" ]] && return 0; sleep 5; done; fail "$1: the app still runs"; }
 fail() {
     echo "FAIL: $*" >&2
