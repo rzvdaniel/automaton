@@ -94,7 +94,9 @@ mkdir -p "/opt/automaton/self-hosted-runners/$rid"; printf '{"RunnerId":"%s"}' "
 docker network create --label "com.automaton.machine-runner-id=$guid" automaton-app-mine >/dev/null
 docker network create --label com.automaton.machine-runner-id=99999999-2222-3333-4444-555555555555 automaton-app-other >/dev/null
 docker run -d --name "automaton-self-hosted-${rid:3:12}" --network automaton-app-mine -e AUTOMATON_SERVER_URL=https://api.e.test -e "AUTOMATON_RUNNER_INSTALLATION_ID=$rid" busybox:1.37 sleep 3600 >/dev/null
+docker run -d --name "automaton-gateway-${rid:3}" --network automaton-app-mine --label "automaton.machine-runner-id=$guid" busybox:1.37 sleep 3600 >/dev/null
 t un --install-dir /srv/e --config-dir /srv/ecfg
+no docker inspect "automaton-gateway-${rid:3}"
 no docker network inspect automaton-app-mine; t docker network inspect automaton-app-other
 [[ $fail -eq 0 ]] && echo ok; exit $fail
 INNER

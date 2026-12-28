@@ -8,19 +8,31 @@ namespace Automaton.Runner.Console;
 
 internal static class RunnerRuntimeServicesRegistration
 {
+    private static AppGatewayService CreateAppGateway(IServiceProvider provider)
+    {
+        var docker = provider.GetRequiredService<InfrastructureCommandService>();
+        var logger = provider.GetRequiredService<ILogger<AppGatewayService>>();
+        var file = Path.Combine(provider.GetRequiredService<RunnerWorkspaceService>().RunnerRoot, "gateway", AppGatewayContainer.RouteFileName);
+        return new AppGatewayService(
+            new AppGatewayContainer(docker.ExecuteTypedDockerAsync),
+            new GatewayRouteWriter(file, provider.GetRequiredService<RunnerRuntimeRegistry>(), provider.GetRequiredService<RunnerRuntimeContainerManager>().IsRecoveryPending, logger),
+            new AppNetworkService(docker.ExecuteTypedDockerAsync, runnerContainer: AppNetworkService.SelfContainer),
+            token => provider.GetRequiredService<HubService>().ReportRuntimeGatewayAsync(token), logger);
+    }
+
     public static void Add(IServiceCollection services)
     {
         services.AddSingleton<RunnerRuntimeRegistry>();
         services.AddSingleton<IApplicationContainerRuntime>(RunnerApplicationContainerRuntimeFactory.Create);
         services.AddSingleton<IRunnerApplicationBuildExecutor, RunnerApplicationBuildExecutor>();
         services.AddSingleton<IRuntimeSecretSource, RunnerRuntimeSecretSource>();
-        services.AddSingleton<RunnerRuntimeContainerManager>();
+        services.AddSingleton(provider => ActivatorUtilities.CreateInstance<RunnerRuntimeContainerManager>(provider,
+            (Func<IAppRouteSwitch?>)provider.GetService<AppGatewayService>));
         services.AddSingleton<IAppRuntimeProcessManager>(provider => provider.GetRequiredService<RunnerRuntimeContainerManager>());
         services.AddSingleton<IRuntimePortRefresher>(provider => provider.GetRequiredService<RunnerRuntimeContainerManager>());
         services.AddHostedService<RunnerRuntimeContainerHostedService>();
-        if (GatewayRouteFile.ConfiguredPath is { } routeFile)
-            services.AddHostedService(provider => new GatewayRouteWriter(routeFile, provider.GetRequiredService<RunnerRuntimeRegistry>(),
-                provider.GetRequiredService<RunnerRuntimeContainerManager>().IsRecoveryPending, provider.GetRequiredService<ILogger<GatewayRouteWriter>>()));
+        services.AddSingleton(CreateAppGateway);
+        services.AddHostedService(provider => provider.GetRequiredService<AppGatewayService>());
         services.AddSingleton<RunnerRuntimeProcessManager>();
         services.AddSingleton<HubService>();
         services.AddSingleton<IRuntimeTunnelReconnectRequester>(provider => provider.GetRequiredService<HubService>());

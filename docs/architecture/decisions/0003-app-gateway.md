@@ -34,13 +34,14 @@ flowchart LR
 | App update | The Runner stops the old container only after the gateway reports the new route version. | Without this wait, requests would still go to a container that is gone. | A fixed waiting time. |
 | Gateway update | Side by side, at each Runner upgrade: the new Runner starts a second gateway on another port, connects it to all app networks, checks it, reports its address to the API, waits until Traefik uses it, then lets the old one finish its open connections for up to 10 minutes and removes it. | No gap, and the gateway always has the newest security fixes. | Replacing it only when its code changed: one more version to keep right. |
 | When it fails | If the new gateway does not start or answer, the old one stays and Home shows it. If there is none yet, the Runner carries the traffic as today. | An upgrade must never take apps away. | Stopping the upgrade. |
-| Other machines | At first the Runner's tunnel sends to the gateway, so a Runner upgrade there still interrupts apps. Step 6 moves the tunnel for app traffic into the gateway. | The machine only makes outgoing connections, as today. | A public entry on each machine: it would need an address, open ports and certificates (owner's decision, 28 December 2026). |
+| Apps the gateway does not know | It sends them to the Runner's own gateway, with the secret. | An app without a network of its own has a host port, which can later belong to another app, so it is not in the route file. | Leaving them unavailable. |
+| Other machines | The Runner's tunnel keeps using the Runner's own gateway, so a Runner upgrade there still interrupts apps. Step 6 moves the tunnel for app traffic into the gateway. | The machine only makes outgoing connections, as today. | A public entry on each machine: it would need an address, open ports and certificates (owner's decision, 28 December 2026). |
 
 ## Rules
 
 - Adding a machine stays one command. It needs no public address, open port, domain or certificate, and works behind a firewall. The Runner starts the gateway by itself; nobody installs or configures it.
 - The secret, cookie and header rules of `RunnerGatewayAccess` and `RunnerRuntimeGatewayProxy` move unchanged, with their tests, except for the loopback rule below. An app never receives the secret.
-- The secret is sent by the proxy, by the API's gateway check, by the log senders of the server and the Runner, and, new, by the Runner's tunnel. Today the tunnel is let in without it because it comes over loopback. The gateway container has no such exception. A Runner without a secret starts no gateway and carries the traffic itself.
+- The secret is sent by the proxy, by the API's gateway check, by the log senders of the server and the Runner, and, new, by the gateway when it sends a request on to the Runner. The Runner's tunnel is let in without it by the Runner's own gateway, because it comes over loopback. The gateway container has no such exception. A Runner without a secret starts no gateway and carries the traffic itself.
 - One app cannot reach another through the gateway: a request without the secret is refused, whatever network it comes from. The log route keeps its own check.
 - The gateway joins an app's network before the route is written and leaves it after the route is gone.
 - The route file holds no secret.

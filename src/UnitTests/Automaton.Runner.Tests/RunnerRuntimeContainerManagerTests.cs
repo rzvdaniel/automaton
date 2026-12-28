@@ -54,6 +54,36 @@ public sealed class RunnerRuntimeContainerManagerTests
     }
 
     [Test]
+    public async Task TheOldContainerIsRemovedOnlyAfterVisitorsReachTheNewOne()
+    {
+        var fake = new FakeContainerRuntime();
+        var registry = new RunnerRuntimeRegistry();
+        var (appId, targetId) = (Guid.NewGuid(), Guid.NewGuid());
+        var seen = new List<(int Port, int Stopped)>();
+        var gateway = new RecordingRouteSwitch(() => seen.Add((registry.Snapshot().Single().Port, fake.StoppedContainers.Count)));
+        var manager = new RunnerRuntimeContainerManager(new RunnerWorkspaceService(), registry, fake,
+            NullLogger<RunnerRuntimeContainerManager>.Instance, routeSwitch: () => gateway);
+        await manager.StartAsync(CancellationToken.None);
+        await manager.ApplyAsync(appId, targetId, Contract(19021));
+        var firstPort = registry.Snapshot().Single().Port;
+        seen.Clear();
+        await manager.ApplyAsync(appId, targetId, Contract(19021));
+        Assert.That(seen, Is.EqualTo(new[] { (registry.Snapshot().Single().Port, 0) }), "the new route is known and the old container still runs");
+        Assert.That(seen[0].Port, Is.Not.EqualTo(firstPort));
+        Assert.That(fake.StoppedContainers, Is.EqualTo(new[] { "container-1" }));
+        await manager.StopAsync(CancellationToken.None);
+    }
+
+    private sealed class RecordingRouteSwitch(Action onWait) : IAppRouteSwitch
+    {
+        public Task WaitUntilSwitchedAsync(CancellationToken token)
+        {
+            onWait();
+            return Task.CompletedTask;
+        }
+    }
+
+    [Test]
     public async Task RestartReplacesTheRunningContainerWithOneThatLoadsCurrentSecrets()
     {
         var fake = new FakeContainerRuntime();

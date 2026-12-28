@@ -341,12 +341,24 @@ public class HubService : IRuntimeTunnelReconnectRequester
 
     // Tells the server where its proxy can reach this Runner's gateway directly (#1181). A server that does not know
     // the method, or cannot reach the address, keeps using the tunnel, so a failure here is not a connection failure.
-    private async Task ReportRuntimeGatewayAsync(HubConnection hub, CancellationToken cancellationToken)
+    private async Task<bool> ReportRuntimeGatewayAsync(HubConnection hub, CancellationToken cancellationToken)
     {
-        if (RunnerGatewayAccess.Published() is not { } gateway) return;
-        try { await hub.InvokeAsync("ReportRuntimeGateway", gateway.Url, gateway.Secret, cancellationToken); }
-        catch (Exception ex) { logger.Debug(ex, "The server did not accept the runtime gateway report"); }
+        if (RunnerGatewayAccess.Published() is not { } gateway) return false;
+        var url = serviceProvider.GetService<AppGatewayService>()?.CurrentUrl ?? gateway.Url;
+        try
+        {
+            await hub.InvokeAsync("ReportRuntimeGateway", url, gateway.Secret, cancellationToken);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            logger.Debug(ex, "The server did not accept the runtime gateway report");
+            return false;
+        }
     }
+
+    internal Task<bool> ReportRuntimeGatewayAsync(CancellationToken cancellationToken)
+        => connection is { State: HubConnectionState.Connected } current ? ReportRuntimeGatewayAsync(current, cancellationToken) : Task.FromResult(false);
 
     public async Task DisconnectAsync()
     {
