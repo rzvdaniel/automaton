@@ -1421,6 +1421,8 @@ REMOTE
     step "Upgrade $first to $VERSION"
     wait_install_lock
     probe_start "server update"
+    traefik_state='c=$(docker ps -q --filter label=com.docker.compose.service=traefik | head -n1); printf "%s %s %s" "$(docker inspect -f "{{.State.StartedAt}}" "$c")" "$(sha256sum /etc/automaton/traefik.yml 2>/dev/null | cut -d" " -f1)" "$(docker inspect -f "{{.Image}}" "$c")"'
+    traefik_before=$(remote "$traefik_state" 2>/dev/null || true)
     if $use_bundle; then
         scp "${ssh_opts[@]}" "$BUNDLE_ARCHIVE" "root@$ip:/root/automaton-server.tar.gz" >/dev/null
         scp "${ssh_opts[@]}" "$BUNDLE_CHECKSUM" "root@$ip:/root/automaton-server.tar.gz.sha256" >/dev/null
@@ -1439,9 +1441,18 @@ automaton server update --version $VERSION --wait --timeout 1800
 REMOTE
     fi
     wait_healthy
+    traefik_after=$(remote "$traefik_state" 2>/dev/null || true)
+    # Compose recreates Traefik by itself when its image changes, so only an unchanged config hash and image count.
+    read -r tb_start tb_yml tb_image <<<"$traefik_before"
+    read -r ta_start ta_yml ta_image <<<"$traefik_after"
+    if [[ -n "$tb_start" && "$tb_yml" == "$ta_yml" && "$tb_image" == "$ta_image" && "$tb_start" != "$ta_start" ]]; then
+        fail "Upgrade to $VERSION restarted Traefik although traefik.yml did not change (#2156)"
+    fi
+    summary "- Upgrade to $VERSION: Traefik start time checked against its config (#2156)"
     probe_stop
 
     step 'Verify backup settings survived the upgrade'
+
     remote "bash -s" <<'REMOTE' || { on_failure; fail 'Backup settings check: the upgrade reset the number of backups or the nightly time'; }
 set -euo pipefail
 grep -qx 'keep=14' /etc/automaton/backup-settings

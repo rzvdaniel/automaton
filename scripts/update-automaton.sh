@@ -472,8 +472,9 @@ printf '%s\n' "$broker_output" | grep -v '^RESULT=' || true
 old_runner_image=$(grep -m1 '^RUNNER_IMAGE=' "$install_dir/release.env" | cut -d= -f2-)
 new_runner_image=$(grep -m1 '^RUNNER_IMAGE=' "$bundle/release.env" | cut -d= -f2-)
 recreate=()
-[[ "$restart_traefik" == true || "$broker_output" == *'RESULT=changed'* ]] && restart_traefik=true
-[[ "$restart_traefik" != true ]] || recreate=(--force-recreate)  # API reads the settings file only at startup.
+traefik_recreate=()
+[[ "$restart_traefik" != true ]] || traefik_recreate=(--force-recreate)  # Traefik reads traefik.yml only at start.
+[[ "$restart_traefik" == true || "$broker_output" == *'RESULT=changed'* ]] && recreate=(--force-recreate)  # API reads the settings file only at startup.
 if [[ "$old_runner_image" != "$new_runner_image" ]]; then
     [[ -f "$bundle/configure.py" ]] || { echo 'The release bundle is incomplete: configure.py is missing.' >&2; exit 1; }
     # Only new Runner installations use this image; running Runners are not changed.
@@ -513,7 +514,7 @@ rollback() {
     fi
     if { (( ${#changed_data_services[@]} == 0 )) || "${old_compose[@]}" up -d --no-deps --wait --wait-timeout 600 --force-recreate "${changed_data_services[@]}" >&2; } \
         && "${old_compose[@]}" up -d --wait --wait-timeout 600 --force-recreate "${old_application_services[@]}" >&2 \
-        && "${old_compose[@]}" up -d --no-deps "${recreate[@]}" traefik >&2 && public_checks_pass; then
+        && "${old_compose[@]}" up -d --no-deps "${traefik_recreate[@]}" traefik >&2 && public_checks_pass; then
         echo "Rolled back: the server answers on ${current_version:-the previous release}. Database restored: $restored. Recovery backup: $backup" >&2
     else
         echo "Rollback did not restore a healthy server. Recovery backup: $backup. Assess the services before retrying." >&2
@@ -534,7 +535,7 @@ fi
 echo 'Checking that the new release answers.'
 # Recreate, not restart, so a newly added mount such as the certs folder (#1814) takes effect; an unchanged Traefik is left alone.
 echo 'Updating Traefik.'
-"${new_compose[@]}" up -d --no-deps --wait --wait-timeout 120 "${recreate[@]}" traefik || rollback 'Traefik did not start'
+"${new_compose[@]}" up -d --no-deps --wait --wait-timeout 120 "${traefik_recreate[@]}" traefik || rollback 'Traefik did not start'
 if ! public_checks_pass; then
     rollback 'public route validation failed'
 fi
