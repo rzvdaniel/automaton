@@ -9,9 +9,19 @@ using NUnit.Framework;
 
 namespace Automaton.Runner.Console.Tests;
 
-[TestFixture]
-public sealed class RunnerRuntimeGatewayServiceTests
+[TestFixture(false)]
+[TestFixture(true)]
+public sealed class RunnerRuntimeGatewayServiceTests(bool byRouteFile)
 {
+    private Action syncRoutes = () => { };
+
+    private HttpClient NewClient(HttpMessageHandler? handler = null)
+    {
+        var client = new HttpClient(handler ?? new HttpClientHandler());
+        if (byRouteFile) client.DefaultRequestHeaders.Add(RunnerGatewayAccess.SecretHeader, RunnerGatewayAccess.Secret);
+        return client;
+    }
+
     [Test]
     public async Task Gateway_ForwardsArbitraryMethodAndPreservesPathAndQuery()
     {
@@ -20,7 +30,7 @@ public sealed class RunnerRuntimeGatewayServiceTests
         var handler = new CapturingHandler();
         await using var gateway = await StartGatewayAsync(appId, targetId, handler);
 
-        using var client = new HttpClient();
+        using var client = NewClient();
         using var request = new HttpRequestMessage(
             new HttpMethod("PURGE"),
             gateway.GetUri($"/orders/42?expand=items%2Fsummary"))
@@ -46,7 +56,7 @@ public sealed class RunnerRuntimeGatewayServiceTests
         var handler = new CapturingHandler();
         await using var gateway = await StartGatewayAsync(appId, targetId, handler, "172.30.0.1", "automaton-app-x");
 
-        using var client = new HttpClient();
+        using var client = NewClient();
         using var response = await client.GetAsync(gateway.GetUri("/health"));
 
         Assert.That(handler.Request?.RequestUri?.Host, Is.EqualTo("automaton-app-x"));
@@ -66,6 +76,7 @@ public sealed class RunnerRuntimeGatewayServiceTests
         try
         {
             RunnerLogRoute.Choose(appId, targetId);
+            syncRoutes();
             var path = $"/logs/{appId:D}/targets/{targetId:D}{RunnerLogRoute.RuntimePath}";
             using var client = new HttpClient();
 
@@ -90,6 +101,7 @@ public sealed class RunnerRuntimeGatewayServiceTests
             Assert.That(await Send(HttpMethod.Get, path, GatewaySecret), Is.EqualTo(HttpStatusCode.MethodNotAllowed), "reading");
             Assert.That(handler.Request, Is.Null, "nothing refused reached the app");
             RunnerLogRoute.Clear();
+            syncRoutes();
             Assert.That(await Send(HttpMethod.Post, path, GatewaySecret), Is.EqualTo(HttpStatusCode.NotFound), "no logs app chosen");
         }
         finally
@@ -99,7 +111,7 @@ public sealed class RunnerRuntimeGatewayServiceTests
         }
     }
 
-    private const string AppServer = """
+    internal const string AppServer = """
         import base64,hashlib,http.server,os
         class H(http.server.BaseHTTPRequestHandler):
             protocol_version='HTTP/1.1'
@@ -136,9 +148,10 @@ public sealed class RunnerRuntimeGatewayServiceTests
                 var address = addresses[i].Split(' ')[0];
                 await WaitForPortAsync(address, 8080);
                 await using var gateway = await StartGatewayAsync(apps[i].Id, target, new SocketsHttpHandler(), appHost: address, appPort: 8080);
-                using var client = new HttpClient();
+                using var client = NewClient();
                 Assert.That(await client.GetStringAsync(gateway.GetUri("/")), Is.EqualTo(apps[i].Name));
                 using var socket = new ClientWebSocket();
+                if (byRouteFile) socket.Options.SetRequestHeader(RunnerGatewayAccess.SecretHeader, RunnerGatewayAccess.Secret);
                 await socket.ConnectAsync(new UriBuilder(gateway.GetUri("/live")) { Scheme = "ws" }.Uri, default);
                 var buffer = new byte[256];
                 var frame = await socket.ReceiveAsync(buffer, default);
@@ -180,7 +193,7 @@ public sealed class RunnerRuntimeGatewayServiceTests
         var handler = new CapturingHandler();
         await using var gateway = await StartGatewayAsync(appId, targetId, handler, "172.30.0.1");
 
-        using var client = new HttpClient();
+        using var client = NewClient();
         using var response = await client.GetAsync(gateway.GetUri("/health"));
 
         Assert.That(handler.Request?.RequestUri?.Host, Is.EqualTo("172.30.0.1"));
@@ -194,7 +207,7 @@ public sealed class RunnerRuntimeGatewayServiceTests
         var handler = new CapturingHandler();
         await using var gateway = await StartGatewayAsync(appId, targetId, handler);
 
-        using var client = new HttpClient();
+        using var client = NewClient();
         using var request = new HttpRequestMessage(
             HttpMethod.Post,
             gateway.GetUri("/stream"))
@@ -225,7 +238,7 @@ public sealed class RunnerRuntimeGatewayServiceTests
         };
         await using var gateway = await StartGatewayAsync(appId, targetId, handler);
 
-        using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
+        using var client = NewClient(new HttpClientHandler { AllowAutoRedirect = false });
         using var response = await client.GetAsync(gateway.GetUri("/start"));
         var body = await response.Content.ReadAsStringAsync();
 
@@ -257,6 +270,10 @@ public sealed class RunnerRuntimeGatewayServiceTests
             withSecret.Headers.TryAddWithoutValidation(RunnerGatewayAccess.SecretHeader, secret);
             using var accepted = await client.SendAsync(withSecret);
             Assert.That(accepted.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+
+            using var overLoopback = await client.GetAsync(gateway.GetUri("/page"));
+            Assert.That(overLoopback.StatusCode, Is.EqualTo(byRouteFile ? HttpStatusCode.Forbidden : HttpStatusCode.OK), "only the Runner's own tunnel needs no secret");
+            handler.Reset();
 
             using var request = new HttpRequestMessage(HttpMethod.Get, gateway.GetUri("/page"));
             request.Headers.TryAddWithoutValidation(RunnerGatewayAccess.SecretHeader, secret);
@@ -291,7 +308,7 @@ public sealed class RunnerRuntimeGatewayServiceTests
         };
         await using var gateway = await StartGatewayAsync(appId, targetId, handler);
 
-        using var client = new HttpClient();
+        using var client = NewClient();
         using var request = new HttpRequestMessage(HttpMethod.Get, gateway.GetUri("/headers"));
         request.Headers.TryAddWithoutValidation("Connection", "X-Request-Hop");
         request.Headers.TryAddWithoutValidation("X-Request-Hop", "drop");
@@ -324,7 +341,7 @@ public sealed class RunnerRuntimeGatewayServiceTests
         var handler = new CapturingHandler();
         await using var gateway = await StartGatewayAsync(appId, targetId, handler);
 
-        using var client = new HttpClient();
+        using var client = NewClient();
         using var request = new HttpRequestMessage(HttpMethod.Get, gateway.GetUri("/cookies"));
         request.Headers.TryAddWithoutValidation("Cookie", incomingCookie);
         using var response = await client.SendAsync(request);
@@ -336,7 +353,7 @@ public sealed class RunnerRuntimeGatewayServiceTests
             : null, Is.EqualTo(expectedCookie));
     }
 
-    private static async Task<GatewayHarness> StartGatewayAsync(
+    private async Task<GatewayHarness> StartGatewayAsync(
         Guid appId,
         Guid targetId,
         HttpMessageHandler handler,
@@ -346,10 +363,6 @@ public sealed class RunnerRuntimeGatewayServiceTests
     {
         var registry = new RunnerRuntimeRegistry();
         registry.Register(appId, targetId, appPort, appHost);
-        var gateway = new RunnerRuntimeGatewayService(
-            registry,
-            new HttpClient(handler),
-            NullLogger<RunnerRuntimeGatewayService>.Instance);
         var previousPort = Environment.GetEnvironmentVariable("AUTOMATON_RUNTIME_HTTP_PORT");
         var previousRuntimeHostAddress = Environment.GetEnvironmentVariable(
             RunnerRuntimeEndpointConfiguration.HostAddressEnvironmentVariable);
@@ -359,10 +372,26 @@ public sealed class RunnerRuntimeGatewayServiceTests
             RunnerRuntimeEndpointConfiguration.HostAddressEnvironmentVariable,
             runtimeHostAddress);
 
+        var previousSecret = Environment.GetEnvironmentVariable(RunnerGatewayAccess.SecretEnvironmentVariable);
+        var folder = Directory.CreateTempSubdirectory("gateway-routes-");
+        GatewayRouteLoader? routes = null;
+        if (byRouteFile)
+        {
+            if (previousSecret is null) Environment.SetEnvironmentVariable(RunnerGatewayAccess.SecretEnvironmentVariable, "gateway-secret-of-the-harness");
+            var file = Path.Combine(folder.FullName, "routes.json");
+            var writer = new GatewayRouteWriter(file, registry, (_, _) => false, NullLogger.Instance);
+            Assert.That(writer.Sync(), Is.Not.Null);
+            syncRoutes = () => { writer.Sync(); routes!.Load(); };
+            registry = new RunnerRuntimeRegistry();
+            routes = new GatewayRouteLoader(file, registry, NullLogger<GatewayRouteLoader>.Instance);
+            routes.Load();
+        }
+        var gateway = new RunnerRuntimeGatewayService(registry, new HttpClient(handler), NullLogger<RunnerRuntimeGatewayService>.Instance, routes: routes);
+
         try
         {
             await gateway.StartAsync(CancellationToken.None);
-            return new GatewayHarness(gateway, previousPort, previousRuntimeHostAddress, port, appId, targetId);
+            return new GatewayHarness(gateway, previousPort, previousRuntimeHostAddress, previousSecret, folder, port, appId, targetId);
         }
         catch
         {
@@ -386,6 +415,8 @@ public sealed class RunnerRuntimeGatewayServiceTests
         RunnerRuntimeGatewayService gateway,
         string? previousPort,
         string? previousRuntimeHostAddress,
+        string? previousSecret,
+        DirectoryInfo folder,
         int port,
         Guid appId,
         Guid targetId) : IAsyncDisposable
@@ -398,6 +429,8 @@ public sealed class RunnerRuntimeGatewayServiceTests
         public async ValueTask DisposeAsync()
         {
             await gateway.StopAsync(CancellationToken.None);
+            folder.Delete(recursive: true);
+            Environment.SetEnvironmentVariable(RunnerGatewayAccess.SecretEnvironmentVariable, previousSecret);
             Environment.SetEnvironmentVariable("AUTOMATON_RUNTIME_HTTP_PORT", previousPort);
             Environment.SetEnvironmentVariable(
                 RunnerRuntimeEndpointConfiguration.HostAddressEnvironmentVariable,

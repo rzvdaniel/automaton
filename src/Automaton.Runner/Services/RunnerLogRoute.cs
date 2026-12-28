@@ -10,11 +10,11 @@ internal static class RunnerLogRoute
 {
     public const string RuntimePath = "/insert/opentelemetry/v1/logs";
 
-    private sealed record Chosen(Guid AppId, Guid TargetId);
+    private static GatewayLogRoute? chosen;
 
-    private static Chosen? chosen;
+    public static GatewayLogRoute? Current => Volatile.Read(ref chosen);
 
-    public static void Choose(Guid appId, Guid targetId) => Volatile.Write(ref chosen, new Chosen(appId, targetId));
+    public static void Choose(Guid appId, Guid targetId) => Volatile.Write(ref chosen, new GatewayLogRoute(appId, targetId));
 
     public static void Clear() => Volatile.Write(ref chosen, null);
 
@@ -32,6 +32,6 @@ internal static class RunnerLogRoute
             || context.Request.QueryString.HasValue)
             return StatusCodes.Status404NotFound;
         if (!HttpMethods.IsPost(context.Request.Method)) return StatusCodes.Status405MethodNotAllowed;
-        return Volatile.Read(ref chosen) is { } route && route.AppId == appId && route.TargetId == targetId ? 0 : StatusCodes.Status404NotFound;
+        return Current is { } route && route.AppId == appId && route.TargetId == targetId ? 0 : StatusCodes.Status404NotFound;
     }
 }

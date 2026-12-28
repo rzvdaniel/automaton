@@ -49,6 +49,7 @@ public class Program
                 CreateStatusCommand(),
                 CreateServerCommand(),
                 CreateServiceCommand(),
+                GatewayCommand.Create(),
                 CreateCleanupCommand()
             };
 

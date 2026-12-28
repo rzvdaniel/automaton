@@ -11,16 +11,19 @@ public sealed class RunnerRuntimeGatewayService : IHostedService
 {
     private readonly RunnerRuntimeGatewayProxy proxy;
     private readonly ILogger<RunnerRuntimeGatewayService> logger;
+    private readonly GatewayRouteLoader? routes;
     private WebApplication? application;
 
     public RunnerRuntimeGatewayService(
         RunnerRuntimeRegistry runtimeRegistry,
         HttpClient runtimeClient,
         ILogger<RunnerRuntimeGatewayService> logger,
-        IRuntimePortRefresher? portRefresher = null)
+        IRuntimePortRefresher? portRefresher = null,
+        GatewayRouteLoader? routes = null)
     {
         proxy = new RunnerRuntimeGatewayProxy(runtimeRegistry, runtimeClient, portRefresher);
         this.logger = logger;
+        this.routes = routes;
     }
 
     public async Task StartAsync(CancellationToken cancellationToken)
@@ -32,7 +35,12 @@ public sealed class RunnerRuntimeGatewayService : IHostedService
         var app = builder.Build();
         app.UseWebSockets();
         app.MapGet("/health", () => Results.Ok(new { status = "healthy" }));
-        app.MapGet("/ready", () => Results.Ok(new { status = "ready" }));
+        app.MapGet("/ready", () => routes is { Version: 0 }
+            ? Results.StatusCode(StatusCodes.Status503ServiceUnavailable)
+            : Results.Ok(new { status = "ready" }));
+        if (routes is not null)
+            app.MapGet("/gateway-routes", (HttpContext context) =>
+                RunnerGatewayAccess.HasSecret(context, RunnerGatewayAccess.Secret) ? Results.Ok(new { version = routes.Version }) : Results.Unauthorized());
         // The server probes this to learn the secret works; it never answers without it.
         app.MapGet("/gateway-check", (HttpContext context) =>
             RunnerGatewayAccess.HasSecret(context, RunnerGatewayAccess.Secret) ? Results.NoContent() : Results.Unauthorized());
@@ -49,7 +57,7 @@ public sealed class RunnerRuntimeGatewayService : IHostedService
         }));
         app.Map("/apps", branch => branch.Run(async context =>
         {
-            if (!RunnerGatewayAccess.IsAllowed(context))
+            if (!IsAllowed(context))
             {
                 context.Response.StatusCode = StatusCodes.Status403Forbidden;
                 return;
@@ -62,6 +70,10 @@ public sealed class RunnerRuntimeGatewayService : IHostedService
         await app.StartAsync(cancellationToken);
         logger.LogInformation("Runner runtime gateway listening on {RuntimeUrl}", GetListenUrl());
     }
+
+    // The Runner lets its own tunnel in over loopback; a gateway of its own has no tunnel, so everyone needs the secret.
+    private bool IsAllowed(HttpContext context)
+        => routes is null ? RunnerGatewayAccess.IsAllowed(context) : RunnerGatewayAccess.HasSecret(context, RunnerGatewayAccess.Secret);
 
     private async Task ProxyRuntimePathAsync(HttpContext context)
     {

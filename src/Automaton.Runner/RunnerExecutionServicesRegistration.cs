@@ -38,7 +38,6 @@ internal static class RunnerExecutionServicesRegistration
         services.AddHttpClient(nameof(RunnerStorageTelemetryApiClient))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
         services.AddHttpClient();
-        services.AddHttpClient<RunnerRuntimeGatewayService>()
-            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+        GatewayCommand.AddGateway(services);
     }
 }

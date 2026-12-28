@@ -70,6 +70,13 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
             reconciliationTask = Task.Run(() => RetryPendingReconciliationUntilCompleteAsync(reconciliationCts.Token), CancellationToken.None);
     }
 
+    /// <summary>True while this Runner has not found out yet whether the app's container still runs.</summary>
+    internal bool IsRecoveryPending(Guid appId, Guid targetId)
+    {
+        var path = metadataStore.GetPath(appId, targetId);
+        lock (gate) return pendingReconciliation.Contains(path) && File.Exists(path);
+    }
+
     private async Task ReconcileMetadataAsync(string metadataPath, CancellationToken cancellationToken)
     {
         var metadata = await metadataStore.ReadAsync(metadataPath, cancellationToken);

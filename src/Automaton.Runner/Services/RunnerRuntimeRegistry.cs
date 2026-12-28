@@ -33,6 +33,16 @@ public sealed class RunnerRuntimeRegistry
         }
     }
 
+    /// <summary>Exchanges all routes in one step, so a request never sees a half-loaded list.</summary>
+    internal void ReplaceAll(IEnumerable<RunnerRuntimeRegistration> routes)
+    {
+        lock (gate)
+        {
+            registrations.Clear();
+            foreach (var route in routes) registrations[new DeploymentRuntimeKey(route.AppId, route.DeploymentTargetId)] = route;
+        }
+    }
+
     public bool TryGet(
         Guid appId,
         Guid deploymentTargetId,
