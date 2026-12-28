@@ -421,6 +421,29 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
         self.assertTrue(any(args[0] == 'compose' and 'up' in args and args[-1] == 'traefik' and '--no-deps' in args for args in calls))
         self.assertFalse(any(args[0] == 'compose' and 'restart' in args for args in calls))
 
+    def traefik_up_calls(self, log):
+        calls = [json.loads(line) for line in log.read_text().splitlines()]
+        return calls, [args for args in calls if args[0] == 'compose' and 'up' in args and args[-1] == 'traefik']
+
+    def test_a_new_runner_image_alone_does_not_recreate_traefik(self):
+        log = self.root / 'docker.log'
+        (self.config / 'traefik.yml').write_text(json.dumps({'accessLog': {'filePath': '/x'}}))
+        target = manifest('2').replace('runner@sha256:' + '0' * 64, 'runner@sha256:' + '3' * 64)
+        result = self.update(*self.bundle(target=target), extra={'FAKE_DOCKER_LOG': str(log)})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls, traefik = self.traefik_up_calls(log)
+        self.assertTrue(any('--force-recreate' in args and 'api' in args for args in calls if args[0] == 'compose'))
+        self.assertTrue(traefik)
+        self.assertFalse(any('--force-recreate' in args for args in traefik))
+
+    def test_a_changed_traefik_yml_recreates_traefik(self):
+        log = self.root / 'docker.log'
+        (self.config / 'traefik.yml').write_text(json.dumps({'entryPoints': {}}))
+        result = self.update(*self.bundle(), extra={'FAKE_DOCKER_LOG': str(log)})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        _, traefik = self.traefik_up_calls(log)
+        self.assertTrue(any('--force-recreate' in args for args in traefik))
+
     def old_backups(self, count):
         backups = self.install / 'backups'
         backups.mkdir(mode=0o700, exist_ok=True)
