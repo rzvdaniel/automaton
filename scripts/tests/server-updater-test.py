@@ -382,7 +382,9 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
             self.assertFalse((self.install / 'backups').exists())
 
     def test_compose_infrastructure_change_preserves_installation(self):
-        result = self.update(*self.bundle(compose_file=compose(postgres_image='postgres-next')))
+        changed = json.loads(compose())
+        changed['services']['postgres']['command'] = ['postgres', '-c', 'fsync=off']
+        result = self.update(*self.bundle(compose_file=json.dumps(changed)))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('changes postgres', result.stderr)
         self.assertEqual((self.install / 'release.env').read_text(), manifest('1', store=False, age=False))
