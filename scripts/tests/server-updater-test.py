@@ -146,13 +146,15 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
                                          'AUTOMATON_UPDATE_TEST': '1', 'FAKE_STATE': str(self.root / 'up-failed'), 'AUTOMATON_UPDATE_DIR': str(self.update_dir),
                                          'AUTOMATON_SYSTEMD_DIR': str(self.systemd_dir)}
 
-    def bundle(self, target=None, compose_file=None, with_update_trigger=True):
+    def bundle(self, target=None, compose_file=None, with_update_trigger=True, lines=None):
         source = self.root / 'bundle-source' / 'automaton-server'
         source.mkdir(parents=True, exist_ok=True)
         (source / 'release.env').write_text(target or manifest('2'))
         (source / 'compose.yaml').write_text(compose_file or compose())
         shutil.copy2(REPO / 'docker/install/configure.py', source / 'configure.py')
         (source / 'version').write_text('server-v0.1.2\n')
+        if lines is not None:
+            (source / 'infrastructure-lines.env').write_text(lines)
         shutil.copy2(REPO / 'scripts/update-automaton.sh', source / 'update.sh')
         shutil.copy2(REPO / 'scripts/install-automaton.sh', source / 'install.sh')
         shutil.copy2(REPO / 'docker/install/cleanup.sh', source / 'cleanup.sh')
@@ -515,6 +517,40 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
         self.assertIn('reviewed infrastructure migration', result.stderr)
         self.assertEqual((self.install / 'release.env').read_text(), manifest('1', store=False, age=False))
         self.assertFalse((self.install / 'backups').exists())
+
+    LINES = 'POSTGRES=16\nRABBITMQ=4\nTRAEFIK=3\nRESPONDER=3.13\n'
+
+    def installed_lines(self, text=None):
+        (self.install / 'infrastructure-lines.env').write_text(text or self.LINES)
+
+    def test_a_newer_infrastructure_image_in_the_same_line_is_accepted_and_pulled_first(self):
+        self.installed_lines()
+        log = self.root / 'docker.log'
+        result = self.update(*self.bundle(manifest('2', '3'), lines=self.LINES), extra={'FAKE_DOCKER_LOG': str(log)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.install / 'release.env').read_text(), manifest('2', '3'))
+        commands = [json.loads(line) for line in log.read_text().splitlines()]
+        pull = next(i for i, c in enumerate(commands) if c[0] == 'compose' and 'pull' in c and 'postgres' in c)
+        first_up = next(i for i, c in enumerate(commands) if c[0] == 'compose' and 'up' in c)
+        self.assertLess(pull, first_up)
+
+    def test_a_postgresql_or_rabbitmq_major_change_is_refused(self):
+        self.installed_lines()
+        for name in ('POSTGRES', 'RABBITMQ'):
+            changed = self.LINES.replace(f'{name}=1', f'{name}=9', 1).replace(f'{name}=4', f'{name}=9', 1)
+            result = self.update(*self.bundle(manifest('2', '3'), lines=changed))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('another major version', result.stderr)
+            self.assertEqual((self.install / 'release.env').read_text(), manifest('1', store=False, age=False))
+
+    def test_failed_update_returns_changed_infrastructure_to_the_old_images(self):
+        self.installed_lines()
+        log = self.root / 'docker.log'
+        result = self.update(*self.bundle(manifest('2', '3'), lines=self.LINES), extra={'FAKE_UP_FAIL': '1', 'FAKE_DOCKER_LOG': str(log)})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Rolled back', result.stderr)
+        self.assertEqual((self.install / 'release.env').read_text(), manifest('1', store=False, age=False))
+        self.assertTrue(any('--force-recreate' in c and 'postgres' in c for c in map(json.loads, log.read_text().splitlines())))
 
     def test_failed_service_update_keeps_previous_manifest_and_backup(self):
         result = self.update(*self.bundle(), extra={'FAKE_UP_FAIL': '1'})

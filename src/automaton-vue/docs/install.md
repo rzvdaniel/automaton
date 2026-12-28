@@ -96,6 +96,12 @@ automaton server update --wait --runners
 
 It installs the latest release (pin one with `--version server-vX.Y.Z`), checks `/health` and prints the version. `--runners` also upgrades Runners on an old image; a server update alone leaves them as they are. `automaton runners upgrade main --wait` upgrades one. Check the last run with `automaton server update-status`. In Studio: **Server → Update Automaton**. Over SSH: `sudo bash /opt/automaton-server/update.sh`. A failed update leaves the old release running and names the failing step; the log is `/var/lib/automaton/update/status/update.log`. Remove a Runner with `automaton runners delete main --ssh user@host` after you delete or move its apps.
 
+### What an update covers
+
+An update brings Automaton, and the newest patch of Traefik 3, PostgreSQL 16, RabbitMQ and the certificate responder image that is at least 7 days old. The release notes name the services an update restarts (the database, RabbitMQ or Traefik, which is a short outage), so you can choose the moment. The updater pulls the new images before it changes anything; if the update fails, it returns these services to their old images. It refuses a new major version of PostgreSQL or RabbitMQ.
+
+It does not cover the operating system, Docker, backups you keep elsewhere, or changes you made yourself.
+
 ## Create the server with Automaton already on it
 
 Instead of SSH, paste this into the **User data** (cloud-init) box when you create the server. Add the DNS records from step 1 first, or add them within 30 minutes: the installer keeps checking. Hetzner Cloud: **Create server → Cloud config**. DigitalOcean: **Create Droplet → Advanced options → Add initialization scripts (free)**. Use an Ubuntu 24.04 x86_64 server.
