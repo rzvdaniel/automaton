@@ -33,6 +33,15 @@ public sealed class RunnerRuntimeRegistry
         }
     }
 
+    internal void ReplaceAll(IEnumerable<RunnerRuntimeRegistration> routes)
+    {
+        lock (gate)
+        {
+            registrations.Clear();
+            foreach (var route in routes) registrations[new DeploymentRuntimeKey(route.AppId, route.DeploymentTargetId)] = route;
+        }
+    }
+
     public bool TryGet(
         Guid appId,
         Guid deploymentTargetId,

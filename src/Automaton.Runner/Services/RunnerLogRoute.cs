@@ -10,13 +10,25 @@ internal static class RunnerLogRoute
 {
     public const string RuntimePath = "/insert/opentelemetry/v1/logs";
 
-    private sealed record Chosen(Guid AppId, Guid TargetId);
+    private static GatewayLogRoute? chosen;
 
-    private static Chosen? chosen;
+    private static volatile bool decided;
 
-    public static void Choose(Guid appId, Guid targetId) => Volatile.Write(ref chosen, new Chosen(appId, targetId));
+    public static bool Decided => decided;
 
-    public static void Clear() => Volatile.Write(ref chosen, null);
+    public static GatewayLogRoute? Current => Volatile.Read(ref chosen);
+
+    public static void Choose(Guid appId, Guid targetId) => Decide(new GatewayLogRoute(appId, targetId));
+
+    public static void Clear() => Decide(null);
+
+    internal static void ForgetDecision() => (chosen, decided) = (null, false);
+
+    private static void Decide(GatewayLogRoute? route)
+    {
+        Volatile.Write(ref chosen, route);
+        decided = true;
+    }
 
     public static string LocalAddress(Guid appId, Guid targetId)
         => $"http://127.0.0.1:{RunnerPlatformPorts.GetRuntimeGatewayPort()}/logs/{appId:D}/targets/{targetId:D}{RuntimePath}";
@@ -32,6 +44,6 @@ internal static class RunnerLogRoute
             || context.Request.QueryString.HasValue)
             return StatusCodes.Status404NotFound;
         if (!HttpMethods.IsPost(context.Request.Method)) return StatusCodes.Status405MethodNotAllowed;
-        return Volatile.Read(ref chosen) is { } route && route.AppId == appId && route.TargetId == targetId ? 0 : StatusCodes.Status404NotFound;
+        return Current is { } route && route.AppId == appId && route.TargetId == targetId ? 0 : StatusCodes.Status404NotFound;
     }
 }
