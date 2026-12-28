@@ -12,6 +12,7 @@ git -c user.name=t -c user.email=t@t commit -q --allow-empty -m one; echo p > pr
 git -c user.name=t -c user.email=t@t commit -q -m two; git push -q origin main
 git checkout -q -b feature   # a previous job left the checkout on a branch
 mkdir "$t/bin" "$t/work"; mkdir "$t/work/stale" "$t/work/dead" "$t/work/dead.tmp" "$t/work/live" "$t/work/live.tmp"
+mkdir -p "$t/work/stuck.tmp/locked"; touch "$t/work/stuck.tmp/locked/file"; chmod 500 "$t/work/stuck.tmp/locked"
 # #2118: a worktree of a dead run (dead PID) and a stale folder go; one of a live run stays
 echo 999999999 > "$t/work/dead.pid"; sleep 300 & livepid=$!; echo "$livepid" > "$t/work/live.pid"
 trap 'kill $livepid 2>/dev/null; rm -rf "$t"' EXIT
@@ -22,7 +23,8 @@ HOME="$t/home" PATH="$t/bin:$PATH" AGENT_WORKDIR="$t/base" AGENT_WORK_ROOT="$t/w
 own=$(cat "$t/cwd").tmp
 [ "$(head -1 "$t/tmpdirs")" = "$own $own" ] && [[ "$(tail -1 "$t/tmpdirs")" == "$own/"* ]] || { echo "FAIL: temporary files outside the run's folder: $(cat "$t/tmpdirs")"; exit 1; }
 [ "$(git -C "$t/base" branch --show-current)" = main ] || { echo "FAIL: shared checkout not on main"; exit 1; }
-[ "$(ls "$t/work" | tr '\n' ' ')" = "live live.pid live.tmp " ] || { echo "FAIL: expected only the live run left: $(ls "$t/work")"; exit 1; }
+[ "$(ls "$t/work" | tr '\n' ' ')" = "live live.pid live.tmp stuck.tmp " ] || { echo "FAIL: expected only the live run and the stuck folder left: $(ls "$t/work")"; exit 1; }
+chmod 700 "$t/work/stuck.tmp/locked"; rm -r "$t/work/stuck.tmp"
 [ "$(git -C "$t/base" worktree list | wc -l)" = 1 ] || { echo "FAIL: worktree registered"; exit 1; }
 # an issue from another repository runs in a worktree of ~/<repo>, with the prompt from the automaton checkout,
 # and gets the Automaton agents and skills it lacks (its own files win, and the copies are never seen by git)

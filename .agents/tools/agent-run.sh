@@ -49,7 +49,7 @@ for d in "$work_root"/*/; do
   [ "$d" = "$wt" ] && continue
   pid=$(cat "${d%.tmp}.pid" 2>/dev/null || true)
   if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then continue; fi
-  git worktree remove --force "$d" 2>/dev/null || rm -rf "$d"
+  git worktree remove --force "$d" 2>/dev/null || rm -rf "$d" || echo "agent-run: could not remove $d" >&2
   rm -f "$d.pid"
 done
 for f in "$work_root"/*.pid; do
@@ -78,7 +78,7 @@ start_branch() {
   if [ -n "$existing" ]; then git checkout -q -B "${existing#origin/}" "$existing"; else git checkout -q -B "$branch" origin/main; fi
 }
 git fetch -q origin "+refs/heads/agent/$issue_number-*:refs/remotes/origin/agent/$issue_number-*" 2>/dev/null || true
-cleanup() { rm -rf "$run_log" "$wt.pid" "$wt.tmp"; cd "$base" && { git worktree remove --force "$wt" 2>/dev/null || rm -rf "$wt"; git worktree prune; }; }
+cleanup() { rm -rf "$run_log" "$wt.pid" "$wt.tmp" || echo "agent-run: could not remove $wt.tmp" >&2; cd "$base" && { git worktree remove --force "$wt" 2>/dev/null || rm -rf "$wt"; git worktree prune; }; }
 trap cleanup EXIT
 cd "$wt"
 start_branch
