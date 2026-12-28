@@ -75,7 +75,10 @@ For step 6 the gateway gets a key of its own that can only open the tunnel for t
 
 ## Owner's decisions
 
-Open:
+Decided on 28 December 2026:
 
-1. Up to 10 minutes for open connections before an old gateway is removed.
-2. Step 5 (static sites) belongs to this work.
+1. Open connections get up to 10 minutes before an old gateway is removed.
+2. Static sites go through the gateway (step 5).
+3. No public entry on extra machines; adding one stays a single command.
+
+Open: approval of this record, after the numbers of #2735.
