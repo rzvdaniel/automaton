@@ -144,6 +144,7 @@ docker exec "$runner_name" rm -f /app/config/app-networks-off
 docker restart "$runner_name" >/dev/null
 for _ in $(seq 1 60); do [[ -z "$(docker port "$(web)" 2>/dev/null)" ]] && docker inspect -f '{{range $n, $_ := .NetworkSettings.Networks}}{{$n}} {{end}}' "$(web)" | grep -q 'automaton-workload-' && break; sleep 5; done
 networks="$(docker inspect -f '{{range $n, $_ := .NetworkSettings.Networks}}{{$n}} {{end}}' "$(web)")"
-[[ "$networks" =~ ^automaton-workload-[0-9a-f]+\ $ && -z "$(docker port "$(web)")" ]] || fail "Move: the app is on '$networks' or publishes a port"
-opens Move
+[[ "$networks" =~ ^automaton-[0-9a-f]+_default\ automaton-workload-[0-9a-f]+\ $ && -z "$(docker port "$(web)")" ]] || fail "Move: the app is on '$networks' or publishes a port"
+opens Move; pinned Move
+[[ "$(images)" == "$before" ]] || fail "Move: the images changed ($(images))"
 echo "PASS: the Compose app deployed, paused, resumed, restarted and moved in $((SECONDS - started)) seconds"
