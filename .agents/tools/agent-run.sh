@@ -47,7 +47,7 @@ for d in "$work_root"/*/; do
   d=${d%/}
   [ -d "$d" ] || continue
   [ "$d" = "$wt" ] && continue
-  pid=$(cat "$d.pid" 2>/dev/null || true)
+  pid=$(cat "${d%.tmp}.pid" 2>/dev/null || true)
   if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then continue; fi
   git worktree remove --force "$d" 2>/dev/null || rm -rf "$d"
   rm -f "$d.pid"
@@ -56,6 +56,9 @@ for f in "$work_root"/*.pid; do
   [ -e "$f" ] && [ "$f" != "$wt.pid" ] && [ ! -d "${f%.pid}" ] && ! kill -0 "$(cat "$f" 2>/dev/null)" 2>/dev/null && rm -f "$f"
 done
 git worktree prune
+# /tmp is a small memory disk on the agent machines: one build filled it and stopped the run.
+mkdir -m 700 "$wt.tmp"
+export TMPDIR="$wt.tmp" CLAUDE_CODE_TMPDIR="$wt.tmp"
 run_log=$(mktemp)
 git worktree add -q --detach "$wt" origin/main
 unlock
@@ -75,7 +78,7 @@ start_branch() {
   if [ -n "$existing" ]; then git checkout -q -B "${existing#origin/}" "$existing"; else git checkout -q -B "$branch" origin/main; fi
 }
 git fetch -q origin "+refs/heads/agent/$issue_number-*:refs/remotes/origin/agent/$issue_number-*" 2>/dev/null || true
-cleanup() { rm -f "$run_log" "$wt.pid"; cd "$base" && { git worktree remove --force "$wt" 2>/dev/null || rm -rf "$wt"; git worktree prune; }; }
+cleanup() { rm -rf "$run_log" "$wt.pid" "$wt.tmp"; cd "$base" && { git worktree remove --force "$wt" 2>/dev/null || rm -rf "$wt"; git worktree prune; }; }
 trap cleanup EXIT
 cd "$wt"
 start_branch
