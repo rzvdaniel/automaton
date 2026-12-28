@@ -79,7 +79,7 @@ done
 [[ -n "$enrollment" ]] || fail 'the server gave no Runner enrollment token'
 env_of() { grep -o "$1='[^']*'" "$work/install.out" | head -n1 | sed "s/.*='//; s/'$//" || true; }
 installation="$(env_of AUTOMATON_RUNNER_INSTALLATION_ID)"; purpose="$(env_of AUTOMATON_RUNNER_PURPOSE)"; profile="$(env_of AUTOMATON_RUNNER_APPLICATION_PROFILE)"
-docker run -d --name "$runner_name" --network host -v /var/run/docker.sock:/var/run/docker.sock -v "$work/ws:/automaton/workspace" \
+docker run -d --name "$runner_name" --restart unless-stopped --group-add "$(stat -c %g /var/run/docker.sock)" --network host -v /var/run/docker.sock:/var/run/docker.sock -v "$work/ws:/automaton/workspace" \
     -e AUTOMATON_SERVER_URL="$api_url" -e AUTOMATON_ENROLLMENT_TOKEN="$enrollment" -e AUTOMATON_RUNNER_INSTALLATION_ID="$installation" -e AUTOMATON_RUNNER_PURPOSE="$purpose" -e AUTOMATON_RUNNER_APPLICATION_PROFILE="$profile" -e AUTOMATON_RUNNER_CAPABILITIES=ApplicationHosting,WorkflowExecution,ManagedContainerExecution -e AUTOMATON_RUNNER_NAME=compose-check \
     -e AUTOMATON_WORKSPACE_ROOT=/automaton/workspace -e AUTOMATON_HOST_WORKSPACE_ROOT="$work/ws" -e DOTNET_ENVIRONMENT=Development \
     compose-check-runner /app/docker-entrypoint.sh >/dev/null
