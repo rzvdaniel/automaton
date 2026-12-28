@@ -3,6 +3,9 @@ using Automaton.Core.Models;
 using Automaton.Runner.Console.Services;
 using NUnit.Framework;
 
+using Microsoft.AspNetCore.Http;
+using Automaton.Core.Models;
+
 namespace Automaton.Runner.Console.Tests;
 
 [TestFixture]
@@ -346,6 +349,161 @@ public sealed class MachineStaticSitePublisherTests
             CancellationToken cancellationToken = default, string? artifactRoot = null,
             Guid? candidateId = null, Guid? deploymentAttemptId = null)
             => throw new NotSupportedException();
+    }
+
+    [Test]
+    public async Task GetEndpointAsync_AnswersManyVisitsWithoutAnotherDockerCall()
+    {
+        var (publisher, app, target, calls) = await PublishedAsync();
+        await publisher.GetEndpointAsync(app, target, CancellationToken.None);
+        var afterFirst = calls.Count;
+
+        for (var i = 0; i < 100; i++) await publisher.GetEndpointAsync(app, target, CancellationToken.None);
+
+        Assert.That(calls.Count, Is.EqualTo(afterFirst));
+    }
+
+    [Test]
+    public async Task GetEndpointAsync_IsNotHeldUpWhilePublishingAnotherSite()
+    {
+        var app = Guid.NewGuid();
+        var otherApp = Guid.NewGuid();
+        var target = Guid.NewGuid();
+        WriteOutput(app, target, "dist", "site");
+        WriteOutput(otherApp, target, "dist", "other");
+        var block = false;
+        var release = new TaskCompletionSource();
+        var publisher = new MachineStaticSitePublisher(
+            new RunnerWorkspaceService(), new MachineStaticServingOptions(),
+            async (_, _) =>
+            {
+                if (block) await release.Task;
+                return new MachineStaticServerEndpoint("127.0.0.1", 32123);
+            },
+            (_, _) => Task.FromResult(true));
+        await publisher.PublishAsync(Guid.NewGuid(), app, target, "dist", CancellationToken.None);
+        await publisher.GetEndpointAsync(app, target, CancellationToken.None);
+        block = true;
+        var publishing = publisher.PublishAsync(Guid.NewGuid(), otherApp, target, "dist", CancellationToken.None);
+
+        var visit = publisher.GetEndpointAsync(app, target, CancellationToken.None);
+
+        Assert.That(await Task.WhenAny(visit, Task.Delay(2000)), Is.SameAs(visit));
+        release.SetResult();
+        await publishing;
+    }
+
+    [Test]
+    public async Task GetEndpointAsync_FindsTheContainerAgainAfterItWasForgotten()
+    {
+        var (publisher, app, target, calls) = await PublishedAsync();
+        await publisher.GetEndpointAsync(app, target, CancellationToken.None);
+        var before = calls.Count;
+
+        publisher.ForgetEndpoint();
+        var found = await publisher.GetEndpointAsync(app, target, CancellationToken.None);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(found, Is.Not.Null);
+            Assert.That(calls.Count, Is.EqualTo(before + 1));
+        });
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task GetEndpointAsync_NamesTheOldReleaseUntilTheWebServerKnowsTheNewOne(bool reloads)
+    {
+        var (app, target, first, second) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        WriteOutput(app, target, "dist", "site");
+        MachineStaticSitePublisher publisher = null!;
+        string? duringReload = null;
+        var configuration = string.Empty;
+        var updating = false;
+        publisher = new MachineStaticSitePublisher(
+            new RunnerWorkspaceService(), new MachineStaticServingOptions(),
+            (_, _) => Task.FromResult<MachineStaticServerEndpoint?>(new("127.0.0.1", 32123)),
+            async (_, token) =>
+            {
+                if (!updating) return true;
+                updating = false;
+                duringReload = (await publisher.GetEndpointAsync(app, target, token))!.PathPrefix;
+                configuration = File.ReadAllText(Path.Combine(new RunnerWorkspaceService().GetPublishedStaticMetadataRoot(), "nginx", "default.conf"));
+                return reloads;
+            });
+        await publisher.PublishAsync(first, app, target, "dist", CancellationToken.None);
+        updating = true;
+
+        await publisher.PublishAsync(second, app, target, "dist", CancellationToken.None);
+
+        var after = await publisher.GetEndpointAsync(app, target, CancellationToken.None);
+        Assert.Multiple(() =>
+        {
+            Assert.That(duringReload, Is.EqualTo($"/{app:D}/{first:D}/"));
+            Assert.That(configuration, Does.Contain($"/{app:D}/{first:D}/").And.Contain($"/{app:D}/{second:D}/"));
+            Assert.That(after!.PathPrefix, Is.EqualTo($"/{app:D}/{(reloads ? second : first):D}/"));
+        });
+    }
+
+    [Test]
+    public async Task GetEndpointAsync_StopsAnsweringAtOnceForAnUnpublishedSite()
+    {
+        var (publisher, app, target, _) = await PublishedAsync();
+        await publisher.GetEndpointAsync(app, target, CancellationToken.None);
+
+        await publisher.UnpublishAsync(app, target, CancellationToken.None);
+
+        Assert.That(await publisher.GetEndpointAsync(app, target, CancellationToken.None), Is.Null);
+    }
+
+    [Test]
+    public async Task HandleAsync_AsksForTheContainerAgainAfterAStaticSiteForwardFails()
+    {
+        var (publisher, app, target, calls) = await PublishedAsync();
+        var handler = new RunnerTunnelRequestHandler(new FailingForwarder(), new TunnelForwarderConfig(), publisher);
+        await handler.HandleAsync(VisitContext(app, target));
+        var before = calls.Count;
+
+        await handler.HandleAsync(VisitContext(app, target));
+
+        Assert.That(calls.Count, Is.EqualTo(before + 1));
+    }
+
+    private static DefaultHttpContext VisitContext(Guid app, Guid target)
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Path = "/index.html";
+        context.Request.Headers[TunnelHeaders.Destination] = TunnelDestinations.StaticSite;
+        context.Request.Headers[TunnelHeaders.AppId] = app.ToString("D");
+        context.Request.Headers[TunnelHeaders.TargetId] = target.ToString("D");
+        return context;
+    }
+
+    private sealed class FailingForwarder : Yarp.ReverseProxy.Forwarder.IHttpForwarder
+    {
+        public ValueTask<Yarp.ReverseProxy.Forwarder.ForwarderError> SendAsync(HttpContext context, string destinationPrefix, HttpMessageInvoker httpClient)
+            => new(Yarp.ReverseProxy.Forwarder.ForwarderError.Request);
+
+        public ValueTask<Yarp.ReverseProxy.Forwarder.ForwarderError> SendAsync(HttpContext context, string destinationPrefix, HttpMessageInvoker httpClient, Yarp.ReverseProxy.Forwarder.ForwarderRequestConfig requestConfig)
+            => new(Yarp.ReverseProxy.Forwarder.ForwarderError.Request);
+
+        public ValueTask<Yarp.ReverseProxy.Forwarder.ForwarderError> SendAsync(HttpContext context, string destinationPrefix, HttpMessageInvoker httpClient, Yarp.ReverseProxy.Forwarder.ForwarderRequestConfig requestConfig, Yarp.ReverseProxy.Forwarder.HttpTransformer transformer)
+            => new(Yarp.ReverseProxy.Forwarder.ForwarderError.Request);
+    }
+
+    private static async Task<(MachineStaticSitePublisher Publisher, Guid App, Guid Target, List<int> Calls)> PublishedAsync()
+    {
+        var app = Guid.NewGuid();
+        var target = Guid.NewGuid();
+        WriteOutput(app, target, "dist", "site");
+        var calls = new List<int>();
+        var publisher = new MachineStaticSitePublisher(
+            new RunnerWorkspaceService(),
+            new MachineStaticServingOptions(),
+            (_, _) => { lock (calls) calls.Add(calls.Count); return Task.FromResult<MachineStaticServerEndpoint?>(new("127.0.0.1", 32123)); },
+            (_, _) => Task.FromResult(true));
+        await publisher.PublishAsync(Guid.NewGuid(), app, target, "dist", CancellationToken.None);
+        return (publisher, app, target, calls);
     }
 
     private static string WriteOutput(Guid appId, Guid targetId, string outputDirectory, string indexContents)

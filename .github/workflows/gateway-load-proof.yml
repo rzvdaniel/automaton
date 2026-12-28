@@ -1,0 +1,35 @@
+name: Gateway load proof
+
+on:
+  workflow_dispatch:
+    inputs:
+      direct_url:
+        description: The small app straight (serves /small.txt and /big.bin)
+        required: true
+      runner_url:
+        description: The same app through the Runner's gateway
+        required: true
+      tunnel_url:
+        description: The same app through the API and the Runner's tunnel
+        required: false
+      other_url:
+        description: A second app behind the same Runner
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  load-proof:
+    name: Requests per second and slowest 1% of answers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run the proof
+        env:
+          DIRECT_URL: ${{ inputs.direct_url }}
+          RUNNER_URL: ${{ inputs.runner_url }}
+          TUNNEL_URL: ${{ inputs.tunnel_url }}
+          OTHER_URL: ${{ inputs.other_url }}
+        run: bash scripts/proofs/gateway-load-proof.sh | tee -a "$GITHUB_STEP_SUMMARY"

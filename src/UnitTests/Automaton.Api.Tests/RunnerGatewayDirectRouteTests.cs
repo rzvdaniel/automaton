@@ -89,6 +89,73 @@ public class RunnerGatewayDirectRouteTests
     }
 
     [Test]
+    public async Task AfterARestartARouteKeepsAGatewayThatStillAnswers_UntilTheRunnerReports()
+    {
+        var root = CreateTempDirectory();
+        await using var db = CreateDbContext();
+        var runner = Guid.NewGuid();
+        AddMachineRunner(db, runner);
+        var app = AddRoutedApp(db, runner, paused: false);
+        await db.SaveChangesAsync();
+
+        var before = new RunnerGatewayRegistry((_, _) => Task.FromResult(true));
+        await before.ReportAsync(runner, "http://172.18.0.1:23456", Secret, default);
+        await CreateService(db, root, gateways: before).RefreshAsync();
+
+        var after = new RunnerGatewayRegistry((_, _) => Task.FromResult(true));
+        await CreateService(db, root, gateways: after).RefreshAsync();
+        var content = await File.ReadAllTextAsync(Path.Combine(root, "managed-runtime-routes.yml"));
+        Assert.Multiple(() =>
+        {
+            Assert.That(after.Find(runner)!.Url.Port, Is.EqualTo(23456));
+            Assert.That(content, Does.Contain("- url: \"http://172.18.0.1:23456\""));
+            Assert.That(content, Does.Not.Contain($"/runtime-tunnel/apps/{app}/"));
+        });
+    }
+
+    [Test]
+    public async Task AfterARestartAGatewayThatNoLongerAnswersOrWhoseRunnerWasRemovedIsNotUsed()
+    {
+        var root = CreateTempDirectory();
+        await using var db = CreateDbContext();
+        var silent = Guid.NewGuid();
+        var removed = Guid.NewGuid();
+        AddMachineRunner(db, silent);
+        AddRoutedApp(db, silent, paused: false);
+        await db.SaveChangesAsync();
+
+        var before = new RunnerGatewayRegistry((_, _) => Task.FromResult(true));
+        await before.ReportAsync(silent, "http://172.18.0.1:23456", Secret, default);
+        await before.ReportAsync(removed, "http://172.18.0.2:23457", Secret, default);
+        await CreateService(db, root, gateways: before).RefreshAsync();
+
+        var after = new RunnerGatewayRegistry((_, _) => Task.FromResult(false));
+        await CreateService(db, root, gateways: after).RefreshAsync();
+        Assert.That(after.Find(silent), Is.Null);
+
+        var answering = new RunnerGatewayRegistry((_, _) => Task.FromResult(true));
+        await CreateService(db, root, gateways: answering).RefreshAsync();
+        Assert.Multiple(() =>
+        {
+            Assert.That(answering.Find(removed), Is.Null);
+            Assert.That(File.ReadAllText(Path.Combine(root, ".runner-gateways")), Does.Not.Contain("172.18.0.2"));
+        });
+    }
+
+    [Test]
+    public async Task TheSavedGatewaySecretIsReadableByTheApiUserOnly()
+    {
+        if (OperatingSystem.IsWindows()) Assert.Ignore("Unix file modes only.");
+        var root = CreateTempDirectory();
+        await using var db = CreateDbContext();
+        var registry = new RunnerGatewayRegistry((_, _) => Task.FromResult(true));
+        await registry.ReportAsync(Guid.NewGuid(), "http://172.18.0.1:23456", Secret, default);
+        await CreateService(db, root, gateways: registry).RefreshAsync();
+
+        Assert.That(File.GetUnixFileMode(Path.Combine(root, ".runner-gateways")), Is.EqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite));
+    }
+
+    [Test]
     public async Task WithoutAnyGatewayTheRoutesAreUnchanged()
     {
         var root = CreateTempDirectory();

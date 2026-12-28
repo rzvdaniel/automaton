@@ -1,0 +1,25 @@
+name: Publish release
+# Removes the pre-release mark of a server release that changed Traefik, RabbitMQ, PostgreSQL or the responder (#2742),
+# so customers are offered it. Only the owner can start it.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Server version to publish, e.g. 0.2.277'
+        required: true
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: bash scripts/ci/publish-release.sh "$VERSION"

@@ -244,10 +244,11 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INFRASTRUCTURE_ALLOW_YOUNG: ${{ vars.INFRASTRUCTURE_ALLOW_YOUNG }}
         run: |
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][a-zA-Z0-9.-]+)?$ ]]
           mkdir automaton-server
-          cp docker/install/{compose.yaml,configure.py,acme_responder.py,check_dns.py,explain_certificate_failure.py,host_security.py,backup.sh,restore-check.sh,cleanup.sh,fail2ban.sh,watchdog.py,restore.sh,reset-two-factor.sh,disable-company-sign-in.sh,update-from-request.sh,restart-from-request.sh,os-update-from-request.sh,migrate-to-postgresql.sh,mysql_to_postgres.py,migration_app_check.py} automaton-server/
+          cp docker/install/{compose.yaml,configure.py,acme_responder.py,check_dns.py,explain_certificate_failure.py,host_security.py,backup.sh,restore-check.sh,cleanup.sh,fail2ban.sh,watchdog.py,restore.sh,reset-two-factor.sh,disable-company-sign-in.sh,update-from-request.sh,restart-from-request.sh,os-update-from-request.sh,infrastructure-lines.env,migrate-to-postgresql.sh,mysql_to_postgres.py,migration_app_check.py} automaton-server/
           cp -r docker/install/fail2ban automaton-server/fail2ban
           cp -r docker/production-host automaton-server/production-host
           cp scripts/install-automaton.sh automaton-server/install.sh
@@ -260,6 +261,7 @@ jobs:
             gh release download "$previous" --pattern automaton-server.tar.gz --pattern automaton-server.tar.gz.sha256 --dir previous-release
             (cd previous-release && sha256sum -c automaton-server.tar.gz.sha256)
             tar -xzf previous-release/automaton-server.tar.gz -C previous-release automaton-server/release.env
+            tar -xzf previous-release/automaton-server.tar.gz -C previous-release automaton-server/infrastructure-lines.env 2>/dev/null || true
           fi
           {
             echo "API_IMAGE=$(cat server.image)"
@@ -271,20 +273,14 @@ jobs:
               printf '%s=%s\n' "$1" "$(docker image inspect --format '{{index .RepoDigests 0}}' "$2")"
             }
             if [[ -n "$previous" ]]; then
-              # Infrastructure stays pinned across releases; changing it needs a reviewed migration.
-              grep -E '^(RABBITMQ|TRAEFIK)_IMAGE=' previous-release/automaton-server/release.env
-              if grep -q '^POSTGRES_IMAGE=' previous-release/automaton-server/release.env; then
-                grep '^POSTGRES_IMAGE=' previous-release/automaton-server/release.env
-              else
-                # The first PostgreSQL release follows a MySQL release, whose manifest has no PostgreSQL image.
-                resolve POSTGRES_IMAGE postgres:16
-              fi
-              # The ACME responder image stays pinned too; the first release that has it resolves it once.
-              if grep -q '^RESPONDER_IMAGE=' previous-release/automaton-server/release.env; then
-                grep '^RESPONDER_IMAGE=' previous-release/automaton-server/release.env
-              else
-                resolve RESPONDER_IMAGE python:3-alpine
-              fi
+              python3 scripts/ci/resolve-infrastructure-images.py --lines docker/install/infrastructure-lines.env \
+                --previous-env previous-release/automaton-server/release.env \
+                --previous-lines previous-release/automaton-server/infrastructure-lines.env \
+                --allow-young "${INFRASTRUCTURE_ALLOW_YOUNG:-}" \
+                --env-out infrastructure.env --notes-out automaton-server/infrastructure-changes.md
+              cat infrastructure.env
+              grep -q '^POSTGRES_IMAGE=' infrastructure.env || resolve POSTGRES_IMAGE postgres:16
+              grep -q '^RESPONDER_IMAGE=' infrastructure.env || resolve RESPONDER_IMAGE python:3-alpine
             else
               resolve POSTGRES_IMAGE postgres:16
               resolve RABBITMQ_IMAGE rabbitmq:4-management
@@ -579,7 +575,14 @@ jobs:
           notes=(--generate-notes)
           [[ -s release-body.md ]] && notes=(--notes-file release-body.md)
           # The CLI files go in the same command that creates the release: a release cannot exist without them.
-          gh release create "server-v$VERSION" --verify-tag --title "Automaton Server $VERSION" "${notes[@]}" cli-dist/* automaton-server.tar.gz automaton-server.tar.gz.sha256 scripts/install-automaton.sh scripts/update-automaton.sh scripts/cli/install.sh scripts/cli/install.ps1
+          # A release that changes an infrastructure service is held back as a pre-release until the owner publishes it (#2742).
+          tar -xzf automaton-server.tar.gz automaton-server/infrastructure-changes.md 2>/dev/null || true
+          [[ -s release-body.md ]] || : > release-body.md
+          hold_back=()
+          if [[ $(python3 scripts/ci/hold-back-notes.py --changes automaton-server/infrastructure-changes.md --notes release-body.md) == prerelease ]]; then
+            hold_back=(--prerelease); notes=(--notes-file release-body.md)
+          fi
+          gh release create "server-v$VERSION" --verify-tag --title "Automaton Server $VERSION" "${hold_back[@]}" "${notes[@]}" cli-dist/* automaton-server.tar.gz automaton-server.tar.gz.sha256 scripts/install-automaton.sh scripts/update-automaton.sh scripts/cli/install.sh scripts/cli/install.ps1
 
   # One board card per release (#2303): started with the release, ticked by the steps below, moved by verify-release.yml
   # and deploy-production.yml. A card failure never fails the release.

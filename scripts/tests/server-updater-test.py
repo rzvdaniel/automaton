@@ -146,13 +146,15 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
                                          'AUTOMATON_UPDATE_TEST': '1', 'FAKE_STATE': str(self.root / 'up-failed'), 'AUTOMATON_UPDATE_DIR': str(self.update_dir),
                                          'AUTOMATON_SYSTEMD_DIR': str(self.systemd_dir)}
 
-    def bundle(self, target=None, compose_file=None, with_update_trigger=True):
+    def bundle(self, target=None, compose_file=None, with_update_trigger=True, lines=None):
         source = self.root / 'bundle-source' / 'automaton-server'
         source.mkdir(parents=True, exist_ok=True)
         (source / 'release.env').write_text(target or manifest('2'))
         (source / 'compose.yaml').write_text(compose_file or compose())
         shutil.copy2(REPO / 'docker/install/configure.py', source / 'configure.py')
         (source / 'version').write_text('server-v0.1.2\n')
+        if lines is not None:
+            (source / 'infrastructure-lines.env').write_text(lines)
         shutil.copy2(REPO / 'scripts/update-automaton.sh', source / 'update.sh')
         shutil.copy2(REPO / 'scripts/install-automaton.sh', source / 'install.sh')
         shutil.copy2(REPO / 'docker/install/cleanup.sh', source / 'cleanup.sh')
@@ -380,7 +382,9 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
             self.assertFalse((self.install / 'backups').exists())
 
     def test_compose_infrastructure_change_preserves_installation(self):
-        result = self.update(*self.bundle(compose_file=compose(postgres_image='postgres-next')))
+        changed = json.loads(compose())
+        changed['services']['postgres']['command'] = ['postgres', '-c', 'fsync=off']
+        result = self.update(*self.bundle(compose_file=json.dumps(changed)))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('changes postgres', result.stderr)
         self.assertEqual((self.install / 'release.env').read_text(), manifest('1', store=False, age=False))
@@ -416,6 +420,29 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
         calls = [json.loads(line) for line in log.read_text().splitlines()]
         self.assertTrue(any(args[0] == 'compose' and 'up' in args and args[-1] == 'traefik' and '--no-deps' in args for args in calls))
         self.assertFalse(any(args[0] == 'compose' and 'restart' in args for args in calls))
+
+    def traefik_up_calls(self, log):
+        calls = [json.loads(line) for line in log.read_text().splitlines()]
+        return calls, [args for args in calls if args[0] == 'compose' and 'up' in args and args[-1] == 'traefik']
+
+    def test_a_new_runner_image_alone_does_not_recreate_traefik(self):
+        log = self.root / 'docker.log'
+        (self.config / 'traefik.yml').write_text(json.dumps({'accessLog': {'filePath': '/x'}}))
+        target = manifest('2').replace('runner@sha256:' + '0' * 64, 'runner@sha256:' + '3' * 64)
+        result = self.update(*self.bundle(target=target), extra={'FAKE_DOCKER_LOG': str(log)})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls, traefik = self.traefik_up_calls(log)
+        self.assertTrue(any('--force-recreate' in args and 'api' in args for args in calls if args[0] == 'compose'))
+        self.assertTrue(traefik)
+        self.assertFalse(any('--force-recreate' in args for args in traefik))
+
+    def test_a_changed_traefik_yml_recreates_traefik(self):
+        log = self.root / 'docker.log'
+        (self.config / 'traefik.yml').write_text(json.dumps({'entryPoints': {}}))
+        result = self.update(*self.bundle(), extra={'FAKE_DOCKER_LOG': str(log)})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        _, traefik = self.traefik_up_calls(log)
+        self.assertTrue(any('--force-recreate' in args for args in traefik))
 
     def old_backups(self, count):
         backups = self.install / 'backups'
@@ -515,6 +542,68 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
         self.assertIn('reviewed infrastructure migration', result.stderr)
         self.assertEqual((self.install / 'release.env').read_text(), manifest('1', store=False, age=False))
         self.assertFalse((self.install / 'backups').exists())
+
+    LINES = 'POSTGRES=16\nRABBITMQ=4\nTRAEFIK=3\nRESPONDER=3.13\n'
+
+    def installed_lines(self, text=None):
+        (self.install / 'infrastructure-lines.env').write_text(text or self.LINES)
+
+    def test_a_newer_infrastructure_image_in_the_same_line_is_accepted_and_pulled_first(self):
+        self.installed_lines()
+        log = self.root / 'docker.log'
+        result = self.update(*self.bundle(manifest('2', '3'), lines=self.LINES), extra={'FAKE_DOCKER_LOG': str(log)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.install / 'release.env').read_text(), manifest('2', '3'))
+        commands = [json.loads(line) for line in log.read_text().splitlines()]
+        pull = next(i for i, c in enumerate(commands) if c[0] == 'compose' and 'pull' in c and 'postgres' in c)
+        first_up = next(i for i, c in enumerate(commands) if c[0] == 'compose' and 'up' in c)
+        self.assertLess(pull, first_up)
+
+    def test_a_server_without_the_lines_file_accepts_the_same_lines_and_refuses_others(self):
+        for name in ('POSTGRES=16', 'RABBITMQ=4', 'TRAEFIK=3'):
+            result = self.update(*self.bundle(manifest('2', '3'), lines=self.LINES.replace(name, name.split('=')[0] + '=9')))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('reviewed infrastructure migration', result.stderr)
+        result = self.update(*self.bundle(manifest('2', '3'), lines=self.LINES))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.install / 'infrastructure-lines.env').read_text(), self.LINES)
+
+    def test_a_postgresql_or_rabbitmq_major_change_is_refused(self):
+        self.installed_lines()
+        for name in ('POSTGRES', 'RABBITMQ'):
+            changed = self.LINES.replace(f'{name}=1', f'{name}=9', 1).replace(f'{name}=4', f'{name}=9', 1)
+            result = self.update(*self.bundle(manifest('2', '3'), lines=changed))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('another major version', result.stderr)
+            self.assertEqual((self.install / 'release.env').read_text(), manifest('1', store=False, age=False))
+
+    def test_failed_update_returns_changed_infrastructure_to_the_old_images(self):
+        self.installed_lines()
+        log = self.root / 'docker.log'
+        result = self.update(*self.bundle(manifest('2', '3'), lines=self.LINES), extra={'FAKE_UP_FAIL': '1', 'FAKE_DOCKER_LOG': str(log)})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Rolled back', result.stderr)
+        self.assertEqual((self.install / 'release.env').read_text(), manifest('1', store=False, age=False))
+        self.assertTrue(any('--force-recreate' in c and 'postgres' in c for c in map(json.loads, log.read_text().splitlines())))
+
+    def test_rollback_does_not_force_traefik_when_only_the_runner_image_changed(self):
+        log = self.root / 'docker.log'
+        (self.config / 'traefik.yml').write_text(json.dumps({'accessLog': {'filePath': '/x'}}))
+        target = manifest('2').replace('runner@sha256:' + '0' * 64, 'runner@sha256:' + '3' * 64)
+        result = self.update(*self.bundle(target=target), extra={'FAKE_UP_FAIL': '1', 'FAKE_DOCKER_LOG': str(log)})
+        self.assertIn('Rolled back', result.stderr)
+        _, traefik = self.traefik_up_calls(log)
+        self.assertTrue(traefik)
+        self.assertFalse(any('--force-recreate' in args for args in traefik), traefik)
+
+    def test_rollback_forces_traefik_when_its_config_changed(self):
+        log = self.root / 'docker.log'
+        (self.config / 'traefik.yml').write_text(json.dumps({'entryPoints': {}}))
+        result = self.update(*self.bundle(), extra={'FAKE_UP_FAIL': '1', 'FAKE_DOCKER_LOG': str(log)})
+        self.assertIn('Rolled back', result.stderr)
+        _, traefik = self.traefik_up_calls(log)
+        self.assertTrue(traefik)
+        self.assertTrue(all('--force-recreate' in args for args in traefik), traefik)
 
     def test_failed_service_update_keeps_previous_manifest_and_backup(self):
         result = self.update(*self.bundle(), extra={'FAKE_UP_FAIL': '1'})
@@ -662,18 +751,24 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
         self.assertEqual(list((host / 'etc/sudoers.d').iterdir()), [])
         self.assertEqual((host / 'usr/local/bin/automaton-deploy').read_text(), '#!/bin/sh\necho old\n')
 
-    def test_no_version_selects_latest_stable_distribution(self):
-        (self.bin / 'curl').write_text('''#!/bin/sh
-case "$*" in
-  *'/token?'*) echo '{"token":"test-token"}' ;;
-  *'/tags/list'*) echo '{"tags":["server-v0.1.2","server-v0.2.0-beta.1","server-v0.1.11-candidate","server-v0.1.10","other-v9.0.0"]}' ;;
-  *) echo '{"installationComplete":true}' ;;
-esac
+    def test_no_version_selects_latest_published_release_not_a_pre_release(self):
+        (self.root / 'sitecustomize.py').write_text('''import io, json, urllib.request, urllib.parse
+def release_page(request, timeout):
+    page = json.dumps([
+        {'tag_name': 'server-v0.1.2', 'draft': False, 'prerelease': False},
+        {'tag_name': 'server-v0.1.10', 'draft': False, 'prerelease': False},
+        {'tag_name': 'server-v0.1.11', 'draft': False, 'prerelease': True},
+        {'tag_name': 'server-v0.2.0', 'draft': True, 'prerelease': False},
+        {'tag_name': 'other-v9.0.0', 'draft': False, 'prerelease': False},
+    ] if urllib.parse.parse_qs(urllib.parse.urlsplit(request.full_url).query).get('page') == ['1'] else [])
+    return io.BytesIO(page.encode())
+urllib.request.urlopen = release_page
 ''')
+        (self.bin / 'curl').write_text('#!/bin/sh\necho \'{"installationComplete":true}\'\n')
         (self.bin / 'docker').write_text('#!/bin/sh\nif [ "$1" = pull ]; then echo "selected:$2" >&2; exit 1; fi\n')
         command = ['bash', str(REPO / 'scripts/update-automaton.sh'),
                    '--install-dir', str(self.install), '--config-dir', str(self.config)]
-        result = subprocess.run(command, env=self.environment, capture_output=True, text=True)
+        result = subprocess.run(command, env=self.environment | {'PYTHONPATH': str(self.root)}, capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('selected:ghcr.io/rzvdaniel/automaton-server-distribution:server-v0.1.10', result.stderr)
         self.assertFalse((self.install / 'backups').exists())

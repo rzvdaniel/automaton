@@ -17,6 +17,7 @@ public sealed class MachineStaticSitePublisher
     private readonly Func<HostContainerScope, CancellationToken, Task<bool>> reloadContainer;
     private readonly Func<HostContainerScope, SemaphoreSlim, CancellationToken, Task>? moveContainer;
     private bool moveTried;
+    private MachineStaticServerEndpoint? knownEndpoint;
 
     public MachineStaticSitePublisher(
         InfrastructureCommandService docker,
@@ -92,7 +93,7 @@ public sealed class MachineStaticSitePublisher
     {
         SetSinglePageMarker(Path.Combine(workspace.GetPublishedStaticSiteVersionsRoot(scope.AppId), index[scope.AppId].ToString("D")), singlePageApp);
         await WriteConfigurationAsync(index, cancellationToken);
-        var endpoint = await ensureContainer(scope, cancellationToken);
+        var endpoint = await EnsureRememberAsync(scope, cancellationToken);
         return endpoint is not null && await reloadContainer(scope, cancellationToken)
             ? WithSitePath(endpoint, scope.AppId, index[scope.AppId])
             : null;
@@ -213,7 +214,7 @@ public sealed class MachineStaticSitePublisher
         try
         {
             await WriteConfigurationAsync(updated, cancellationToken);
-            var endpoint = await ensureContainer(scope, cancellationToken);
+            var endpoint = await EnsureRememberAsync(scope, cancellationToken);
             if (endpoint is null || !await reloadContainer(scope, cancellationToken))
             {
                 await RestoreConfigurationAsync(index, scope, CancellationToken.None);
@@ -242,20 +243,20 @@ public sealed class MachineStaticSitePublisher
     {
         if (moveTried || moveContainer is null || !settings.IsValid()) return;
         moveTried = true;
-        await moveContainer(CreateScope(CurrentRunnerId(), CurrentRunnerId()), operationGate, cancellationToken);
+        try { await moveContainer(CreateScope(CurrentRunnerId(), CurrentRunnerId()), operationGate, cancellationToken); }
+        finally { ForgetEndpoint(); }
+    }
+
+    public void ForgetEndpoint() => knownEndpoint = null;
+
+    private async Task<MachineStaticServerEndpoint?> EnsureRememberAsync(HostContainerScope scope, CancellationToken cancellationToken)
+    {
+        var endpoint = await ensureContainer(scope, cancellationToken);
+        knownEndpoint = endpoint;
+        return endpoint;
     }
 
     public async Task<MachineStaticServerEndpoint?> GetEndpointAsync(
-        Guid appId,
-        Guid targetId,
-        CancellationToken cancellationToken)
-    {
-        await operationGate.WaitAsync(cancellationToken);
-        try { return await GetEndpointCoreAsync(appId, targetId, cancellationToken); }
-        finally { operationGate.Release(); }
-    }
-
-    private async Task<MachineStaticServerEndpoint?> GetEndpointCoreAsync(
         Guid appId,
         Guid targetId,
         CancellationToken cancellationToken)
@@ -264,12 +265,18 @@ public sealed class MachineStaticSitePublisher
         var index = ReadIndex();
         if (!ValidIdentity(Guid.NewGuid(), scope) || !settings.IsValid() || !index.TryGetValue(appId, out var releaseId))
             return null;
-        var endpoint = await ensureContainer(scope, cancellationToken);
+        var endpoint = knownEndpoint;
+        if (endpoint is null)
+        {
+            await operationGate.WaitAsync(cancellationToken);
+            try { endpoint = knownEndpoint ?? await EnsureRememberAsync(scope, cancellationToken); }
+            finally { operationGate.Release(); }
+        }
         return endpoint is null ? null : WithSitePath(endpoint, appId, releaseId);
     }
 
     internal static string BuildNginxConfiguration(
-        IReadOnlyDictionary<Guid, Guid> sites, int port, IReadOnlySet<Guid>? singlePageApps = null)
+        IEnumerable<KeyValuePair<Guid, Guid>> sites, int port, IReadOnlySet<Guid>? singlePageApps = null)
     {
         var builder = new StringBuilder();
         builder.AppendLine("server {");
@@ -308,12 +315,20 @@ public sealed class MachineStaticSitePublisher
         IReadOnlyDictionary<Guid, Guid> sites,
         CancellationToken cancellationToken)
     {
+        await WriteServerConfigurationAsync(sites, sites, cancellationToken);
+        await WriteIndexAsync(sites, cancellationToken);
+    }
+
+    private async Task WriteServerConfigurationAsync(
+        IEnumerable<KeyValuePair<Guid, Guid>> releases,
+        IReadOnlyDictionary<Guid, Guid> sites,
+        CancellationToken cancellationToken)
+    {
         var metadata = workspace.GetPublishedStaticMetadataRoot();
         var nginxRoot = Path.Combine(metadata, "nginx");
         Directory.CreateDirectory(nginxRoot);
         var configPath = Path.Combine(nginxRoot, "default.conf");
-        await WriteAtomicallyAsync(configPath, BuildNginxConfiguration(sites, settings.ContainerPort, ReadSinglePageApps(sites)), cancellationToken);
-        await WriteIndexAsync(sites, cancellationToken);
+        await WriteAtomicallyAsync(configPath, BuildNginxConfiguration(releases, settings.ContainerPort, ReadSinglePageApps(sites)), cancellationToken);
     }
 
     private Task WriteIndexAsync(IReadOnlyDictionary<Guid, Guid> sites, CancellationToken cancellationToken)
@@ -337,9 +352,14 @@ public sealed class MachineStaticSitePublisher
         HostContainerScope scope,
         CancellationToken cancellationToken)
     {
-        await WriteConfigurationAsync(updated, cancellationToken);
-        var endpoint = await ensureContainer(scope, cancellationToken);
-        if (endpoint is not null && await reloadContainer(scope, cancellationToken)) return endpoint;
+        // Visits follow the index, so it names the new release only once the web server knows it; the old one stays served until then.
+        await WriteServerConfigurationAsync(updated.Concat(previous.Except(updated)), updated, cancellationToken);
+        var endpoint = await EnsureRememberAsync(scope, cancellationToken);
+        if (endpoint is not null && await reloadContainer(scope, cancellationToken))
+        {
+            await WriteIndexAsync(updated, cancellationToken);
+            return endpoint;
+        }
         await RestoreConfigurationAsync(previous, scope, CancellationToken.None);
         return null;
     }

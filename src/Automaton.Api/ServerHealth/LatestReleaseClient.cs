@@ -5,12 +5,11 @@ using Microsoft.Extensions.Caching.Memory;
 namespace Automaton.Api.ServerHealth;
 
 /// <summary>
-/// Finds the newest stable server release the same way the update script does: the tags of the public distribution
-/// package. The answer is cached for an hour; null means it could not be determined.
+/// Finds the newest stable server release the same way the update script does: the published releases that are not drafts or
+/// pre-releases (a release that changed an infrastructure service stays a pre-release until the owner publishes it). The answer is cached for an hour; null means it could not be determined.
 /// </summary>
 public sealed partial class LatestReleaseClient(IHttpClientFactory httpClientFactory, IMemoryCache cache)
 {
-    private const string Registry = "rzvdaniel/automaton-server-distribution";
     private static readonly TimeSpan CacheFor = TimeSpan.FromHours(1);
 
     public async Task<string?> GetLatestVersionAsync(CancellationToken token)
@@ -30,16 +29,22 @@ public sealed partial class LatestReleaseClient(IHttpClientFactory httpClientFac
     {
         using var client = httpClientFactory.CreateClient(nameof(LatestReleaseClient));
         client.Timeout = TimeSpan.FromSeconds(10);
-        using var tokenDocument = JsonDocument.Parse(
-            await client.GetStringAsync($"https://ghcr.io/token?scope=repository:{Registry}:pull", token));
-        var bearer = tokenDocument.RootElement.GetProperty("token").GetString();
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"https://ghcr.io/v2/{Registry}/tags/list?n=10000");
-        request.Headers.Authorization = new("Bearer", bearer);
-        using var response = await client.SendAsync(request, token);
-        response.EnsureSuccessStatusCode();
-        using var tags = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token));
-        return NewestStable(tags.RootElement.GetProperty("tags").EnumerateArray().Select(item => item.GetString()));
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("automaton-server");
+        var tags = new List<string?>();
+        for (var page = 1; page < 100; page++)
+        {
+            using var releases = JsonDocument.Parse(await client.GetStringAsync(
+                $"https://api.github.com/repos/rzvdaniel/automaton/releases?per_page=100&page={page}", token));
+            if (releases.RootElement.GetArrayLength() == 0) break;
+            tags.AddRange(StableTags(releases.RootElement));
+        }
+        return NewestStable(tags);
     }
+
+    public static IEnumerable<string?> StableTags(JsonElement releases)
+        => releases.EnumerateArray()
+            .Where(release => !release.GetProperty("draft").GetBoolean() && !release.GetProperty("prerelease").GetBoolean())
+            .Select(release => release.GetProperty("tag_name").GetString());
 
     /// <summary>The highest <c>server-vX.Y.Z</c> tag in plain form (X.Y.Z).</summary>
     public static string? NewestStable(IEnumerable<string?> tags)

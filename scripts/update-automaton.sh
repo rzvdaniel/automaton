@@ -58,14 +58,26 @@ if ! grep -q '^BACKUP_DIR=' "$install_dir/.env"; then printf 'BACKUP_DIR=%s/back
 command -v docker >/dev/null && docker compose version >/dev/null && docker info >/dev/null
 command -v python3 >/dev/null && command -v curl >/dev/null && command -v sha256sum >/dev/null
 if [[ -z "$version" ]]; then
-    registry='rzvdaniel/automaton-server-distribution'
-    token=$(curl --fail --silent --show-error --proto '=https' --tlsv1.2 "https://ghcr.io/token?scope=repository:$registry:pull" |
-        python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
-    version=$(curl --fail --silent --show-error --proto '=https' --tlsv1.2 \
-        --header "Authorization: Bearer $token" "https://ghcr.io/v2/$registry/tags/list?n=10000" |
-        python3 -c 'import json,re,sys; print("\n".join(tag for tag in json.load(sys.stdin).get("tags", []) if re.fullmatch(r"server-v[0-9]+\.[0-9]+\.[0-9]+", tag)))' |
-        sort -V | tail -n 1)
-    [[ -n "$version" ]] || { echo 'No stable server release was found in the public distribution package.' >&2; exit 1; }
+    version=$(python3 - <<'PY'
+import json, re, urllib.request
+versions = []
+for page in range(1, 100):
+    url = f'https://api.github.com/repos/rzvdaniel/automaton/releases?per_page=100&page={page}'
+    request = urllib.request.Request(url, headers={'User-Agent': 'automaton-server-updater'})
+    with urllib.request.urlopen(request, timeout=20) as response:
+        releases = json.load(response)
+    if not releases:
+        break
+    versions.extend(release['tag_name'] for release in releases
+                    if not release['draft'] and not release['prerelease']
+                    and re.fullmatch(r'server-v[0-9]+\.[0-9]+\.[0-9]+', release['tag_name']))
+else:
+    raise SystemExit('Too many releases to select the latest server version.')
+if versions:
+    print(max(versions, key=lambda version: tuple(map(int, version.removeprefix('server-v').split('.')))))
+PY
+)
+    [[ -n "$version" ]] || { echo 'No published stable server release was found.' >&2; exit 1; }
     printf 'Updating to latest stable Automaton server release: %s\n' "$version"
 fi
 
@@ -242,8 +254,8 @@ if [[ -f "$install_dir/version" ]]; then
         dpkg --compare-versions "${version#server-v}" gt "${current_version#server-v}" || { echo 'Choose a newer server release.' >&2; exit 1; }
     fi
 fi
-python3 - "$install_dir/release.env" "$bundle/release.env" <<'PY'
-import re, sys
+python3 - "$install_dir/release.env" "$bundle/release.env" "$install_dir/infrastructure-lines.env" "$bundle/infrastructure-lines.env" <<'PY'
+import os, re, sys
 def read(path):
     entries = dict(line.strip().split('=', 1) for line in open(path) if line.strip())
     required = {'API_IMAGE', 'WORKER_IMAGE', 'STUDIO_IMAGE', 'POSTGRES_IMAGE', 'RABBITMQ_IMAGE', 'TRAEFIK_IMAGE', 'RUNNER_IMAGE'}
@@ -256,9 +268,23 @@ old, new = read(sys.argv[1]), read(sys.argv[2])
 # The built-in store page was retired (#1931), so STORE_IMAGE may disappear. Nothing else may.
 if not set(old) - {'STORE_IMAGE'} <= set(new):
     raise SystemExit('This release removes an image. A reviewed migration is required.')
+def read_lines(path):
+    if not os.path.isfile(path):
+        return None
+    return dict(line.strip().split('=', 1) for line in open(path) if '=' in line)
+# Every release before the lines file used these lines (#2748).
+old_lines = read_lines(sys.argv[3]) or {'POSTGRES': '16', 'RABBITMQ': '4', 'TRAEFIK': '3'}
+new_lines = read_lines(sys.argv[4])
 for name in ('POSTGRES_IMAGE', 'RABBITMQ_IMAGE', 'TRAEFIK_IMAGE'):
-    if old[name] != new[name]:
+    if old[name] == new[name]:
+        continue
+    key = name.removesuffix('_IMAGE')
+    if new_lines is None:
         raise SystemExit(f'{name} changed. A reviewed infrastructure migration is required.')
+    if key in ('POSTGRES', 'RABBITMQ') and old_lines.get(key) != new_lines.get(key):
+        raise SystemExit(f'{name} changed to another major version. A reviewed infrastructure migration is required.')
+    if key == 'TRAEFIK' and old_lines.get(key) != new_lines.get(key):
+        raise SystemExit(f'{name} changed to another version line. A reviewed infrastructure migration is required.')
 PY
 
 old_compose=(docker compose --project-directory "$install_dir" --env-file "$install_dir/release.env" --env-file "$install_dir/.env" -f "$install_dir/compose.yaml")
@@ -294,9 +320,11 @@ def reviewed_certs_mount(volume):
     return (isinstance(volume, dict) and volume.get('type') == 'bind' and volume.get('read_only') is True
             and volume.get('source') == config_dir + '/certs' and volume.get('target') == '/etc/traefik/certs')
 def comparable(name, service):
-    if name != 'traefik' or not isinstance(service, dict):
+    if not isinstance(service, dict):
         return service
-    service = dict(service)
+    service = {key: value for key, value in service.items() if key != 'image'}
+    if name != 'traefik':
+        return service
     environment = dict(service.get('environment') or {})
     service['environment'] = {key: value for key, value in environment.items() if key not in reviewed_traefik_environment}
     if 'volumes' in service:
@@ -317,6 +345,15 @@ for section in ('volumes', 'secrets', 'networks'):
     if old.get(section) != new.get(section):
         raise SystemExit(f'This release changes Compose {section}. A reviewed migration is required.')
 PY
+changed_infrastructure=()
+for service in postgres rabbitmq traefik; do
+    image_name="${service^^}_IMAGE"
+    [[ "$(grep -m1 "^$image_name=" "$install_dir/release.env")" == "$(grep -m1 "^$image_name=" "$bundle/release.env")" ]] || changed_infrastructure+=("$service")
+done
+if (( ${#changed_infrastructure[@]} )); then
+    echo "Pulling new infrastructure images (${changed_infrastructure[*]}) before anything changes."
+    "${new_compose[@]}" pull "${changed_infrastructure[@]}" || { echo 'Infrastructure images could not be pulled; nothing was changed.' >&2; exit 1; }
+fi
 application_services=()
 for service in $new_release_services; do
     [[ " postgres rabbitmq traefik " == *" $service "* ]] || application_services+=("$service")
@@ -437,8 +474,9 @@ printf '%s\n' "$broker_output" | grep -v '^RESULT=' || true
 old_runner_image=$(grep -m1 '^RUNNER_IMAGE=' "$install_dir/release.env" | cut -d= -f2-)
 new_runner_image=$(grep -m1 '^RUNNER_IMAGE=' "$bundle/release.env" | cut -d= -f2-)
 recreate=()
-[[ "$restart_traefik" == true || "$broker_output" == *'RESULT=changed'* ]] && restart_traefik=true
-[[ "$restart_traefik" != true ]] || recreate=(--force-recreate)  # API reads the settings file only at startup.
+traefik_recreate=()
+[[ "$restart_traefik" != true ]] || traefik_recreate=(--force-recreate)  # Traefik reads traefik.yml only at start.
+[[ "$restart_traefik" == true || "$broker_output" == *'RESULT=changed'* ]] && recreate=(--force-recreate)  # API reads the settings file only at startup.
 if [[ "$old_runner_image" != "$new_runner_image" ]]; then
     [[ -f "$bundle/configure.py" ]] || { echo 'The release bundle is incomplete: configure.py is missing.' >&2; exit 1; }
     # Only new Runner installations use this image; running Runners are not changed.
@@ -476,21 +514,30 @@ rollback() {
             echo "Database restore failed. Recovery backup: $backup. Assess the database before retrying." >&2
         fi
     fi
-    if "${old_compose[@]}" up -d --wait --wait-timeout 600 --force-recreate "${old_application_services[@]}" >&2 \
-        && "${old_compose[@]}" up -d --no-deps "${recreate[@]}" traefik >&2 && public_checks_pass; then
+    if { (( ${#changed_data_services[@]} == 0 )) || "${old_compose[@]}" up -d --no-deps --wait --wait-timeout 600 --force-recreate "${changed_data_services[@]}" >&2; } \
+        && "${old_compose[@]}" up -d --wait --wait-timeout 600 --force-recreate "${old_application_services[@]}" >&2 \
+        && "${old_compose[@]}" up -d --no-deps "${traefik_recreate[@]}" traefik >&2 && public_checks_pass; then
         echo "Rolled back: the server answers on ${current_version:-the previous release}. Database restored: $restored. Recovery backup: $backup" >&2
     else
         echo "Rollback did not restore a healthy server. Recovery backup: $backup. Assess the services before retrying." >&2
     fi
     exit 1
 }
+changed_data_services=()
+for service in "${changed_infrastructure[@]}"; do
+    [[ "$service" == traefik ]] || changed_data_services+=("$service")
+done
+if (( ${#changed_data_services[@]} )); then
+    echo "Updating ${changed_data_services[*]}."
+    "${new_compose[@]}" up -d --no-deps --wait --wait-timeout 600 "${changed_data_services[@]}" || rollback 'infrastructure services did not become healthy'
+fi
 if ! "${new_compose[@]}" up -d --wait --wait-timeout 600 "${recreate[@]}" "${application_services[@]}"; then
     rollback 'services did not become healthy'
 fi
 echo 'Checking that the new release answers.'
 # Recreate, not restart, so a newly added mount such as the certs folder (#1814) takes effect; an unchanged Traefik is left alone.
 echo 'Updating Traefik.'
-"${new_compose[@]}" up -d --no-deps --wait --wait-timeout 120 "${recreate[@]}" traefik || rollback 'Traefik did not start'
+"${new_compose[@]}" up -d --no-deps --wait --wait-timeout 120 "${traefik_recreate[@]}" traefik || rollback 'Traefik did not start'
 if ! public_checks_pass; then
     rollback 'public route validation failed'
 fi
@@ -503,6 +550,7 @@ else
 fi
 install -m 0600 "$bundle/release.env" "$install_dir/release.env"
 install -m 0644 "$bundle/compose.yaml" "$install_dir/compose.yaml"
+[[ ! -f "$bundle/infrastructure-lines.env" ]] || install -m 0644 "$bundle/infrastructure-lines.env" "$install_dir/infrastructure-lines.env"
 install -m 0644 "$bundle/version" "$install_dir/version"
 install -m 0700 "$bundle/update.sh" "$install_dir/update.sh"
 install -m 0700 "$bundle/install.sh" "$install_dir/install.sh"
