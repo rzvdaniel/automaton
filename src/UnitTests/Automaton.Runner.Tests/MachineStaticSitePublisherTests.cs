@@ -410,6 +410,41 @@ public sealed class MachineStaticSitePublisherTests
         });
     }
 
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task GetEndpointAsync_NamesTheOldReleaseUntilTheWebServerKnowsTheNewOne(bool reloads)
+    {
+        var (app, target, first, second) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        WriteOutput(app, target, "dist", "site");
+        MachineStaticSitePublisher publisher = null!;
+        string? duringReload = null;
+        var configuration = string.Empty;
+        var updating = false;
+        publisher = new MachineStaticSitePublisher(
+            new RunnerWorkspaceService(), new MachineStaticServingOptions(),
+            (_, _) => Task.FromResult<MachineStaticServerEndpoint?>(new("127.0.0.1", 32123)),
+            async (_, token) =>
+            {
+                if (!updating) return true;
+                updating = false;
+                duringReload = (await publisher.GetEndpointAsync(app, target, token))!.PathPrefix;
+                configuration = File.ReadAllText(Path.Combine(new RunnerWorkspaceService().GetPublishedStaticMetadataRoot(), "nginx", "default.conf"));
+                return reloads;
+            });
+        await publisher.PublishAsync(first, app, target, "dist", CancellationToken.None);
+        updating = true;
+
+        await publisher.PublishAsync(second, app, target, "dist", CancellationToken.None);
+
+        var after = await publisher.GetEndpointAsync(app, target, CancellationToken.None);
+        Assert.Multiple(() =>
+        {
+            Assert.That(duringReload, Is.EqualTo($"/{app:D}/{first:D}/"));
+            Assert.That(configuration, Does.Contain($"/{app:D}/{first:D}/").And.Contain($"/{app:D}/{second:D}/"));
+            Assert.That(after!.PathPrefix, Is.EqualTo($"/{app:D}/{(reloads ? second : first):D}/"));
+        });
+    }
+
     [Test]
     public async Task GetEndpointAsync_StopsAnsweringAtOnceForAnUnpublishedSite()
     {

@@ -276,7 +276,7 @@ public sealed class MachineStaticSitePublisher
     }
 
     internal static string BuildNginxConfiguration(
-        IReadOnlyDictionary<Guid, Guid> sites, int port, IReadOnlySet<Guid>? singlePageApps = null)
+        IEnumerable<KeyValuePair<Guid, Guid>> sites, int port, IReadOnlySet<Guid>? singlePageApps = null)
     {
         var builder = new StringBuilder();
         builder.AppendLine("server {");
@@ -315,12 +315,20 @@ public sealed class MachineStaticSitePublisher
         IReadOnlyDictionary<Guid, Guid> sites,
         CancellationToken cancellationToken)
     {
+        await WriteServerConfigurationAsync(sites, sites, cancellationToken);
+        await WriteIndexAsync(sites, cancellationToken);
+    }
+
+    private async Task WriteServerConfigurationAsync(
+        IEnumerable<KeyValuePair<Guid, Guid>> releases,
+        IReadOnlyDictionary<Guid, Guid> sites,
+        CancellationToken cancellationToken)
+    {
         var metadata = workspace.GetPublishedStaticMetadataRoot();
         var nginxRoot = Path.Combine(metadata, "nginx");
         Directory.CreateDirectory(nginxRoot);
         var configPath = Path.Combine(nginxRoot, "default.conf");
-        await WriteAtomicallyAsync(configPath, BuildNginxConfiguration(sites, settings.ContainerPort, ReadSinglePageApps(sites)), cancellationToken);
-        await WriteIndexAsync(sites, cancellationToken);
+        await WriteAtomicallyAsync(configPath, BuildNginxConfiguration(releases, settings.ContainerPort, ReadSinglePageApps(sites)), cancellationToken);
     }
 
     private Task WriteIndexAsync(IReadOnlyDictionary<Guid, Guid> sites, CancellationToken cancellationToken)
@@ -344,9 +352,14 @@ public sealed class MachineStaticSitePublisher
         HostContainerScope scope,
         CancellationToken cancellationToken)
     {
-        await WriteConfigurationAsync(updated, cancellationToken);
+        // Visits follow the index, so it names the new release only once the web server knows it; the old one stays served until then.
+        await WriteServerConfigurationAsync(updated.Concat(previous.Except(updated)), updated, cancellationToken);
         var endpoint = await EnsureRememberAsync(scope, cancellationToken);
-        if (endpoint is not null && await reloadContainer(scope, cancellationToken)) return endpoint;
+        if (endpoint is not null && await reloadContainer(scope, cancellationToken))
+        {
+            await WriteIndexAsync(updated, cancellationToken);
+            return endpoint;
+        }
         await RestoreConfigurationAsync(previous, scope, CancellationToken.None);
         return null;
     }
