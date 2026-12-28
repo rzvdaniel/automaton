@@ -39,10 +39,15 @@ step 'Start the message broker'
 tls="$work/tls"; mkdir "$tls"
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=Compose check CA' -keyout "$tls/ca.key" -out "$tls/ca.pem" 2>/dev/null
 openssl req -newkey rsa:2048 -nodes -subj '/CN=localhost' -keyout "$tls/server.key" -out "$tls/server.csr" 2>/dev/null
-openssl x509 -req -in "$tls/server.csr" -CA "$tls/ca.pem" -CAkey "$tls/ca.key" -CAcreateserial -days 2 -extfile <(printf 'subjectAltName=DNS:localhost') -out "$tls/server.pem" 2>/dev/null
+openssl x509 -req -in "$tls/server.csr" -CA "$tls/ca.pem" -CAkey "$tls/ca.key" -CAcreateserial -days 2 -extfile <(printf 'subjectAltName=DNS:localhost\ncrlDistributionPoints=URI:http://127.0.0.1:5099/ca.crl') -out "$tls/server.pem" 2>/dev/null
+mkdir "$tls/crl"; : >"$tls/index.txt"
+openssl ca -gencrl -config <(printf '[ca]\ndefault_ca=d\n[d]\ndatabase=%s\ndefault_md=sha256\ndefault_crl_days=2\n' "$tls/index.txt") -keyfile "$tls/ca.key" -cert "$tls/ca.pem" -out "$tls/ca.crl.pem" 2>/dev/null
+openssl crl -in "$tls/ca.crl.pem" -outform DER -out "$tls/crl/ca.crl"
+python3 -m http.server 5099 --bind 127.0.0.1 --directory "$tls/crl" >/dev/null 2>&1 &
+pids+=($!)
 cat /etc/ssl/certs/ca-certificates.crt "$tls/ca.pem" >"$tls/bundle.pem"
 printf '%s\n' 'listeners.tcp.default = 5672' 'listeners.ssl.default = 5671' 'ssl_options.cacertfile = /tls/ca.pem' 'ssl_options.certfile = /tls/server.pem' 'ssl_options.keyfile = /tls/server.key' 'ssl_options.verify = verify_none' 'ssl_options.fail_if_no_peer_cert = false' >"$tls/rabbitmq.conf"
-chmod 755 "$work" "$tls"; chmod 644 "$tls"/*
+chmod 755 "$work" "$tls"; chmod 644 "$tls"/*.*
 docker run -d --name "$broker_name" -p 127.0.0.1:5671:5671 -p 127.0.0.1:5672:5672 -p 127.0.0.1:15672:15672 -e RABBITMQ_DEFAULT_USER=automaton -e RABBITMQ_DEFAULT_PASS=automaton \
     -v "$tls:/tls:ro" -v "$tls/rabbitmq.conf:/etc/rabbitmq/conf.d/20-check.conf:ro" rabbitmq:3.13-management >/dev/null
 for _ in $(seq 1 60); do curl -fs -u automaton:automaton -o /dev/null http://127.0.0.1:15672/api/overview && break; sleep 1; done
@@ -60,10 +65,10 @@ export AuthenticationSettings__RsaSettings__RsaPrivateKey
 export AuthenticationSettings__RsaSettings__RsaPublicKey="$AuthenticationSettings__RsaSettings__RsaPrivateKey"
 export Bootstrap__Token="" Bootstrap__TokenFile="" RateLimiting__RunnerApi__PermitLimit=1000000
 dotnet run --project "$repo/src/Automaton.Api" -c Release --no-launch-profile >"$work/api.log" 2>&1 &
-pids+=($!)
+api_pid=$!; pids+=("$api_pid")
 for _ in $(seq 1 120); do
     curl -fs -o /dev/null "$api_url/api/Install/status" && break
-    kill -0 "${pids[0]}" 2>/dev/null || fail 'the server stopped'
+    kill -0 "$api_pid" 2>/dev/null || fail 'the server stopped'
     sleep 2
 done
 curl -fs -o /dev/null "$api_url/api/Install/status" || fail 'the server did not start'
