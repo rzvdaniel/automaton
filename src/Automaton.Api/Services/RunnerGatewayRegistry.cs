@@ -28,11 +28,7 @@ public sealed class RunnerGatewayRegistry
 
     public IReadOnlyDictionary<Guid, RunnerGateway> Snapshot() => gateways.ToDictionary(pair => pair.Key, pair => pair.Value);
 
-    /// <summary>
-    /// After an API restart, takes back the gateways saved at <paramref name="statePath"/> that still answer and whose Runner
-    /// still exists, so routes keep leading to them until the Runner reports again (#2755). Runs once; a Runner that already
-    /// reported keeps its newer entry.
-    /// </summary>
+    /// <summary>Takes back saved gateways that still answer and whose Runner exists, until it reports again (#2755).</summary>
     public async Task RestoreAsync(string statePath, ISet<Guid> existingRunnerIds, CancellationToken cancellationToken)
     {
         if (restored) return;
@@ -48,7 +44,6 @@ public sealed class RunnerGatewayRegistry
         }));
     }
 
-    /// <summary>Saves the gateways next to the route file, which already holds their secrets; readable by the API's user only.</summary>
     public async Task SaveAsync(string statePath, CancellationToken cancellationToken)
     {
         var content = JsonSerializer.Serialize(Snapshot().ToDictionary(pair => pair.Key, pair => new StoredGateway(pair.Value.Url.ToString(), pair.Value.Secret)));
