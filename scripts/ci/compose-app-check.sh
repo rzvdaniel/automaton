@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-api_url="http://127.0.0.1:5091"; work="$(mktemp -d)"; pids=(); started=$SECONDS
+api_url="https://localhost:5091"; work="$(mktemp -d)"; pids=(); started=$SECONDS
 export HOME="$work/home"; mkdir -p "$HOME" "$work/ws"; chmod 777 "$work/ws"
 cli="$work/cli/automaton"; runner_name="compose-check-runner"; broker_name="compose-check-broker"
 
@@ -48,13 +48,14 @@ pids+=($!)
 cat /etc/ssl/certs/ca-certificates.crt "$tls/ca.pem" >"$tls/bundle.pem"
 printf '%s\n' 'listeners.tcp.default = 5672' 'listeners.ssl.default = 5671' 'ssl_options.cacertfile = /tls/ca.pem' 'ssl_options.certfile = /tls/server.pem' 'ssl_options.keyfile = /tls/server.key' 'ssl_options.verify = verify_none' 'ssl_options.fail_if_no_peer_cert = false' >"$tls/rabbitmq.conf"
 chmod 755 "$work" "$tls"; chmod 644 "$tls"/*.*
+export SSL_CERT_FILE="$tls/bundle.pem" CURL_CA_BUNDLE="$tls/bundle.pem"
 docker run -d --name "$broker_name" -p 127.0.0.1:5671:5671 -p 127.0.0.1:5672:5672 -p 127.0.0.1:15672:15672 -e RABBITMQ_DEFAULT_USER=automaton -e RABBITMQ_DEFAULT_PASS=automaton \
     -v "$tls:/tls:ro" -v "$tls/rabbitmq.conf:/etc/rabbitmq/conf.d/20-check.conf:ro" rabbitmq:3.13-management >/dev/null
 for _ in $(seq 1 60); do curl -fs -u automaton:automaton -o /dev/null http://127.0.0.1:15672/api/overview && break; sleep 1; done
 curl -fs -u automaton:automaton -o /dev/null http://127.0.0.1:15672/api/overview || fail 'the message broker did not start'
 
 step 'Start the server'
-export ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS="http://0.0.0.0:5091"
+export ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS="https://0.0.0.0:5091" Kestrel__Certificates__Default__Path="$tls/server.pem" Kestrel__Certificates__Default__KeyPath="$tls/server.key"
 export ConnectionStrings__PostgreSqlConnection="Host=localhost;Port=5432;Database=automaton;Username=automaton;Password=ci"
 export RabbitMq__Host=127.0.0.1 RabbitMq__Username=automaton RabbitMq__Password=automaton RabbitMq__ManagementUrl="http://127.0.0.1:15672/"
 export HostedRunnerRabbitMq__Host=localhost HostedRunnerRabbitMq__Port=5671 HostedRunnerRabbitMq__TlsEnabled=true HostedRunnerRabbitMq__TlsServerName=localhost
