@@ -48,12 +48,13 @@ internal static class RunnerUninstallCommand
               resource=$(docker inspect --format '{{index .Config.Labels "automaton.resource"}}' '{{{staticContainer}}}')
               [ "$resource" = 'machine-static-server' ]
             fi
-            if printf '%s\n' "$containers" | grep -Fxq '{{{gatewayContainer}}}'; then
-              owner=$(docker inspect --format '{{index .Config.Labels "automaton.installation-id"}}' '{{{gatewayContainer}}}')
+            for gateway in '{{{gatewayContainer}}}' '{{{gatewayContainer}}}-next' '{{{gatewayContainer}}}-previous'; do
+              printf '%s\n' "$containers" | grep -Fxq "$gateway" || continue
+              owner=$(docker inspect --format '{{index .Config.Labels "automaton.installation-id"}}' "$gateway")
               [ "$owner" = '{{{installationId}}}' ]
-              resource=$(docker inspect --format '{{index .Config.Labels "automaton.resource"}}' '{{{gatewayContainer}}}')
+              resource=$(docker inspect --format '{{index .Config.Labels "automaton.resource"}}' "$gateway")
               [ "$resource" = 'app-gateway' ]
-            fi
+            done
             # Stop the management process before removing its shared static server and app gateway.
             if printf '%s\n' "$containers" | grep -Fxq '{{{runnerContainer}}}'; then
               docker rm --force '{{{runnerContainer}}}'
@@ -61,9 +62,9 @@ internal static class RunnerUninstallCommand
             if printf '%s\n' "$containers" | grep -Fxq '{{{staticContainer}}}'; then
               docker rm --force '{{{staticContainer}}}'
             fi
-            if printf '%s\n' "$containers" | grep -Fxq '{{{gatewayContainer}}}'; then
-              docker rm --force '{{{gatewayContainer}}}'
-            fi
+            for gateway in '{{{gatewayContainer}}}' '{{{gatewayContainer}}}-next' '{{{gatewayContainer}}}-previous'; do
+              if printf '%s\n' "$containers" | grep -Fxq "$gateway"; then docker rm --force "$gateway"; fi
+            done
             for app_network in $(docker network ls --quiet --filter 'label=com.automaton.machine-runner-id={{{runnerId:D}}}'); do
               docker network rm "$app_network"
             done

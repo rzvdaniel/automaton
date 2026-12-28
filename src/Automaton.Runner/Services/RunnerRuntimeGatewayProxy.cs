@@ -15,13 +15,15 @@ public interface IRuntimePortRefresher
 internal sealed class RunnerRuntimeGatewayProxy(
     RunnerRuntimeRegistry runtimeRegistry, HttpClient runtimeClient, IRuntimePortRefresher? portRefresher = null, Func<GatewayFallback?>? fallback = null)
 {
+    internal const string ForwardedHeader = "X-Automaton-Gateway-Forwarded";
     private const string RuntimeCookiePrefix = "automaton_runtime_";
 
     public async Task ProxyAsync(HttpContext context, Guid appId, Guid deploymentTargetId, string? path)
     {
         if (!runtimeRegistry.TryGet(appId, deploymentTargetId, out var runtime))
         {
-            if (fallback?.Invoke() is { } runner)
+            // After a restart of the machine the Runner's address can belong to a gateway, this one included.
+            if (fallback?.Invoke() is { } runner && !context.Request.Headers.ContainsKey(ForwardedHeader))
             {
                 await ForwardToRunnerAsync(context, runner, appId, deploymentTargetId, path);
                 return;
@@ -83,6 +85,7 @@ internal sealed class RunnerRuntimeGatewayProxy(
         }
         using var request = CreateRequest(context, runner.Host, runner.Port, path);
         request.Headers.TryAddWithoutValidation(RunnerGatewayAccess.SecretHeader, secret);
+        request.Headers.TryAddWithoutValidation(ForwardedHeader, "1");
         try
         {
             using var response = await runtimeClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, context.RequestAborted);
@@ -117,7 +120,7 @@ internal sealed class RunnerRuntimeGatewayProxy(
             if (IsHopByHopHeader(header.Key, connectionTokens)
                 || header.Key.StartsWith("Sec-WebSocket-", StringComparison.OrdinalIgnoreCase)
                 || header.Key.Equals("Host", StringComparison.OrdinalIgnoreCase)
-                || header.Key.Equals(RunnerGatewayAccess.SecretHeader, StringComparison.OrdinalIgnoreCase)
+                || IsGatewayHeader(header.Key)
                 || header.Key.StartsWith("Content-", StringComparison.OrdinalIgnoreCase))
                 continue;
             var value = header.Key.Equals("Cookie", StringComparison.OrdinalIgnoreCase)
@@ -127,7 +130,11 @@ internal sealed class RunnerRuntimeGatewayProxy(
             try { upstream.Options.SetRequestHeader(header.Key, value); }
             catch (ArgumentException) { }
         }
-        if (secret is not null) upstream.Options.SetRequestHeader(RunnerGatewayAccess.SecretHeader, secret);
+        if (secret is not null)
+        {
+            upstream.Options.SetRequestHeader(RunnerGatewayAccess.SecretHeader, secret);
+            upstream.Options.SetRequestHeader(ForwardedHeader, "1");
+        }
         foreach (var subProtocol in context.WebSockets.WebSocketRequestedProtocols)
             upstream.Options.AddSubProtocol(subProtocol);
 
@@ -206,7 +213,7 @@ internal sealed class RunnerRuntimeGatewayProxy(
         // The gateway secret is for the gateway only: an app that received it could call other apps' gateway paths.
         if (IsHopByHopHeader(name, connectionTokens)
             || string.Equals(name, "Host", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(name, RunnerGatewayAccess.SecretHeader, StringComparison.OrdinalIgnoreCase))
+            || IsGatewayHeader(name))
             return;
 
         if (name.Equals("Cookie", StringComparison.OrdinalIgnoreCase))
@@ -268,6 +275,9 @@ internal sealed class RunnerRuntimeGatewayProxy(
             .ToArray();
         return applicationCookies.Length == 0 ? null : string.Join("; ", applicationCookies);
     }
+
+    private static bool IsGatewayHeader(string name)
+        => name.Equals(RunnerGatewayAccess.SecretHeader, StringComparison.OrdinalIgnoreCase) || name.Equals(ForwardedHeader, StringComparison.OrdinalIgnoreCase);
 
     private static bool IsRuntimeCookie(string cookie)
     {

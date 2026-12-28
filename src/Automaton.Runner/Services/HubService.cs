@@ -38,6 +38,7 @@ public class HubService : IRuntimeTunnelReconnectRequester
     private bool shouldKeepRetrying = true;
     private CancellationTokenSource? retryTokenSource;
     private Task? retryTask;
+    private string? reportedGatewayProblem;
     private readonly HubHeartbeatService heartbeatService;
 
     private readonly IServiceProvider serviceProvider;
@@ -64,6 +65,7 @@ public class HubService : IRuntimeTunnelReconnectRequester
                     _ = MoveToAppNetworksAsync(manager);
                 }
                 await new RunnerRuntimeStateSync(registry, logger).SyncAsync(hub, token);
+                await ReportGatewayProblemAsync(hub, token);
             });
         this.appActionExecutionService = appActionExecutionService;
         this.tunnel = tunnel;
@@ -343,7 +345,7 @@ public class HubService : IRuntimeTunnelReconnectRequester
     // the method, or cannot reach the address, keeps using the tunnel, so a failure here is not a connection failure.
     private async Task<bool> ReportRuntimeGatewayAsync(HubConnection hub, CancellationToken cancellationToken)
     {
-        if (RunnerGatewayAccess.Published() is not { } gateway) return false;
+        if (RunnerGatewayAccess.Published() is not { } gateway) return true;
         var url = serviceProvider.GetService<AppGatewayService>()?.CurrentUrl ?? gateway.Url;
         try
         {
@@ -355,6 +357,18 @@ public class HubService : IRuntimeTunnelReconnectRequester
             logger.Debug(ex, "The server did not accept the runtime gateway report");
             return false;
         }
+    }
+
+    private async Task ReportGatewayProblemAsync(HubConnection hub, CancellationToken cancellationToken)
+    {
+        var problem = serviceProvider.GetService<AppGatewayService>()?.Problem;
+        if (problem == reportedGatewayProblem && problem is null) return;
+        try
+        {
+            await hub.InvokeAsync("ReportGatewayProblem", problem, cancellationToken);
+            reportedGatewayProblem = problem;
+        }
+        catch (Exception ex) { logger.Debug(ex, "The server did not accept the gateway problem report"); }
     }
 
     internal Task<bool> ReportRuntimeGatewayAsync(CancellationToken cancellationToken)

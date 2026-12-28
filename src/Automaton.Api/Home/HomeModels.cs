@@ -27,6 +27,7 @@ public static class HomeCardKeys
     public const string PermissionRequests = "permission-requests";
     public const string ServerUpdate = "server-update";
     public const string RunnerUpdate = "runner-update";
+    public const string GatewayUpdate = "gateway-update";
     public const string AppFailed = "app-failed";
     public const string AppNotice = "app-notice";
     public const string InstalledForYou = "installed-for-you";

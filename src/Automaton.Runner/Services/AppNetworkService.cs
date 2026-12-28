@@ -167,7 +167,8 @@ internal sealed class AppNetworkService(
         for (var attempt = 1; ; attempt++)
         {
             if (runnerContainer is not null) await LeaveAsync(appId, targetId, runnerContainer, token);
-            if (runnerContainer is not null && AppGatewayContainer.Name is { } gateway) await LeaveAsync(appId, targetId, gateway, token);
+            if (runnerContainer is not null)
+                foreach (var gateway in AppGatewayContainer.AllNames) await LeaveAsync(appId, targetId, gateway, token);
             var removed = await executor(["docker", "network", "rm", name], Timeout, token);
             if (attempt == RemoveAttempts || removed.Success || !removed.Error.Contains("active endpoints", StringComparison.OrdinalIgnoreCase))
             {

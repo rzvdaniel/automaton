@@ -179,6 +179,24 @@ public sealed class RunnerRuntimeGatewayServiceTests(bool byRouteFile)
         }
     }
 
+    [Test, NonParallelizable]
+    public async Task ARequestIsForwardedToTheRunnerOnlyOnce()
+    {
+        if (!byRouteFile) Assert.Ignore("Only the gateway container has a fallback.");
+        var handler = new CapturingHandler();
+        await using var gateway = await StartGatewayAsync(Guid.NewGuid(), Guid.NewGuid(), handler, fallback: new GatewayFallback("172.30.0.9", 8080));
+        var url = gateway.GetRoot($"/apps/{Guid.NewGuid():D}/targets/{Guid.NewGuid():D}/");
+        using var client = NewClient();
+        using (await client.GetAsync(url)) Assert.That(handler.Request!.Headers.Contains(RunnerRuntimeGatewayProxy.ForwardedHeader));
+
+        handler.Reset();
+        client.DefaultRequestHeaders.Add(RunnerRuntimeGatewayProxy.ForwardedHeader, "1");
+        using var again = await client.GetAsync(url);
+        Assert.That(again.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+        Assert.That(handler.Request, Is.Null);
+        using (await client.GetAsync(gateway.GetUri("/"))) Assert.That(handler.Request!.Headers.Contains(RunnerRuntimeGatewayProxy.ForwardedHeader), Is.False, "an app never sees it");
+    }
+
     internal const string AppServer = """
         import base64,hashlib,http.server,os
         class H(http.server.BaseHTTPRequestHandler):

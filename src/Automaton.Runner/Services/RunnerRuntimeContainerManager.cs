@@ -149,12 +149,13 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
             || !string.Equals(candidate.State, RuntimeReadinessState.Ready, StringComparison.Ordinal))
             return false;
         if (identity.HostPort is > 0) { candidate.EffectivePort = identity.HostPort; candidate.EffectiveHost = NetworkHost(identity.HostAddress); }
-        await RemovePreviousCandidateContainerAsync(metadata, candidate, appId, targetId, currentIsOci, cancellationToken);
         var promoted = metadataStore.Clone(candidate);
         promoted.Candidate = null;
         promoted.State = RuntimeReadinessState.Ready;
-        await metadataStore.WriteAsync(promoted, cancellationToken);
         Register(appId, targetId, identity.Id, promoted.ContainerName, promoted.EffectivePort, promoted.ComposeCandidateId, promoted.EffectiveHost);
+        if (routeSwitch?.Invoke() is { } gateway) await gateway.WaitUntilSwitchedAsync(cancellationToken);
+        await RemovePreviousCandidateContainerAsync(metadata, candidate, appId, targetId, currentIsOci, cancellationToken);
+        await metadataStore.WriteAsync(promoted, cancellationToken);
         return true;
     }
 

@@ -132,6 +132,19 @@ public class AutomatonHub : Hub
         }
     }
 
+    public async Task ReportGatewayProblem(string? problem)
+    {
+        var runner = GetRunner();
+        try { await runnerIdentity.EnsureAsync(GetApiKeyId(), runner.Id, GetUserId(), Context.ConnectionAborted); }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or InvalidOperationException)
+        {
+            logger.LogWarning(ex, "Rejected gateway problem report for runner {RunnerId}", runner.Id);
+            Context.Abort();
+            return;
+        }
+        RuntimeNotices.Set(runner.Id, problem, DateTimeOffset.UtcNow);
+    }
+
     /// <summary>
     /// Runner → API, with each heartbeat: the app runtimes this Runner hosts. Returns the approved app that receives the
     /// server's logs (<c>logs:receive</c>) when this Runner hosts it, so the Runner can send its own logs there too.
