@@ -33,10 +33,11 @@ flowchart LR
 | App update | The Runner stops the old container only after the gateway reports the new route version. | Without this wait, requests would still go to a container that is gone. | A fixed waiting time. |
 | Gateway update | Side by side, at each Runner upgrade: the new Runner starts a second gateway on another port, connects it to all app networks, checks it, reports its address to the API, waits until Traefik uses it, then lets the old one finish its open connections for up to 10 minutes and removes it. | No gap, and the gateway always has the newest security fixes. | Replacing it only when its code changed: one more version to keep right. |
 | When it fails | If the new gateway does not start or answer, the old one stays and Home shows it. If there is none yet, the Runner carries the traffic as today. | An upgrade must never take apps away. | Stopping the upgrade. |
-| Other machines | The Runner's tunnel sends to the gateway. A Runner upgrade there still interrupts apps, because the tunnel ends in the Runner. | A direct route needs a public entry on that machine; a separate decision. | Moving the tunnel into the gateway now. |
+| Other machines | At first the Runner's tunnel sends to the gateway, so a Runner upgrade there still interrupts apps. Step 6 moves the tunnel for app traffic into the gateway. | The machine only makes outgoing connections, as today. | A public entry on each machine: it would need an address, open ports and certificates (owner's decision, 28 December 2026). |
 
 ## Rules
 
+- Adding a machine stays one command. It needs no public address, open port, domain or certificate, and works behind a firewall. The Runner starts the gateway by itself; nobody installs or configures it.
 - The secret, cookie and header rules of `RunnerGatewayAccess` and `RunnerRuntimeGatewayProxy` move unchanged, with their tests. Only the proxy sends the secret; an app never receives it.
 - One app cannot reach another through the gateway: a request without the secret is refused, whatever network it comes from. The log route keeps its own check.
 - The gateway joins an app's network before the route is written and leaves it after the route is gone.
@@ -52,9 +53,12 @@ flowchart LR
 | 3. The `gateway` command, the route file and its version, behind a setting that is off | Nothing changes for users |
 | 4. The Runner starts and replaces the gateway; on by default after the test server | Public apps answer during a Runner upgrade |
 | 5. Static sites go through the gateway | They no longer go through the API |
-| 6. Two API versions side by side during an update, in a record of its own | Private apps and Studio answer during a server update |
+| 6. The gateway holds the tunnel for app traffic on other machines | Their apps answer during a Runner upgrade too |
+| 7. Two API versions side by side during an update, in a record of its own | Private apps and Studio answer during a server update |
 
-Step 6 needs database changes that the previous version can still work with, so it is decided separately. Until then private apps are away while the API restarts, because Traefik asks it for each visitor.
+Step 7 needs database changes that the previous version can still work with, so it is decided separately. Until then private apps are away while the API restarts, because Traefik asks it for each visitor, and so are apps on other machines, because their traffic goes through it.
+
+For step 6 the gateway gets a key of its own that can only open the tunnel for this machine, never the Runner's key.
 
 ## Not solved here
 
