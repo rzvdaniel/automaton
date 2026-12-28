@@ -169,7 +169,12 @@ public sealed class MachineStaticServingContainerTests
             }
             return Task.FromResult(new InfrastructureCommandResponse { Success = true });
         };
-        var container = new MachineStaticServingContainer(execute, new MachineStaticServingOptions());
+        var asked = new List<MachineStaticServerEndpoint>();
+        var container = new MachineStaticServingContainer(execute, new MachineStaticServingOptions(), started =>
+        {
+            asked.Add(started);
+            return Task.FromResult(true);
+        });
         var scope = new HostContainerScope(Guid.Empty, Guid.Empty, Guid.NewGuid(), Guid.NewGuid(), MachineRunnerId: runnerId);
 
         var endpoint = await container.EnsureAsync(scope, CancellationToken.None);
@@ -179,9 +184,31 @@ public sealed class MachineStaticServingContainerTests
         {
             Assert.That(endpoint?.Address, Is.EqualTo("172.22.0.1"));
             Assert.That(endpoint?.Port, Is.EqualTo(43210));
+            Assert.That(asked, Is.EqualTo(new[] { endpoint }), "a new container is used once it answers");
             Assert.That(run, Does.Contain("172.22.0.1::8080/tcp"));
             Assert.That(labels.ContainsKey("maintainer"), Is.True);
         });
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task AReloadIsFinishedOnceTheOldWorkersAreGone(bool reloads)
+    {
+        var runnerId = Guid.Parse(Environment.GetEnvironmentVariable("AUTOMATON_RUNNER_ID")!);
+        var installationId = Environment.GetEnvironmentVariable("AUTOMATON_RUNNER_INSTALLATION_ID")!;
+        var scope = new HostContainerScope(Guid.Empty, Guid.Empty, Guid.NewGuid(), Guid.NewGuid(), MachineRunnerId: runnerId);
+        var docker = new FakeDocker(scope, installationId, $"automaton-static-{installationId[3..]}");
+        var sinceReload = new System.Diagnostics.Stopwatch();
+        var container = new MachineStaticServingContainer((args, timeout, token) =>
+        {
+            if (args[^1] != "reload") return docker.ExecuteAsync(args, timeout, token);
+            sinceReload.Start();
+            return Task.FromResult(new InfrastructureCommandResponse { Success = reloads });
+        }, new MachineStaticServingOptions());
+
+        Assert.That(await container.ReloadAsync(scope, CancellationToken.None), Is.EqualTo(reloads));
+
+        Assert.That(sinceReload.Elapsed >= MachineStaticServingContainer.OldWorkersStopWithin * 0.9, Is.EqualTo(reloads));
     }
 
     private void Set(string name, string value)

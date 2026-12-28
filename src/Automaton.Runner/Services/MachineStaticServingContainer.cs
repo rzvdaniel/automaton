@@ -14,6 +14,8 @@ internal sealed class MachineStaticServingContainer(
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(3) };
     private bool leftoverChecked;
     private static readonly TimeSpan DockerTimeout = TimeSpan.FromMinutes(5);
+    /// <summary>"nginx -s reload" returns while the old workers still answer with the old configuration.</summary>
+    internal static readonly TimeSpan OldWorkersStopWithin = TimeSpan.FromSeconds(1);
     private readonly AppNetworkService appNetworks = new(execute, runnerContainer: AppNetworkService.SelfContainer);
 
     public MachineStaticServingContainer(
@@ -57,6 +59,8 @@ internal sealed class MachineStaticServingContainer(
         }
         var inspection = await InspectAsync(scope, runtimeHostAddress, cancellationToken);
         if (network is null) await JoinExistingNetworkAsync(inspection?.Endpoint, cancellationToken);
+        if (inspection?.Endpoint is { } endpoint && !await (answers ?? AnswersAsync)(endpoint))
+            Logger.Warning("The static-site container started but does not answer yet");
         return inspection?.Endpoint;
     }
 
@@ -155,6 +159,7 @@ internal sealed class MachineStaticServingContainer(
         var test = await execute(["docker", "exec", ContainerName(), "nginx", "-t"], DockerTimeout, cancellationToken);
         if (!test.Success) return false;
         var reload = await execute(["docker", "exec", ContainerName(), "nginx", "-s", "reload"], DockerTimeout, cancellationToken);
+        if (reload.Success) await Task.Delay(OldWorkersStopWithin, cancellationToken);
         return reload.Success;
     }
 

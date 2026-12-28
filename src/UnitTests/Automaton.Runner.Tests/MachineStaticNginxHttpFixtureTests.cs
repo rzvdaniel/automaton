@@ -43,6 +43,7 @@ public sealed class MachineStaticNginxHttpFixtureTests
                 BaseAddress = new Uri($"http://127.0.0.1:{hostPort}"),
                 Timeout = TimeSpan.FromSeconds(5)
             };
+            await WaitUntilItAnswersAsync(client);
             var rootResponse = await client.GetAsync(prefix);
             var assetResponse = await client.GetAsync(prefix + "assets/site.css");
             var fallbackResponse = await client.GetAsync(prefix + "client/route");
@@ -61,6 +62,19 @@ public sealed class MachineStaticNginxHttpFixtureTests
         {
             await RunDockerAsync(["rm", "--force", containerName], allowFailure: true);
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static async Task WaitUntilItAnswersAsync(HttpClient client)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                using var response = await client.GetAsync("healthz");
+                return;
+            }
+            catch (HttpRequestException) when (attempt < 50) { await Task.Delay(200); }
         }
     }
 
