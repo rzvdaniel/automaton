@@ -15,7 +15,11 @@ public sealed class GatewayContainerTests
     [Test]
     public async Task RealDocker_TheGatewayCommandCarriesAppsWithoutDockerRootOrARunner()
     {
-        if (!OperatingSystem.IsLinux()) Assert.Ignore("Needs Linux containers.");
+        if (!OperatingSystem.IsLinux())
+        {
+            Assert.Ignore("Needs Linux containers.");
+            return;
+        }
         if (Environment.GetEnvironmentVariable("CI") is null && !File.Exists("/var/run/docker.sock")) Assert.Ignore("Docker is not available on this host.");
         var name = $"automaton-gateway-test-{Guid.NewGuid():N}";
         var (app, target) = (Guid.NewGuid(), Guid.NewGuid());

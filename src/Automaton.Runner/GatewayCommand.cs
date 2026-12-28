@@ -8,7 +8,6 @@ using Serilog;
 
 namespace Automaton.Runner.Console;
 
-/// <summary>The Runner image as a gateway only (ADR 0003): app traffic by the route file, without Docker, the server or deploys.</summary>
 internal static class GatewayCommand
 {
     public static Command Create()

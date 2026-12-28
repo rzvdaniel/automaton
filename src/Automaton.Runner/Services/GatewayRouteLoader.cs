@@ -3,7 +3,6 @@ using Microsoft.Extensions.Logging;
 
 namespace Automaton.Runner.Console.Services;
 
-/// <summary>Keeps the gateway's routes equal to the route file. A missing, broken or older file leaves the routes in use as they are.</summary>
 public sealed class GatewayRouteLoader(string path, RunnerRuntimeRegistry registry, ILogger<GatewayRouteLoader> logger) : BackgroundService
 {
     private static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(250);
@@ -11,7 +10,6 @@ public sealed class GatewayRouteLoader(string path, RunnerRuntimeRegistry regist
     private string? lastProblem;
     private long version;
 
-    /// <summary>The version of the routes in use; 0 until a first file was read.</summary>
     public long Version => Interlocked.Read(ref version);
 
     public override Task StartAsync(CancellationToken cancellationToken)

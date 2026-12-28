@@ -3,10 +3,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Automaton.Runner.Console.Services;
 
-/// <summary>
-/// Writes the Runner's routes for the gateway container. Registered after the container manager, so it stops before the
-/// manager forgets its apps: the file of a stopped Runner still names them.
-/// </summary>
+/// <summary>Registered after the container manager, so it stops before the manager forgets its apps.</summary>
 internal sealed class GatewayRouteWriter : BackgroundService
 {
     private static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(250);
@@ -45,7 +42,6 @@ internal sealed class GatewayRouteWriter : BackgroundService
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
     }
 
-    /// <summary>Writes the current routes when they changed and returns the version of the file, or null when it could not be written.</summary>
     public long? Sync()
     {
         lock (gate)
@@ -54,7 +50,6 @@ internal sealed class GatewayRouteWriter : BackgroundService
             {
                 var routes = Current();
                 if (written is not null && written.SameRoutes(routes) && File.Exists(path)) return written.Version;
-                // The clock keeps versions rising when the file was lost and the gateway still knows a higher one.
                 routes = routes with { Version = Math.Max((written?.Version ?? 0) + 1, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) };
                 GatewayRouteFile.Write(path, routes);
                 written = routes;

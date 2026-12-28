@@ -6,7 +6,6 @@ public sealed record GatewayRoute(Guid AppId, Guid TargetId, string Host, int Po
 
 public sealed record GatewayLogRoute(Guid AppId, Guid TargetId);
 
-/// <summary>The routes the Runner writes for the gateway container (ADR 0003). Holds no secret.</summary>
 public sealed record GatewayRoutes(long Version, IReadOnlyList<GatewayRoute> Routes, GatewayLogRoute? Logs = null)
 {
     public bool SameRoutes(GatewayRoutes other) => Logs == other.Logs && Routes.SequenceEqual(other.Routes);
@@ -14,7 +13,6 @@ public sealed record GatewayRoutes(long Version, IReadOnlyList<GatewayRoute> Rou
 
 internal static class GatewayRouteFile
 {
-    /// <summary>Unset by default: the Runner then writes no file and carries the traffic itself.</summary>
     public const string PathEnvironmentVariable = "AUTOMATON_GATEWAY_ROUTE_FILE";
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
@@ -26,7 +24,6 @@ internal static class GatewayRouteFile
     public static string? ConfiguredPath
         => Environment.GetEnvironmentVariable(PathEnvironmentVariable) is { } path && !string.IsNullOrWhiteSpace(path) ? path.Trim() : null;
 
-    /// <summary>Throws when any part is unusable, so a broken file is refused as a whole.</summary>
     public static GatewayRoutes Parse(string text)
     {
         var routes = JsonSerializer.Deserialize<GatewayRoutes>(text, JsonOptions) ?? throw new JsonException("The route file is empty.");

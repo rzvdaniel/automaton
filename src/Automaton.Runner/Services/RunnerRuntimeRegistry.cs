@@ -33,7 +33,6 @@ public sealed class RunnerRuntimeRegistry
         }
     }
 
-    /// <summary>Exchanges all routes in one step, so a request never sees a half-loaded list.</summary>
     internal void ReplaceAll(IEnumerable<RunnerRuntimeRegistration> routes)
     {
         lock (gate)
