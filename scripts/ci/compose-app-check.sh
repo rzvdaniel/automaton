@@ -91,8 +91,8 @@ for name in app store; do
 done
 
 step 'Deploy'
-(cd "$work/store" && "$cli" deploy --non-interactive </dev/null >/dev/null) || fail 'deploying the data app'
-(cd "$work/app" && "$cli" deploy --non-interactive </dev/null >"$work/deploy.log" 2>&1) || { tail -n 20 "$work/deploy.log" >&2; fail 'deploy'; }
+(cd "$work/store" && timeout 300 "$cli" deploy --non-interactive </dev/null >"$work/store.log" 2>&1) || { tail -n 20 "$work/store.log" >&2; fail 'deploying the data app'; }
+(cd "$work/app" && timeout 300 "$cli" deploy --non-interactive </dev/null >"$work/deploy.log" 2>&1) || { tail -n 20 "$work/deploy.log" >&2; fail 'deploy'; }
 opens Deploy
 before="$(images)"; id="$(app_id 'CI Compose app')"; store_id="$(app_id 'CI Compose store')"
 [[ -n "$id" && -n "$store_id" ]] || fail 'the apps are not listed'
