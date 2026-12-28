@@ -69,13 +69,34 @@ public class BackendRouteConfigService
         await RefreshLock.WaitAsync(cancellationToken);
         try
         {
+            await RestoreGatewaysAsync(cancellationToken);
             var routes = await LoadSelfHostedRoutesAsync(eligibleTargets, cancellationToken);
 
             await WriteRoutesAsync(routes, cancellationToken);
+            await SaveGatewaysAsync(cancellationToken);
         }
         finally
         {
             RefreshLock.Release();
+        }
+    }
+
+    private string GatewayStatePath => Path.Combine(ResolveRootPath(), ".runner-gateways");
+
+    private async Task RestoreGatewaysAsync(CancellationToken cancellationToken)
+    {
+        if (gateways is null) return;
+        var runnerIds = (await dbContext.Runners.AsNoTracking().Select(runner => runner.Id).ToListAsync(cancellationToken)).ToHashSet();
+        await gateways.RestoreAsync(GatewayStatePath, runnerIds, cancellationToken);
+    }
+
+    private async Task SaveGatewaysAsync(CancellationToken cancellationToken)
+    {
+        if (gateways is null) return;
+        try { await gateways.SaveAsync(GatewayStatePath, cancellationToken); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(exception, "Could not save the Runner gateways; routes use the tunnel after the next API restart until Runners report");
         }
     }
 
