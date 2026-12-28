@@ -111,6 +111,21 @@ To never ban an address, for example an office behind one shared IP, create `/et
 
 Behind a proxy or load balancer, Traefik sees the proxy's address, so allowlist the proxy or turn the Automaton jails off (`enabled = false` in a `jail.local` section for each of them).
 
+## How security is tested
+
+These are the project's own automated checks, not an independent audit. The workflows and their results are public.
+
+| When | What is checked |
+|---|---|
+| Every change | [Tests](https://github.com/rzvdaniel/automaton/actions/workflows/tests.yml), including who may call which address, and a check for libraries with known vulnerabilities. The change is reviewed separately from its author, mostly by AI reviewers, with a second security review for sign-in, secrets and permissions. |
+| Continuously | GitHub looks for leaked secrets and unsafe code (CodeQL). |
+| Every night | [Known vulnerabilities](https://github.com/rzvdaniel/automaton/actions/workflows/dependency-audit.yml) in the libraries in use. |
+| Every release | [Installed on a new server](https://github.com/rzvdaniel/automaton/actions/workflows/release-install-check.yml) and checked. |
+| Every week | [An attack scan with OWASP ZAP](https://github.com/rzvdaniel/automaton/actions/workflows/security-full-scan.yml), with an administrator's API key, against the newest release on a throwaway server. Pages that need a personal sign-in are only tried from outside. |
+| Every month | [A real backup is restored](https://github.com/rzvdaniel/automaton/actions/workflows/restore-drill.yml) onto a new server. |
+
+Found a problem? [Report it privately](https://github.com/rzvdaniel/automaton/security/advisories/new).
+
 ## Out of scope
 
 - Public multi-tenant hosting: letting strangers run code on a shared machine.
