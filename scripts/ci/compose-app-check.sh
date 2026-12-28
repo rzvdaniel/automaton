@@ -103,7 +103,7 @@ docker exec "$runner_name" touch /app/config/app-networks-off
 
 mkdir "$work/app" "$work/store" "$work/src"
 printf '%s\n' 'services:' '  web:' '    image: nginxinc/nginx-unprivileged:alpine' '    ports:' '      - "8080"' '  helper:' '    image: busybox:stable' '    command: ["sleep", "3600"]' > "$work/src/app.yaml"
-printf '%s\n' 'services:' '  store:' '    image: busybox:stable' '    command: ["httpd", "-f", "-p", "8080"]' '    ports:' '      - "8080"' '    volumes:' '      - data:/data' 'volumes:' '  data:' > "$work/src/store.yaml"
+printf '%s\n' 'services:' '  store:' '    image: busybox:stable' '    command: ["sh", "-c", "echo ok > /data/index.html && exec httpd -f -p 8080 -h /data"]' '    ports:' '      - "8080"' '    volumes:' '      - data:/data' 'volumes:' '  data:' > "$work/src/store.yaml"
 for name in app store; do
     "$cli" import-compose "$work/src/$name.yaml" --out "$work/$name" --name "CI Compose $name" </dev/null >/dev/null
     (cd "$work/$name" && "$cli" create </dev/null >/dev/null)
