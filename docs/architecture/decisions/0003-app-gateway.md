@@ -1,0 +1,77 @@
+# ADR 0003: App traffic through a gateway of its own
+
+Status: Proposed (28 December 2026). Waits for the owner's approval and for the numbers of the update measurement.
+
+## Context
+
+- Visitors reach an app through Traefik, then the Runner's gateway (`RunnerRuntimeGatewayService`), then the app's container. The API is asked only whether a visitor may open a private app.
+- The gateway runs inside the Runner process. A Runner upgrade stops that process, so every app on the machine is away until the new Runner has started, although the app containers keep running.
+- The same process holds the Docker socket and does deploys, builds and Actions. All apps on a machine share it for their traffic.
+- App networks (#2691) make the gateway the only way to an app. It must join the network of each app.
+- An app update already works side by side: the new container starts, is checked, and gets the traffic; then the old one is removed. Apps with `runtime.update: stop-first` are the exception.
+
+## Decision
+
+One gateway container per machine carries the traffic. The Runner starts, checks and replaces it, but does not have to run for apps to answer.
+
+```mermaid
+flowchart LR
+    V[Visitor] --> T[Traefik]
+    T -->|gateway secret| G[Gateway]
+    G --> A1[App 1]
+    G --> A2[App 2]
+    R[Runner] -->|writes the route file| G
+    R -->|Docker| A1
+    R -->|Docker| A2
+```
+
+| Question | Decision | Reason | Rejected |
+|---|---|---|---|
+| What runs | The Runner image with the command `gateway`: the existing proxy code and nothing else. | No second image to build, scan and release. | A new image. Traefik as the gateway: the cookie, header and WebSocket rules would have to be written again. |
+| Rights | No Docker socket, no Runner key, no app data; read-only, not root, no capabilities, with its own CPU and memory limit. | The part that reads requests from the internet can no longer control Docker. | Keeping it in the Runner. |
+| Routes | The Runner writes one file (app, target, host name, port, version) and replaces it in one step. The gateway mounts it read-only, loads each change and answers with the version it uses. | Works while the Runner is away and after a restart of the machine. | A call from the gateway to the Runner for each request or at start. |
+| App update | The Runner stops the old container only after the gateway reports the new route version. | Without this wait, requests would still go to a container that is gone. | A fixed waiting time. |
+| Gateway update | Side by side, at each Runner upgrade: the new Runner starts a second gateway on another port, connects it to all app networks, checks it, reports its address to the API, waits until Traefik uses it, then lets the old one finish its open connections for up to 10 minutes and removes it. | No gap, and the gateway always has the newest security fixes. | Replacing it only when its code changed: one more version to keep right. |
+| When it fails | If the new gateway does not start or answer, the old one stays and Home shows it. If there is none yet, the Runner carries the traffic as today. | An upgrade must never take apps away. | Stopping the upgrade. |
+| Other machines | The Runner's tunnel sends to the gateway. A Runner upgrade there still interrupts apps, because the tunnel ends in the Runner. | A direct route needs a public entry on that machine; a separate decision. | Moving the tunnel into the gateway now. |
+
+## Rules
+
+- The secret, cookie and header rules of `RunnerGatewayAccess` and `RunnerRuntimeGatewayProxy` move unchanged, with their tests. Only the proxy sends the secret; an app never receives it.
+- One app cannot reach another through the gateway: a request without the secret is refused, whatever network it comes from. The log route keeps its own check.
+- The gateway joins an app's network before the route is written and leaves it after the route is gone.
+- The route file holds no secret.
+- `docker restart` of the gateway or of the machine needs no Runner to serve again.
+
+## Steps
+
+| Step | Result |
+|---|---|
+| 1. Measure (#2735) | How long each kind of update interrupts apps today, and what the Runner can carry |
+| 2. The updater leaves an unchanged Traefik running (#2736) | Public apps answer during a server update |
+| 3. The `gateway` command, the route file and its version, behind a setting that is off | Nothing changes for users |
+| 4. The Runner starts and replaces the gateway; on by default after the test server | Public apps answer during a Runner upgrade |
+| 5. Static sites go through the gateway | They no longer go through the API |
+| 6. Two API versions side by side during an update, in a record of its own | Private apps and Studio answer during a server update |
+
+Step 6 needs database changes that the previous version can still work with, so it is decided separately. Until then private apps are away while the API restarts, because Traefik asks it for each visitor.
+
+## Not solved here
+
+- A machine that fails takes its apps with it. Running an app on two machines needs a shared database and storage, and most small apps keep their data in a local file.
+- Apps that must stop before they start again keep a short gap.
+- WebSocket connections that stay open longer than 10 minutes are closed once and must connect again.
+
+## Tests
+
+- Unit tests for the route file (partial write, unknown app, older version) and for the wait before an old container stops.
+- With real Docker in CI: requests run without a pause while the Runner is stopped, while the gateway is replaced and while an app is deployed; none fails. A WebSocket stays open while the Runner restarts.
+- The isolation checks of #2692 against the gateway: no app reaches another, by address, by name or through the gateway.
+- The install check shows the gap of a Runner upgrade next to the numbers of step 1.
+
+## Owner's decisions
+
+Open:
+
+1. Up to 10 minutes for open connections before an old gateway is removed.
+2. Step 5 (static sites) belongs to this work.
