@@ -14,6 +14,7 @@ namespace Automaton.Runner.Console.Tests;
 public sealed class RunnerRuntimeGatewayServiceTests(bool byRouteFile)
 {
     private Action syncRoutes = () => { };
+    private GatewayRouteLoader? routes;
 
     private HttpClient NewClient(HttpMessageHandler? handler = null)
     {
@@ -109,6 +110,24 @@ public sealed class RunnerRuntimeGatewayServiceTests(bool byRouteFile)
             RunnerLogRoute.Clear();
             Environment.SetEnvironmentVariable(RunnerGatewayAccess.SecretEnvironmentVariable, previous);
         }
+    }
+
+    [Test]
+    public async Task AnAppTheGatewayDoesNotKnowIsUnavailableAndTheOtherRoutesStay()
+    {
+        var (appId, targetId) = (Guid.NewGuid(), Guid.NewGuid());
+        var handler = new CapturingHandler();
+        await using var gateway = await StartGatewayAsync(appId, targetId, handler);
+        using var client = NewClient();
+        var version = routes?.Version;
+
+        using var unknown = await client.GetAsync(gateway.GetRoot($"/apps/{Guid.NewGuid():D}/targets/{targetId:D}/"));
+        Assert.That(unknown.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+        Assert.That(handler.Request, Is.Null, "no app was asked");
+
+        using var known = await client.GetAsync(gateway.GetUri("/"));
+        Assert.That(known.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(routes?.Version, Is.EqualTo(version));
     }
 
     internal const string AppServer = """
@@ -374,7 +393,7 @@ public sealed class RunnerRuntimeGatewayServiceTests(bool byRouteFile)
 
         var previousSecret = Environment.GetEnvironmentVariable(RunnerGatewayAccess.SecretEnvironmentVariable);
         var folder = Directory.CreateTempSubdirectory("gateway-routes-");
-        GatewayRouteLoader? routes = null;
+        routes = null;
         if (byRouteFile)
         {
             if (previousSecret is null) Environment.SetEnvironmentVariable(RunnerGatewayAccess.SecretEnvironmentVariable, "gateway-secret-of-the-harness");

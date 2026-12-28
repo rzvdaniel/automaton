@@ -12,11 +12,23 @@ internal static class RunnerLogRoute
 
     private static GatewayLogRoute? chosen;
 
+    private static volatile bool decided;
+
+    public static bool Decided => decided;
+
     public static GatewayLogRoute? Current => Volatile.Read(ref chosen);
 
-    public static void Choose(Guid appId, Guid targetId) => Volatile.Write(ref chosen, new GatewayLogRoute(appId, targetId));
+    public static void Choose(Guid appId, Guid targetId) => Decide(new GatewayLogRoute(appId, targetId));
 
-    public static void Clear() => Volatile.Write(ref chosen, null);
+    public static void Clear() => Decide(null);
+
+    internal static void ForgetDecision() => (chosen, decided) = (null, false);
+
+    private static void Decide(GatewayLogRoute? route)
+    {
+        Volatile.Write(ref chosen, route);
+        decided = true;
+    }
 
     public static string LocalAddress(Guid appId, Guid targetId)
         => $"http://127.0.0.1:{RunnerPlatformPorts.GetRuntimeGatewayPort()}/logs/{appId:D}/targets/{targetId:D}{RuntimePath}";

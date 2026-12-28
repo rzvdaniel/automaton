@@ -119,6 +119,40 @@ public sealed class GatewayRouteFileTests
     }
 
     [Test]
+    public void AStartingRunnerKeepsTheLogRouteUntilTheServerHasDecided()
+    {
+        var registry = new RunnerRuntimeRegistry();
+        registry.Register(App, Target, 8080, "logs-app");
+        RunnerLogRoute.Choose(App, Target);
+        Writer(registry).Sync();
+
+        RunnerLogRoute.ForgetDecision();
+        var writer = Writer(registry);
+        writer.Sync();
+        Assert.That(GatewayRouteFile.Parse(File.ReadAllText(file)).Logs, Is.EqualTo(new GatewayLogRoute(App, Target)));
+        RunnerLogRoute.Clear();
+        writer.Sync();
+        Assert.That(GatewayRouteFile.Parse(File.ReadAllText(file)).Logs, Is.Null);
+    }
+
+    [Test]
+    public void AnAppFoundWhileTheFileIsWrittenKeepsItsRoute()
+    {
+        var before = new RunnerRuntimeRegistry();
+        before.Register(App, Target, 8080, "before");
+        Writer(before).Sync();
+
+        var after = new RunnerRuntimeRegistry();
+        var writer = new GatewayRouteWriter(file, after, (_, _) =>
+        {
+            after.Register(App, Target, 8080, "after");
+            return false;
+        }, NullLogger.Instance);
+        writer.Sync();
+        Assert.That(GatewayRouteFile.Parse(File.ReadAllText(file)).Routes.Single().Host, Is.EqualTo("after"));
+    }
+
+    [Test]
     public async Task ARunnerThatStopsLeavesItsRoutesInTheFile()
     {
         var registry = new RunnerRuntimeRegistry();

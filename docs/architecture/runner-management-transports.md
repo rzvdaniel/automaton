@@ -139,9 +139,9 @@ A Machine Management Runner installed or upgraded by the current scripts publish
 
 ### Gateway in a container of its own (ADR 0003, off by default)
 
-`automaton-runner gateway` starts only the runtime gateway: no server connection, Docker or deploys. It needs `AUTOMATON_GATEWAY_ROUTE_FILE` (the route file) and `AUTOMATON_GATEWAY_SECRET`; without either it does not start. Mount the file's folder, not the file, because each change replaces the file. On a read-only file system it needs a writable `/tmp` (`--tmpfs /tmp`).
+`dotnet automaton-runner.dll gateway` (in `/app` of the Runner image) starts only the runtime gateway: no server connection, Docker or deploys. It needs `AUTOMATON_GATEWAY_ROUTE_FILE` (the route file) and `AUTOMATON_GATEWAY_SECRET`; without either it does not start. Mount the file's folder, not the file, because each change replaces the file. On a read-only file system it needs a writable `/tmp` (`--tmpfs /tmp`).
 
-- **Writing:** a Runner with `AUTOMATON_GATEWAY_ROUTE_FILE` set writes app, target, host and port of each running app, the app that receives logs, and a rising version. It checks for changes four times a second. A stopping Runner leaves the file as it is; a starting one keeps the routes of apps whose container it has not found again yet. Nothing sets the variable yet, so no Runner writes the file (#2771).
+- **Writing:** a Runner with `AUTOMATON_GATEWAY_ROUTE_FILE` set writes app, target, host and port of each running app, the app that receives logs, and a rising version. It checks for changes four times a second. A stopping Runner leaves the file as it is; a starting one keeps the routes of apps whose container it has not found again yet, and the log route until the server has named one. Nothing sets the variable yet, so no Runner writes the file (#2771).
 - **Reading:** the gateway checks the file four times a second. A missing, broken or older file leaves the routes in use as they are. `/ready` answers 503 until a first file is read, and `/gateway-routes` gives the version in use to callers with the secret.
 - **Access:** every request needs the secret, also over loopback.
 

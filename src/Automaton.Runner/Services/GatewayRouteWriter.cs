@@ -67,15 +67,17 @@ internal sealed class GatewayRouteWriter : BackgroundService
 
     private GatewayRoutes Current()
     {
+        // An app whose container this Runner has not found again yet keeps its route; the container may well be serving.
+        foreach (var key in fromBefore.Keys.Where(key => !isRecoveryPending(key.AppId, key.DeploymentTargetId)).ToArray()) fromBefore.Remove(key);
         var routes = registry.Snapshot().ToDictionary(
             runtime => new DeploymentRuntimeKey(runtime.AppId, runtime.DeploymentTargetId),
             runtime => new GatewayRoute(runtime.AppId, runtime.DeploymentTargetId, runtime.Host ?? RunnerRuntimeEndpointConfiguration.HostAddress, runtime.Port));
         foreach (var (key, route) in fromBefore.ToArray())
         {
-            // An app whose container this Runner has not found again yet keeps its route; the container may well be serving.
-            if (routes.ContainsKey(key) || !isRecoveryPending(key.AppId, key.DeploymentTargetId)) fromBefore.Remove(key);
-            else routes[key] = route;
+            if (!routes.TryAdd(key, route)) fromBefore.Remove(key);
         }
-        return new GatewayRoutes(0, routes.Values.OrderBy(route => route.AppId).ThenBy(route => route.TargetId).ToArray(), RunnerLogRoute.Current);
+        var logs = RunnerLogRoute.Decided ? RunnerLogRoute.Current
+            : written?.Logs is { } before && routes.ContainsKey(new(before.AppId, before.TargetId)) ? before : null;
+        return new GatewayRoutes(0, routes.Values.OrderBy(route => route.AppId).ThenBy(route => route.TargetId).ToArray(), logs);
     }
 }
