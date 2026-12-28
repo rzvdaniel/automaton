@@ -9,7 +9,7 @@ Status: Accepted (28 December 2026). The owner approved this record after the me
 - The same process holds the Docker socket and does deploys, builds and Actions. All apps on a machine share it for their traffic.
 - App networks (#2691) make the gateway the only way to an app. It must join the network of each app.
 - An app update already works side by side: the new container starts, is checked, and gets the traffic; then the old one is removed. Apps with `runtime.update: stop-first` are the exception.
-- Measured with 0.2.281 (#2735): replacing the Runner takes apps away for about 11 to 13 seconds; replacing the API takes private apps away for about 15 seconds and container apps that are public not at all.
+- Measured with 0.2.281 (#2735): replacing the Runner takes apps away for about 9 to 13 seconds; replacing the API takes private apps away for about 15 seconds and container apps that are public not at all.
 
 ## Decision
 
