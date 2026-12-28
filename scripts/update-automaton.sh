@@ -242,8 +242,8 @@ if [[ -f "$install_dir/version" ]]; then
         dpkg --compare-versions "${version#server-v}" gt "${current_version#server-v}" || { echo 'Choose a newer server release.' >&2; exit 1; }
     fi
 fi
-python3 - "$install_dir/release.env" "$bundle/release.env" <<'PY'
-import re, sys
+python3 - "$install_dir/release.env" "$bundle/release.env" "$install_dir/infrastructure-lines.env" "$bundle/infrastructure-lines.env" <<'PY'
+import os, re, sys
 def read(path):
     entries = dict(line.strip().split('=', 1) for line in open(path) if line.strip())
     required = {'API_IMAGE', 'WORKER_IMAGE', 'STUDIO_IMAGE', 'POSTGRES_IMAGE', 'RABBITMQ_IMAGE', 'TRAEFIK_IMAGE', 'RUNNER_IMAGE'}
@@ -256,9 +256,21 @@ old, new = read(sys.argv[1]), read(sys.argv[2])
 # The built-in store page was retired (#1931), so STORE_IMAGE may disappear. Nothing else may.
 if not set(old) - {'STORE_IMAGE'} <= set(new):
     raise SystemExit('This release removes an image. A reviewed migration is required.')
+def read_lines(path):
+    if not os.path.isfile(path):
+        return None
+    return dict(line.strip().split('=', 1) for line in open(path) if '=' in line)
+old_lines, new_lines = read_lines(sys.argv[3]), read_lines(sys.argv[4])
 for name in ('POSTGRES_IMAGE', 'RABBITMQ_IMAGE', 'TRAEFIK_IMAGE'):
-    if old[name] != new[name]:
+    if old[name] == new[name]:
+        continue
+    key = name.removesuffix('_IMAGE')
+    if old_lines is None or new_lines is None:
         raise SystemExit(f'{name} changed. A reviewed infrastructure migration is required.')
+    if key in ('POSTGRES', 'RABBITMQ') and old_lines.get(key) != new_lines.get(key):
+        raise SystemExit(f'{name} changed to another major version. A reviewed infrastructure migration is required.')
+    if key == 'TRAEFIK' and old_lines.get(key) != new_lines.get(key):
+        raise SystemExit(f'{name} changed to another version line. A reviewed infrastructure migration is required.')
 PY
 
 old_compose=(docker compose --project-directory "$install_dir" --env-file "$install_dir/release.env" --env-file "$install_dir/.env" -f "$install_dir/compose.yaml")
@@ -294,9 +306,11 @@ def reviewed_certs_mount(volume):
     return (isinstance(volume, dict) and volume.get('type') == 'bind' and volume.get('read_only') is True
             and volume.get('source') == config_dir + '/certs' and volume.get('target') == '/etc/traefik/certs')
 def comparable(name, service):
-    if name != 'traefik' or not isinstance(service, dict):
+    if not isinstance(service, dict):
         return service
-    service = dict(service)
+    service = {key: value for key, value in service.items() if key != 'image'}
+    if name != 'traefik':
+        return service
     environment = dict(service.get('environment') or {})
     service['environment'] = {key: value for key, value in environment.items() if key not in reviewed_traefik_environment}
     if 'volumes' in service:
@@ -317,6 +331,15 @@ for section in ('volumes', 'secrets', 'networks'):
     if old.get(section) != new.get(section):
         raise SystemExit(f'This release changes Compose {section}. A reviewed migration is required.')
 PY
+changed_infrastructure=()
+for service in postgres rabbitmq traefik; do
+    image_name="${service^^}_IMAGE"
+    [[ "$(grep -m1 "^$image_name=" "$install_dir/release.env")" == "$(grep -m1 "^$image_name=" "$bundle/release.env")" ]] || changed_infrastructure+=("$service")
+done
+if (( ${#changed_infrastructure[@]} )); then
+    echo "Pulling new infrastructure images (${changed_infrastructure[*]}) before anything changes."
+    "${new_compose[@]}" pull "${changed_infrastructure[@]}" || { echo 'Infrastructure images could not be pulled; nothing was changed.' >&2; exit 1; }
+fi
 application_services=()
 for service in $new_release_services; do
     [[ " postgres rabbitmq traefik " == *" $service "* ]] || application_services+=("$service")
@@ -476,7 +499,8 @@ rollback() {
             echo "Database restore failed. Recovery backup: $backup. Assess the database before retrying." >&2
         fi
     fi
-    if "${old_compose[@]}" up -d --wait --wait-timeout 600 --force-recreate "${old_application_services[@]}" >&2 \
+    if { (( ${#changed_data_services[@]} == 0 )) || "${old_compose[@]}" up -d --no-deps --wait --wait-timeout 600 --force-recreate "${changed_data_services[@]}" >&2; } \
+        && "${old_compose[@]}" up -d --wait --wait-timeout 600 --force-recreate "${old_application_services[@]}" >&2 \
         && "${old_compose[@]}" up -d --no-deps "${recreate[@]}" traefik >&2 && public_checks_pass; then
         echo "Rolled back: the server answers on ${current_version:-the previous release}. Database restored: $restored. Recovery backup: $backup" >&2
     else
@@ -484,6 +508,14 @@ rollback() {
     fi
     exit 1
 }
+changed_data_services=()
+for service in "${changed_infrastructure[@]}"; do
+    [[ "$service" == traefik ]] || changed_data_services+=("$service")
+done
+if (( ${#changed_data_services[@]} )); then
+    echo "Updating ${changed_data_services[*]}."
+    "${new_compose[@]}" up -d --no-deps --wait --wait-timeout 600 "${changed_data_services[@]}" || rollback 'infrastructure services did not become healthy'
+fi
 if ! "${new_compose[@]}" up -d --wait --wait-timeout 600 "${recreate[@]}" "${application_services[@]}"; then
     rollback 'services did not become healthy'
 fi
@@ -503,6 +535,7 @@ else
 fi
 install -m 0600 "$bundle/release.env" "$install_dir/release.env"
 install -m 0644 "$bundle/compose.yaml" "$install_dir/compose.yaml"
+[[ ! -f "$bundle/infrastructure-lines.env" ]] || install -m 0644 "$bundle/infrastructure-lines.env" "$install_dir/infrastructure-lines.env"
 install -m 0644 "$bundle/version" "$install_dir/version"
 install -m 0700 "$bundle/update.sh" "$install_dir/update.sh"
 install -m 0700 "$bundle/install.sh" "$install_dir/install.sh"
