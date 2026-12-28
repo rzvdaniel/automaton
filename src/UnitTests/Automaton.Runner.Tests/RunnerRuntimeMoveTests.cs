@@ -198,6 +198,55 @@ public sealed class RunnerRuntimeMoveTests
     }
 
     [Test]
+    public async Task AnAppMovesAndRestartsAfterTheRunnerStoppedWhileReplacingIt(
+        [Values("running", "stopped", "compose")] string app, [Values("deploy", "restart", "move")] string interrupted)
+    {
+        var compose = app == "compose";
+        if (compose) await DeployComposeAsync();
+        var workspace = new RunnerWorkspaceService();
+        var state = new RunnerRuntimeMetadataStore(workspace).GetPath(appId, targetId);
+        var running = (await ReadStateAsync(state)).ContainerId!;
+        var contract = compose
+            ? RunnerRuntimeMetadataPolicy.CreateApplicationContract(await ReadStateAsync(state))
+            : RunnerRuntimeStopFirstUpdateTests.Contract(null);
+        var started = runtime.NextStartBlocks = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var stop = new CancellationTokenSource();
+        Task operation = interrupted switch
+        {
+            "deploy" => manager.ApplyAsync(appId, targetId, contract, stop.Token),
+            "restart" => manager.RestartAsync(appId, targetId, stop.Token, replaceCompose: true),
+            _ => manager.MoveNextToAppNetworkAsync(true, deployments.TryMoveAsync, stop.Token)
+        };
+        await started.Task;
+        var stateWhenTheRunnerStopped = await File.ReadAllTextAsync(state);
+        await stop.CancelAsync();
+        try { await operation; } catch (OperationCanceledException) { }
+        await manager.StopAsync(CancellationToken.None);
+        manager.Dispose();
+        await File.WriteAllTextAsync(state, stateWhenTheRunnerStopped);
+        Assert.That((await ReadStateAsync(state)).State, Is.EqualTo(RuntimeReadinessState.Starting));
+        runtime.HostAddress = "127.0.0.1";
+        if (app == "stopped") await runtime.StopAsync(new(appId, targetId), running);
+
+        registry = new RunnerRuntimeRegistry();
+        manager = new RunnerRuntimeContainerManager(workspace, registry, runtime, NullLogger<RunnerRuntimeContainerManager>.Instance);
+        deployments = new RunnerDeploymentService(workspace, manager, new AppActionDeploymentService(workspace));
+        await manager.StartAsync(CancellationToken.None);
+        Assert.That(() => registry.TryGet(appId, targetId, out _), Is.True.After(5000, 20));
+
+        Assert.That((await ReadStateAsync(state)).State, Is.EqualTo(RuntimeReadinessState.Ready));
+        runtime.HostAddress = OwnNetworkHost;
+        Assert.That(await MoveAsync(), Is.True);
+        var moved = (await ReadStateAsync(state)).ContainerId;
+        Assert.That(moved, Is.Not.EqualTo(running));
+        Assert.That(await manager.RestartAsync(appId, targetId, CancellationToken.None, replaceCompose: true), Is.True);
+        Assert.That((await ReadStateAsync(state)).ContainerId, Is.Not.EqualTo(moved));
+    }
+
+    private static async Task<RunnerRuntimeDeploymentMetadata> ReadStateAsync(string path)
+        => (await new RunnerRuntimeMetadataStore(new RunnerWorkspaceService()).ReadAsync(path, CancellationToken.None))!;
+
+    [Test]
     public async Task AMoveSkipsAnAppThatIsBusy()
     {
         var release = new TaskCompletionSource();

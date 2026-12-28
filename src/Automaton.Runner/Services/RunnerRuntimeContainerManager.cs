@@ -221,6 +221,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         if (identity.Exists && identity.Running && RunnerRuntimeMetadataPolicy.HasExpectedIdentity(identity, appId, targetId))
         {
             if (identity.HostPort is > 0) { metadata.EffectivePort = identity.HostPort; metadata.EffectiveHost = NetworkHost(identity.HostAddress); }
+            MarkReadyAfterInterruptedStart(metadata);
             await metadataStore.WriteAsync(metadata, cancellationToken);
             Register(appId, targetId, identity.Id, metadata.ContainerName, metadata.EffectivePort, metadata.ComposeCandidateId, metadata.EffectiveHost);
             // Containers made before the restart policy existed get it here, so an upgraded server is covered without a redeploy.
@@ -258,6 +259,12 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         }
     }
 
+    /// <summary>The Runner stopped while it replaced this container, which serves again: a restart or a move needs "ready".</summary>
+    private static void MarkReadyAfterInterruptedStart(RunnerRuntimeDeploymentMetadata metadata)
+    {
+        if (metadata.State == RuntimeReadinessState.Starting) metadata.State = RuntimeReadinessState.Ready;
+    }
+
     /// <summary>
     /// An owned container that Docker stopped (a host reboot, `restart: no`) is started again, not recreated:
     /// recreating needs the stopped container removed, which loses it when the new one cannot start.
@@ -289,6 +296,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
             // Docker assigns a new host port when a container starts again; the log sink and routes follow it.
             metadata.EffectivePort = port;
             metadata.EffectiveHost = host;
+            MarkReadyAfterInterruptedStart(metadata);
             await metadataStore.WriteAsync(metadata, cancellationToken);
             Register(appId, targetId, identity.Id, metadata.ContainerName, port, host: host);
             await EnableAutoRestartAsync(appId, targetId, identity.Id);
