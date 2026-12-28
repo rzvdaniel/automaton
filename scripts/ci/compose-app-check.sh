@@ -14,6 +14,7 @@ web() { docker ps -q --filter label=com.docker.compose.service=web | head -n1; }
 images() { docker ps --filter label=com.docker.compose.service --format '{{.Image}}' | sort | xargs; }
 code() { local pid; pid=$(docker inspect -f '{{.State.Pid}}' "$1"); sudo nsenter -t "$pid" -n curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/ || true; }
 opens() { for _ in $(seq 1 36); do local c; c=$(web); [[ -n "$c" && "$(code "$c")" == 200 ]] && return 0; sleep 5; done; fail "$1: the app does not open"; }
+pinned() { ! docker logs "$runner_name" 2>&1 | grep -q 'Could not read the images' || fail "$1: the Runner could not read the images of the running app"; }
 closed() { for _ in $(seq 1 36); do [[ -z "$(web)" ]] && return 0; sleep 5; done; fail "$1: the app still runs"; }
 fail() {
     echo "FAIL: $*" >&2
@@ -37,6 +38,8 @@ trap cleanup EXIT
 step 'Start the server'
 export ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS="http://0.0.0.0:5091"
 export ConnectionStrings__PostgreSqlConnection="Host=localhost;Port=5432;Database=automaton;Username=automaton;Password=ci"
+export RabbitMq__Host=127.0.0.1 RabbitMq__Username=automaton RabbitMq__Password=automaton RabbitMq__ManagementUrl="http://127.0.0.1:15672/"
+export HostedRunnerRabbitMq__Host=127.0.0.1 HostedRunnerRabbitMq__Port=5672 HostedRunnerRabbitMq__TlsEnabled=false
 export AppConfig__WebsiteUrl="http://127.0.0.1:5173" AppConfig__ApiUrl="$api_url" JwtOptions__Issuer="$api_url"
 export AuthenticationSettings__RsaSettings__IsIssuer=true
 AuthenticationSettings__RsaSettings__RsaPrivateKey="$(node "$repo/scripts/ci/company-sign-in/rsa-key-xml.mjs")"
@@ -101,7 +104,7 @@ before="$(images)"; id="$(app_id 'CI Compose app')"; store_id="$(app_id 'CI Comp
 
 step 'Pause'
 "$cli" apps pause "$id" </dev/null >/dev/null
-closed Pause
+closed Pause; pinned Pause
 
 step 'Resume'
 "$cli" apps resume "$id" </dev/null >/dev/null
@@ -119,7 +122,7 @@ restarted "$t0" Restart; opens Restart
 [[ "$(images)" == "$before" ]] || fail "Restart: the images changed ($(images))"
 t1="$(started_at)"
 curl -fs -X DELETE -H "authorization: Bearer $token" "$api_url/api/apps/$store_id/data-grants/$grant_id" >/dev/null || fail 'Restart: the server refused to remove the grant'
-restarted "$t1" 'Restart after removing the grant'; opens 'Restart after removing the grant'
+restarted "$t1" 'Restart after removing the grant'; opens 'Restart after removing the grant'; pinned Restart
 
 step 'Move'
 [[ -n "$(docker port "$(web)")" ]] || fail 'Move: with app networks off the app publishes no port'
