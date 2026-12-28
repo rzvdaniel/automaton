@@ -33,6 +33,7 @@ cleanup() {
     sudo rm -rf "$work"
 }
 trap cleanup EXIT
+trap 'fail "line $LINENO stopped the check"' ERR
 
 step 'Start the message broker'
 tls="$work/tls"; mkdir "$tls"
@@ -117,11 +118,11 @@ before="$(images)"; id="$(app_id 'CI Compose app')"; store_id="$(app_id 'CI Comp
 [[ -n "$id" && -n "$store_id" ]] || fail 'the apps are not listed'
 
 step 'Pause'
-"$cli" apps pause "$id" </dev/null >/dev/null
+"$cli" apps pause "$id" </dev/null >/dev/null || fail 'Pause: the server refused it'
 closed Pause; pinned Pause
 
 step 'Resume'
-"$cli" apps resume "$id" </dev/null >/dev/null
+"$cli" apps resume "$id" </dev/null >/dev/null || fail 'Resume: the server refused it'
 opens Resume
 [[ "$(images)" == "$before" ]] || fail "Resume: the images changed ($(images))"
 
