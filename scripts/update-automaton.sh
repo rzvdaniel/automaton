@@ -58,14 +58,26 @@ if ! grep -q '^BACKUP_DIR=' "$install_dir/.env"; then printf 'BACKUP_DIR=%s/back
 command -v docker >/dev/null && docker compose version >/dev/null && docker info >/dev/null
 command -v python3 >/dev/null && command -v curl >/dev/null && command -v sha256sum >/dev/null
 if [[ -z "$version" ]]; then
-    registry='rzvdaniel/automaton-server-distribution'
-    token=$(curl --fail --silent --show-error --proto '=https' --tlsv1.2 "https://ghcr.io/token?scope=repository:$registry:pull" |
-        python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
-    version=$(curl --fail --silent --show-error --proto '=https' --tlsv1.2 \
-        --header "Authorization: Bearer $token" "https://ghcr.io/v2/$registry/tags/list?n=10000" |
-        python3 -c 'import json,re,sys; print("\n".join(tag for tag in json.load(sys.stdin).get("tags", []) if re.fullmatch(r"server-v[0-9]+\.[0-9]+\.[0-9]+", tag)))' |
-        sort -V | tail -n 1)
-    [[ -n "$version" ]] || { echo 'No stable server release was found in the public distribution package.' >&2; exit 1; }
+    version=$(python3 - <<'PY'
+import json, re, urllib.request
+versions = []
+for page in range(1, 100):
+    url = f'https://api.github.com/repos/rzvdaniel/automaton/releases?per_page=100&page={page}'
+    request = urllib.request.Request(url, headers={'User-Agent': 'automaton-server-updater'})
+    with urllib.request.urlopen(request, timeout=20) as response:
+        releases = json.load(response)
+    if not releases:
+        break
+    versions.extend(release['tag_name'] for release in releases
+                    if not release['draft'] and not release['prerelease']
+                    and re.fullmatch(r'server-v[0-9]+\.[0-9]+\.[0-9]+', release['tag_name']))
+else:
+    raise SystemExit('Too many releases to select the latest server version.')
+if versions:
+    print(max(versions, key=lambda version: tuple(map(int, version.removeprefix('server-v').split('.')))))
+PY
+)
+    [[ -n "$version" ]] || { echo 'No published stable server release was found.' >&2; exit 1; }
     printf 'Updating to latest stable Automaton server release: %s\n' "$version"
 fi
 

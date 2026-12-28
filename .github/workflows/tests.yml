@@ -121,6 +121,7 @@ jobs:
       - run: python3 scripts/tests/server-release-cli-test.py
       - run: python3 scripts/tests/workflow-names-test.py
       - run: python3 scripts/tests/resolve-infrastructure-images-test.py
+      - run: python3 scripts/tests/release-hold-back-test.py
       - run: bash scripts/tests/api-checks-login-test.sh
       - run: bash scripts/tests/release-install-check-test.sh
       - run: bash scripts/tests/install-check-skip-guard-test.sh
