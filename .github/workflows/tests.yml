@@ -129,6 +129,7 @@ jobs:
       - run: bash scripts/tests/install-check-storage-secrets-test.sh
       - run: bash scripts/tests/install-check-storage-compose-create-test.sh
       - run: bash scripts/tests/install-check-timing-test.sh
+      - run: python3 scripts/tests/availability-probe-test.py
       - run: bash scripts/tests/install-check-fail2ban-test.sh
       - run: bash scripts/tests/report-full-scan-failure-test.sh
       - run: bash scripts/tests/full-scan-test.sh

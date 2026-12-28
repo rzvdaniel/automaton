@@ -445,6 +445,7 @@ cleanup() {
     set +e
     step 'Cleanup'
     [[ -n "$zap_pull_pid" ]] && kill "$zap_pull_pid" 2>/dev/null || true
+    [[ -n "${probe_pid:-}" ]] && kill "$probe_pid" 2>/dev/null || true
     [[ -n "$server_id" ]] && hcloud server delete "$server_id"
     [[ -n "$ssh_key_id" ]] && hcloud ssh-key delete "$ssh_key_id"
     dns_delete
@@ -1361,6 +1362,40 @@ REMOTE
     summary "- schedule ran: passed"
 }
 
+probe_pid=''
+probe_file=''
+probe_rows=()
+probe_start() { # probe_start PHASE: asks the public app, Studio and the API every 200 ms from this machine until probe_stop
+    probe_file="$work/probe-${1// /-}.log"
+    local app_url
+    app_url=$(remote 'cat /root/ci-app-url 2>/dev/null' || true)
+    local targets=("studio=https://studio.$domain/" "api=https://api.$domain/health")
+    [[ -z "$app_url" ]] || targets+=("public-app=$app_url")
+    python3 "$(dirname "${BASH_SOURCE[0]}")/availability-probe.py" probe --out "$probe_file" "${targets[@]}" &
+    probe_pid=$!
+    probe_phase="$1"
+}
+probe_stop() {
+    [[ -n "$probe_pid" ]] || return 0
+    kill -TERM "$probe_pid" 2>/dev/null || true
+    wait "$probe_pid" 2>/dev/null || true
+    probe_pid=''
+    local name longest failed
+    while IFS=$'\t' read -r name longest failed; do
+        probe_rows+=("| $probe_phase | $name | $longest s | $failed |")
+    done < <(python3 "$(dirname "${BASH_SOURCE[0]}")/availability-probe.py" summary "$probe_file" 2>/dev/null || true)
+}
+probe_report() {
+    (( ${#probe_rows[@]} > 0 )) || return 0
+    summary ""
+    summary "#### Time away during the update (never fails the check)"
+    summary "| Phase | Address | Longest time without a good answer | Failed requests |"
+    summary "| --- | --- | --- | --- |"
+    local row
+    for row in "${probe_rows[@]}"; do summary "$row"; done
+    printf '%s\n' "${probe_rows[@]}"
+}
+
 if [[ "$mode" == upgrade || "$mode" == all ]]; then
     step "Write app data marker before upgrade"
     upgrade_app_id=$(remote 'export PATH="$HOME/.local/bin:$PATH"; automaton apps --json' | jq -r '[.apps[] | select((.name // .Name) | startswith("CI Hello"))][0] | (.id // .Id) // empty')
@@ -1385,6 +1420,7 @@ REMOTE
 
     step "Upgrade $first to $VERSION"
     wait_install_lock
+    probe_start "server update"
     traefik_state='c=$(docker ps -q --filter label=com.docker.compose.service=traefik | head -n1); printf "%s %s %s" "$(docker inspect -f "{{.State.StartedAt}}" "$c")" "$(sha256sum /etc/automaton/traefik.yml 2>/dev/null | cut -d" " -f1)" "$(docker inspect -f "{{.Image}}" "$c")"'
     traefik_before=$(remote "$traefik_state" 2>/dev/null || true)
     if $use_bundle; then
@@ -1413,6 +1449,7 @@ REMOTE
         fail "Upgrade to $VERSION restarted Traefik although traefik.yml did not change (#2156)"
     fi
     summary "- Upgrade to $VERSION: Traefik start time checked against its config (#2156)"
+    probe_stop
 
     step 'Verify backup settings survived the upgrade'
 
@@ -1446,6 +1483,7 @@ REMOTE
     summary "- data survives upgrade: passed"
 
     step "Upgrade Runner and verify hello app still answers 200"
+    probe_start "Runner upgrade"
     remote "bash -s" <<REMOTE || { on_failure; fail 'Runner upgrade check failed (see the lines above)'; }
 set -euo pipefail
 export PATH="\$HOME/.local/bin:\$PATH"
@@ -1461,7 +1499,13 @@ for i in \$(seq 1 30); do
 done
 echo "The hello app at $first_app_url did not answer 200 after Runner upgrade" >&2; exit 1
 REMOTE
+    probe_stop
     summary "- Runner upgrade: passed"
+    step "Deploy the public app again and measure how long it is away"
+    probe_start "app deploy"
+    remote 'export PATH="$HOME/.local/bin:$PATH"; cd /root/hello && automaton deploy --non-interactive' || { probe_stop; fail 'Redeploy of the hello app failed'; }
+    probe_stop
+    probe_report
     if $use_bundle; then check_moved_apps; fi
 
     remote 'rm -rf /root/hello'
