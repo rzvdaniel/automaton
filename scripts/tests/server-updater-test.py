@@ -577,19 +577,24 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
         self.assertEqual((self.install / 'release.env').read_text(), manifest('1', store=False, age=False))
         self.assertTrue(any('--force-recreate' in c and 'postgres' in c for c in map(json.loads, log.read_text().splitlines())))
 
-    def traefik_up_calls(self, log):
-        return [c for c in map(json.loads, log.read_text().splitlines())
-                if c[0] == 'compose' and 'up' in c and c[-1] == 'traefik']
-
-    def test_rollback_leaves_traefik_alone_unless_its_config_changed(self):
+    def test_rollback_does_not_force_traefik_when_only_the_runner_image_changed(self):
         log = self.root / 'docker.log'
+        (self.config / 'traefik.yml').write_text(json.dumps({'accessLog': {'filePath': '/x'}}))
+        target = manifest('2').replace('runner@sha256:' + '0' * 64, 'runner@sha256:' + '3' * 64)
+        result = self.update(*self.bundle(target=target), extra={'FAKE_UP_FAIL': '1', 'FAKE_DOCKER_LOG': str(log)})
+        self.assertIn('Rolled back', result.stderr)
+        _, traefik = self.traefik_up_calls(log)
+        self.assertTrue(traefik)
+        self.assertFalse(any('--force-recreate' in args for args in traefik), traefik)
+
+    def test_rollback_forces_traefik_when_its_config_changed(self):
+        log = self.root / 'docker.log'
+        (self.config / 'traefik.yml').write_text(json.dumps({'entryPoints': {}}))
         result = self.update(*self.bundle(), extra={'FAKE_UP_FAIL': '1', 'FAKE_DOCKER_LOG': str(log)})
         self.assertIn('Rolled back', result.stderr)
-        calls = self.traefik_up_calls(log)
-        self.assertTrue(calls)
-        forced = ['--force-recreate' in c for c in calls]
-        # Every Traefik up call (update and rollback) follows the same rule: forced only when traefik.yml changed.
-        self.assertEqual(len(set(forced)), 1, calls)
+        _, traefik = self.traefik_up_calls(log)
+        self.assertTrue(traefik)
+        self.assertTrue(all('--force-recreate' in args for args in traefik), traefik)
 
     def test_failed_service_update_keeps_previous_manifest_and_backup(self):
         result = self.update(*self.bundle(), extra={'FAKE_UP_FAIL': '1'})
