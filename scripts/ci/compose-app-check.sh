@@ -21,7 +21,7 @@ fail() {
     echo "-- server log lines about the app" >&2
     grep -iE 'compose|runner|deploy|restart|network' "$work/api.log" | tail -n 40 | sed -E 's/(key|token|password|secret)[=:" ]+[^ ",]+/\1=***/Ig' >&2 || true
     echo "-- server errors" >&2
-    grep -A14 -E 'SubscribeExecutor|responded 500' "$work/api.log" | head -n 60 | cut -c1-300 | sed -E 's/(key|token|password|secret)[=:" ]+[^ ",]+/\1=***/Ig' >&2 || true
+    grep -A14 -E 'Runner operation failed|SubscribeExecutor. An exception|responded 500' "$work/api.log" | head -n 60 | cut -c1-300 | sed -E 's/(key|token|password|secret)[=:" ]+[^ ",]+/\1=***/Ig' >&2 || true
     echo "-- Runner log lines about the app" >&2
     docker logs --tail 400 "$runner_name" 2>&1 | tail -n 40 | sed -E 's/(key|token|password|secret)[=:" ]+[^ ",]+/\1=***/Ig' >&2 || true
     exit 1
@@ -104,6 +104,9 @@ docker run -d --name "$runner_name" --restart unless-stopped --group-add "$(stat
     compose-check-runner /app/docker-entrypoint.sh >/dev/null
 for _ in $(seq 1 60); do "$cli" runners | grep -qw connected && break; sleep 3; done
 "$cli" runners | grep -qw connected || fail 'the Runner did not connect'
+listening() { curl -fs -u automaton:automaton http://127.0.0.1:15672/api/queues | js 'j.filter(q=>q.name.startsWith("automaton.runner-")&&q.consumers>0).length'; }
+for _ in $(seq 1 60); do [[ "$(listening)" -ge 2 ]] && break; sleep 1; done
+[[ "$(listening)" -ge 2 ]] || fail 'the Runner does not listen to its queues'
 docker exec "$runner_name" touch /app/config/app-networks-off
 
 mkdir "$work/app" "$work/store" "$work/src"
