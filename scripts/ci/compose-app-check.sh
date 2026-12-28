@@ -82,7 +82,7 @@ step 'Build the CLI and the Runner image'
 dotnet publish "$repo/src/Automaton.Cli" -c Release -o "$work/cli" >/dev/null
 docker build -q -t compose-check-runner -f "$repo/src/Automaton.Runner/Dockerfile" "$repo" >/dev/null
 printf '%s\n' 'FROM compose-check-runner' 'COPY --chmod=644 bundle.pem /etc/ssl/compose-check.pem' 'ENV SSL_CERT_FILE=/etc/ssl/compose-check.pem' | docker build -q -t "$runner_image" -f - "$tls" >/dev/null
-docker run -d --name "$registry_name" -p 127.0.0.1:5001:5000 registry:2 >/dev/null
+docker run -d --name "$registry_name" -p 127.0.0.1:5001:5000 registry:2 >/dev/null 2>&1
 for _ in $(seq 1 30); do curl -fs -o /dev/null http://127.0.0.1:5001/v2/ && break; sleep 1; done
 docker push -q "$runner_image" >/dev/null
 js() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);console.log(eval(process.argv[1])||"")})' "$1"; }
@@ -93,7 +93,7 @@ dev_key="$(curl -fs -H "authorization: Bearer $token" -H 'content-type: applicat
 "$cli" login --server "$api_url" --key "$dev_key" >/dev/null
 
 step 'Start the Runner'
-"$cli" runners install --name compose-check --yes --timeout 180 </dev/null >"$work/install.out" 2>&1 || { tail -n 20 "$work/install.out" >&2; fail 'installing the Runner'; }
+"$cli" runners install --local --name compose-check --yes --timeout 180 </dev/null >"$work/install.out" 2>&1 || { tail -n 20 "$work/install.out" >&2; fail 'installing the Runner'; }
 runner_name="$(docker ps --filter name=automaton-self-hosted- --format '{{.Names}}' | head -n1)"
 [[ -n "$runner_name" ]] || fail 'the Runner container is missing'
 listening() { curl -fs -u automaton:automaton http://127.0.0.1:15672/api/queues | js 'j.filter(q=>q.name.startsWith("automaton.runner-")&&q.consumers>0).length'; }
