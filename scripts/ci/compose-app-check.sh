@@ -3,7 +3,7 @@ set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 api_url="http://127.0.0.1:5091"; work="$(mktemp -d)"; pids=(); started=$SECONDS
 export HOME="$work/home"; mkdir -p "$HOME" "$work/ws"; chmod 777 "$work/ws"
-cli="$work/cli/automaton"; runner_name="compose-check-runner"
+cli="$work/cli/automaton"; runner_name="compose-check-runner"; broker_name="compose-check-broker"
 
 rand() { openssl rand -hex 12; }
 admin_email="admin-$(rand)@example.test"; admin_password="Ci-$(rand)-aA1!"
@@ -29,17 +29,30 @@ fail() {
 cleanup() {
     for pid in "${pids[@]:-}"; do [[ -n "$pid" ]] && kill "$pid" 2>/dev/null || true; done
     docker ps -aq --filter label=com.docker.compose.service | xargs -r docker rm -f >/dev/null 2>&1 || true
-    docker rm -f "$runner_name" >/dev/null 2>&1 || true
+    docker rm -f "$runner_name" "$broker_name" >/dev/null 2>&1 || true
     docker network ls -q --filter name=automaton-workload- | xargs -r docker network rm >/dev/null 2>&1 || true
     sudo rm -rf "$work"
 }
 trap cleanup EXIT
 
+step 'Start the message broker'
+tls="$work/tls"; mkdir "$tls"
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=Compose check CA' -keyout "$tls/ca.key" -out "$tls/ca.pem" 2>/dev/null
+openssl req -newkey rsa:2048 -nodes -subj '/CN=localhost' -keyout "$tls/server.key" -out "$tls/server.csr" 2>/dev/null
+openssl x509 -req -in "$tls/server.csr" -CA "$tls/ca.pem" -CAkey "$tls/ca.key" -CAcreateserial -days 2 -extfile <(printf 'subjectAltName=DNS:localhost') -out "$tls/server.pem" 2>/dev/null
+cat /etc/ssl/certs/ca-certificates.crt "$tls/ca.pem" >"$tls/bundle.pem"
+printf '%s\n' 'listeners.tcp.default = 5672' 'listeners.ssl.default = 5671' 'ssl_options.cacertfile = /tls/ca.pem' 'ssl_options.certfile = /tls/server.pem' 'ssl_options.keyfile = /tls/server.key' 'ssl_options.verify = verify_none' 'ssl_options.fail_if_no_peer_cert = false' >"$tls/rabbitmq.conf"
+chmod 755 "$work" "$tls"; chmod 644 "$tls"/*
+docker run -d --name "$broker_name" -p 127.0.0.1:5671:5671 -p 127.0.0.1:5672:5672 -p 127.0.0.1:15672:15672 -e RABBITMQ_DEFAULT_USER=automaton -e RABBITMQ_DEFAULT_PASS=automaton \
+    -v "$tls:/tls:ro" -v "$tls/rabbitmq.conf:/etc/rabbitmq/conf.d/20-check.conf:ro" rabbitmq:3.13-management >/dev/null
+for _ in $(seq 1 60); do curl -fs -u automaton:automaton -o /dev/null http://127.0.0.1:15672/api/overview && break; sleep 1; done
+curl -fs -u automaton:automaton -o /dev/null http://127.0.0.1:15672/api/overview || fail 'the message broker did not start'
+
 step 'Start the server'
 export ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS="http://0.0.0.0:5091"
 export ConnectionStrings__PostgreSqlConnection="Host=localhost;Port=5432;Database=automaton;Username=automaton;Password=ci"
 export RabbitMq__Host=127.0.0.1 RabbitMq__Username=automaton RabbitMq__Password=automaton RabbitMq__ManagementUrl="http://127.0.0.1:15672/"
-export HostedRunnerRabbitMq__Host=127.0.0.1 HostedRunnerRabbitMq__Port=5672 HostedRunnerRabbitMq__TlsEnabled=false
+export HostedRunnerRabbitMq__Host=localhost HostedRunnerRabbitMq__Port=5671 HostedRunnerRabbitMq__TlsEnabled=true HostedRunnerRabbitMq__TlsServerName=localhost
 export AppConfig__WebsiteUrl="http://127.0.0.1:5173" AppConfig__ApiUrl="$api_url" JwtOptions__Issuer="$api_url"
 export AuthenticationSettings__RsaSettings__IsIssuer=true
 AuthenticationSettings__RsaSettings__RsaPrivateKey="$(node "$repo/scripts/ci/company-sign-in/rsa-key-xml.mjs")"
@@ -79,7 +92,7 @@ done
 [[ -n "$enrollment" ]] || fail 'the server gave no Runner enrollment token'
 env_of() { grep -o "$1='[^']*'" "$work/install.out" | head -n1 | sed "s/.*='//; s/'$//" || true; }
 installation="$(env_of AUTOMATON_RUNNER_INSTALLATION_ID)"; purpose="$(env_of AUTOMATON_RUNNER_PURPOSE)"; profile="$(env_of AUTOMATON_RUNNER_APPLICATION_PROFILE)"
-docker run -d --name "$runner_name" --restart unless-stopped --group-add "$(stat -c %g /var/run/docker.sock)" --network host -v /var/run/docker.sock:/var/run/docker.sock -v "$work/ws:/automaton/workspace" \
+docker run -d --name "$runner_name" --restart unless-stopped --group-add "$(stat -c %g /var/run/docker.sock)" --network host -v /var/run/docker.sock:/var/run/docker.sock -v "$work/ws:/automaton/workspace" -v "$tls/bundle.pem:/tls/bundle.pem:ro" -e SSL_CERT_FILE=/tls/bundle.pem \
     -e AUTOMATON_SERVER_URL="$api_url" -e AUTOMATON_ENROLLMENT_TOKEN="$enrollment" -e AUTOMATON_RUNNER_INSTALLATION_ID="$installation" -e AUTOMATON_RUNNER_PURPOSE="$purpose" -e AUTOMATON_RUNNER_APPLICATION_PROFILE="$profile" -e AUTOMATON_RUNNER_CAPABILITIES=ApplicationHosting,WorkflowExecution,ManagedContainerExecution -e AUTOMATON_RUNNER_NAME=compose-check \
     -e AUTOMATON_WORKSPACE_ROOT=/automaton/workspace -e AUTOMATON_HOST_WORKSPACE_ROOT="$work/ws" -e DOTNET_ENVIRONMENT=Development \
     compose-check-runner /app/docker-entrypoint.sh >/dev/null
