@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Asks addresses about three times in two seconds on new connections and reports how long each was away (#2735).
+"""Asks addresses every 0.8 s on new connections and reports how long each was away (#2735).
 
   availability-probe.py probe --out FILE NAME=URL [NAME=URL ...]   runs until it gets SIGTERM
   availability-probe.py summary FILE                                prints one markdown row per address
@@ -11,8 +11,8 @@ import threading
 import time
 import urllib.request
 
-# The API and an app behind its tunnel share 200 requests a minute per visitor; 2 addresses at 0.65 s stay below it.
-INTERVAL = 0.65
+# The API and an app behind its tunnel share 200 requests a minute per visitor; 2 addresses at 0.8 s stay below it.
+INTERVAL = 0.8
 TIMEOUT = 2.0
 
 
@@ -21,7 +21,7 @@ def good(status):
 
 
 def summarize(lines):
-    """Per address: (longest time without an answer in ms, failed requests, requests refused by the rate limit). A recording is 'ms name status' lines."""
+    """Per address: (longest time without a good answer in ms, failed requests, requests refused by the rate limit). A recording is 'ms name status' lines."""
     records = {}
     for line in lines:
         parts = line.split()
@@ -36,7 +36,8 @@ def summarize(lines):
         for ts, status in rows:
             if status == 429:
                 refused += 1
-            if good(status) or status == 429:
+                continue
+            if good(status):
                 if gap_open:
                     longest = max(longest, ts - previous_good)
                     gap_open = False
