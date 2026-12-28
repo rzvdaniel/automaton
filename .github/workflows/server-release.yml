@@ -255,7 +255,7 @@ jobs:
           cp scripts/update-automaton.sh automaton-server/update.sh
           cp src/automaton-vue/docs/install.md automaton-server/README.md
           printf 'server-v%s\n' "$VERSION" > automaton-server/version
-          previous=$(gh release list --limit 100 --json tagName,isPrerelease --jq '[.[] | select(.tagName | startswith("server-v"))][0].tagName // empty')
+          previous=$(gh release list --limit 100 --json tagName,isPrerelease --jq '[.[] | select(.isPrerelease | not) | select(.tagName | startswith("server-v"))][0].tagName // empty')
           if [[ -n "$previous" ]]; then
             mkdir previous-release
             gh release download "$previous" --pattern automaton-server.tar.gz --pattern automaton-server.tar.gz.sha256 --dir previous-release

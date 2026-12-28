@@ -36,12 +36,12 @@ class HoldBackTests(unittest.TestCase):
             kind, notes = run_hold_back(changes)
             self.assertEqual((kind, notes), ('stable', 'Release report\n'))
 
-    def test_workflow_publishes_with_the_mark_and_takes_images_from_the_newest_release(self):
+    def test_workflow_publishes_with_the_mark_and_compares_against_the_newest_published_release(self):
         workflow = (REPO / '.github/workflows/server-release.yml').read_text()
         self.assertIn('hold_back=(--prerelease)', workflow)
         self.assertIn('"${hold_back[@]}"', workflow)
         previous = next(line for line in workflow.splitlines() if 'previous=$(gh release list' in line)
-        self.assertNotIn('isPrerelease | not', previous)
+        self.assertIn('isPrerelease | not', previous)
 
     def test_publish_workflow_is_for_the_owner_only(self):
         workflow = (REPO / '.github/workflows/publish-release.yml').read_text()
