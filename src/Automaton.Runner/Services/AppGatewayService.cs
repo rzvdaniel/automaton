@@ -119,11 +119,9 @@ internal sealed class AppGatewayService(
         writer.CreateFolder();
         setup ??= await container.SetupAsync(token);
         if (setup is null) return;
-        var name = AppGatewayContainer.RequireName();
-        if (await container.FindAsync(name, token) is null && await container.FindAsync(AppGatewayContainer.NextName, token) is { } unfinished)
-            await container.RenameAsync(unfinished, name, token);
-        if (await container.EnsureAsync(name, token) is not { } gateway) return;
-        if (serving is not [var known] || known.Id != gateway.Id) await ServeAsync(token, gateway);
+        var wantedImage = setup.ImageId ?? setup.Image;
+        if (await FindOrStartAsync(wantedImage, token) is not { } gateway) return;
+        if (serving is not [var known] || known != gateway) await ServeAsync(token, gateway);
         await FinishDrainingAsync(token);
         if (await SyncAsync(token) is { } version && await ReachesAsync(gateway, version, token))
         {
@@ -131,7 +129,18 @@ internal sealed class AppGatewayService(
             await UseAsync(gateway.Url, token);
         }
         else await CountFailureAsync(token);
-        if (gateway.Image != (setup.ImageId ?? setup.Image) && DateTime.UtcNow >= replaceAfter) await ReplaceAsync(gateway, token);
+        if (gateway.Image == wantedImage) Problem = null;
+        else if (DateTime.UtcNow >= replaceAfter) await ReplaceAsync(gateway, token);
+    }
+
+    private async Task<AppGatewayInstance?> FindOrStartAsync(string wantedImage, CancellationToken token)
+    {
+        var name = AppGatewayContainer.RequireName();
+        var found = await container.FindAsync(name, token);
+        if (found is null && await container.FindAsync(AppGatewayContainer.NextName, token) is { } unfinished)
+            await container.RenameAsync(unfinished, name, token);
+        if (found is { Running: false } && found.Image != wantedImage) await container.RemoveAsync(name, token);
+        return await container.EnsureAsync(name, token);
     }
 
     private async Task ServeAsync(CancellationToken token, params AppGatewayInstance[] gateways)
@@ -260,7 +269,7 @@ internal sealed class AppGatewayService(
 
     public async Task WaitUntilSwitchedAsync(CancellationToken token)
     {
-        if (!On) return;
+        if (!On && currentUrl is null) return;
         try { await started.Task.WaitAsync(SwitchTimeout, token); }
         catch (TimeoutException) { return; }
         if (currentUrl is null || serving is not { Length: > 0 }) return;

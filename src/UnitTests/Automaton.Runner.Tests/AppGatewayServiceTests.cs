@@ -256,6 +256,38 @@ public sealed class AppGatewayServiceTests
     }
 
     [Test]
+    public async Task AfterARestartOfTheGatewayDeploysUseItsNewAddress()
+    {
+        registry.Register(App, Target, 8080, "app-v1");
+        await service.RunOnceAsync(check: true, default);
+        docker.Main.MoveToAnotherPort();
+        await service.RunOnceAsync(check: true, default);
+        registry.Register(App, Target, 8080, "app-v2");
+        await service.WaitUntilSwitchedAsync(default);
+        Assert.That(service.CurrentUrl, Is.EqualTo(docker.Url));
+    }
+
+    [Test]
+    public async Task AnOldGatewayThatDoesNotStartIsReplacedByTheNewVersion()
+    {
+        docker.Add(AppGatewayContainer.Name!, "sha256:older").Running = false;
+        await service.RunOnceAsync(check: true, default);
+        Assert.That(docker.Gateways.Single().Image, Is.EqualTo(image));
+        Assert.That(service.CurrentUrl, Is.EqualTo(docker.Url));
+    }
+
+    [Test]
+    public async Task ADeployRightAfterSwitchingOffStillWaitsForTheGatewayInUse()
+    {
+        registry.Register(App, Target, 8080, "app-v1");
+        await service.RunOnceAsync(check: true, default);
+        on = false;
+        registry.Register(App, Target, 8080, "app-v2");
+        await service.WaitUntilSwitchedAsync(default);
+        Assert.That(GatewayRouteFile.Parse(File.ReadAllText(file)).Routes.Single().Host, Is.EqualTo("app-v2"));
+    }
+
+    [Test]
     public async Task SwitchedOffWhileTheRunnerWasAwayTheGatewayStaysUntilTheServerHears()
     {
         docker.Add(AppGatewayContainer.Name!, image);
@@ -299,14 +331,26 @@ public sealed class AppGatewayServiceTests
         public int Port { get; private set; }
         public string Url => $"http://127.0.0.1:{Port}";
         public long? FixedVersion { get; set; }
+        public bool Running { get; set; } = true;
+
+        public void MoveToAnotherPort()
+        {
+            listener.Prefixes.Clear();
+            Listen();
+        }
 
         public FakeGateway Start()
         {
-            using (var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0)) { probe.Start(); Port = ((IPEndPoint)probe.LocalEndpoint).Port; }
-            listener.Prefixes.Add($"http://127.0.0.1:{Port}/");
             listener.Start();
+            Listen();
             _ = Task.Run(AnswerAsync);
             return this;
+        }
+
+        private void Listen()
+        {
+            using (var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0)) { probe.Start(); Port = ((IPEndPoint)probe.LocalEndpoint).Port; }
+            listener.Prefixes.Add($"http://127.0.0.1:{Port}/");
         }
 
         private async Task AnswerAsync()
@@ -351,12 +395,13 @@ public sealed class AppGatewayServiceTests
             if (call.StartsWith("docker container inspect", StringComparison.Ordinal))
                 return Task.FromResult(found is null ? Failure("Error: No such container: x") : Success(System.Text.Json.JsonSerializer.Serialize(new
                 {
-                    found.Id, found.Image, State = new { Running = true },
+                    found.Id, found.Image, State = new { found.Running },
                     Config = new { Labels = new Dictionary<string, string> { ["automaton.managed"] = "true", ["automaton.installation-id"] = InstallationLabel, ["automaton.resource"] = "app-gateway" } },
                     HostConfig = new { NetworkMode = "runner-net", PortBindings = new Dictionary<string, object> { ["8080/tcp"] = new[] { new { HostIp = "127.0.0.1", HostPort = found.Port.ToString() } } } },
                     NetworkSettings = new { Networks = new Dictionary<string, object> { ["runner-net"] = new { IPAddress = "127.0.0.1" } } }
                 })));
             if (call.StartsWith("docker run", StringComparison.Ordinal)) Add(arguments[arguments.ToList().IndexOf("--name") + 1], arguments[^4]);
+            if (call.StartsWith("docker start", StringComparison.Ordinal)) return Task.FromResult(Failure("it does not start"));
             if (call.StartsWith("docker rename", StringComparison.Ordinal)) Gateways.Single(gateway => gateway.Id == arguments[2]).Name = arguments[3];
             if (call.StartsWith("docker rm", StringComparison.Ordinal)) { Gateways.Remove(found!); found!.Dispose(); }
             if (call.StartsWith("docker network inspect", StringComparison.Ordinal))
