@@ -176,6 +176,17 @@ public sealed class ServerHealthTests
     }
 
     [Test]
+    public void StableTags_SkipPreReleasesAndDrafts()
+    {
+        using var releases = System.Text.Json.JsonDocument.Parse("""
+            [{"tag_name":"server-v0.2.10","draft":false,"prerelease":false},
+             {"tag_name":"server-v0.2.11","draft":false,"prerelease":true},
+             {"tag_name":"server-v0.2.12","draft":true,"prerelease":false}]
+            """);
+        Assert.That(LatestReleaseClient.NewestStable(LatestReleaseClient.StableTags(releases.RootElement)), Is.EqualTo("0.2.10"));
+    }
+
+    [Test]
     public void NewestStableTag_IgnoresPreviewsAndOrdersNumerically()
         => Assert.That(LatestReleaseClient.NewestStable(["latest", "server-v0.2.9", "server-v0.2.10", "server-v0.3.0-rc1", null]), Is.EqualTo("0.2.10"));
 

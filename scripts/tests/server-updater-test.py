@@ -700,18 +700,24 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
         self.assertEqual(list((host / 'etc/sudoers.d').iterdir()), [])
         self.assertEqual((host / 'usr/local/bin/automaton-deploy').read_text(), '#!/bin/sh\necho old\n')
 
-    def test_no_version_selects_latest_stable_distribution(self):
-        (self.bin / 'curl').write_text('''#!/bin/sh
-case "$*" in
-  *'/token?'*) echo '{"token":"test-token"}' ;;
-  *'/tags/list'*) echo '{"tags":["server-v0.1.2","server-v0.2.0-beta.1","server-v0.1.11-candidate","server-v0.1.10","other-v9.0.0"]}' ;;
-  *) echo '{"installationComplete":true}' ;;
-esac
+    def test_no_version_selects_latest_published_release_not_a_pre_release(self):
+        (self.root / 'sitecustomize.py').write_text('''import io, json, urllib.request, urllib.parse
+def release_page(request, timeout):
+    page = json.dumps([
+        {'tag_name': 'server-v0.1.2', 'draft': False, 'prerelease': False},
+        {'tag_name': 'server-v0.1.10', 'draft': False, 'prerelease': False},
+        {'tag_name': 'server-v0.1.11', 'draft': False, 'prerelease': True},
+        {'tag_name': 'server-v0.2.0', 'draft': True, 'prerelease': False},
+        {'tag_name': 'other-v9.0.0', 'draft': False, 'prerelease': False},
+    ] if urllib.parse.parse_qs(urllib.parse.urlsplit(request.full_url).query).get('page') == ['1'] else [])
+    return io.BytesIO(page.encode())
+urllib.request.urlopen = release_page
 ''')
+        (self.bin / 'curl').write_text('#!/bin/sh\necho \'{"installationComplete":true}\'\n')
         (self.bin / 'docker').write_text('#!/bin/sh\nif [ "$1" = pull ]; then echo "selected:$2" >&2; exit 1; fi\n')
         command = ['bash', str(REPO / 'scripts/update-automaton.sh'),
                    '--install-dir', str(self.install), '--config-dir', str(self.config)]
-        result = subprocess.run(command, env=self.environment, capture_output=True, text=True)
+        result = subprocess.run(command, env=self.environment | {'PYTHONPATH': str(self.root)}, capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('selected:ghcr.io/rzvdaniel/automaton-server-distribution:server-v0.1.10', result.stderr)
         self.assertFalse((self.install / 'backups').exists())

@@ -58,6 +58,7 @@ def release_page(request, timeout):
         {'tag_name': 'server-v0.1.2', 'draft': False, 'prerelease': False},
         {'tag_name': 'server-v0.1.10', 'draft': False, 'prerelease': False},
         {'tag_name': 'server-v0.2.0', 'draft': True, 'prerelease': False},
+        {'tag_name': 'server-v0.1.11', 'draft': False, 'prerelease': True},
         {'tag_name': 'other-v9.0.0', 'draft': False, 'prerelease': False},
     ] if urllib.parse.parse_qs(urllib.parse.urlsplit(request.full_url).query).get('page') == ['1'] else [])
     return io.BytesIO(page.encode())
