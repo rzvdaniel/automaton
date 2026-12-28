@@ -96,7 +96,10 @@ internal sealed class RunnerTunnelRequestHandler
         var error = await forwarder.SendAsync(
             context, route.Uri.GetLeftPart(UriPartial.Authority) + "/", invoker, requestConfig, new RouteTransformer(route.Uri));
         if (error != ForwarderError.None && !context.Response.HasStarted)
+        {
+            if (route.Destination == TunnelDestinations.StaticSite) staticSitePublisher?.ForgetEndpoint();
             Logger.Warning("Tunnel forward failed: {Error} for {Method} {Path}", error, context.Request.Method, route.Uri.AbsolutePath);
+        }
     }
 
     private static Task RefuseAsync(HttpContext context, int statusCode, string message)

@@ -17,6 +17,7 @@ public sealed class MachineStaticSitePublisher
     private readonly Func<HostContainerScope, CancellationToken, Task<bool>> reloadContainer;
     private readonly Func<HostContainerScope, SemaphoreSlim, CancellationToken, Task>? moveContainer;
     private bool moveTried;
+    private MachineStaticServerEndpoint? knownEndpoint;
 
     public MachineStaticSitePublisher(
         InfrastructureCommandService docker,
@@ -92,7 +93,7 @@ public sealed class MachineStaticSitePublisher
     {
         SetSinglePageMarker(Path.Combine(workspace.GetPublishedStaticSiteVersionsRoot(scope.AppId), index[scope.AppId].ToString("D")), singlePageApp);
         await WriteConfigurationAsync(index, cancellationToken);
-        var endpoint = await ensureContainer(scope, cancellationToken);
+        var endpoint = await EnsureRememberAsync(scope, cancellationToken);
         return endpoint is not null && await reloadContainer(scope, cancellationToken)
             ? WithSitePath(endpoint, scope.AppId, index[scope.AppId])
             : null;
@@ -213,7 +214,7 @@ public sealed class MachineStaticSitePublisher
         try
         {
             await WriteConfigurationAsync(updated, cancellationToken);
-            var endpoint = await ensureContainer(scope, cancellationToken);
+            var endpoint = await EnsureRememberAsync(scope, cancellationToken);
             if (endpoint is null || !await reloadContainer(scope, cancellationToken))
             {
                 await RestoreConfigurationAsync(index, scope, CancellationToken.None);
@@ -242,20 +243,20 @@ public sealed class MachineStaticSitePublisher
     {
         if (moveTried || moveContainer is null || !settings.IsValid()) return;
         moveTried = true;
-        await moveContainer(CreateScope(CurrentRunnerId(), CurrentRunnerId()), operationGate, cancellationToken);
+        try { await moveContainer(CreateScope(CurrentRunnerId(), CurrentRunnerId()), operationGate, cancellationToken); }
+        finally { ForgetEndpoint(); }
+    }
+
+    public void ForgetEndpoint() => knownEndpoint = null;
+
+    private async Task<MachineStaticServerEndpoint?> EnsureRememberAsync(HostContainerScope scope, CancellationToken cancellationToken)
+    {
+        var endpoint = await ensureContainer(scope, cancellationToken);
+        knownEndpoint = endpoint;
+        return endpoint;
     }
 
     public async Task<MachineStaticServerEndpoint?> GetEndpointAsync(
-        Guid appId,
-        Guid targetId,
-        CancellationToken cancellationToken)
-    {
-        await operationGate.WaitAsync(cancellationToken);
-        try { return await GetEndpointCoreAsync(appId, targetId, cancellationToken); }
-        finally { operationGate.Release(); }
-    }
-
-    private async Task<MachineStaticServerEndpoint?> GetEndpointCoreAsync(
         Guid appId,
         Guid targetId,
         CancellationToken cancellationToken)
@@ -264,7 +265,13 @@ public sealed class MachineStaticSitePublisher
         var index = ReadIndex();
         if (!ValidIdentity(Guid.NewGuid(), scope) || !settings.IsValid() || !index.TryGetValue(appId, out var releaseId))
             return null;
-        var endpoint = await ensureContainer(scope, cancellationToken);
+        var endpoint = knownEndpoint;
+        if (endpoint is null)
+        {
+            await operationGate.WaitAsync(cancellationToken);
+            try { endpoint = knownEndpoint ?? await EnsureRememberAsync(scope, cancellationToken); }
+            finally { operationGate.Release(); }
+        }
         return endpoint is null ? null : WithSitePath(endpoint, appId, releaseId);
     }
 
@@ -338,7 +345,7 @@ public sealed class MachineStaticSitePublisher
         CancellationToken cancellationToken)
     {
         await WriteConfigurationAsync(updated, cancellationToken);
-        var endpoint = await ensureContainer(scope, cancellationToken);
+        var endpoint = await EnsureRememberAsync(scope, cancellationToken);
         if (endpoint is not null && await reloadContainer(scope, cancellationToken)) return endpoint;
         await RestoreConfigurationAsync(previous, scope, CancellationToken.None);
         return null;
