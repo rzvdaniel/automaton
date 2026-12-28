@@ -559,6 +559,15 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
         first_up = next(i for i, c in enumerate(commands) if c[0] == 'compose' and 'up' in c)
         self.assertLess(pull, first_up)
 
+    def test_a_server_without_the_lines_file_accepts_the_same_lines_and_refuses_others(self):
+        for name in ('POSTGRES=16', 'RABBITMQ=4', 'TRAEFIK=3'):
+            result = self.update(*self.bundle(manifest('2', '3'), lines=self.LINES.replace(name, name.split('=')[0] + '=9')))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('reviewed infrastructure migration', result.stderr)
+        result = self.update(*self.bundle(manifest('2', '3'), lines=self.LINES))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.install / 'infrastructure-lines.env').read_text(), self.LINES)
+
     def test_a_postgresql_or_rabbitmq_major_change_is_refused(self):
         self.installed_lines()
         for name in ('POSTGRES', 'RABBITMQ'):

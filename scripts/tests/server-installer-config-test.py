@@ -99,7 +99,7 @@ urllib.request.urlopen = release_page
         with tempfile.TemporaryDirectory(prefix='automaton-installer-test-') as temporary:
             root = Path(temporary)
             bundle = root / 'bundle'; bundle.mkdir()
-            for name in ('configure.py', 'compose.yaml'):
+            for name in ('configure.py', 'compose.yaml', 'infrastructure-lines.env'):
                 shutil.copy2(REPO / 'docker/install' / name, bundle / name)
             images = ('API', 'STUDIO', 'STORE', 'WORKER', 'POSTGRES', 'RABBITMQ', 'TRAEFIK', 'RUNNER', 'AGE', 'RESPONDER')
             (bundle / 'release.env').write_text(''.join(f'{name}_IMAGE=example.invalid/test@sha256:{"0" * 64}\n' for name in images))
@@ -109,6 +109,7 @@ urllib.request.urlopen = release_page
             environment = os.environ | {'AUTOMATON_RELEASE_DIR': str(bundle)}
             first = subprocess.run(command, env=environment, capture_output=True, text=True)
             self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+            self.assertEqual((root / 'install/infrastructure-lines.env').read_bytes(), (bundle / 'infrastructure-lines.env').read_bytes())
             setup_token = (root / 'config/secrets/setup-token').read_bytes()
             self.assertEqual(len(setup_token), 65)
             self.assertTrue(setup_token.endswith(b'\n'))
