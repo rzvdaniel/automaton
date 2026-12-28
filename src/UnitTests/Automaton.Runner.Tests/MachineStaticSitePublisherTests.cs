@@ -348,6 +348,91 @@ public sealed class MachineStaticSitePublisherTests
             => throw new NotSupportedException();
     }
 
+    [Test]
+    public async Task GetEndpointAsync_AnswersManyVisitsWithoutAnotherDockerCall()
+    {
+        var (publisher, app, target, calls) = await PublishedAsync();
+        await publisher.GetEndpointAsync(app, target, CancellationToken.None);
+        var afterFirst = calls.Count;
+
+        for (var i = 0; i < 100; i++) await publisher.GetEndpointAsync(app, target, CancellationToken.None);
+
+        Assert.That(calls.Count, Is.EqualTo(afterFirst));
+    }
+
+    [Test]
+    public async Task GetEndpointAsync_IsNotHeldUpWhilePublishingAnotherSite()
+    {
+        var app = Guid.NewGuid();
+        var otherApp = Guid.NewGuid();
+        var target = Guid.NewGuid();
+        WriteOutput(app, target, "dist", "site");
+        WriteOutput(otherApp, target, "dist", "other");
+        var block = false;
+        var release = new TaskCompletionSource();
+        var publisher = new MachineStaticSitePublisher(
+            new RunnerWorkspaceService(), new MachineStaticServingOptions(),
+            async (_, _) =>
+            {
+                if (block) await release.Task;
+                return new MachineStaticServerEndpoint("127.0.0.1", 32123);
+            },
+            (_, _) => Task.FromResult(true));
+        await publisher.PublishAsync(Guid.NewGuid(), app, target, "dist", CancellationToken.None);
+        await publisher.GetEndpointAsync(app, target, CancellationToken.None);
+        block = true;
+        var publishing = publisher.PublishAsync(Guid.NewGuid(), otherApp, target, "dist", CancellationToken.None);
+
+        var visit = publisher.GetEndpointAsync(app, target, CancellationToken.None);
+
+        Assert.That(await Task.WhenAny(visit, Task.Delay(2000)), Is.SameAs(visit));
+        release.SetResult();
+        await publishing;
+    }
+
+    [Test]
+    public async Task GetEndpointAsync_FindsTheContainerAgainAfterItWasForgotten()
+    {
+        var (publisher, app, target, calls) = await PublishedAsync();
+        await publisher.GetEndpointAsync(app, target, CancellationToken.None);
+        var before = calls.Count;
+
+        publisher.ForgetEndpoint();
+        var found = await publisher.GetEndpointAsync(app, target, CancellationToken.None);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(found, Is.Not.Null);
+            Assert.That(calls.Count, Is.EqualTo(before + 1));
+        });
+    }
+
+    [Test]
+    public async Task GetEndpointAsync_StopsAnsweringAtOnceForAnUnpublishedSite()
+    {
+        var (publisher, app, target, _) = await PublishedAsync();
+        await publisher.GetEndpointAsync(app, target, CancellationToken.None);
+
+        await publisher.UnpublishAsync(app, target, CancellationToken.None);
+
+        Assert.That(await publisher.GetEndpointAsync(app, target, CancellationToken.None), Is.Null);
+    }
+
+    private static async Task<(MachineStaticSitePublisher Publisher, Guid App, Guid Target, List<int> Calls)> PublishedAsync()
+    {
+        var app = Guid.NewGuid();
+        var target = Guid.NewGuid();
+        WriteOutput(app, target, "dist", "site");
+        var calls = new List<int>();
+        var publisher = new MachineStaticSitePublisher(
+            new RunnerWorkspaceService(),
+            new MachineStaticServingOptions(),
+            (_, _) => { lock (calls) calls.Add(calls.Count); return Task.FromResult<MachineStaticServerEndpoint?>(new("127.0.0.1", 32123)); },
+            (_, _) => Task.FromResult(true));
+        await publisher.PublishAsync(Guid.NewGuid(), app, target, "dist", CancellationToken.None);
+        return (publisher, app, target, calls);
+    }
+
     private static string WriteOutput(Guid appId, Guid targetId, string outputDirectory, string indexContents)
     {
         var root = new RunnerWorkspaceService().GetAppRuntimeApplicationDirectory(appId, targetId);

@@ -17,6 +17,7 @@ public sealed class MachineStaticSitePublisher
     private readonly Func<HostContainerScope, CancellationToken, Task<bool>> reloadContainer;
     private readonly Func<HostContainerScope, SemaphoreSlim, CancellationToken, Task>? moveContainer;
     private bool moveTried;
+    private MachineStaticServerEndpoint? knownEndpoint;
 
     public MachineStaticSitePublisher(
         InfrastructureCommandService docker,
@@ -242,20 +243,13 @@ public sealed class MachineStaticSitePublisher
     {
         if (moveTried || moveContainer is null || !settings.IsValid()) return;
         moveTried = true;
-        await moveContainer(CreateScope(CurrentRunnerId(), CurrentRunnerId()), operationGate, cancellationToken);
+        try { await moveContainer(CreateScope(CurrentRunnerId(), CurrentRunnerId()), operationGate, cancellationToken); }
+        finally { ForgetEndpoint(); }
     }
+
+    public void ForgetEndpoint() => knownEndpoint = null;
 
     public async Task<MachineStaticServerEndpoint?> GetEndpointAsync(
-        Guid appId,
-        Guid targetId,
-        CancellationToken cancellationToken)
-    {
-        await operationGate.WaitAsync(cancellationToken);
-        try { return await GetEndpointCoreAsync(appId, targetId, cancellationToken); }
-        finally { operationGate.Release(); }
-    }
-
-    private async Task<MachineStaticServerEndpoint?> GetEndpointCoreAsync(
         Guid appId,
         Guid targetId,
         CancellationToken cancellationToken)
@@ -264,7 +258,13 @@ public sealed class MachineStaticSitePublisher
         var index = ReadIndex();
         if (!ValidIdentity(Guid.NewGuid(), scope) || !settings.IsValid() || !index.TryGetValue(appId, out var releaseId))
             return null;
-        var endpoint = await ensureContainer(scope, cancellationToken);
+        var endpoint = knownEndpoint;
+        if (endpoint is null)
+        {
+            await operationGate.WaitAsync(cancellationToken);
+            try { endpoint = knownEndpoint ??= await ensureContainer(scope, cancellationToken); }
+            finally { operationGate.Release(); }
+        }
         return endpoint is null ? null : WithSitePath(endpoint, appId, releaseId);
     }
 
