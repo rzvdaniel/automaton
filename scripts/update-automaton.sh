@@ -272,12 +272,14 @@ def read_lines(path):
     if not os.path.isfile(path):
         return None
     return dict(line.strip().split('=', 1) for line in open(path) if '=' in line)
-old_lines, new_lines = read_lines(sys.argv[3]), read_lines(sys.argv[4])
+# Every release before the lines file used these lines (#2748).
+old_lines = read_lines(sys.argv[3]) or {'POSTGRES': '16', 'RABBITMQ': '4', 'TRAEFIK': '3'}
+new_lines = read_lines(sys.argv[4])
 for name in ('POSTGRES_IMAGE', 'RABBITMQ_IMAGE', 'TRAEFIK_IMAGE'):
     if old[name] == new[name]:
         continue
     key = name.removesuffix('_IMAGE')
-    if old_lines is None or new_lines is None:
+    if new_lines is None:
         raise SystemExit(f'{name} changed. A reviewed infrastructure migration is required.')
     if key in ('POSTGRES', 'RABBITMQ') and old_lines.get(key) != new_lines.get(key):
         raise SystemExit(f'{name} changed to another major version. A reviewed infrastructure migration is required.')
