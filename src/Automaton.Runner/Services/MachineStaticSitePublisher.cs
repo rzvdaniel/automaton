@@ -93,7 +93,7 @@ public sealed class MachineStaticSitePublisher
     {
         SetSinglePageMarker(Path.Combine(workspace.GetPublishedStaticSiteVersionsRoot(scope.AppId), index[scope.AppId].ToString("D")), singlePageApp);
         await WriteConfigurationAsync(index, cancellationToken);
-        var endpoint = await ensureContainer(scope, cancellationToken);
+        var endpoint = await EnsureRememberAsync(scope, cancellationToken);
         return endpoint is not null && await reloadContainer(scope, cancellationToken)
             ? WithSitePath(endpoint, scope.AppId, index[scope.AppId])
             : null;
@@ -214,7 +214,7 @@ public sealed class MachineStaticSitePublisher
         try
         {
             await WriteConfigurationAsync(updated, cancellationToken);
-            var endpoint = await ensureContainer(scope, cancellationToken);
+            var endpoint = await EnsureRememberAsync(scope, cancellationToken);
             if (endpoint is null || !await reloadContainer(scope, cancellationToken))
             {
                 await RestoreConfigurationAsync(index, scope, CancellationToken.None);
@@ -249,6 +249,13 @@ public sealed class MachineStaticSitePublisher
 
     public void ForgetEndpoint() => knownEndpoint = null;
 
+    private async Task<MachineStaticServerEndpoint?> EnsureRememberAsync(HostContainerScope scope, CancellationToken cancellationToken)
+    {
+        var endpoint = await ensureContainer(scope, cancellationToken);
+        knownEndpoint = endpoint;
+        return endpoint;
+    }
+
     public async Task<MachineStaticServerEndpoint?> GetEndpointAsync(
         Guid appId,
         Guid targetId,
@@ -262,7 +269,7 @@ public sealed class MachineStaticSitePublisher
         if (endpoint is null)
         {
             await operationGate.WaitAsync(cancellationToken);
-            try { endpoint = knownEndpoint ??= await ensureContainer(scope, cancellationToken); }
+            try { endpoint = knownEndpoint ?? await EnsureRememberAsync(scope, cancellationToken); }
             finally { operationGate.Release(); }
         }
         return endpoint is null ? null : WithSitePath(endpoint, appId, releaseId);
@@ -338,7 +345,7 @@ public sealed class MachineStaticSitePublisher
         CancellationToken cancellationToken)
     {
         await WriteConfigurationAsync(updated, cancellationToken);
-        var endpoint = await ensureContainer(scope, cancellationToken);
+        var endpoint = await EnsureRememberAsync(scope, cancellationToken);
         if (endpoint is not null && await reloadContainer(scope, cancellationToken)) return endpoint;
         await RestoreConfigurationAsync(previous, scope, CancellationToken.None);
         return null;

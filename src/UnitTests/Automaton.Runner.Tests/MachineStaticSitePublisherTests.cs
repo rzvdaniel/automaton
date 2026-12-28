@@ -3,6 +3,9 @@ using Automaton.Core.Models;
 using Automaton.Runner.Console.Services;
 using NUnit.Framework;
 
+using Microsoft.AspNetCore.Http;
+using Automaton.Core.Models;
+
 namespace Automaton.Runner.Console.Tests;
 
 [TestFixture]
@@ -416,6 +419,41 @@ public sealed class MachineStaticSitePublisherTests
         await publisher.UnpublishAsync(app, target, CancellationToken.None);
 
         Assert.That(await publisher.GetEndpointAsync(app, target, CancellationToken.None), Is.Null);
+    }
+
+    [Test]
+    public async Task HandleAsync_AsksForTheContainerAgainAfterAStaticSiteForwardFails()
+    {
+        var (publisher, app, target, calls) = await PublishedAsync();
+        var handler = new RunnerTunnelRequestHandler(new FailingForwarder(), new TunnelForwarderConfig(), publisher);
+        await handler.HandleAsync(VisitContext(app, target));
+        var before = calls.Count;
+
+        await handler.HandleAsync(VisitContext(app, target));
+
+        Assert.That(calls.Count, Is.EqualTo(before + 1));
+    }
+
+    private static DefaultHttpContext VisitContext(Guid app, Guid target)
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Path = "/index.html";
+        context.Request.Headers[TunnelHeaders.Destination] = TunnelDestinations.StaticSite;
+        context.Request.Headers[TunnelHeaders.AppId] = app.ToString("D");
+        context.Request.Headers[TunnelHeaders.TargetId] = target.ToString("D");
+        return context;
+    }
+
+    private sealed class FailingForwarder : Yarp.ReverseProxy.Forwarder.IHttpForwarder
+    {
+        public ValueTask<Yarp.ReverseProxy.Forwarder.ForwarderError> SendAsync(HttpContext context, string destinationPrefix, HttpMessageInvoker httpClient)
+            => new(Yarp.ReverseProxy.Forwarder.ForwarderError.Request);
+
+        public ValueTask<Yarp.ReverseProxy.Forwarder.ForwarderError> SendAsync(HttpContext context, string destinationPrefix, HttpMessageInvoker httpClient, Yarp.ReverseProxy.Forwarder.ForwarderRequestConfig requestConfig)
+            => new(Yarp.ReverseProxy.Forwarder.ForwarderError.Request);
+
+        public ValueTask<Yarp.ReverseProxy.Forwarder.ForwarderError> SendAsync(HttpContext context, string destinationPrefix, HttpMessageInvoker httpClient, Yarp.ReverseProxy.Forwarder.ForwarderRequestConfig requestConfig, Yarp.ReverseProxy.Forwarder.HttpTransformer transformer)
+            => new(Yarp.ReverseProxy.Forwarder.ForwarderError.Request);
     }
 
     private static async Task<(MachineStaticSitePublisher Publisher, Guid App, Guid Target, List<int> Calls)> PublishedAsync()
