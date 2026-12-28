@@ -23,6 +23,7 @@ public sealed class AppGatewayServiceTests
     private List<string?> reported = null!;
     private AppGatewayService service = null!;
     private bool on;
+    private bool serverHears;
 
     [SetUp]
     public void SetUp()
@@ -41,7 +42,7 @@ public sealed class AppGatewayServiceTests
         registry = new RunnerRuntimeRegistry();
         docker = new FakeDocker(file);
         reported = [];
-        on = true;
+        on = serverHears = true;
         RunnerLogRoute.Clear();
         service = Service();
     }
@@ -59,10 +60,10 @@ public sealed class AppGatewayServiceTests
     {
         AppGatewayService created = null!;
         created = new AppGatewayService(
-            new AppGatewayContainer(docker.Execute, _ => Task.FromResult<AppGatewaySetup?>(new("sha256:runner", "runner-net", ["--mount", "routes"], new GatewayFallback("runner", 8080)))),
+            new AppGatewayContainer(docker.Execute, _ => Task.FromResult<AppGatewaySetup?>(new("sha256:runner", "runner-net", ["--mount", "routes"], new GatewayFallback("172.30.0.1", 22158)))),
             new GatewayRouteWriter(file, registry, (_, _) => pending, NullLogger.Instance),
             new AppNetworkService((arguments, _, token) => docker.Execute(arguments, default, token)),
-            _ => { reported.Add(created.CurrentUrl); return Task.CompletedTask; },
+            _ => { reported.Add(created.CurrentUrl); return Task.FromResult(serverHears); },
             NullLogger.Instance, () => on)
         { SwitchTimeout = TimeSpan.FromMilliseconds(500), RouteChangeTime = TimeSpan.Zero };
         return created;
@@ -95,7 +96,7 @@ public sealed class AppGatewayServiceTests
         await service.RunOnceAsync(check: true, default);
         var routes = GatewayRouteFile.Parse(File.ReadAllText(file));
         Assert.That(routes.Routes, Is.Empty);
-        Assert.That(routes.Fallback, Is.EqualTo(new GatewayFallback("runner", 8080)));
+        Assert.That(routes.Fallback, Is.EqualTo(new GatewayFallback("172.30.0.1", 22158)));
         Assert.That(reported, Is.EqualTo(new[] { docker.Url }));
     }
 
@@ -163,6 +164,19 @@ public sealed class AppGatewayServiceTests
         await service.RunOnceAsync(check: true, default);
         await service.RunOnceAsync(check: false, default);
         Assert.That(docker.Calls, Has.Count.EqualTo(calls), "nothing left to do");
+    }
+
+    [Test]
+    public async Task AnAddressTheServerMissedIsSentAgainAndTheGatewayStaysUntilThen()
+    {
+        await service.RunOnceAsync(check: true, default);
+        (on, serverHears) = (false, false);
+        await service.RunOnceAsync(check: true, default);
+        Assert.That(docker.Exists, Is.True, "visitors may still be sent to it");
+        serverHears = true;
+        await service.RunOnceAsync(check: true, default);
+        Assert.That(reported, Is.EqualTo(new[] { docker.Url, null, null }));
+        Assert.That(docker.Exists, Is.False);
     }
 
     [Test]

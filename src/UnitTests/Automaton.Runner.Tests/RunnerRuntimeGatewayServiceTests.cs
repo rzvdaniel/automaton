@@ -136,20 +136,47 @@ public sealed class RunnerRuntimeGatewayServiceTests(bool byRouteFile)
         if (!byRouteFile) Assert.Ignore("Only the gateway container has a fallback.");
         var (appId, targetId) = (Guid.NewGuid(), Guid.NewGuid());
         var handler = new CapturingHandler();
-        await using var gateway = await StartGatewayAsync(appId, targetId, handler, fallback: new GatewayFallback("the-runner", 8080));
+        await using var gateway = await StartGatewayAsync(appId, targetId, handler, fallback: new GatewayFallback("172.30.0.9", 8080));
         using var client = NewClient();
         var path = $"/apps/{Guid.NewGuid():D}/targets/{targetId:D}/orders/a%2Fb?x=1%202";
 
         using var response = await client.GetAsync(gateway.GetRoot(path));
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-        Assert.That(handler.Request?.RequestUri?.Host, Is.EqualTo("the-runner"));
+        Assert.That(handler.Request?.RequestUri?.Host, Is.EqualTo("172.30.0.9"));
         Assert.That(handler.Request?.RequestUri?.PathAndQuery, Is.EqualTo(path));
         Assert.That(handler.Request!.Headers.GetValues(RunnerGatewayAccess.SecretHeader), Is.EqualTo(new[] { RunnerGatewayAccess.Secret }));
 
         handler.Reset();
         using var known = await client.GetAsync(gateway.GetUri("/"));
-        Assert.That(handler.Request?.RequestUri?.Host, Is.Not.EqualTo("the-runner"));
+        Assert.That(handler.Request?.RequestUri?.Host, Is.Not.EqualTo("172.30.0.9"));
         Assert.That(handler.Request!.Headers.Contains(RunnerGatewayAccess.SecretHeader), Is.False, "an app never sees the secret");
+    }
+
+    [TestCase("/%252E%252E/%252E%252E/%252E%252E/B/targets/T/x", false)]
+    [TestCase("/..%5C..%5C..%5CB/targets/T/x", false)]
+    [TestCase("/a%3F/%252e%252e/%252e%252e/x", false)]
+    [TestCase("/%25252E%25252E/x", false)]
+    [TestCase("/a%2Fb/..c/d.e", true)]
+    public async Task ARequestForwardedToTheRunnerStaysInsideItsApp(string path, bool forwarded)
+    {
+        if (!byRouteFile) Assert.Ignore("Only the gateway container has a fallback.");
+        var handler = new CapturingHandler();
+        await using var gateway = await StartGatewayAsync(Guid.NewGuid(), Guid.NewGuid(), handler, fallback: new GatewayFallback("172.30.0.9", 8080));
+        var app = $"/apps/{Guid.NewGuid():D}/targets/{Guid.NewGuid():D}";
+        using var client = NewClient();
+
+        using var response = await client.GetAsync(gateway.GetRoot(app + path));
+        Assert.That(response.StatusCode, Is.EqualTo(forwarded ? HttpStatusCode.OK : HttpStatusCode.BadRequest));
+        Assert.That(handler.Request?.RequestUri?.AbsolutePath, forwarded ? Is.EqualTo(app + path) : Is.Null);
+
+        using var socket = new ClientWebSocket();
+        socket.Options.SetRequestHeader(RunnerGatewayAccess.SecretHeader, RunnerGatewayAccess.Secret);
+        socket.Options.CollectHttpResponseDetails = true;
+        if (!forwarded)
+        {
+            Assert.ThrowsAsync<WebSocketException>(() => socket.ConnectAsync(new Uri(gateway.GetRoot(app + path).ToString().Replace("http:", "ws:")), default));
+            Assert.That(socket.HttpStatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        }
     }
 
     internal const string AppServer = """

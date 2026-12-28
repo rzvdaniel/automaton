@@ -30,7 +30,7 @@ internal static class GatewayRouteFile
     {
         var routes = JsonSerializer.Deserialize<GatewayRoutes>(text, JsonOptions) ?? throw new JsonException("The route file is empty.");
         if (routes.Version < 1) throw new JsonException("The route file has no version.");
-        if (routes.Fallback is { } fallback && !IsUsable(fallback.Host, fallback.Port)) throw new JsonException("The route file has no usable fallback.");
+        if (routes.Fallback is { } fallback && !(System.Net.IPAddress.TryParse(fallback.Host, out _) && IsUsable(fallback.Host, fallback.Port))) throw new JsonException("The route file has no usable fallback.");
         var seen = new HashSet<DeploymentRuntimeKey>();
         foreach (var route in routes.Routes)
         {

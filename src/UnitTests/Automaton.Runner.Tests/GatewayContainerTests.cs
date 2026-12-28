@@ -92,9 +92,9 @@ public sealed class GatewayContainerTests
         Task<Automaton.Core.Models.InfrastructureCommandResponse> Execute(IReadOnlyList<string> arguments, TimeSpan _, CancellationToken __) => AppNetworkServiceTests.Docker([.. arguments.Skip(1)]);
         var networks = new AppNetworkService(Execute);
         var registry = new RunnerRuntimeRegistry();
-        var setup = new AppGatewaySetup("mcr.microsoft.com/dotnet/aspnet:10.0", gateway, ["-v", $"{runner}:/app:ro", "-v", $"{routes.FullName}:/routes:ro"], new GatewayFallback($"{gateway}-v1", 8080));
+        var setup = new AppGatewaySetup("mcr.microsoft.com/dotnet/aspnet:10.0", gateway, ["-v", $"{runner}:/app:ro", "-v", $"{routes.FullName}:/routes:ro"], new GatewayFallback("192.0.2.1", 8080));
         using var service = new AppGatewayService(new AppGatewayContainer(Execute, _ => Task.FromResult<AppGatewaySetup?>(setup)),
-            new GatewayRouteWriter(Path.Combine(routes.FullName, "routes.json"), registry, (_, _) => false, NullLogger.Instance), networks, _ => Task.CompletedTask, NullLogger.Instance, () => true);
+            new GatewayRouteWriter(Path.Combine(routes.FullName, "routes.json"), registry, (_, _) => false, NullLogger.Instance), networks, _ => Task.FromResult(true), NullLogger.Instance, () => true);
         try
         {
             var network = await networks.CreateOrFindAsync(app, target, default);

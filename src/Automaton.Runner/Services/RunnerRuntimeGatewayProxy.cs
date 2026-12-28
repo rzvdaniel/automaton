@@ -23,7 +23,7 @@ internal sealed class RunnerRuntimeGatewayProxy(
         {
             if (fallback?.Invoke() is { } runner)
             {
-                await ForwardToRunnerAsync(context, runner);
+                await ForwardToRunnerAsync(context, runner, appId, deploymentTargetId, path);
                 return;
             }
             context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
@@ -67,9 +67,14 @@ internal sealed class RunnerRuntimeGatewayProxy(
         }
     }
 
-    private async Task ForwardToRunnerAsync(HttpContext context, GatewayFallback runner)
+    private async Task ForwardToRunnerAsync(HttpContext context, GatewayFallback runner, Guid appId, Guid targetId, string? appPath)
     {
-        var path = context.Request.PathBase.Add(context.Request.Path).Value;
+        if (LeavesTheApp(appPath))
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            return;
+        }
+        var path = $"/apps/{appId:D}/targets/{targetId:D}{NormalizePath(appPath)}";
         var secret = context.Request.Headers[RunnerGatewayAccess.SecretHeader].ToString();
         if (context.WebSockets.IsWebSocketRequest)
         {
@@ -87,6 +92,14 @@ internal sealed class RunnerRuntimeGatewayProxy(
         {
             await WriteUnavailableResponseAsync(context);
         }
+    }
+
+    // Sign-in was checked for this app only, and the Runner decodes the path once more.
+    internal static bool LeavesTheApp(string? path)
+    {
+        var decoded = path ?? string.Empty;
+        for (var next = Uri.UnescapeDataString(decoded); next != decoded; next = Uri.UnescapeDataString(decoded)) decoded = next;
+        return decoded.Split('/', '\\').Any(segment => segment is "." or "..");
     }
 
     private static bool IsRefused(HttpRequestException exception)

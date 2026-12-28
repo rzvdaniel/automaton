@@ -151,6 +151,24 @@ public sealed class AppNetworkServiceTests
         Assert.That(docker.Networks, Is.Empty);
     }
 
+    [Test, NonParallelizable]
+    public async Task Remove_AlsoDisconnectsTheAppGateway()
+    {
+        const string variable = "AUTOMATON_RUNNER_INSTALLATION_ID";
+        var before = Environment.GetEnvironmentVariable(variable);
+        Environment.SetEnvironmentVariable(variable, "sh_0123456789abcdef0123456789abcdef");
+        try
+        {
+            var docker = new FakeDocker();
+            var service = new AppNetworkService(docker.Run, _ => Task.FromResult<IReadOnlyList<AppNetworkSubnet>>([]), "runner-1");
+            await service.CreateOrFindAsync(App, Target, default);
+            await service.RemoveAsync(App, Target, default);
+            var calls = docker.Calls.Select(call => call[2] + " " + call[^1]).ToList();
+            Assert.That(calls.IndexOf("disconnect automaton-gateway-0123456789abcdef0123456789abcdef"), Is.InRange(0, calls.FindIndex(call => call.StartsWith("rm "))));
+        }
+        finally { Environment.SetEnvironmentVariable(variable, before); }
+    }
+
     [Test]
     public async Task Remove_TriesAgainWhenAStatusCheckConnectsTheRunnerDuringTheDelete()
     {

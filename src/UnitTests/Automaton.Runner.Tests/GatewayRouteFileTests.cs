@@ -150,18 +150,27 @@ public sealed class GatewayRouteFileTests
         Assert.That(GatewayRouteFile.Parse(File.ReadAllText(file)).Routes.Single().Host, Is.EqualTo("after"));
     }
 
+    [TestCase("automaton-self-hosted-0123456789ab", false)]
+    [TestCase("172.30.0.1", true)]
+    public void TheFallbackMustBeAnAddressBecauseAnAppCanTakeOverAName(string host, bool accepted)
+    {
+        var json = $$$"""{"version":1,"routes":[],"fallback":{"host":"{{{host}}}","port":8080}}""";
+        if (accepted) Assert.That(GatewayRouteFile.Parse(json).Fallback?.Host, Is.EqualTo(host));
+        else Assert.Throws<System.Text.Json.JsonException>(() => GatewayRouteFile.Parse(json));
+    }
+
     [Test]
     public void OnlyAppsWithANetworkOfTheirOwnAreInTheFileAndTheFallbackNamesTheRunner()
     {
         var registry = new RunnerRuntimeRegistry();
         registry.Register(App, Target, 8080, "own-network");
         registry.Register(Guid.NewGuid(), Target, 31_000);
-        Writer(registry).Sync(new GatewayFallback("runner", 8080));
+        Writer(registry).Sync(new GatewayFallback("172.30.0.1", 22158));
         var gateway = new RunnerRuntimeRegistry();
         var loader = Loader(gateway);
         loader.Load();
         Assert.That(gateway.Snapshot().Single().AppId, Is.EqualTo(App));
-        Assert.That(loader.Fallback, Is.EqualTo(new GatewayFallback("runner", 8080)));
+        Assert.That(loader.Fallback, Is.EqualTo(new GatewayFallback("172.30.0.1", 22158)));
     }
 
     [Test]

@@ -98,13 +98,14 @@ internal sealed class AppGatewayContainer(
 
     private async Task<AppGatewaySetup?> ReadSetupAsync(CancellationToken token)
     {
-        if (AppNetworkService.SelfContainer is not { } self) return null;
-        var result = await execute(["docker", "container", "inspect", "--format", "{{.Image}} {{.HostConfig.NetworkMode}} {{.Name}}", self], Timeout, token);
+        if (AppNetworkService.SelfContainer is not { } self || RunnerGatewayAccess.Published() is not { } own
+            || !Uri.TryCreate(own.Url, UriKind.Absolute, out var address) || address.HostNameType != UriHostNameType.IPv4) return null;
+        var result = await execute(["docker", "container", "inspect", "--format", "{{.Image}} {{.HostConfig.NetworkMode}}", self], Timeout, token);
         Require(result, "inspect the Runner's container");
         var parts = result.Output.Trim().Split(' ');
-        if (parts.Length != 3 || parts[1] is "default" or "bridge" or "host" or "none" || parts[1].StartsWith("container:", StringComparison.Ordinal)) return null;
+        if (parts.Length != 2 || parts[1] is "default" or "bridge" or "host" or "none" || parts[1].StartsWith("container:", StringComparison.Ordinal)) return null;
         var mount = $"type=volume,source=automaton-machine-runner-{InstallationId}-workspace,target=/routes,volume-subpath=workspace/runner/gateway,volume-nocopy,readonly";
-        return new AppGatewaySetup(parts[0], parts[1], ["--mount", mount], new GatewayFallback(parts[2].TrimStart('/'), RunnerPlatformPorts.GetRuntimeGatewayPort()));
+        return new AppGatewaySetup(parts[0], parts[1], ["--mount", mount], new GatewayFallback(address.Host, address.Port));
     }
 
     public async Task<GatewayFallback?> RunnerAddressAsync(CancellationToken token) => (await (readSetup ?? ReadSetupAsync)(token))?.Runner;

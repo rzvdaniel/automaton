@@ -13,11 +13,10 @@ internal sealed class AppGatewayService(
     AppGatewayContainer container,
     GatewayRouteWriter writer,
     AppNetworkService appNetworks,
-    Func<CancellationToken, Task> reportAddress,
+    Func<CancellationToken, Task<bool>> reportAddress,
     ILogger logger,
     Func<bool>? isEnabled = null) : BackgroundService, IAppRouteSwitch
 {
-    public const string SettingName = "AUTOMATON_APP_GATEWAY";
     private const int ChecksBeforeUnhealthy = 2;
     private static readonly TimeSpan Tick = TimeSpan.FromMilliseconds(250);
     private static readonly TimeSpan CheckInterval = TimeSpan.FromSeconds(5);
@@ -32,6 +31,7 @@ internal sealed class AppGatewayService(
     private DateTime joinedSince;
     private string? lastProblem;
     private bool switchedOff;
+    private volatile bool reported = true;
 
     internal static string OnFile { get; set; } = "/app/config/app-gateway-on";
 
@@ -40,7 +40,7 @@ internal sealed class AppGatewayService(
     internal TimeSpan RouteChangeTime { get; init; } = TimeSpan.FromSeconds(5);
 
     public static bool Enabled
-        => (string.Equals(Environment.GetEnvironmentVariable(SettingName), "true", StringComparison.OrdinalIgnoreCase) || File.Exists(OnFile))
+        => File.Exists(OnFile)
             && AppNetworkService.Active && RunnerGatewayAccess.Published() is not null;
 
     private bool On => (isEnabled ?? (() => Enabled))();
@@ -121,6 +121,7 @@ internal sealed class AppGatewayService(
     {
         if (switchedOff || AppGatewayContainer.Name is null || AppNetworkService.SelfContainer is null && isEnabled is null) return;
         await UseAsync(null, token);
+        if (!reported) return;
         if (await container.FindAsync(token) is not null)
         {
             await Task.Delay(RouteChangeTime, token);
@@ -136,10 +137,10 @@ internal sealed class AppGatewayService(
 
     private async Task UseAsync(string? url, CancellationToken token)
     {
-        if (currentUrl == url) return;
+        if (currentUrl == url && reported) return;
+        if (currentUrl != url) logger.LogInformation("App traffic goes through {Gateway}.", url ?? "the Runner's own gateway");
         currentUrl = url;
-        logger.LogInformation("App traffic goes through {Gateway}.", url ?? "the Runner's own gateway");
-        await reportAddress(token);
+        reported = await reportAddress(token);
     }
 
     private async Task<long?> SyncAsync(CancellationToken token)
