@@ -52,6 +52,7 @@ prepare)
     ;;
 verify)
     docker exec "$(runner)" rm -f /app/config/app-networks-off
+    docker restart "$(runner)" >/dev/null
     for _ in $(seq 1 96); do [[ -z "$(on_shared)" ]] && break; sleep 5; done
     left=$(on_shared)
     [[ -z "$left" ]] || { echo "FAIL: still on the shared network: $left" >&2; "$cli" apps >&2; docker logs --tail 60 "$(runner)" 2>&1 | grep -i 'network' >&2; exit 1; }
