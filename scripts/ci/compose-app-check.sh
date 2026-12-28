@@ -19,6 +19,8 @@ fail() {
     echo "FAIL: $*" >&2
     echo "-- server log lines about the app" >&2
     grep -iE 'compose|runner|deploy|restart|network' "$work/api.log" | tail -n 40 | sed -E 's/(key|token|password|secret)[=:" ]+[^ ",]+/\1=***/Ig' >&2 || true
+    echo "-- server errors" >&2
+    grep -iE 'responded 500|\bERR\b|exception|   at ' "$work/api.log" | head -n 30 | cut -c1-400 | sed -E 's/(key|token|password|secret)[=:" ]+[^ ",]+/\1=***/Ig' >&2 || true
     echo "-- Runner log lines about the app" >&2
     docker logs --tail 400 "$runner_name" 2>&1 | tail -n 40 | sed -E 's/(key|token|password|secret)[=:" ]+[^ ",]+/\1=***/Ig' >&2 || true
     exit 1
