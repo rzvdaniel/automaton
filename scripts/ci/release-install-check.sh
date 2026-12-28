@@ -1385,6 +1385,8 @@ REMOTE
 
     step "Upgrade $first to $VERSION"
     wait_install_lock
+    traefik_state='c=$(docker ps -q --filter label=com.docker.compose.service=traefik | head -n1); printf "%s %s" "$(docker inspect -f "{{.State.StartedAt}}" "$c")" "$(sha256sum /etc/automaton/traefik.yml 2>/dev/null | cut -d" " -f1)"'
+    traefik_before=$(remote "$traefik_state" 2>/dev/null || true)
     if $use_bundle; then
         scp "${ssh_opts[@]}" "$BUNDLE_ARCHIVE" "root@$ip:/root/automaton-server.tar.gz" >/dev/null
         scp "${ssh_opts[@]}" "$BUNDLE_CHECKSUM" "root@$ip:/root/automaton-server.tar.gz.sha256" >/dev/null
@@ -1403,8 +1405,14 @@ automaton server update --version $VERSION --wait --timeout 1800
 REMOTE
     fi
     wait_healthy
+    traefik_after=$(remote "$traefik_state" 2>/dev/null || true)
+    if [[ -n "$traefik_before" && "${traefik_before#* }" == "${traefik_after#* }" && "${traefik_before%% *}" != "${traefik_after%% *}" ]]; then
+        fail "Upgrade to $VERSION restarted Traefik although traefik.yml did not change (#2156)"
+    fi
+    summary "- Upgrade to $VERSION: Traefik start time checked against its config (#2156)"
 
     step 'Verify backup settings survived the upgrade'
+
     remote "bash -s" <<'REMOTE' || { on_failure; fail 'Backup settings check: the upgrade reset the number of backups or the nightly time'; }
 set -euo pipefail
 grep -qx 'keep=14' /etc/automaton/backup-settings

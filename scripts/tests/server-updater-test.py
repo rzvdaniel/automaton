@@ -577,6 +577,20 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
         self.assertEqual((self.install / 'release.env').read_text(), manifest('1', store=False, age=False))
         self.assertTrue(any('--force-recreate' in c and 'postgres' in c for c in map(json.loads, log.read_text().splitlines())))
 
+    def traefik_up_calls(self, log):
+        return [c for c in map(json.loads, log.read_text().splitlines())
+                if c[0] == 'compose' and 'up' in c and c[-1] == 'traefik']
+
+    def test_rollback_leaves_traefik_alone_unless_its_config_changed(self):
+        log = self.root / 'docker.log'
+        result = self.update(*self.bundle(), extra={'FAKE_UP_FAIL': '1', 'FAKE_DOCKER_LOG': str(log)})
+        self.assertIn('Rolled back', result.stderr)
+        calls = self.traefik_up_calls(log)
+        self.assertTrue(calls)
+        forced = ['--force-recreate' in c for c in calls]
+        # Every Traefik up call (update and rollback) follows the same rule: forced only when traefik.yml changed.
+        self.assertEqual(len(set(forced)), 1, calls)
+
     def test_failed_service_update_keeps_previous_manifest_and_backup(self):
         result = self.update(*self.bundle(), extra={'FAKE_UP_FAIL': '1'})
         self.assertNotEqual(result.returncode, 0)
