@@ -4,12 +4,12 @@ Status: Accepted (28 December 2026). The owner approved this record after the me
 
 ## Context
 
-- Visitors reach an app through Traefik, then the Runner's gateway (`RunnerRuntimeGatewayService`), then the app's container. The API is asked only whether a visitor may open a private app.
+- Visitors reach an app through Traefik, then the Runner's gateway (`RunnerRuntimeGatewayService`), then the app's container. The API is asked only whether a visitor may open a private app. Static sites, paused apps and apps on machines whose gateway the server cannot reach go through the API and the Runner's tunnel instead.
 - The gateway runs inside the Runner process. A Runner upgrade stops that process, so every app on the machine is away until the new Runner has started, although the app containers keep running.
 - The same process holds the Docker socket and does deploys, builds and Actions. All apps on a machine share it for their traffic.
 - App networks (#2691) make the gateway the only way to an app. It must join the network of each app.
 - An app update already works side by side: the new container starts, is checked, and gets the traffic; then the old one is removed. Apps with `runtime.update: stop-first` are the exception.
-- Measured with 0.2.281 (#2735): replacing the Runner takes apps away for 9 to 14 seconds; replacing the API takes private apps away for about 15 seconds and container apps that are public not at all.
+- Measured with 0.2.281 (#2735): replacing the Runner takes apps away for about 11 to 13 seconds; replacing the API takes private apps away for about 15 seconds and container apps that are public not at all.
 
 ## Decision
 
@@ -39,7 +39,8 @@ flowchart LR
 ## Rules
 
 - Adding a machine stays one command. It needs no public address, open port, domain or certificate, and works behind a firewall. The Runner starts the gateway by itself; nobody installs or configures it.
-- The secret, cookie and header rules of `RunnerGatewayAccess` and `RunnerRuntimeGatewayProxy` move unchanged, with their tests. Only the proxy sends the secret; an app never receives it.
+- The secret, cookie and header rules of `RunnerGatewayAccess` and `RunnerRuntimeGatewayProxy` move unchanged, with their tests, except for the loopback rule below. An app never receives the secret.
+- The secret is sent by the proxy, by the API's gateway check, by the log senders of the server and the Runner, and, new, by the Runner's tunnel. Today the tunnel is let in without it because it comes over loopback. The gateway container has no such exception. A Runner without a secret starts no gateway and carries the traffic itself.
 - One app cannot reach another through the gateway: a request without the secret is refused, whatever network it comes from. The log route keeps its own check.
 - The gateway joins an app's network before the route is written and leaves it after the route is gone.
 - The route file holds no secret.
@@ -50,7 +51,7 @@ flowchart LR
 | Step | Result |
 |---|---|
 | 1. Measure (#2735, measured) | How long each kind of update interrupts apps today, and what the Runner can carry |
-| 2. The updater leaves an unchanged Traefik running (#2736, done) | Public apps answer during a server update |
+| 2. The updater leaves an unchanged Traefik running (#2736, done) | Public container apps answer during a server update |
 | 3. The `gateway` command, the route file and its version, behind a setting that is off | Nothing changes for users |
 | 4. The Runner starts and replaces the gateway; on by default after the test server | Public apps answer during a Runner upgrade |
 | 5. Static sites go through the gateway | They no longer go through the API |
