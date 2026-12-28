@@ -111,10 +111,11 @@ public sealed class GatewayContainerTests
             await Start("v2");
             await Task.Delay(2000);
             using var stop = new CancellationTokenSource();
+            var answered = 0;
             var visits = Task.Run(async () =>
             {
-                var answers = new List<string>();
-                while (!stop.IsCancellationRequested) { answers.Add(await client.GetStringAsync(path)); await Task.Delay(20); }
+                var answers = new List<(string Text, TimeSpan Took)>();
+                while (!stop.IsCancellationRequested) { var started = System.Diagnostics.Stopwatch.StartNew(); answers.Add((await client.GetStringAsync(path), started.Elapsed)); Interlocked.Increment(ref answered); await Task.Delay(20); }
                 return answers;
             });
             await Task.Delay(500);
@@ -124,12 +125,15 @@ public sealed class GatewayContainerTests
             await Task.Delay(500);
             await service.StopAsync(default);
             registry.Remove(app, target);
+            var beforeStop = Volatile.Read(ref answered);
             await Task.Delay(1000);
+            Assert.That(Volatile.Read(ref answered) - beforeStop, Is.GreaterThan(3), "answered while the Runner is away");
             stop.Cancel();
             var seen = await visits;
             Assert.That(service.CurrentUrl, Is.Not.Null, "the gateway took the route in time");
-            Assert.That(seen, Has.Count.GreaterThan(40));
-            Assert.That(seen.Distinct(), Is.EqualTo(new[] { "v1", "v2" }));
+            foreach (var version in new[] { "v1", "v2" }) Assert.That(seen.Count(visit => visit.Text == version), Is.GreaterThan(3), version);
+            Assert.That(seen.Max(visit => visit.Took), Is.LessThan(TimeSpan.FromSeconds(1)), "no visitor waits");
+            Assert.That(seen.Select(visit => visit.Text).Distinct(), Is.EqualTo(new[] { "v1", "v2" }));
         }
         finally
         {
