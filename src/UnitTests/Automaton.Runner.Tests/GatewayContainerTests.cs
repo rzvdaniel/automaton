@@ -69,6 +69,78 @@ public sealed class GatewayContainerTests
         }
     }
 
+    [Test]
+    public async Task RealDocker_VisitorsAreAnsweredThroughADeployAndWhileTheRunnerIsAway()
+    {
+        if (!OperatingSystem.IsLinux()) Assert.Ignore("Needs Linux containers.");
+        if (Environment.GetEnvironmentVariable("CI") is null && !File.Exists("/var/run/docker.sock")) Assert.Ignore("Docker is not available on this host.");
+        var (app, target) = (Guid.NewGuid(), Guid.NewGuid());
+        var installation = $"sh_{Guid.NewGuid():N}";
+        var gateway = $"automaton-gateway-{installation[3..]}";
+        var folder = Directory.CreateTempSubdirectory("gateway-routes-");
+        var routes = Directory.CreateDirectory(Path.Combine(folder.FullName, "gateway"));
+        foreach (var directory in new[] { folder, routes }) File.SetUnixFileMode(directory.FullName, (UnixFileMode)Convert.ToInt32("755", 8));
+        var runner = AppContext.BaseDirectory.Replace("/UnitTests/Automaton.Runner.Tests/", "/Automaton.Runner/", StringComparison.Ordinal);
+        await Docker("network", "create", gateway);
+        var environment = new Dictionary<string, string?>
+        {
+            ["AUTOMATON_RUNNER_INSTALLATION_ID"] = installation, ["AUTOMATON_RUNNER_ID"] = Guid.NewGuid().ToString(), [RunnerGatewayAccess.SecretEnvironmentVariable] = Secret,
+            ["AUTOMATON_RUNTIME_HOST_ADDRESS"] = (await Docker("network", "inspect", "-f", "{{range .IPAM.Config}}{{.Gateway}}{{end}}", gateway)).Trim()
+        };
+        var before = environment.Keys.ToDictionary(name => name, Environment.GetEnvironmentVariable);
+        foreach (var (name, value) in environment) Environment.SetEnvironmentVariable(name, value);
+        Task<Automaton.Core.Models.InfrastructureCommandResponse> Execute(IReadOnlyList<string> arguments, TimeSpan _, CancellationToken __) => AppNetworkServiceTests.Docker([.. arguments.Skip(1)]);
+        var networks = new AppNetworkService(Execute);
+        var registry = new RunnerRuntimeRegistry();
+        var setup = new AppGatewaySetup("mcr.microsoft.com/dotnet/aspnet:10.0", gateway, ["-v", $"{runner}:/app:ro", "-v", $"{routes.FullName}:/routes:ro"], new GatewayFallback($"{gateway}-v1", 8080));
+        using var service = new AppGatewayService(new AppGatewayContainer(Execute, _ => Task.FromResult<AppGatewaySetup?>(setup)),
+            new GatewayRouteWriter(Path.Combine(routes.FullName, "routes.json"), registry, (_, _) => false, NullLogger.Instance), networks, _ => Task.CompletedTask, NullLogger.Instance, () => true);
+        try
+        {
+            var network = await networks.CreateOrFindAsync(app, target, default);
+            Task Start(string version) => Docker("run", "-d", "--name", $"{gateway}-{version}", "--network", network, "-e", $"NAME={version}", "python:3-alpine", "python", "-c", RunnerRuntimeGatewayServiceTests.AppServer);
+            await Start("v1");
+            registry.Register(app, target, 8080, $"{gateway}-v1");
+            await service.StartAsync(default);
+            await UntilAsync(() => Task.FromResult(service.CurrentUrl is not null), gateway);
+            using var client = new HttpClient { BaseAddress = new Uri(service.CurrentUrl!) };
+            client.DefaultRequestHeaders.Add(RunnerGatewayAccess.SecretHeader, Secret);
+            var path = $"/apps/{app:D}/targets/{target:D}/";
+            await UntilAsync(async () => await client.GetStringAsync(path) == "v1", gateway);
+
+            await Start("v2");
+            await Task.Delay(2000);
+            using var stop = new CancellationTokenSource();
+            var visits = Task.Run(async () =>
+            {
+                var answers = new List<string>();
+                while (!stop.IsCancellationRequested) { answers.Add(await client.GetStringAsync(path)); await Task.Delay(20); }
+                return answers;
+            });
+            await Task.Delay(500);
+            registry.Register(app, target, 8080, $"{gateway}-v2");
+            await service.WaitUntilSwitchedAsync(default);
+            await Docker("rm", "-f", $"{gateway}-v1");
+            await Task.Delay(500);
+            await service.StopAsync(default);
+            registry.Remove(app, target);
+            await Task.Delay(1000);
+            stop.Cancel();
+            var seen = await visits;
+            Assert.That(service.CurrentUrl, Is.Not.Null, "the gateway took the route in time");
+            Assert.That(seen, Has.Count.GreaterThan(40));
+            Assert.That(seen.Distinct(), Is.EqualTo(new[] { "v1", "v2" }));
+        }
+        finally
+        {
+            foreach (var container in new[] { gateway, $"{gateway}-v1", $"{gateway}-v2" }) await AppNetworkServiceTests.Docker("rm", "-f", container);
+            await AppNetworkServiceTests.Docker("network", "rm", AppNetworkService.NetworkName(app, target));
+            await AppNetworkServiceTests.Docker("network", "rm", gateway);
+            foreach (var (name, value) in before) Environment.SetEnvironmentVariable(name, value);
+            folder.Delete(recursive: true);
+        }
+    }
+
     private static async Task<string> Docker(params string[] arguments)
     {
         var result = await AppNetworkServiceTests.Docker(arguments);

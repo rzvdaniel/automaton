@@ -1,7 +1,5 @@
 using System.CommandLine;
 using Automaton.Runner.Console.Services;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
 
@@ -153,35 +151,17 @@ public sealed class GatewayRouteFileTests
     }
 
     [Test]
-    public async Task ARunnerThatStopsLeavesItsRoutesInTheFile()
+    public void OnlyAppsWithANetworkOfTheirOwnAreInTheFileAndTheFallbackNamesTheRunner()
     {
         var registry = new RunnerRuntimeRegistry();
-        registry.Register(App, Target, 8080, "app");
-        using var writer = Writer(registry);
-        await writer.StartAsync(default);
-        Assert.That(() => File.Exists(file), Is.True.After(5000, 50));
-        await writer.StopAsync(default);
-        registry.Remove(App, Target);
-        await Task.Delay(600);
-        Assert.That(GatewayRouteFile.Parse(File.ReadAllText(file)).Routes, Has.Count.EqualTo(1));
-    }
-
-    [Test]
-    public void WithoutTheSettingTheRunnerWritesNoFileAndWithItTheWriterStopsBeforeTheContainerManager()
-    {
-        Assert.That(HostedServices(), Has.None.EqualTo(typeof(GatewayRouteWriter)));
-        Environment.SetEnvironmentVariable(GatewayRouteFile.PathEnvironmentVariable, file);
-        var services = HostedServices();
-        Assert.That(services.IndexOf(typeof(GatewayRouteWriter)), Is.EqualTo(services.IndexOf(typeof(RunnerRuntimeContainerHostedService)) + 1),
-            "hosted services stop in the reverse order");
-    }
-
-    private static List<Type?> HostedServices()
-    {
-        var services = new ServiceCollection();
-        RunnerRuntimeServicesRegistration.Add(services);
-        return services.Where(service => service.ServiceType == typeof(IHostedService))
-            .Select(service => service.ImplementationType ?? service.ImplementationFactory!.Method.ReturnType).ToList<Type?>();
+        registry.Register(App, Target, 8080, "own-network");
+        registry.Register(Guid.NewGuid(), Target, 31_000);
+        Writer(registry).Sync(new GatewayFallback("runner", 8080));
+        var gateway = new RunnerRuntimeRegistry();
+        var loader = Loader(gateway);
+        loader.Load();
+        Assert.That(gateway.Snapshot().Single().AppId, Is.EqualTo(App));
+        Assert.That(loader.Fallback, Is.EqualTo(new GatewayFallback("runner", 8080)));
     }
 
     [Test]

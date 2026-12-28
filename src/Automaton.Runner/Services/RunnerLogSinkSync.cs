@@ -16,7 +16,11 @@ internal sealed class RunnerLogSinkSync(RunnerRuntimeRegistry? registry, ILogger
 
     public async Task SyncAsync(HubConnection hub, CancellationToken cancellationToken)
     {
-        if (registry is null || !LogForwarding.IsSwitchable) return;
+        if (registry is null || !LogForwarding.IsSwitchable)
+        {
+            RunnerLogRoute.Clear();
+            return;
+        }
         try
         {
             var reports = Reports(registry.Snapshot());

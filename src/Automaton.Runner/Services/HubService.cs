@@ -344,9 +344,13 @@ public class HubService : IRuntimeTunnelReconnectRequester
     private async Task ReportRuntimeGatewayAsync(HubConnection hub, CancellationToken cancellationToken)
     {
         if (RunnerGatewayAccess.Published() is not { } gateway) return;
-        try { await hub.InvokeAsync("ReportRuntimeGateway", gateway.Url, gateway.Secret, cancellationToken); }
+        var url = serviceProvider.GetService<AppGatewayService>()?.CurrentUrl ?? gateway.Url;
+        try { await hub.InvokeAsync("ReportRuntimeGateway", url, gateway.Secret, cancellationToken); }
         catch (Exception ex) { logger.Debug(ex, "The server did not accept the runtime gateway report"); }
     }
+
+    internal Task ReportRuntimeGatewayAsync(CancellationToken cancellationToken)
+        => connection is { State: HubConnectionState.Connected } current ? ReportRuntimeGatewayAsync(current, cancellationToken) : Task.CompletedTask;
 
     public async Task DisconnectAsync()
     {

@@ -9,8 +9,11 @@ public sealed class GatewayRouteLoader(string path, RunnerRuntimeRegistry regist
     private string? lastText;
     private string? lastProblem;
     private long version;
+    private GatewayFallback? fallback;
 
     public long Version => Interlocked.Read(ref version);
+
+    public GatewayFallback? Fallback => Volatile.Read(ref fallback);
 
     public override Task StartAsync(CancellationToken cancellationToken)
     {
@@ -41,6 +44,7 @@ public sealed class GatewayRouteLoader(string path, RunnerRuntimeRegistry regist
                 Report($"The route file has version {routes.Version}, which is not newer than {Version}.");
                 return;
             }
+            Volatile.Write(ref fallback, routes.Fallback);
             registry.ReplaceAll(routes.Routes.Select(route => new RunnerRuntimeRegistration(route.AppId, route.TargetId, route.Port, route.Host)));
             if (routes.Logs is { } logs) RunnerLogRoute.Choose(logs.AppId, logs.TargetId);
             else RunnerLogRoute.Clear();

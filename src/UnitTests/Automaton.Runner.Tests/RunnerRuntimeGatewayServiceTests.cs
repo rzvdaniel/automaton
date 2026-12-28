@@ -130,6 +130,28 @@ public sealed class RunnerRuntimeGatewayServiceTests(bool byRouteFile)
         Assert.That(routes?.Version, Is.EqualTo(version));
     }
 
+    [Test, NonParallelizable]
+    public async Task AnAppOnlyTheRunnerKnowsIsForwardedToTheRunnerWithTheSecret()
+    {
+        if (!byRouteFile) Assert.Ignore("Only the gateway container has a fallback.");
+        var (appId, targetId) = (Guid.NewGuid(), Guid.NewGuid());
+        var handler = new CapturingHandler();
+        await using var gateway = await StartGatewayAsync(appId, targetId, handler, fallback: new GatewayFallback("the-runner", 8080));
+        using var client = NewClient();
+        var path = $"/apps/{Guid.NewGuid():D}/targets/{targetId:D}/orders/a%2Fb?x=1%202";
+
+        using var response = await client.GetAsync(gateway.GetRoot(path));
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(handler.Request?.RequestUri?.Host, Is.EqualTo("the-runner"));
+        Assert.That(handler.Request?.RequestUri?.PathAndQuery, Is.EqualTo(path));
+        Assert.That(handler.Request!.Headers.GetValues(RunnerGatewayAccess.SecretHeader), Is.EqualTo(new[] { RunnerGatewayAccess.Secret }));
+
+        handler.Reset();
+        using var known = await client.GetAsync(gateway.GetUri("/"));
+        Assert.That(handler.Request?.RequestUri?.Host, Is.Not.EqualTo("the-runner"));
+        Assert.That(handler.Request!.Headers.Contains(RunnerGatewayAccess.SecretHeader), Is.False, "an app never sees the secret");
+    }
+
     internal const string AppServer = """
         import base64,hashlib,http.server,os
         class H(http.server.BaseHTTPRequestHandler):
@@ -378,10 +400,11 @@ public sealed class RunnerRuntimeGatewayServiceTests(bool byRouteFile)
         HttpMessageHandler handler,
         string? runtimeHostAddress = null,
         string? appHost = null,
-        int appPort = 18_321)
+        int appPort = 18_321,
+        GatewayFallback? fallback = null)
     {
         var registry = new RunnerRuntimeRegistry();
-        registry.Register(appId, targetId, appPort, appHost);
+        registry.Register(appId, targetId, appPort, byRouteFile ? appHost ?? runtimeHostAddress ?? "127.0.0.1" : appHost);
         var previousPort = Environment.GetEnvironmentVariable("AUTOMATON_RUNTIME_HTTP_PORT");
         var previousRuntimeHostAddress = Environment.GetEnvironmentVariable(
             RunnerRuntimeEndpointConfiguration.HostAddressEnvironmentVariable);
@@ -399,8 +422,8 @@ public sealed class RunnerRuntimeGatewayServiceTests(bool byRouteFile)
             if (previousSecret is null) Environment.SetEnvironmentVariable(RunnerGatewayAccess.SecretEnvironmentVariable, "gateway-secret-of-the-harness");
             var file = Path.Combine(folder.FullName, "routes.json");
             var writer = new GatewayRouteWriter(file, registry, (_, _) => false, NullLogger.Instance);
-            Assert.That(writer.Sync(), Is.Not.Null);
-            syncRoutes = () => { writer.Sync(); routes!.Load(); };
+            Assert.That(writer.Sync(fallback), Is.Not.Null);
+            syncRoutes = () => { writer.Sync(fallback); routes!.Load(); };
             registry = new RunnerRuntimeRegistry();
             routes = new GatewayRouteLoader(file, registry, NullLogger<GatewayRouteLoader>.Instance);
             routes.Load();

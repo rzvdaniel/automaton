@@ -13,7 +13,7 @@ public interface IRuntimePortRefresher
 }
 
 internal sealed class RunnerRuntimeGatewayProxy(
-    RunnerRuntimeRegistry runtimeRegistry, HttpClient runtimeClient, IRuntimePortRefresher? portRefresher = null)
+    RunnerRuntimeRegistry runtimeRegistry, HttpClient runtimeClient, IRuntimePortRefresher? portRefresher = null, Func<GatewayFallback?>? fallback = null)
 {
     private const string RuntimeCookiePrefix = "automaton_runtime_";
 
@@ -21,6 +21,11 @@ internal sealed class RunnerRuntimeGatewayProxy(
     {
         if (!runtimeRegistry.TryGet(appId, deploymentTargetId, out var runtime))
         {
+            if (fallback?.Invoke() is { } runner)
+            {
+                await ForwardToRunnerAsync(context, runner);
+                return;
+            }
             context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
             await context.Response.WriteAsJsonAsync(
                 new { error = "Application runtime is unavailable." },
@@ -62,12 +67,34 @@ internal sealed class RunnerRuntimeGatewayProxy(
         }
     }
 
+    private async Task ForwardToRunnerAsync(HttpContext context, GatewayFallback runner)
+    {
+        var path = context.Request.PathBase.Add(context.Request.Path).Value;
+        var secret = context.Request.Headers[RunnerGatewayAccess.SecretHeader].ToString();
+        if (context.WebSockets.IsWebSocketRequest)
+        {
+            await ProxyWebSocketAsync(context, runner.Host, runner.Port, path, secret);
+            return;
+        }
+        using var request = CreateRequest(context, runner.Host, runner.Port, path);
+        request.Headers.TryAddWithoutValidation(RunnerGatewayAccess.SecretHeader, secret);
+        try
+        {
+            using var response = await runtimeClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, context.RequestAborted);
+            await CopyResponseAsync(context, response);
+        }
+        catch (HttpRequestException)
+        {
+            await WriteUnavailableResponseAsync(context);
+        }
+    }
+
     private static bool IsRefused(HttpRequestException exception)
         => exception.InnerException is System.Net.Sockets.SocketException { SocketErrorCode: System.Net.Sockets.SocketError.ConnectionRefused };
 
     // Connects to the app first so a refused upgrade is reported with a real status; only then is the visitor's
     // socket accepted and both directions are relayed. The same header and cookie rules as plain requests apply.
-    private static async Task ProxyWebSocketAsync(HttpContext context, string host, int port, string? path)
+    private static async Task ProxyWebSocketAsync(HttpContext context, string host, int port, string? path, string? secret = null)
     {
         using var upstream = new ClientWebSocket();
         upstream.Options.CollectHttpResponseDetails = true;
@@ -87,6 +114,7 @@ internal sealed class RunnerRuntimeGatewayProxy(
             try { upstream.Options.SetRequestHeader(header.Key, value); }
             catch (ArgumentException) { }
         }
+        if (secret is not null) upstream.Options.SetRequestHeader(RunnerGatewayAccess.SecretHeader, secret);
         foreach (var subProtocol in context.WebSockets.WebSocketRequestedProtocols)
             upstream.Options.AddSubProtocol(subProtocol);
 

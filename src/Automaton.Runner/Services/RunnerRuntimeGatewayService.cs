@@ -21,7 +21,7 @@ public sealed class RunnerRuntimeGatewayService : IHostedService
         IRuntimePortRefresher? portRefresher = null,
         GatewayRouteLoader? routes = null)
     {
-        proxy = new RunnerRuntimeGatewayProxy(runtimeRegistry, runtimeClient, portRefresher);
+        proxy = new RunnerRuntimeGatewayProxy(runtimeRegistry, runtimeClient, portRefresher, routes is null ? null : () => routes.Fallback);
         this.logger = logger;
         this.routes = routes;
     }

@@ -19,6 +19,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
     private readonly IApplicationContainerRuntime containers;
     private readonly ILogger<RunnerRuntimeContainerManager> logger;
     private readonly IRuntimeSecretSource? secretSource;
+    private readonly Func<IAppRouteSwitch?>? routeSwitch;
     private readonly object gate = new();
     private readonly Dictionary<DeploymentRuntimeKey, ActiveContainer> active = [];
     private readonly HashSet<string> pendingReconciliation = new(StringComparer.OrdinalIgnoreCase);
@@ -32,8 +33,10 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         RunnerRuntimeRegistry registry,
         IApplicationContainerRuntime containers,
         ILogger<RunnerRuntimeContainerManager> logger,
-        IRuntimeSecretSource? secretSource = null)
+        IRuntimeSecretSource? secretSource = null,
+        Func<IAppRouteSwitch?>? routeSwitch = null)
     {
+        this.routeSwitch = routeSwitch;
         this.secretSource = secretSource;
         this.workspace = workspace;
         metadataStore = new RunnerRuntimeMetadataStore(workspace);
@@ -1055,6 +1058,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         readyCandidate.Candidate = null;
         await WritePromotionCheckpointAsync(appId, targetId, previous, readyCandidate, cancellationToken);
         var old = PromoteInMemory(appId, targetId, previous, readyCandidate);
+        if (routeSwitch?.Invoke() is { } gateway) await gateway.WaitUntilSwitchedAsync(CancellationToken.None);
         var warnings = await RemovePreviousRuntimeAsync(appId, targetId, old, previous, candidate);
         await CompactReadyMetadataAsync(readyCandidate, warnings);
         return warnings.Count == 0 ? null : string.Join(" ", warnings);

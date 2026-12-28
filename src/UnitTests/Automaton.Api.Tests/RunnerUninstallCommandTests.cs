@@ -15,6 +15,7 @@ public sealed class RunnerUninstallCommandTests
     [TestCase("missing", 0)]
     [TestCase("orphan", 1)]
     [TestCase("foreign", 1)]
+    [TestCase("foreign-gateway", 1)]
     [TestCase("data", 1)]
     [TestCase("legacy-data", 1)]
     [TestCase("malformed-data", 1)]
@@ -52,6 +53,8 @@ public sealed class RunnerUninstallCommandTests
         {
             Assert.That(calls, Does.Contain($"rm --force automaton-self-hosted-{installation[3..15]}"));
             Assert.That(calls, Does.Contain($"rm --force automaton-static-{installation[3..]}"));
+            Assert.That(calls.IndexOf($"rm --force automaton-gateway-{installation[3..]}", StringComparison.Ordinal),
+                Is.GreaterThan(calls.IndexOf("rm --force automaton-self-hosted-", StringComparison.Ordinal)), "after the Runner, which would start it again");
             Assert.That(calls, Does.Contain($"volume rm automaton-machine-runner-{installation}-workspace"));
             Assert.That(calls.IndexOf("network rm own-app-network", StringComparison.Ordinal),
                 Is.GreaterThan(calls.IndexOf("rm --force automaton-self-hosted-", StringComparison.Ordinal)), "after the Runner, which is connected to it");
@@ -91,12 +94,16 @@ public sealed class RunnerUninstallCommandTests
             if [ "$MODE" != missing ]; then
               printf 'automaton-self-hosted-%.12s\n' "${INSTALLATION#sh_}"
               printf 'automaton-static-%s\n' "${INSTALLATION#sh_}"
+              printf 'automaton-gateway-%s\n' "${INSTALLATION#sh_}"
             fi ;;
           'inspect --format')
             case "$3" in
               *machine-runner-id*)
                 if [ "$MODE" = foreign ]; then echo foreign-runner; else echo "$RUNNER_ID"; fi ;;
-              *automaton.resource*) echo machine-static-server ;;
+              *automaton.installation-id*)
+                if [ "$MODE" = foreign-gateway ]; then echo sh_other; else echo "$INSTALLATION"; fi ;;
+              *automaton.resource*)
+                case "$4" in automaton-gateway-*) echo app-gateway ;; *) echo machine-static-server ;; esac ;;
               *)
                 if [ "$MODE" = foreign-installation ]; then echo 'AUTOMATON_RUNNER_INSTALLATION_ID=wrong-installation'; else echo "AUTOMATON_RUNNER_INSTALLATION_ID=$INSTALLATION"; fi ;;
             esac ;;
