@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Asks addresses five times a second on new connections and reports how long each was away (#2735).
+"""Asks addresses about three times in two seconds on new connections and reports how long each was away (#2735).
 
   availability-probe.py probe --out FILE NAME=URL [NAME=URL ...]   runs until it gets SIGTERM
   availability-probe.py summary FILE                                prints one markdown row per address
@@ -11,7 +11,8 @@ import threading
 import time
 import urllib.request
 
-INTERVAL = 0.2
+# The API and an app behind its tunnel share 200 requests a minute per visitor; 2 addresses at 0.65 s stay below it.
+INTERVAL = 0.65
 TIMEOUT = 2.0
 
 
@@ -20,7 +21,7 @@ def good(status):
 
 
 def summarize(lines):
-    """Per address: (longest time without a good answer in ms, failed requests). A recording is 'ms name status' lines."""
+    """Per address: (longest time without an answer in ms, failed requests, requests refused by the rate limit). A recording is 'ms name status' lines."""
     records = {}
     for line in lines:
         parts = line.split()
@@ -30,10 +31,12 @@ def summarize(lines):
     for name, rows in sorted(records.items()):
         rows.sort()
         previous_good = rows[0][0]
-        longest = failed = 0
+        longest = failed = refused = 0
         gap_open = False
         for ts, status in rows:
-            if good(status):
+            if status == 429:
+                refused += 1
+            if good(status) or status == 429:
                 if gap_open:
                     longest = max(longest, ts - previous_good)
                     gap_open = False
@@ -43,7 +46,7 @@ def summarize(lines):
                 gap_open = True
         if gap_open:
             longest = max(longest, rows[-1][0] - previous_good)
-        result[name] = (longest, failed)
+        result[name] = (longest, failed, refused)
     return result
 
 
@@ -88,8 +91,8 @@ def main():
         probe(args.out, [t.split("=", 1) for t in args.targets])
         return
     with open(args.file, encoding="utf-8") as handle:
-        for name, (longest, failed) in summarize(handle).items():
-            print(f"{name}\t{longest / 1000:.1f}\t{failed}")
+        for name, (longest, failed, refused) in summarize(handle).items():
+            print(f"{name}\t{longest / 1000:.1f}\t{failed}\t{refused}")
 
 
 if __name__ == "__main__":

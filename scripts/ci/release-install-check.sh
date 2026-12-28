@@ -1365,7 +1365,7 @@ REMOTE
 probe_pid=''
 probe_file=''
 probe_rows=()
-probe_start() { # probe_start PHASE: asks the public app, Studio and the API every 200 ms from this machine until probe_stop
+probe_start() { # probe_start PHASE: asks the public app, Studio and the API every 650 ms from this machine until probe_stop
     probe_file="$work/probe-${1// /-}.log"
     local app_url
     app_url=$(remote 'cat /root/ci-app-url 2>/dev/null' || true)
@@ -1380,17 +1380,17 @@ probe_stop() {
     kill -TERM "$probe_pid" 2>/dev/null || true
     wait "$probe_pid" 2>/dev/null || true
     probe_pid=''
-    local name longest failed
-    while IFS=$'\t' read -r name longest failed; do
-        probe_rows+=("| $probe_phase | $name | $longest s | $failed |")
+    local name longest failed refused
+    while IFS=$'\t' read -r name longest failed refused; do
+        probe_rows+=("| $probe_phase | $name | $longest s | $failed | $refused |")
     done < <(python3 "$(dirname "${BASH_SOURCE[0]}")/availability-probe.py" summary "$probe_file" 2>/dev/null || true)
 }
 probe_report() {
     (( ${#probe_rows[@]} > 0 )) || return 0
     summary ""
     summary "#### Time away during the update (never fails the check)"
-    summary "| Phase | Address | Longest time without a good answer | Failed requests |"
-    summary "| --- | --- | --- | --- |"
+    summary "| Phase | Address | Longest time without an answer | Failed requests | Refused by the rate limit |"
+    summary "| --- | --- | --- | --- | --- |"
     local row
     for row in "${probe_rows[@]}"; do summary "$row"; done
     printf '%s\n' "${probe_rows[@]}"
