@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
+using System.Text.Json;
 
 namespace Automaton.Api.Services;
 
@@ -22,6 +23,45 @@ public sealed class RunnerGatewayRegistry
     public RunnerGatewayRegistry() : this(ProbeAsync) { }
 
     internal RunnerGatewayRegistry(Func<RunnerGateway, CancellationToken, Task<bool>> probe) => this.probe = probe;
+
+    private bool restored;
+
+    public IReadOnlyDictionary<Guid, RunnerGateway> Snapshot() => gateways.ToDictionary(pair => pair.Key, pair => pair.Value);
+
+    /// <summary>
+    /// After an API restart, takes back the gateways saved at <paramref name="statePath"/> that still answer and whose Runner
+    /// still exists, so routes keep leading to them until the Runner reports again (#2755). Runs once; a Runner that already
+    /// reported keeps its newer entry.
+    /// </summary>
+    public async Task RestoreAsync(string statePath, ISet<Guid> existingRunnerIds, CancellationToken cancellationToken)
+    {
+        if (restored) return;
+        restored = true;
+        Dictionary<Guid, StoredGateway>? stored;
+        try { stored = File.Exists(statePath) ? JsonSerializer.Deserialize<Dictionary<Guid, StoredGateway>>(await File.ReadAllTextAsync(statePath, cancellationToken)) : null; }
+        catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException) { return; }
+
+        await Task.WhenAll((stored ?? []).Where(pair => existingRunnerIds.Contains(pair.Key)).Select(async pair =>
+        {
+            if (TryParse(pair.Value.Url, pair.Value.Secret, out var gateway) && await probe(gateway!, cancellationToken))
+                gateways.TryAdd(pair.Key, gateway!);
+        }));
+    }
+
+    /// <summary>Saves the gateways next to the route file, which already holds their secrets; readable by the API's user only.</summary>
+    public async Task SaveAsync(string statePath, CancellationToken cancellationToken)
+    {
+        var content = JsonSerializer.Serialize(Snapshot().ToDictionary(pair => pair.Key, pair => new StoredGateway(pair.Value.Url.ToString(), pair.Value.Secret)));
+        var tempPath = statePath + ".tmp";
+        var options = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write };
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        await using (var stream = new FileStream(tempPath, options))
+        await using (var writer = new StreamWriter(stream))
+            await writer.WriteAsync(content.AsMemory(), cancellationToken);
+        File.Move(tempPath, statePath, overwrite: true);
+    }
+
+    private sealed record StoredGateway(string Url, string Secret);
 
     public RunnerGateway? Find(Guid runnerId) => gateways.TryGetValue(runnerId, out var gateway) ? gateway : null;
 
