@@ -1,6 +1,6 @@
 # ADR 0003: App traffic through a gateway of its own
 
-Status: Proposed (28 December 2026). Waits for the owner's approval and for the numbers of the update measurement.
+Status: Accepted (28 December 2026). The owner approved this record after the measurements in #2735.
 
 ## Context
 
@@ -9,6 +9,7 @@ Status: Proposed (28 December 2026). Waits for the owner's approval and for the 
 - The same process holds the Docker socket and does deploys, builds and Actions. All apps on a machine share it for their traffic.
 - App networks (#2691) make the gateway the only way to an app. It must join the network of each app.
 - An app update already works side by side: the new container starts, is checked, and gets the traffic; then the old one is removed. Apps with `runtime.update: stop-first` are the exception.
+- Measured with 0.2.281 (#2735): replacing the Runner takes apps away for 9 to 14 seconds; replacing the API takes private apps away for about 15 seconds and container apps that are public not at all.
 
 ## Decision
 
@@ -48,8 +49,8 @@ flowchart LR
 
 | Step | Result |
 |---|---|
-| 1. Measure (#2735) | How long each kind of update interrupts apps today, and what the Runner can carry |
-| 2. The updater leaves an unchanged Traefik running (#2736) | Public apps answer during a server update |
+| 1. Measure (#2735, measured) | How long each kind of update interrupts apps today, and what the Runner can carry |
+| 2. The updater leaves an unchanged Traefik running (#2736, done) | Public apps answer during a server update |
 | 3. The `gateway` command, the route file and its version, behind a setting that is off | Nothing changes for users |
 | 4. The Runner starts and replaces the gateway; on by default after the test server | Public apps answer during a Runner upgrade |
 | 5. Static sites go through the gateway | They no longer go through the API |
@@ -80,5 +81,4 @@ Decided on 28 December 2026:
 1. Open connections get up to 10 minutes before an old gateway is removed.
 2. Static sites go through the gateway (step 5).
 3. No public entry on extra machines; adding one stays a single command.
-
-Open: approval of this record, after the numbers of #2735.
+4. This record is approved, after the numbers of #2735.
