@@ -47,7 +47,9 @@ sequenceDiagram
 - The release names the oldest version it can run next to (`side-by-side-from` in its bundle): itself when that file has a new line, otherwise what the release before it said. The updater compares it with the installed version, because a server can skip releases. If the installed one is older, it replaces the API as today.
 - A migration waits at most 5 seconds for a table lock, and one statement may run for at most 30 seconds, because building an index blocks writes to its table. Then the new API stops and the old one carries on.
 - An API that loses its database connection stops its background work before the lock can be taken by the other one.
-- Files that both APIs can write, first of all the app routes, are written only by the API that holds the lock. A request to the other one that changes routes saves the change in the database, tells the active one and waits for it. So an older list never replaces a newer one: an app that was just made private stays private.
+- Files that both APIs can write, first of all the app routes, are written under a second database lock, and the writer reads the database only after it has that lock. So an older list never replaces a newer one: an app that was just made private stays private. (Changed while building step 3: passing each route change to the active API and waiting for it would have added a way to fail without protecting more.)
+- `SIGUSR1` tells the active API to finish its running deployments and give up the lock. The holder saves whether it stopped its work cleanly. If it did, the next API starts at once. If not, it waits 60 seconds first, because an API that lost its session can need 52 to notice and stop. With one API this also applies after a crash, a database restart or a restore. Work that does not stop keeps the lock until its API has exited.
+- RabbitMQ delivers a message again if an API stops before it confirms it, as today. Each handler accepts a repeat.
 - During the switch, every Traefik file with the API's address (the edge file and `store.yml`) names one container. Afterwards they name the service `api` again, so a container that is recreated later is found. An update that stopped halfway is put right by the next update and by the watchdog, before either starts containers.
 - The updater needs 600 MB of free memory for the second API (one uses about 300 MB). With less, it replaces the API as today and says why.
 - If the new API is not ready, it is removed. The old one never stopped, and the added columns stay unused.
@@ -60,7 +62,7 @@ sequenceDiagram
 |---|---|
 | 1. The CI check for migrations, and the oldest version in the release (#2786, done) | Releases become fit for this; nothing changes for users |
 | 2. Studio side by side | Studio answers during an update |
-| 3. The lock for background work, messages and shared files | Nothing changes with one API |
+| 3. The lock for background work, messages and shared files (#2788, done) | Nothing changes with one API |
 | 4. The updater runs two APIs, on the test server first, then everywhere | API, store and private apps answer during an update |
 | 5. Gateways of other machines open their tunnel to the new API first | Their apps answer too |
 

@@ -43,6 +43,12 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - name: Start RabbitMQ
+        if: matrix.project == 'Api'
+        run: |
+          docker run -d --name rabbitmq -p 5672:5672 rabbitmq:4
+          timeout 120 bash -c 'until docker logs rabbitmq 2>&1 | grep -q "Server startup complete"; do sleep 1; done' || { docker logs rabbitmq; exit 1; }
+          echo AUTOMATON_TEST_RABBITMQ_HOST=localhost:5672 >> "$GITHUB_ENV"
       - name: Test
         run: >
           dotnet test src/UnitTests/Automaton.${{ matrix.project }}.Tests

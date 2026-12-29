@@ -61,6 +61,8 @@ internal static class AutomatonApiServiceRegistration
         services.AddAutomatonLogForwarding();
         services.AddApiHostingServices(applicationBuilder, configurationService);
         services.AddApiFeatureServices(applicationBuilder, configurationService, corsOrigins);
+        services.AddActiveApi(applicationBuilder.Configuration.GetConnectionString("PostgreSqlConnection")
+            ?? throw new InvalidOperationException("ConnectionStrings:PostgreSqlConnection is required."));
         return services;
     }
 }

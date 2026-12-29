@@ -9,13 +9,15 @@ namespace Automaton.Api.Services;
 /// assigned Runner connection. This is deployment-operation recovery, rather
 /// than a general-purpose scheduler.
 /// </summary>
-public sealed class DeploymentOperationDispatcher(
+public class DeploymentOperationDispatcher(
     IServiceScopeFactory scopeFactory,
     ILogger<DeploymentOperationDispatcher> logger,
     IOptions<DeploymentDispatchOptions> options) : BackgroundService
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(10);
     private readonly SemaphoreSlim wakeUp = new(0, 1);
+    private volatile bool finishing;
+    private volatile bool idle;
 
     internal void Notify()
     {
@@ -26,8 +28,20 @@ public sealed class DeploymentOperationDispatcher(
         }
     }
 
+    internal async Task FinishRunningAsync(TimeSpan limit, CancellationToken token)
+    {
+        idle = false;
+        finishing = true;
+        for (var end = DateTime.UtcNow + limit; !idle && DateTime.UtcNow < end;)
+        {
+            Notify();
+            await Task.Delay(200, token);
+        }
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        finishing = false;
         var activeOperations = new Dictionary<Guid, Task>();
         try
         {
@@ -53,24 +67,36 @@ public sealed class DeploymentOperationDispatcher(
     {
         foreach (var id in activeOperations.Where(item => item.Value.IsCompleted).Select(item => item.Key).ToList())
             activeOperations.Remove(id);
+        if (finishing)
+        {
+            idle = activeOperations.Count == 0;
+            return;
+        }
         var available = options.Value.MaximumConcurrentOperations - activeOperations.Count;
 
+        foreach (var id in await FindOperationsAsync(available, activeOperations.Keys, stoppingToken))
+            activeOperations.Add(id, ExecuteOperationAsync(id, stoppingToken));
+    }
+
+    protected virtual async Task<IReadOnlyList<Guid>> FindOperationsAsync(int available, IReadOnlyCollection<Guid> running, CancellationToken stoppingToken)
+    {
         await using var scope = scopeFactory.CreateAsyncScope();
         var service = scope.ServiceProvider.GetRequiredService<DeploymentOperationService>();
         await service.FailTimedOutOperationsAsync(stoppingToken);
-        if (available <= 0) return;
-        var ids = await service.GetDispatchableOwnedOperationIdsAsync(available, activeOperations.Keys, stoppingToken);
-        foreach (var id in ids)
-            activeOperations.Add(id, ExecuteOperationAsync(id, stoppingToken));
+        return available <= 0 ? [] : await service.GetDispatchableOwnedOperationIdsAsync(available, running, stoppingToken);
+    }
+
+    protected virtual async Task RunOperationAsync(Guid operationId, CancellationToken stoppingToken)
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<DeploymentOperationService>().ExecuteAsync(operationId, stoppingToken);
     }
 
     private async Task ExecuteOperationAsync(Guid operationId, CancellationToken stoppingToken)
     {
         try
         {
-            await using var scope = scopeFactory.CreateAsyncScope();
-            var service = scope.ServiceProvider.GetRequiredService<DeploymentOperationService>();
-            await service.ExecuteAsync(operationId, stoppingToken);
+            await RunOperationAsync(operationId, stoppingToken);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
@@ -91,5 +117,6 @@ public sealed class DeploymentOperationDispatcher(
     {
         base.Dispose();
         wakeUp.Dispose();
+        GC.SuppressFinalize(this);
     }
 }

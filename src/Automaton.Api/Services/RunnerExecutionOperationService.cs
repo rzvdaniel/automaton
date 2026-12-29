@@ -154,9 +154,9 @@ public sealed class RunnerExecutionOperationService(
     /// Empties every stored <c>host-exec</c> request that still holds a script or input, as when the API restarted while one was waiting.
     /// A request that never finished is also ended, so the Runner does not run it later. Returns how many were emptied.
     /// </summary>
-    public async Task<int> SweepHostExecAsync(CancellationToken token)
+    public async Task<int> SweepHostExecAsync(CancellationToken token, DateTime? createdBefore = null)
     {
-        var rows = await db.RunnerExecutionOperations.AsNoTracking()
+        var rows = await db.RunnerExecutionOperations.AsNoTracking().Where(o => createdBefore == null || o.CreatedAtUtc < createdBefore)
             .Select(o => new { o.Id, o.ProtectedRequest }).ToListAsync(token);
         var leftover = rows.Where(row => HoldsHostExecRequest(row.ProtectedRequest)).Select(row => row.Id).ToList();
         foreach (var id in leftover)
