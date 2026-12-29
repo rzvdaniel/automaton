@@ -111,7 +111,8 @@ internal sealed record DeploymentFixtureSettings(
     bool RouteThenStateConflict,
     DeployAppPackageResult? RunnerResult,
     TimeSpan? RunnerInvocationDelay,
-    string? RunnerApiCompatibilityVersion);
+    string? RunnerApiCompatibilityVersion,
+    bool RoutesRewrittenDuringDeploy = false);
 
 internal sealed record DeploymentFixtureWorkspace(string RootPath, string PackagePath, string RouteRoot);
 
@@ -202,6 +203,7 @@ internal static class DeploymentFixtureStateFactory
             Id = Guid.NewGuid(),
             Name = "Package deployment runner",
             Purpose = RunnerPurposes.Managed,
+            ApplicationProfile = RunnerApplicationProfiles.MachineManagement,
             ConnectionId = "package-deployment-connection",
             ApiInstanceId = apiIdentity.ApiInstanceId,
             LastHeartbeatAtUtc = DateTime.UtcNow,
@@ -253,7 +255,7 @@ internal static class DeploymentFixtureServiceFactory
         FixedTargetResolver resolver,
         BackendRouteConfigService routeService)
         => new(
-            new DeploymentPackageRunnerService(transferGateway),
+            new DeploymentPackageRunnerService(transferGateway, Options.Create(new MachineContainerResourceOptions())),
             null!,
             new AppRunnerAssignmentPolicy(state.Db, null!, resolver),
             resolver,
@@ -313,10 +315,25 @@ internal static class DeploymentFixtureRouteServiceFactory
         var routeOptions = Options.Create(new PublishedAppsConfig { TraefikDynamicConfigRoot = workspace.RouteRoot });
         if (settings.RouteThenStateConflict)
             return new RouteThenStateConflictConfigService(db, routeOptions, environment, targetId);
+        if (settings.RoutesRewrittenDuringDeploy)
+            return new RewrittenRouteConfigService(db, routeOptions, environment);
         if (settings.RouteStateConflict)
             return new ConflictRouteConfigService(db, routeOptions, environment, targetId);
 
         return new BackendRouteConfigService(db, routeOptions, environment, NullLogger<BackendRouteConfigService>.Instance);
+    }
+}
+
+/// <summary>Another request rewrites all routes before the deploying app is marked as deployed (#2814).</summary>
+internal sealed class RewrittenRouteConfigService(
+    ApplicationDbContext db, IOptions<PublishedAppsConfig> options, IWebHostEnvironment environment)
+    : BackendRouteConfigService(db, options, environment, NullLogger<BackendRouteConfigService>.Instance)
+{
+    public override async Task RefreshAsync(
+        CancellationToken cancellationToken = default, Guid? pendingGenericRuntimeTargetId = null, bool? pendingGenericRuntimeDeployed = null)
+    {
+        await base.RefreshAsync(cancellationToken, pendingGenericRuntimeTargetId, pendingGenericRuntimeDeployed);
+        if (pendingGenericRuntimeTargetId is not null) await base.RefreshAsync(cancellationToken);
     }
 }
 

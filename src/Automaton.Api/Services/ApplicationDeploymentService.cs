@@ -142,6 +142,8 @@ public sealed class ApplicationDeploymentService
                     deploymentOperationId: deploymentOperationId,
                     executionAttemptId: executionAttemptId);
                 targetStateFinalized = true;
+                // Routes that were rewritten before this app was marked as deployed do not contain it (#2814).
+                await TryRefreshRoutesAsync(appId, target.Id);
                 pausedNote = await pauseService.KeepPausedAfterDeployAsync(
                     appId, target.Id, runner.Id, ownerId, CancellationToken.None);
                 await SyncHomeCardScheduleAsync(appId, ownerId, result.Actions, packageApplication);
@@ -215,7 +217,7 @@ public sealed class ApplicationDeploymentService
 
         if (pendingRouteApplied && !targetStateFinalized)
         {
-            await TryRestoreRouteAsync(appId, deploymentTargetId);
+            await TryRefreshRoutesAsync(appId, deploymentTargetId);
         }
 
         logger.Error(deploymentException,
@@ -247,7 +249,7 @@ public sealed class ApplicationDeploymentService
         }
     }
 
-    private async Task TryRestoreRouteAsync(Guid appId, Guid deploymentTargetId)
+    private async Task TryRefreshRoutesAsync(Guid appId, Guid deploymentTargetId)
     {
         try
         {
@@ -256,7 +258,7 @@ public sealed class ApplicationDeploymentService
         catch (Exception compensationException)
         {
             logger.Error(compensationException,
-                "Failed to compensate generic route reconciliation for AppId={AppId}, DeploymentTargetId={DeploymentTargetId}",
+                "Failed to refresh the app routes after a deployment for AppId={AppId}, DeploymentTargetId={DeploymentTargetId}",
                 appId, deploymentTargetId);
         }
     }
