@@ -194,6 +194,7 @@ public sealed class DockerContainerRuntime : IApplicationContainerRuntime, IStag
             "--security-opt", "no-new-privileges",
             "--cap-drop", "ALL"
         };
+        args.AddRange(OwnComposeLabels);
         AddEntrypoint(args, request.Command, "/automaton/source");
         AddEnvironment(args, environment);
         args.Add(image.ResolvedReference);
@@ -210,6 +211,9 @@ public sealed class DockerContainerRuntime : IApplicationContainerRuntime, IStag
         }
         await StopAndRemoveAsync(containerName, CancellationToken.None);
     }
+
+    internal static readonly string[] OwnComposeLabels =
+        ["--label", "com.docker.compose.project=automaton-apps", "--label", "com.docker.compose.service=app"];
 
     public async Task<DockerApplicationContainer> CreateApplicationAsync(
         DockerApplicationContainerRequest request,
@@ -231,6 +235,7 @@ public sealed class DockerContainerRuntime : IApplicationContainerRuntime, IStag
             "--security-opt", "no-new-privileges",
             "--cap-drop", "ALL"
         };
+        args.AddRange(OwnComposeLabels);
         if (request.User is not null)
         {
             args.Add("--user");

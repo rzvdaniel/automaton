@@ -227,6 +227,7 @@ public sealed class HostContainerExecutionTests
         Assert.That(result.BuildCommand, Does.Contain("--user 1000:1000"));
         Assert.That(result.BuildCommand, Does.Not.Contain("DAC_OVERRIDE"));
         Assert.That(result.BuildCommand, Does.Contain("--read-only"));
+        Assert.That(result.BuildCommand, Does.Contain(string.Join(' ', DockerContainerRuntime.OwnComposeLabels)));
         Assert.That(result.BuildCommand, Does.Contain("/tmp:rw,nosuid,nodev,size=32m,mode=1777"));
         Assert.That(result.BuildCommand, Does.Contain("--shm-size 64m"));
         Assert.That(result.BuildCommand, Does.Contain("--log-driver local"));

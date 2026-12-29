@@ -31,6 +31,7 @@ internal static class HostContainerRuntimeCreateAssertions
     {
         Assert.That(args[args.ToList().IndexOf("--publish") + 1], Does.Match(@"^172\.17\.0\.1:1[89]\d{3}:8080$"));
         Assert.That(args, Does.Contain("no-new-privileges"));
+        Assert.That(args, Is.SupersetOf(DockerContainerRuntime.OwnComposeLabels));
         Assert.That(args[args.ToList().IndexOf("--cap-drop") + 1], Is.EqualTo("ALL"));
         Assert.That(args[args.ToList().IndexOf("--network") + 1], Is.EqualTo("bridge"));
         Assert.That(args, Does.Not.Contain("--cgroup-parent"));
