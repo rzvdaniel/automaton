@@ -1375,38 +1375,102 @@ REMOTE
     summary "- schedule ran: passed"
 }
 
+# update-probe:begin (sourced by scripts/tests/release-install-check-test.sh)
 probe_pid=''
 probe_file=''
+probe_died=false
+private_app_url=''
 probe_rows=()
-probe_start() { # probe_start PHASE: asks the public app, Studio, the API and the store every second from this machine until probe_stop
+probe_tool="$(dirname "${BASH_SOURCE[0]}")/availability-probe.py"
+probe_start() { # probe_start PHASE: asks the public app, the private app, Studio, the API and the store every second from this machine until probe_stop
     probe_file="$work/probe-${1// /-}.log"
     local app_url
     app_url=$(remote 'cat /root/ci-app-url 2>/dev/null' || true)
     local targets=("studio=https://studio.$domain/" "api=https://api.$domain/health" "store=https://store.$domain/")
     [[ -z "$app_url" ]] || targets+=("public-app=$app_url")
-    python3 "$(dirname "${BASH_SOURCE[0]}")/availability-probe.py" probe --out "$probe_file" "${targets[@]}" &
+    local cookies=()
+    [[ -z "$private_app_url" ]] || { targets+=("private-app=$private_app_url"); cookies=(--cookie "private-app=$work/private-app-cookie"); }
+    python3 "$probe_tool" probe --out "$probe_file" "${cookies[@]}" "${targets[@]}" &
     probe_pid=$!
     probe_phase="$1"
 }
 probe_stop() {
     [[ -n "$probe_pid" ]] || return 0
-    kill -TERM "$probe_pid" 2>/dev/null || true
+    probe_died=false
+    kill -TERM "$probe_pid" 2>/dev/null || probe_died=true
     wait "$probe_pid" 2>/dev/null || true
     probe_pid=''
     local name longest failed refused
     while IFS=$'\t' read -r name longest failed refused; do
         probe_rows+=("| $probe_phase | $name | $longest s | $failed | $refused |")
-    done < <(python3 "$(dirname "${BASH_SOURCE[0]}")/availability-probe.py" summary "$probe_file" 2>/dev/null || true)
+    done < <(python3 "$probe_tool" summary "$probe_file" 2>/dev/null || true)
 }
 probe_report() {
     (( ${#probe_rows[@]} > 0 )) || return 0
     summary ""
-    summary "#### Time away during the update (never fails the check)"
+    summary "#### Time away during the update (a failed request during a side-by-side server update fails the check, except for the public app)"
     summary "| Phase | Address | Longest time without a good answer | Failed requests | Refused by the rate limit |"
     summary "| --- | --- | --- | --- | --- |"
     local row
     for row in "${probe_rows[@]}"; do summary "$row"; done
     printf '%s\n' "${probe_rows[@]}"
+}
+require_no_failed_requests() { # after probe_stop: the API, the store, Studio and the private app answered during the whole update (#2789)
+    local log reason found
+    log=$(remote 'cat /root/update.log /var/lib/automaton/update/work/run.log 2>/dev/null' || true)
+    if ! grep -qF 'Starting the new API next to the running one.' <<< "$log"; then
+        reason=$(sed -nE 's/^Replacing the API; it is away for a moment \((.*)\)\.\r?$/\1/p' <<< "$log" | head -n1)
+        case "$reason" in
+            'the release can only run next to '*|'the release does not name a version it can run next to'|*' changes too')
+                summary "- server update: the API was replaced, not updated side by side ($reason), so failed requests are only reported"
+                return 0 ;;
+        esac
+        probe_report
+        fail "The server update did not run side by side: ${reason:-the update log does not say why}"
+        return 1
+    fi
+    ! $probe_died || { fail 'The probe stopped before the server update ended, so nothing is proven'; return 1; }
+    if ! found=$(python3 "$probe_tool" check "$probe_file" api store studio private-app); then
+        probe_report
+        fail "The server update was noticed: $(paste -sd';' <<< "$found")"
+        return 1
+    fi
+    summary '- server update side by side: the API, the store, Studio and a private app answered every request'
+}
+# update-probe:end
+deploy_private_app() { # an app only its owner can open, and the owner's cookie for the probe
+    step 'Deploy a private app to ask during the update'
+    remote "bash -s" <<'REMOTE' || { on_failure; fail 'Private app: deploy failed (see the lines above)'; }
+set -euo pipefail
+export PATH="$HOME/.local/bin:$PATH"
+rm -rf /root/private-app && mkdir /root/private-app && cd /root/private-app
+automaton new 'CI Private' --template static
+automaton deploy --non-interactive
+REMOTE
+    local id token code='' anonymous attempt
+    id=$(remote 'export PATH="$HOME/.local/bin:$PATH"; automaton apps --json' | jq -r '[.apps[] | select((.name // .Name) == "CI Private")][0] | (.id // .Id) // empty')
+    [[ -n "$id" ]] || fail 'Private app: it is not in the list of apps'
+    token=$(jq -n --arg e "$email" --arg p "$password" '{email:$e,password:$p}' |
+        curl -fsS -X POST "https://api.$domain/api/Account/LoginUser" -H 'Content-Type: application/json' --data-binary @- | jq -r '.accessToken // empty')
+    [[ -n "$token" ]] || fail 'Private app: signing in as the administrator failed'
+    (umask 077; curl -fsS -X POST "https://api.$domain/api/apps/$id/runtime-launch" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+        -d '{}' -D "$work/private-app-headers" -o "$work/private-app-launch" || exit 1
+        sed -nE 's/^set-cookie: *(automaton_runtime_[^;]+);.*/\1/Ip' "$work/private-app-headers" | tr -d '\r' | head -n1 > "$work/private-app-cookie") \
+        || fail 'Private app: Studio could not open it'
+    private_app_url=$(jq -r '.runtimeUrl // empty' "$work/private-app-launch")
+    [[ -n "$private_app_url" && -s "$work/private-app-cookie" ]] || fail 'Private app: no address or cookie came back'
+    for attempt in $(seq 1 24); do
+        code=$(curl -s -m 10 -o "$work/private-app-body" -w '%{http_code}' -H @- "$private_app_url" <<< "Cookie: $(cat "$work/private-app-cookie")" || true)
+        [[ "$code" == 200 ]] && break
+        if [[ "$attempt $code" == '10 404' ]]; then # a deploy can lose the app's route; the next one brings it back (#2814)
+            summary '- private app: it had no address after its deploy (#2814), so it was deployed again'
+            remote 'export PATH="$HOME/.local/bin:$PATH"; cd /root/private-app && automaton deploy --non-interactive' || fail 'Private app: the second deploy failed'
+        fi
+        sleep 5
+    done
+    [[ "$code" == 200 ]] || fail "Private app: it answers $code to its owner: $(head -c 200 "$work/private-app-body" 2>/dev/null | tr '\n' ' ')"
+    anonymous=$(curl -s -m 10 -o /dev/null -w '%{http_code}' "$private_app_url" || true)
+    [[ "$anonymous" == 401 ]] || fail "Private app: it answers $anonymous without a sign-in instead of 401"
 }
 
 if [[ "$mode" == upgrade || "$mode" == all ]]; then
@@ -1431,9 +1495,12 @@ REMOTE
     step 'Save backup settings before the upgrade'
     remote "printf 'keep=14\\ntime=01:00\\n' > /etc/automaton/backup-settings" || fail 'Backup settings check: could not save the settings'
 
+    deploy_private_app
+
     step "Upgrade $first to $VERSION"
     wait_install_lock
-    remote "echo API_SIDE_BY_SIDE=true >> /opt/automaton-server/.env"
+    # Releases up to 0.2.288 update side by side only with this setting; later ones do it by default.
+    if dpkg --compare-versions "$VERSION" le 0.2.288; then remote "echo API_SIDE_BY_SIDE=true >> /opt/automaton-server/.env"; fi
     probe_start "server update"
     traefik_state='c=$(docker ps -q --filter label=com.docker.compose.service=traefik | head -n1); printf "%s %s %s" "$(docker inspect -f "{{.State.StartedAt}}" "$c")" "$(sha256sum /etc/automaton/traefik.yml 2>/dev/null | cut -d" " -f1)" "$(docker inspect -f "{{.Image}}" "$c")"'
     traefik_before=$(remote "$traefik_state" 2>/dev/null || true)
@@ -1465,6 +1532,7 @@ REMOTE
     fi
     summary "- Upgrade to $VERSION: Traefik start time checked against its config (#2156)"
     probe_stop
+    require_no_failed_requests
 
     step 'Verify backup settings survived the upgrade'
 
@@ -1521,6 +1589,8 @@ REMOTE
     remote 'export PATH="$HOME/.local/bin:$PATH"; cd /root/hello && automaton deploy --non-interactive' || { probe_stop; fail 'Redeploy of the hello app failed'; }
     probe_stop
     probe_report
+    private_app_url=''
+    remote 'export PATH="$HOME/.local/bin:$PATH"; cd /root/private-app && automaton delete --yes </dev/null && rm -rf /root/private-app' || fail 'Private app: it could not be deleted'
     if $use_bundle; then check_moved_apps; fi
 
     remote 'rm -rf /root/hello'
