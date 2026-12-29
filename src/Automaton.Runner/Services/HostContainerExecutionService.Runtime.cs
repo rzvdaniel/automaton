@@ -28,7 +28,7 @@ public sealed partial class HostContainerExecutionService
         var resolved = await ResolveImageAsync(request, cancellationToken);
         if (!resolved.Success || string.IsNullOrWhiteSpace(resolved.ResolvedImage))
             return resolved;
-        var args = new List<string> { "docker", "create", "--name", name };
+        List<string> args = ["docker", "create", "--name", name, .. DockerContainerRuntime.OwnComposeLabels];
         try { await AddNetworkArgumentsAsync(args, request, name, hostAddress, cancellationToken); }
         catch (InvalidOperationException ex) { return Failure("host_port", ex.Message); }
         args.AddRange(new[]

@@ -85,7 +85,7 @@ internal sealed class HostContainerBuildExecutor(
             "--label", $"automaton.operation-id={request.OperationId:N}",
             "--label", $"automaton.resolved-image={image}",
             "--mount", $"type=volume,source={volume},target=/automaton/source,volume-subpath={source}" };
-        args.AddRange(["--label", $"automaton.machine-runner-id={scope.MachineRunnerId:N}"]);
+        args.AddRange(["--label", $"automaton.machine-runner-id={scope.MachineRunnerId:N}", .. DockerContainerRuntime.OwnComposeLabels]);
         HostContainerResourcePolicy.AddContainerLimits(args, request.ContainerLimits);
         HostContainerWritablePathPolicy.AddTo(
             args, request.SharedMemoryMb!.Value, request.DockerLogMaxSizeMb!.Value, request.DockerLogMaxFiles!.Value);

@@ -165,6 +165,7 @@ internal sealed class MachineActionContainerFixture : IAsyncDisposable
     public void AssertDockerArguments(string actionOperation)
     {
         var dockerRun = commands.Single(arguments => arguments.Count > 1 && arguments[1] == "run");
+        Assert.That(dockerRun, Is.SupersetOf(DockerContainerRuntime.OwnComposeLabels));
         Assert.Multiple(() =>
         {
             Assert.That(dockerRun, Does.Contain("--cpus"));
