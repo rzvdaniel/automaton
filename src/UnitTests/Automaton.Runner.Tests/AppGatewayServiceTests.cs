@@ -60,11 +60,14 @@ public sealed class AppGatewayServiceTests
         foreach (var (name, value) in before) Environment.SetEnvironmentVariable(name, value);
     }
 
+    private AppGatewayContainer Container()
+        => new(docker.Execute, _ => Task.FromResult<AppGatewaySetup?>(new(image, "runner-net", ["--mount", "routes"], new GatewayFallback("172.30.0.1", 22158)))) { CheckPublishedAddress = true };
+
     private AppGatewayService Service(bool pending = false)
     {
         AppGatewayService created = null!;
         created = new AppGatewayService(
-            new AppGatewayContainer(docker.Execute, _ => Task.FromResult<AppGatewaySetup?>(new(image, "runner-net", ["--mount", "routes"], new GatewayFallback("172.30.0.1", 22158)))) { CheckPublishedAddress = true },
+            Container(),
             new GatewayRouteWriter(file, registry, (_, _) => pending, NullLogger.Instance),
             new AppNetworkService((arguments, _, token) => docker.Execute(arguments, default, token)),
             _ => { reported.Add(created.CurrentUrl); return Task.FromResult(serverHears); },
@@ -350,7 +353,7 @@ public sealed class AppGatewayServiceTests
         AppNetworkService.InContainer = () => true;
         Environment.SetEnvironmentVariable(RunnerGatewayAccess.UrlEnvironmentVariable, "http://172.30.0.1:22158");
         Environment.SetEnvironmentVariable(RunnerGatewayAccess.SecretEnvironmentVariable, null);
-        using var withoutSecret = new AppGatewayService(new AppGatewayContainer(docker.Execute), new GatewayRouteWriter(file, registry, (_, _) => false, NullLogger.Instance),
+        using var withoutSecret = new AppGatewayService(Container(), new GatewayRouteWriter(file, registry, (_, _) => false, NullLogger.Instance),
             new AppNetworkService((arguments, _, token) => docker.Execute(arguments, default, token)), _ => Task.FromResult(serverHears), NullLogger.Instance);
         registry.Register(App, Target, 8080, "app");
         try
