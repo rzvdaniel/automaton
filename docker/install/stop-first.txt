@@ -1,1 +1,2 @@
 # One line for each change the previous version cannot run next to on the same database (ADR 0004): "<migration id or issue>: <reason>".
+2788: earlier versions do background work without the lock, so two would do it at once
