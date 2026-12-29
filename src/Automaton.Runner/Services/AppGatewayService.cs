@@ -31,6 +31,7 @@ internal sealed class AppGatewayService(
     private DateTime replaceAfter;
     private AppGatewaySetup? setup;
     private volatile string? currentUrl;
+    private volatile string? currentId;
     private int failedChecks;
     private DateTime joinedSince;
     private string? lastProblem;
@@ -56,6 +57,8 @@ internal sealed class AppGatewayService(
 
     public string? CurrentUrl => currentUrl;
 
+    public string? CurrentId => currentId;
+
     public string? Problem { get; private set; }
 
     public override async Task StartAsync(CancellationToken cancellationToken)
@@ -66,7 +69,7 @@ internal sealed class AppGatewayService(
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             limit.CancelAfter(SwitchTimeout);
             if (On && await FindServingAsync(limit.Token) is { Running: true } found && await VersionAsync(found, limit.Token) > 0)
-                (serving, currentUrl) = ([found], found.Url);
+                (serving, currentUrl, currentId) = ([found], found.Url, HostName(found));
         }
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested) { Report(exception); }
         started.TrySetResult();
@@ -127,7 +130,7 @@ internal sealed class AppGatewayService(
         if (await SyncAsync(token) is { } version && await ReachesAsync(gateway, version, token))
         {
             (failedChecks, lastProblem) = (0, null);
-            await UseAsync(gateway.Url, token);
+            await UseAsync(gateway, token);
         }
         else await CountFailureAsync(token);
         if (gateway.Image == wantedImage) Problem = null;
@@ -172,7 +175,7 @@ internal sealed class AppGatewayService(
             await ServeAsync(token, old, next);
             if (await SyncAsync(token) is not { } version || !await ReachesAsync(next, version, token))
                 throw new InvalidOperationException("The new app gateway does not answer.");
-            await UseAsync(next.Url, token);
+            await UseAsync(next, token);
             if (!reported) throw new InvalidOperationException("The server did not accept the new app gateway's address.");
             await Task.Delay(RouteChangeTime, token);
             await container.RemoveAsync(AppGatewayContainer.PreviousName, token);
@@ -193,7 +196,7 @@ internal sealed class AppGatewayService(
     private async Task RestoreAsync(AppGatewayInstance old, CancellationToken token)
     {
         if (await container.FindAsync(AppGatewayContainer.RequireName(), token) is not { } current || current.Id != old.Id) return;
-        await UseAsync(old.Url, token);
+        await UseAsync(old, token);
         await ServeAsync(token, old);
         if (!reported) return;
         await Task.Delay(RouteChangeTime, token);
@@ -231,11 +234,14 @@ internal sealed class AppGatewayService(
         if (++failedChecks >= ChecksBeforeUnhealthy) await UseAsync(null, token);
     }
 
-    private async Task UseAsync(string? url, CancellationToken token)
+    private static string HostName(AppGatewayInstance gateway) => gateway.Id[..Math.Min(12, gateway.Id.Length)];
+
+    private async Task UseAsync(AppGatewayInstance? gateway, CancellationToken token)
     {
+        var url = gateway?.Url;
         if (currentUrl == url && reported) return;
         if (currentUrl != url) logger.LogInformation("App traffic goes through {Gateway}.", url ?? "the Runner's own gateway");
-        currentUrl = url;
+        (currentUrl, currentId) = (url, gateway is null ? null : HostName(gateway));
         reported = await reportAddress(token);
     }
 

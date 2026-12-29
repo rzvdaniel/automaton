@@ -35,7 +35,7 @@ flowchart LR
 | Gateway update | Side by side, at each Runner upgrade: the new Runner starts a second gateway on another port, connects it to all app networks, checks it, reports its address to the API, waits until Traefik uses it, then lets the old one finish its open connections for up to 10 minutes and removes it. | No gap, and the gateway always has the newest security fixes. | Replacing it only when its code changed: one more version to keep right. |
 | When it fails | If the new gateway does not start or answer, the old one stays and Home shows it. If there is none yet, the Runner carries the traffic as today. | An upgrade must never take apps away. | Stopping the upgrade. |
 | Apps the gateway does not know | It sends them to the Runner's own gateway, with the secret. | An app without a network of its own has a host port, which can later belong to another app, so it is not in the route file. | Leaving them unavailable. |
-| Other machines | The Runner's tunnel keeps using the Runner's own gateway, so a Runner upgrade there still interrupts apps. Step 6 moves the tunnel for app traffic into the gateway. | The machine only makes outgoing connections, as today. | A public entry on each machine: it would need an address, open ports and certificates (owner's decision, 28 December 2026). |
+| Other machines | The gateway holds a tunnel of its own for app traffic (step 6). The Runner's tunnel stays for files and as the way back. | The machine only makes outgoing connections, as today. | A public entry on each machine: it would need an address, open ports and certificates (owner's decision, 28 December 2026). |
 
 ## Rules
 
@@ -56,7 +56,7 @@ flowchart LR
 | 3. The `gateway` command, the route file and its version, behind a setting that is off | Nothing changes for users |
 | 4. The Runner starts and replaces the gateway; on by default (#2771, done) | Public apps answer during a Runner upgrade |
 | 5. Static sites go through the gateway (#2772, done) | They no longer go through the API |
-| 6. The gateway holds the tunnel for app traffic on other machines | Their apps answer during a Runner upgrade too |
+| 6. The gateway holds the tunnel for app traffic on other machines (#2738, done) | Their apps answer during a Runner upgrade too |
 | 7. Two API versions side by side during an update, in a record of its own | Private apps and Studio answer during a server update |
 
 Step 7 needs database changes that the previous version can still work with, so it is decided separately. Until then private apps are away while the API restarts, because Traefik asks it for each visitor, and so are apps on other machines, because their traffic goes through it.

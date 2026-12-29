@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
 using Serilog;
 using System.Net.Sockets;
@@ -39,6 +40,7 @@ public class HubService : IRuntimeTunnelReconnectRequester
     private CancellationTokenSource? retryTokenSource;
     private Task? retryTask;
     private string? reportedGatewayProblem;
+    private readonly SemaphoreSlim gatewayReport = new(1, 1);
     private readonly HubHeartbeatService heartbeatService;
 
     private readonly IServiceProvider serviceProvider;
@@ -350,13 +352,34 @@ public class HubService : IRuntimeTunnelReconnectRequester
         try
         {
             await hub.InvokeAsync("ReportRuntimeGateway", url, gateway.Secret, cancellationToken);
-            return true;
+            return await ReportAppGatewayAsync(hub, cancellationToken);
         }
         catch (Exception ex)
         {
             logger.Debug(ex, "The server did not accept the runtime gateway report");
             return false;
         }
+    }
+
+    private async Task<bool> ReportAppGatewayAsync(HubConnection hub, CancellationToken cancellationToken)
+    {
+        if (serviceProvider.GetService<GatewayTunnelFile>() is not { } file) return true;
+        await gatewayReport.WaitAsync(cancellationToken);
+        try
+        {
+            var (server, runnerId) = (configService.BaseUrl, Guid.Parse(configService.RunnerId));
+            var key = await hub.InvokeAsync<string?>(GatewayTunnelProtocol.ReportMethod,
+                serviceProvider.GetService<AppGatewayService>()?.CurrentId, file.KeyHash(server, runnerId), cancellationToken);
+            if (key is not null) file.Write(new GatewayTunnelSettings(server, runnerId, key));
+            return true;
+        }
+        catch (HubException ex) when (ex.Message.Contains("Method does not exist", StringComparison.OrdinalIgnoreCase)) { return true; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.Warning(ex, "Could not save the app gateway's key; app traffic keeps using the Runner's tunnel");
+            return true;
+        }
+        finally { gatewayReport.Release(); }
     }
 
     private async Task ReportGatewayProblemAsync(HubConnection hub, CancellationToken cancellationToken)

@@ -85,6 +85,7 @@ public sealed class AppGatewayServiceTests
         await service.RunOnceAsync(check: true, default);
 
         Assert.That(reported, Is.EqualTo(new[] { docker.Url }));
+        Assert.That(docker.Main.Id, Does.StartWith(service.CurrentId!));
         var run = docker.Calls.Single(call => call.StartsWith("docker run", StringComparison.Ordinal));
         foreach (var part in new[] { "--read-only", "--cap-drop ALL", "--user 1000", "no-new-privileges", "--memory 512m", "--env AUTOMATON_GATEWAY_SECRET --env", "sha256:runner dotnet /app/automaton-runner.dll gateway" })
             Assert.That(run, Does.Contain(part));
@@ -440,6 +441,21 @@ public sealed class AppGatewayServiceTests
         }
 
         public void Dispose() => listener.Close();
+    }
+
+    [Test]
+    public void TheTunnelKeyIsReadableByItsOwnerOnlyAndBelongsToOneServerAndRunner()
+    {
+        var (tunnel, runner) = (new GatewayTunnelFile(Path.Combine(folder.FullName, "gateway")), Guid.NewGuid());
+        Assert.That(tunnel.KeyHash("https://one.example", runner), Is.Null);
+        tunnel.Write(new("https://one.example", runner, "first"));
+        tunnel.Write(new("https://one.example", runner, "second"));
+        Assert.That(tunnel.Read()!.Key, Is.EqualTo("second"));
+        Assert.That(tunnel.KeyHash("https://one.example", runner), Is.EqualTo(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData("second"u8))));
+        Assert.That(tunnel.KeyHash("https://two.example", runner), Is.Null);
+        Assert.That(tunnel.KeyHash("https://one.example", Guid.NewGuid()), Is.Null);
+        if (!OperatingSystem.IsWindows())
+            Assert.That(File.GetUnixFileMode(Path.Combine(folder.FullName, "gateway", "tunnel.json")), Is.EqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite));
     }
 
     private sealed class FakeDocker(string file) : IDisposable

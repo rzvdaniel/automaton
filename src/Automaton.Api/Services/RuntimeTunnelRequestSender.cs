@@ -48,7 +48,7 @@ public sealed class RuntimeTunnelRequestSender(
             return;
         }
 
-        if (tunnels.TryAcquire(runner.Id) is not { } connection)
+        if (tunnels.TryAcquireForApps(runner.Id) is not { } connection)
         {
             await TunnelFailure.Text(StatusCodes.Status503ServiceUnavailable, "The assigned Runner is not connected.")
                 .WriteAsync(context.Response, cancellationToken);

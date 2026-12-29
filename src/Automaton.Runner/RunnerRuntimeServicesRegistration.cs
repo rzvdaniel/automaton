@@ -8,11 +8,14 @@ namespace Automaton.Runner.Console;
 
 internal static class RunnerRuntimeServicesRegistration
 {
+    private static string RouteFile(IServiceProvider provider)
+        => Path.Combine(provider.GetRequiredService<RunnerWorkspaceService>().RunnerRoot, "gateway", AppGatewayContainer.RouteFileName);
+
     private static AppGatewayService CreateAppGateway(IServiceProvider provider)
     {
         var docker = provider.GetRequiredService<InfrastructureCommandService>();
         var logger = provider.GetRequiredService<ILogger<AppGatewayService>>();
-        var file = Path.Combine(provider.GetRequiredService<RunnerWorkspaceService>().RunnerRoot, "gateway", AppGatewayContainer.RouteFileName);
+        var file = RouteFile(provider);
         return new AppGatewayService(
             new AppGatewayContainer(docker.ExecuteTypedDockerAsync),
             new GatewayRouteWriter(file, provider.GetRequiredService<RunnerRuntimeRegistry>(), provider.GetRequiredService<RunnerRuntimeContainerManager>().IsRecoveryPending, logger,
@@ -33,6 +36,7 @@ internal static class RunnerRuntimeServicesRegistration
         services.AddSingleton<IRuntimePortRefresher>(provider => provider.GetRequiredService<RunnerRuntimeContainerManager>());
         services.AddHostedService<RunnerRuntimeContainerHostedService>();
         services.AddSingleton(CreateAppGateway);
+        services.AddSingleton(provider => new GatewayTunnelFile(Path.GetDirectoryName(RouteFile(provider))!));
         services.AddHostedService(provider => provider.GetRequiredService<AppGatewayService>());
         services.AddSingleton<RunnerRuntimeProcessManager>();
         services.AddSingleton<HubService>();

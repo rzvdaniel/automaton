@@ -75,6 +75,17 @@ public sealed class ApiKeyAuthenticationHandlerTests
         Assert.That((await setup.AuthenticateAsync("/api/runner-executions/configuration")).Succeeded, Is.True);
     }
 
+    [TestCase("/api/apps")]
+    [TestCase("/api/workflow/hub")]
+    [TestCase("/api/runner-tunnel/connect")]
+    [TestCase("/api/runner-executions/configuration")]
+    [TestCase("/api/runner-runtime/apps/6b7b591e-6283-453a-a24c-dcdb6d582b73/targets/6b7b591e-6283-453a-a24c-dcdb6d582b73/secrets")]
+    public async Task AGatewaysTunnelKey_IsNobodysApiKey(string path)
+    {
+        await using var setup = await AuthenticationSetup.CreateAsync("SysAdmin", ApiKeyScope.Runner, source: ApiKeySource.RunnerProvisioning);
+        Assert.That((await setup.AuthenticateAsync(path, key: await setup.AddGatewayAsync())).Succeeded, Is.False);
+    }
+
     [TestCase("GET", "/api/runner-runtime/apps/6b7b591e-6283-453a-a24c-dcdb6d582b73/targets/6b7b591e-6283-453a-a24c-dcdb6d582b73/secrets", true)]
     [TestCase("POST", "/api/runner-storage/machine", true)]
     [TestCase("POST", "/api/runner-health/machine", true)]
@@ -282,16 +293,24 @@ public sealed class ApiKeyAuthenticationHandlerTests
             await db.SaveChangesAsync();
         }
 
+        public async Task<string> AddGatewayAsync()
+        {
+            var runner = new Runner { Id = Guid.NewGuid(), Name = "machine", ApiKeyId = (await db.ApiKeys.SingleAsync()).Id };
+            db.Runners.Add(runner);
+            await db.SaveChangesAsync();
+            return (await new GatewayTunnelKeyService(db, new RunnerTunnelRegistry()).ReportAsync(runner.Id, "0123456789ab", null, default))!;
+        }
+
         public IHeaderDictionary LastResponseHeaders { get; private set; } = new HeaderDictionary();
 
         public async Task<AuthenticateResult> AuthenticateAsync(string path = "/api/apps", bool viaQuery = false, bool wrongKey = false,
-            Automaton.Api.Security.ApiKeyFailureTracker? tracker = null)
+            Automaton.Api.Security.ApiKeyFailureTracker? tracker = null, string? key = null)
         {
             var context = new DefaultHttpContext();
             if (tracker is not null)
                 context.RequestServices = new ServiceCollection().AddSingleton(tracker).BuildServiceProvider();
             LastResponseHeaders = context.Response.Headers;
-            var apiKey = wrongKey ? "ak_not-a-real-key" : this.apiKey;
+            var apiKey = key ?? (wrongKey ? "ak_not-a-real-key" : this.apiKey);
             context.Request.Path = path;
             if (viaQuery) context.Request.QueryString = new QueryString($"?api_key={apiKey}");
             else context.Request.Headers["X-API-Key"] = apiKey;

@@ -73,6 +73,20 @@ public sealed class MachineStaticTunnelTests
     }
 
     [Test]
+    public async Task ForwardAsync_UsesTheGatewaysTunnelWhileTheRunnerIsAway()
+    {
+        await using var fixture = await StaticSiteFixture.CreateAsync();
+        await fixture.StopRunnerAsync();
+        Assert.That((await fixture.ForwardAsync()).Status, Is.EqualTo(StatusCodes.Status503ServiceUnavailable));
+
+        fixture.ConnectGateway("0123456789ab");
+        Assert.That((await fixture.ForwardAsync()).Status, Is.EqualTo(StatusCodes.Status503ServiceUnavailable), "not the gateway the Runner named");
+
+        fixture.Tunnels.UseGateway(fixture.RunnerId, "0123456789ab");
+        Assert.That((await fixture.ForwardAsync()).Status, Is.EqualTo(StatusCodes.Status200OK));
+    }
+
+    [Test]
     public async Task ForwardAsync_AnswersThePausedPageWithoutReachingTheRunner()
     {
         await using var fixture = await StaticSiteFixture.CreateAsync();
@@ -147,6 +161,21 @@ public sealed class MachineStaticTunnelTests
 
         public Dispatch? LastRequest { get; private set; }
 
+        public RunnerTunnelRegistry Tunnels { get; private init; } = null!;
+
+        public Guid RunnerId => db.Runners.AsNoTracking().Single().Id;
+
+        public void ConnectGateway(string id) => Tunnels.Add(RunnerId, new TunnelConnectionStream(new MemoryStream()), out _, gatewayId: id);
+
+        public async Task StopRunnerAsync()
+        {
+            RunnerConnection.Dispose();
+            db.Runners.Local.Single().ConnectionId = null;
+            await db.SaveChangesAsync();
+        }
+
+        private TunnelConnectionStream RunnerConnection { get; init; } = null!;
+
         public async Task MarkRetiredHostedAsync(bool deleted)
         {
             db.HostedRunners.Add(new HostedRunner
@@ -167,7 +196,9 @@ public sealed class MachineStaticTunnelTests
             var targetId = await AddPublishedSiteAsync(db, appId, identity, contract ?? StaticContract());
             db.AppCustomDomains.Add(new AppCustomDomain { Id = Guid.NewGuid(), WebAppId = appId, Host = "www.example.org", VerifiedAt = DateTime.UtcNow });
             await db.SaveChangesAsync();
-            return new StaticSiteFixture(db, CreateRuntimeService(db, identity), appId, targetId);
+            var (tunnels, connection) = (new RunnerTunnelRegistry(), new TunnelConnectionStream(new MemoryStream()));
+            tunnels.Add(db.Runners.Local.Single().Id, connection, out _);
+            return new StaticSiteFixture(db, CreateRuntimeService(db, identity, tunnels), appId, targetId) { Tunnels = tunnels, RunnerConnection = connection };
         }
 
         private static ApplicationContract StaticContract() => new()
@@ -271,11 +302,8 @@ public sealed class MachineStaticTunnelTests
 
     private sealed record Dispatch(bool StaticSite);
 
-    private static RuntimeTunnelService CreateRuntimeService(ApplicationDbContext db, ApiInstanceIdentityService identity)
+    private static RuntimeTunnelService CreateRuntimeService(ApplicationDbContext db, ApiInstanceIdentityService identity, RunnerTunnelRegistry tunnels)
     {
-        var tunnels = new RunnerTunnelRegistry();
-        foreach (var runner in db.Runners.AsNoTracking().ToList())
-            tunnels.Add(runner.Id, new TunnelConnectionStream(new MemoryStream()), out _);
         return new RuntimeTunnelService(db, tunnels,
             Options.Create(new PublishedAppsConfig { PublicBaseUrl = "https://apps.automaton.monster" }),
             identity, NullLogger<RuntimeTunnelService>.Instance, new RuntimeTunnelTargetCache(TimeSpan.Zero, TimeProvider.System));

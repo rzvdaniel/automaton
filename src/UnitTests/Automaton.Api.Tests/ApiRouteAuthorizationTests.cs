@@ -88,6 +88,7 @@ public sealed class ApiRouteAuthorizationTests
         "GET /internal/runtime/auth - checked by its own secret or key",
         "POST /internal/runners/reconnect-runtime-tunnels - checked by its own secret or key",
         "GET,POST,PUT,PATCH,DELETE,HEAD,OPTIONS /runtime-tunnel/apps/{appId:guid}/targets/{deploymentTargetId:guid}/{**path} - checked by its own secret or key",
+        "ANY /api/gateway-tunnel/connect - checked by its own secret or key",
         // health and the Studio shell
         "GET /healthz - liveness probe for the load balancer; returns only a status",
         "GET /health - public health status; returns only a status",

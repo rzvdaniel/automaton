@@ -639,6 +639,7 @@ internal static class ApiAppCatalogRegistration
         services.AddScoped<Automaton.Api.Home.SetupGuideService>();
         services.AddScoped<Automaton.Api.Notifications.NotificationService>();
         services.AddSingleton<RunnerTunnelRegistry>();
+        services.AddScoped<GatewayTunnelKeyService>();
         services.AddHttpForwarder();
         services.AddSingleton<RunnerGatewayRegistry>();
         services.AddSingleton<TunnelLongLivedLimiter>();

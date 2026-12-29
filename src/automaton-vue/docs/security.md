@@ -16,6 +16,8 @@ How an Automaton installation protects apps, secrets and administrator control t
 
 ## How apps are isolated
 
+- **App gateways** carry visits to the apps of one machine. A gateway has a key of its own that only opens the connection for this traffic: it cannot deploy, read secrets, run Actions or act as the Runner.
+
 User code does not run inside the Runner process. APIs, server-rendered sites, Actions and builds run in separate Docker containers that the Runner creates with:
 
 - all Linux capabilities dropped and `no-new-privileges`;

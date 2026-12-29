@@ -14,16 +14,34 @@ public sealed class RunnerTunnelRegistry
     internal const int StreamWindowBytes = 16 * 1024 * 1024;
 
     private readonly ConcurrentDictionary<Guid, List<Connection>> connections = new();
+    private readonly ConcurrentDictionary<Guid, string?> gateways = new();
 
-    public bool IsConnected(Guid runnerId) => connections.TryGetValue(runnerId, out var list) && Count(list) > 0;
+    public bool IsConnected(Guid runnerId) => ConnectionCount(runnerId) > 0;
 
-    public int ConnectionCount(Guid runnerId) => connections.TryGetValue(runnerId, out var list) ? Count(list) : 0;
+    public int ConnectionCount(Guid runnerId) => Count(runnerId, connection => connection.GatewayId is null);
+
+    public bool CarriesApps(Guid runnerId) => IsConnected(runnerId) || GatewayCarriesApps(runnerId);
+
+    public bool GatewayCarriesApps(Guid runnerId)
+        => gateways.GetValueOrDefault(runnerId) is not null && Count(runnerId, connection => connection.GatewayId is not null) > 0;
+
+    public void UseGateway(Guid runnerId, string? gatewayId) => gateways[runnerId] = gatewayId;
+
+    public void StartWithGateway(Guid runnerId, string? gatewayId) => gateways.TryAdd(runnerId, gatewayId);
+
+    public void CloseGateways(Guid runnerId)
+    {
+        if (!connections.TryGetValue(runnerId, out var list)) return;
+        Connection[] closing;
+        lock (list) closing = list.Where(connection => connection.GatewayId is not null).ToArray();
+        foreach (var connection in closing) connection.Stream.Dispose();
+    }
 
     /// <summary>
     /// Registers an accepted tunnel socket. Dispose the result when the socket ends. Returns null (and registers
     /// nothing) when the Runner already has <paramref name="maxConnections"/> open.
     /// </summary>
-    public IDisposable? Add(Guid runnerId, TunnelConnectionStream stream, out Task closed, int maxConnections = int.MaxValue)
+    public IDisposable? Add(Guid runnerId, TunnelConnectionStream stream, out Task closed, int maxConnections = int.MaxValue, string? gatewayId = null)
     {
         closed = stream.Closed;
         while (true)
@@ -33,8 +51,8 @@ public sealed class RunnerTunnelRegistry
             {
                 // Remove() may have dropped this (then empty) list from the dictionary meanwhile: start over.
                 if (!connections.TryGetValue(runnerId, out var current) || !ReferenceEquals(current, list)) continue;
-                if (list.Count(connection => !connection.Stream.Closed.IsCompleted) >= maxConnections) return null;
-                var connection = new Connection(stream);
+                if (list.Count(connection => !connection.Stream.Closed.IsCompleted && connection.GatewayId is null == gatewayId is null) >= maxConnections) return null;
+                var connection = new Connection(stream, gatewayId);
                 list.Add(connection);
                 return new Registration(this, runnerId, connection);
             }
@@ -42,12 +60,20 @@ public sealed class RunnerTunnelRegistry
     }
 
     /// <summary>The least busy connection of the Runner, or null when it has none. Dispose the lease when the request ends.</summary>
-    public TunnelLease? TryAcquire(Guid runnerId)
+    public TunnelLease? TryAcquire(Guid runnerId) => TryAcquire(runnerId, connection => connection.GatewayId is null);
+
+    public TunnelLease? TryAcquireForApps(Guid runnerId)
+        => gateways.GetValueOrDefault(runnerId) is not { } current ? TryAcquire(runnerId)
+            : TryAcquire(runnerId, connection => connection.GatewayId == current)
+                ?? TryAcquire(runnerId)
+                ?? TryAcquire(runnerId, connection => connection.GatewayId is not null);
+
+    private TunnelLease? TryAcquire(Guid runnerId, Func<Connection, bool> usable)
     {
         if (!connections.TryGetValue(runnerId, out var list)) return null;
         lock (list)
         {
-            var best = list.Where(connection => !connection.Stream.Closed.IsCompleted)
+            var best = list.Where(connection => usable(connection) && !connection.Stream.Closed.IsCompleted)
                 .OrderBy(connection => connection.InFlight).FirstOrDefault();
             if (best is null) return null;
             Interlocked.Increment(ref best.InFlight);
@@ -55,9 +81,10 @@ public sealed class RunnerTunnelRegistry
         }
     }
 
-    private static int Count(List<Connection> list)
+    private int Count(Guid runnerId, Func<Connection, bool> counts)
     {
-        lock (list) return list.Count(connection => !connection.Stream.Closed.IsCompleted);
+        if (!connections.TryGetValue(runnerId, out var list)) return 0;
+        lock (list) return list.Count(connection => counts(connection) && !connection.Stream.Closed.IsCompleted);
     }
 
     private void Remove(Guid runnerId, Connection connection)
@@ -82,11 +109,13 @@ public sealed class RunnerTunnelRegistry
     {
         private int used;
         public int InFlight;
+        public string? GatewayId { get; }
         public TunnelConnectionStream Stream { get; }
         public HttpMessageInvoker Invoker { get; }
 
-        public Connection(TunnelConnectionStream stream)
+        public Connection(TunnelConnectionStream stream, string? gatewayId)
         {
+            GatewayId = gatewayId;
             Stream = stream;
             Invoker = new HttpMessageInvoker(new SocketsHttpHandler
             {
