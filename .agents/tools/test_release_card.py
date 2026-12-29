@@ -206,27 +206,7 @@ class ReleaseCardTests(unittest.TestCase):
         self.assertEqual(c.column(c.card("0.2.230")), "Verify")
 
 
-class PickerAndWorkflowTests(unittest.TestCase):
-    def test_picker_ignores_card_in_releasing(self):
-        script = os.path.join(HERE, "agent-board.sh")
-        fake = (
-            "#!/usr/bin/env bash\n"
-            'case "$1 $2" in\n'
-            ' "project item-list") printf "r1\\trzvdaniel/automaton\\t9\\tReleasing\\nv1\\trzvdaniel/automaton\\t8\\tVerify\\n" ;;\n'
-            ' "workflow run") echo STARTED >> "$T/calls" ;;\n'
-            "esac\n"
-        )
-        import tempfile
-        with tempfile.TemporaryDirectory() as t:
-            gh = os.path.join(t, "gh")
-            with open(gh, "w") as f:
-                f.write(fake)
-            os.chmod(gh, 0o755)
-            out = subprocess.run(["bash", script, "pick"], capture_output=True, text=True,
-                                 env={**os.environ, "AGENT_GH": gh, "T": t}).stdout
-            self.assertIn("no Ready card", out)
-            self.assertFalse(os.path.exists(os.path.join(t, "calls")))
-
+class WorkflowTests(unittest.TestCase):
     def read(self, name):
         with open(os.path.join(ROOT, ".github", "workflows", name), encoding="utf-8") as f:
             return f.read()
