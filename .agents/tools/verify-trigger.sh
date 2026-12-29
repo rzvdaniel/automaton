@@ -7,9 +7,9 @@
 #                             Exits 3 without changing anything when v is already recorded: runs triggered together all
 #                             passed "check" before any recorded it, so only the first one may go on.
 #   verify-trigger.sh limit <log> forgets the recorded version and remembers the reset time when the agent log shows a usage limit
-#                             ("You've hit your 5-hour limit · resets 6:50pm (UTC)"), so the first poll after it retries (#2149). Exits 1 for any other log.
+#                             ("You've hit your 5-hour limit · resets 6:50pm (UTC)"), so a start by hand after it retries (#2149). Exits 1 for any other log.
 #   verify-trigger.sh waiting prints the reset time (epoch seconds) while a usage limit is being waited out; prints nothing otherwise
-#   verify-trigger.sh reset   forgets the recorded version, so the next poll (or a manual dispatch) verifies it again
+#   verify-trigger.sh reset   forgets the recorded version, so the next start of the workflow verifies it again
 # Env: AGENT_GH (gh), AGENT_BOARD (default rzvdaniel/17), VERIFY_VERSION_FILE (/opt/automaton-server/version),
 #      VERIFY_STATE_FILE (~/.local/state/automaton/verified-version), VERIFY_NOW (epoch seconds, for tests).
 set -euo pipefail

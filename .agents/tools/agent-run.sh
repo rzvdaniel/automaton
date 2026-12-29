@@ -196,7 +196,7 @@ if [ "$rc" = 0 ] && [ -n "$branch" ]; then
     rc=1
   fi
 fi
-# #2149: a verification stopped by a usage limit is retried by the first poll after the limit resets.
+# #2149: a verification stopped by a usage limit can be started again by hand once the limit resets.
 case "${PROMPT_FILE:-}" in *verify-*) [ "$rc" = 0 ] || bash "$(dirname "${BASH_SOURCE[0]}")/verify-trigger.sh" limit "$run_log" >&2 || true ;; esac
 if [ "${AGENT_RECORD:-}" = 1 ] && [ -n "$issue_number" ]; then
   minutes=$(( ($(date +%s) - started + 59) / 60 ))

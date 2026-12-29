@@ -11,7 +11,7 @@ A failed PR lookup or board move fails the job.
 
 When conclusion is "success", runs merge-gate.py --merge for the open PR on that branch.
 Otherwise quotes the failing step(s) on the PR and linked issue and stops the card in Inbox:
-nothing retries automatically, and only a person moves it back to Ready (#2016).
+nothing retries automatically, and only a person starts Agent issue again (#2016).
 """
 import argparse
 import json
