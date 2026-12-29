@@ -85,19 +85,29 @@ public sealed class BrokeredApplicationContainerRuntime : IApplicationContainerR
             new(service.Image, result.ResolvedImage), result.HostPort, result.HostAddress);
     }
 
-    public async Task<DockerApplicationContainer?> InspectComposeProjectAsync(
+    public Task<DockerApplicationContainer?> InspectComposeProjectAsync(
+        Guid appId, Guid deploymentTargetId, Guid candidateId, ApplicationContract contract, CancellationToken cancellationToken = default)
+        => ExecuteExistingComposeAsync(HostContainerOperationKinds.InspectComposeProject, appId, deploymentTargetId, candidateId, contract, cancellationToken);
+
+    public async Task<DockerApplicationContainer> StartComposeProjectAsync(
+        Guid appId, Guid deploymentTargetId, Guid candidateId, ApplicationContract contract, CancellationToken cancellationToken = default)
+        => await ExecuteExistingComposeAsync(HostContainerOperationKinds.StartComposeProject, appId, deploymentTargetId, candidateId, contract, cancellationToken)
+            ?? throw new InvalidOperationException("The containers of the Compose app are missing.");
+
+    private async Task<DockerApplicationContainer?> ExecuteExistingComposeAsync(
+        string operation,
         Guid appId,
         Guid deploymentTargetId,
         Guid candidateId,
         ApplicationContract contract,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken)
     {
         var compose = contract.Compose ?? throw new InvalidOperationException("A managed Compose deployment is required.");
         var result = await execute(new()
         {
             OperationId = Guid.NewGuid(),
             Scope = await ScopeAsync(appId, deploymentTargetId, Guid.Empty),
-            Operation = HostContainerOperationKinds.InspectComposeProject,
+            Operation = operation,
             CandidateId = candidateId,
             Compose = compose
         }, cancellationToken);

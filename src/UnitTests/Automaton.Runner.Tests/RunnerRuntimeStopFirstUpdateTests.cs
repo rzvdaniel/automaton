@@ -103,7 +103,7 @@ public sealed class RunnerRuntimeStopFirstUpdateTests
     public async Task WithoutTheFieldTheOldContainerKeepsRunningUntilTheNewOneIsReady()
     {
         var runtime = new LockingRuntime();
-        var (manager, appId, targetId, _) = await DeployedAsync(runtime, null);
+        var (manager, appId, targetId, _) = await DeployedAsync(runtime, Contract(null));
 
         await manager.ApplyAsync(appId, targetId, Contract(null));
 
@@ -123,15 +123,73 @@ public sealed class RunnerRuntimeStopFirstUpdateTests
         await manager.StopAsync(CancellationToken.None);
     }
 
+    [Test]
+    public async Task AComposeAppWithVolumesStopsBeforeItsNewVersionStarts()
+    {
+        var runtime = new LockingRuntime();
+        var (manager, appId, targetId, _) = await DeployedAsync(runtime, ComposeWithData());
+
+        var result = await manager.ApplyAsync(appId, targetId, ComposeWithData());
+
+        Assert.That(runtime.Events, Is.EqualTo(new[] { "start c1", "stop c1", "start c2", "remove c1" }));
+        Assert.That(runtime.LockViolations, Is.Zero);
+        Assert.That(result.Warning, Does.Contain("away for a moment"));
+        await manager.StopAsync(CancellationToken.None);
+    }
+
+    [Test]
+    public async Task AComposeAppWithVolumesRunsAgainWhenItsNewVersionFails()
+    {
+        var runtime = new LockingRuntime();
+        var (manager, appId, targetId, registry) = await DeployedAsync(runtime, ComposeWithData());
+        runtime.FailNextStart = true;
+
+        Assert.ThrowsAsync<InvalidOperationException>(() => manager.ApplyAsync(appId, targetId, ComposeWithData()));
+
+        Assert.That(runtime.Events, Is.EqualTo(new[] { "start c1", "stop c1", "start c2 (fails)", "start c1" }));
+        Assert.That(registry.TryGet(appId, targetId, out var registration) && registration.Port == runtime.PortOf("c1"));
+        var metadata = await RunnerRuntimeContainerManagerTests.ReadMetadataAsync(new RunnerWorkspaceService(), appId, targetId);
+        Assert.That((metadata.ContainerId, metadata.State, metadata.EffectivePort),
+            Is.EqualTo(("c1", RuntimeReadinessState.Ready, (int?)runtime.PortOf("c1"))));
+        await manager.StopAsync(CancellationToken.None);
+    }
+
+    [Test]
+    public async Task TheOldComposeAppStaysStoppedWhileTheFailedOneMayStillUseItsData()
+    {
+        var runtime = new LockingRuntime();
+        var (manager, appId, targetId, _) = await DeployedAsync(runtime, ComposeWithData());
+        (runtime.FailNextStart, runtime.RemoveFails) = (true, true);
+
+        var error = Assert.ThrowsAsync<InvalidOperationException>(() => manager.ApplyAsync(appId, targetId, ComposeWithData()));
+
+        Assert.That(error!.Message, Does.Contain("could not be removed"));
+        Assert.That(runtime.Events, Is.EqualTo(new[] { "start c1", "stop c1", "start c2 (fails)" }));
+        await manager.StopAsync(CancellationToken.None);
+    }
+
+    private static ApplicationContract ComposeWithData() => new()
+    {
+        Health = new() { StartupTimeoutSeconds = 1 },
+        Compose = new()
+        {
+            PublicService = "web", Volumes = ["data"],
+            Services = [new() { Name = "web", Image = "web:latest", Port = 8080, Mounts = { new() { Name = "data", Target = "/data" } } }]
+        }
+    };
+
+    private static Task<(RunnerRuntimeContainerManager Manager, Guid AppId, Guid TargetId, RunnerRuntimeRegistry Registry)> DeployedAsync(
+        LockingRuntime runtime, string? update) => DeployedAsync(runtime, Contract(update));
+
     private static async Task<(RunnerRuntimeContainerManager Manager, Guid AppId, Guid TargetId, RunnerRuntimeRegistry Registry)> DeployedAsync(
-        LockingRuntime runtime, string? update)
+        LockingRuntime runtime, ApplicationContract contract)
     {
         var registry = new RunnerRuntimeRegistry();
         var manager = new RunnerRuntimeContainerManager(new RunnerWorkspaceService(), registry, runtime,
             NullLogger<RunnerRuntimeContainerManager>.Instance);
         await manager.StartAsync(CancellationToken.None);
         var (appId, targetId) = (Guid.NewGuid(), Guid.NewGuid());
-        await manager.ApplyAsync(appId, targetId, Contract(update));
+        await manager.ApplyAsync(appId, targetId, contract);
         return (manager, appId, targetId, registry);
     }
 
@@ -153,6 +211,7 @@ public sealed class RunnerRuntimeStopFirstUpdateTests
         public List<string> Events { get; } = [];
         public int LockViolations { get; private set; }
         public bool FailNextStart { get; set; }
+        public bool RemoveFails { get; set; }
         public string HostAddress { get; set; } = "127.0.0.1";
         public TaskCompletionSource? NextStartBlocks { get; set; }
         public (TaskCompletionSource Started, Task Go)? NextRemoveBlocks { get; set; }
@@ -247,6 +306,9 @@ public sealed class RunnerRuntimeStopFirstUpdateTests
             var services = contract.Compose!.Services;
             ComposeStarts.Add(string.Join(' ', services.Select(service => service.Image)));
             var id = "c" + ++sequence;
+            if (services.Any(service => service.Mounts.Count > 0))
+                foreach (var running in projects.Values.Where(project => containers.TryGetValue(project.Id, out var state) && state.Running).ToArray())
+                    await StopAsync(new ApplicationContainerScope(appId, targetId), running.Id, cancellationToken);
             var started = await StartApplicationAsync(new ApplicationContainerScope(appId, targetId), id, cancellationToken);
             return projects[candidateId] = new(id, id, new(services[0].Image, services[0].Image), started.HostPort, started.HostAddress,
                 services.ToDictionary(service => service.Name, service => $"{service.Name}@sha256:{new string('a', 64)}"));
@@ -255,8 +317,17 @@ public sealed class RunnerRuntimeStopFirstUpdateTests
         public Task<DockerApplicationContainer?> InspectComposeProjectAsync(Guid appId, Guid targetId, Guid candidateId, ApplicationContract contract, CancellationToken cancellationToken = default)
             => Task.FromResult(projects.GetValueOrDefault(candidateId));
 
+        public async Task<DockerApplicationContainer> StartComposeProjectAsync(Guid appId, Guid targetId, Guid candidateId, ApplicationContract contract, CancellationToken cancellationToken = default)
+        {
+            var project = projects[candidateId];
+            if (IsRunning(project.Id)) return project;
+            var started = await StartApplicationAsync(new ApplicationContainerScope(appId, targetId), project.Id, cancellationToken);
+            return projects[candidateId] = project with { HostPort = started.HostPort, HostAddress = started.HostAddress };
+        }
+
         public async Task RemoveComposeProjectAsync(ApplicationContainerScope scope, Guid candidateId, CancellationToken cancellationToken = default)
         {
+            if (RemoveFails) throw new InvalidOperationException("Docker does not answer.");
             if (projects.Remove(candidateId, out var project)) await StopAndRemoveAsync(scope, project.Id, cancellationToken);
         }
 

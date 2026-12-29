@@ -69,7 +69,8 @@ public sealed partial class HostContainerExecutionService
         if (error is not null)
             return Failure("invalid_request", error);
         if (request.Operation is HostContainerOperationKinds.ApplyComposeProject
-            or HostContainerOperationKinds.InspectComposeProject or HostContainerOperationKinds.RemoveComposeProject)
+            or HostContainerOperationKinds.InspectComposeProject or HostContainerOperationKinds.StartComposeProject
+            or HostContainerOperationKinds.RemoveComposeProject)
             return await composeExecutor.ExecuteAsync(request, cancellationToken);
         if (request.Operation == HostContainerOperationKinds.RemoveTargetContainers)
         {
@@ -161,6 +162,7 @@ public sealed partial class HostContainerExecutionService
             or HostContainerOperationKinds.CreateApplicationContainer
             or HostContainerOperationKinds.ApplyComposeProject
             or HostContainerOperationKinds.InspectComposeProject
+            or HostContainerOperationKinds.StartComposeProject
             or HostContainerOperationKinds.RemoveComposeProject
             or HostContainerOperationKinds.StartContainer
             or HostContainerOperationKinds.StopContainer

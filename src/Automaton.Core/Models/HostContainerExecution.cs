@@ -9,6 +9,7 @@ public static class HostContainerOperationKinds
     public const string CreateApplicationContainer = "create-application-container";
     public const string ApplyComposeProject = "apply-compose-project";
     public const string InspectComposeProject = "inspect-compose-project";
+    public const string StartComposeProject = "start-compose-project";
     public const string RemoveComposeProject = "remove-compose-project";
     public const string StartContainer = "start-container";
     public const string StopContainer = "stop-container";
