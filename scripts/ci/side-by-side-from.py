@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""Print the oldest server version the release can run next to on one database (ADR 0004).
-
-It is this release when stop-first.txt has a line the previous release did not have, otherwise the previous release's value.
-"""
+"""Print the oldest server version this release can run next to on one database: itself after a new stop-first.txt line (ADR 0004)."""
 import argparse
 from pathlib import Path
 
