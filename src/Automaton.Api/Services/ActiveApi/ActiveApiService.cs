@@ -1,4 +1,7 @@
 using System.Runtime.InteropServices;
+using DotNetCore.CAP.Processor;
+using DotNetCore.CAP.Transport;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Automaton.Api.Services;
 
@@ -189,6 +192,7 @@ public static class ActiveApiRegistration
         }
         services.AddSingleton(provider => new ActiveApiLock(connectionString, provider.GetRequiredService<ILogger<ActiveApiLock>>()));
         services.AddSingleton<ActiveApiMessages>();
+        services.Replace(ServiceDescriptor.Singleton<IDispatcher>(provider => new HoldingDispatcher(ActivatorUtilities.CreateInstance<Dispatcher>(provider))));
         services.AddSingleton(ActiveApiTimings.Default);
         services.AddSingleton<ActiveApiService>();
         services.AddHostedService(provider => provider.GetRequiredService<ActiveApiService>());
