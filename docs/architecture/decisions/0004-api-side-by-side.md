@@ -1,6 +1,6 @@
 # ADR 0004: Two API versions side by side during an update
 
-Status: Proposed (29 December 2026). Step 7 of [ADR 0003](0003-app-gateway.md).
+Status: Accepted (29 December 2026). Step 7 of [ADR 0003](0003-app-gateway.md).
 
 ## Context
 
@@ -81,7 +81,7 @@ On the test server with placeholder containers: `--scale api=2 --no-recreate` an
 
 ## Owner's decisions
 
-To decide:
+Decided on 29 December 2026:
 
 1. One shared database, no replica for updates.
 2. A release that must change something in place may keep the short gap, and its release notes say so.
