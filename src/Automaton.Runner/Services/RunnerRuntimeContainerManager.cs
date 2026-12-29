@@ -228,9 +228,8 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
     {
         if (!currentIsOci || string.IsNullOrWhiteSpace(metadata.ContainerId)) return;
         var identity = await InspectAsync(appId, targetId, metadata.ContainerId, cancellationToken);
-        // The Runner may have stopped after only some services of the project were stopped for its replacement.
-        var partlyStopped = metadata is { ComposeCandidateId: not null, State: RuntimeReadinessState.Starting };
-        if (identity.Exists && identity.Running && !partlyStopped && RunnerRuntimeMetadataPolicy.HasExpectedIdentity(identity, appId, targetId))
+        var replacementInterrupted = metadata is { ComposeCandidateId: not null, State: RuntimeReadinessState.Starting };
+        if (identity.Exists && identity.Running && !replacementInterrupted && RunnerRuntimeMetadataPolicy.HasExpectedIdentity(identity, appId, targetId))
         {
             if (identity.HostPort is > 0) { metadata.EffectivePort = identity.HostPort; metadata.EffectiveHost = NetworkHost(identity.HostAddress); }
             MarkReadyAfterInterruptedStart(metadata);
