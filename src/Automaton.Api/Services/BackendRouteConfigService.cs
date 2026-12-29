@@ -5,6 +5,7 @@ using Automaton.Api.Enums;
 using Automaton.Core.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Npgsql;
 
 namespace Automaton.Api.Services;
 
@@ -15,6 +16,7 @@ public class BackendRouteConfigService
     // The service is scoped, so concurrent deploys each have an instance but share one route file and one temporary
     // file. Refreshes run one at a time, and the later one reads the database after the earlier one has written.
     private static readonly SemaphoreSlim RefreshLock = new(1, 1);
+    internal static readonly long RouteFilesLockKey = PostgresAdvisoryLockKey.From("automaton:route-files");
 
     private readonly ApplicationDbContext dbContext;
     private readonly PublishedAppsConfig publishedAppsConfig;
@@ -70,6 +72,7 @@ public class BackendRouteConfigService
         await RefreshLock.WaitAsync(cancellationToken);
         try
         {
+            await using var otherApi = await WaitForOtherApiAsync(cancellationToken);
             await RestoreGatewaysAsync(cancellationToken);
             var routes = await LoadSelfHostedRoutesAsync(eligibleTargets, cancellationToken);
 
@@ -79,6 +82,27 @@ public class BackendRouteConfigService
         finally
         {
             RefreshLock.Release();
+        }
+    }
+
+    // Two APIs can share the files during an update. The later one reads the database after the earlier one has written.
+    private async Task<NpgsqlConnection?> WaitForOtherApiAsync(CancellationToken cancellationToken)
+    {
+        if (!dbContext.Database.IsNpgsql()) return null;
+        var connection = new NpgsqlConnection(dbContext.Database.GetConnectionString());
+        try
+        {
+            await connection.OpenAsync(cancellationToken);
+            var transaction = await connection.BeginTransactionAsync(cancellationToken);
+            await using var command = new NpgsqlCommand("SELECT pg_advisory_xact_lock(@key)", connection, transaction) { CommandTimeout = 60 };
+            command.Parameters.AddWithValue("key", RouteFilesLockKey);
+            await command.ExecuteNonQueryAsync(cancellationToken);
+            return connection;
+        }
+        catch
+        {
+            await connection.DisposeAsync();
+            throw;
         }
     }
 

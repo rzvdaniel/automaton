@@ -16,6 +16,8 @@ public sealed class DeploymentOperationDispatcher(
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(10);
     private readonly SemaphoreSlim wakeUp = new(0, 1);
+    private volatile bool finishing;
+    private volatile bool idle;
 
     internal void Notify()
     {
@@ -26,8 +28,20 @@ public sealed class DeploymentOperationDispatcher(
         }
     }
 
+    internal async Task FinishRunningAsync(TimeSpan limit, CancellationToken token)
+    {
+        idle = false;
+        finishing = true;
+        for (var end = DateTime.UtcNow + limit; !idle && DateTime.UtcNow < end;)
+        {
+            Notify();
+            await Task.Delay(200, token);
+        }
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        finishing = false;
         var activeOperations = new Dictionary<Guid, Task>();
         try
         {
@@ -53,6 +67,11 @@ public sealed class DeploymentOperationDispatcher(
     {
         foreach (var id in activeOperations.Where(item => item.Value.IsCompleted).Select(item => item.Key).ToList())
             activeOperations.Remove(id);
+        if (finishing)
+        {
+            idle = activeOperations.Count == 0;
+            return;
+        }
         var available = options.Value.MaximumConcurrentOperations - activeOperations.Count;
 
         await using var scope = scopeFactory.CreateAsyncScope();
