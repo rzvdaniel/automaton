@@ -190,6 +190,25 @@ public class InternalRuntimeControllerTests
         Assert.That(await Ask(), Is.Not.InstanceOf<NoContentResult>());
     }
 
+    [TestCase(false, 1)]
+    [TestCase(true, 0)]
+    public async Task AnAnswerIsNotKeptWhileAnotherApiMayChangeAccess(bool waitsForAnotherApi, int kept)
+    {
+        var (appId, userId) = (Guid.NewGuid(), Guid.NewGuid());
+        await using var dbContext = CreateDbContext();
+        await SeedRestrictedAppAsync(dbContext, appId, userId);
+        var request = CreateAuthorizedRequest(appId, userId);
+        using var answers = new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions());
+        using var waiting = new ActiveApiService([], null!, null!, null!, null!, ActiveApiTimings.Default, null!);
+        var controller = CreateController(dbContext, request.HttpContext, request.CookieService, answers, waitsForAnotherApi ? waiting : null);
+
+        var answer = await controller.AuthorizeRuntimeRequest(
+            request.HttpContext.Request.Headers[RuntimeCookieConstants.AppIdHeader].ToArray(),
+            request.HttpContext.Request.Headers[RuntimeCookieConstants.ProxyAuthHeader].ToArray(), CancellationToken.None);
+        Assert.That(answer, Is.InstanceOf<NoContentResult>());
+        Assert.That(answers.Count, Is.EqualTo(kept));
+    }
+
     [Test]
     public async Task ACookieOfAStudioSignIn_WorksUntilThatSignInEnds_AlsoAfterTheTokenIsReplaced()
     {
@@ -307,7 +326,9 @@ public class InternalRuntimeControllerTests
     internal static InternalRuntimeController CreateController(
         ApplicationDbContext dbContext,
         DefaultHttpContext httpContext,
-        RuntimeCookieService cookieService)
+        RuntimeCookieService cookieService,
+        Microsoft.Extensions.Caching.Memory.MemoryCache? answers = null,
+        ActiveApiService? activeApi = null)
     {
         var userContextService = CreateUserContextService(Guid.NewGuid());
         var authorizationService = new ResourceAuthorizationService(dbContext, userContextService);
@@ -319,7 +340,8 @@ public class InternalRuntimeControllerTests
             NullLogger<InternalRuntimeController>.Instance,
             Options.Create(new PublishedAppsConfig { RuntimeProxyAuthKey = "expected-proxy-key" }),
             StudioConfiguration(),
-            new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()))
+            answers ?? new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()),
+            activeApi)
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext }
         };

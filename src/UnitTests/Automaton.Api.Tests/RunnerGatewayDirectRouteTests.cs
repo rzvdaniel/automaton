@@ -117,6 +117,35 @@ public class RunnerGatewayDirectRouteTests
     }
 
     [Test]
+    public async Task TwoApisUseTheNewestReportOfARunner()
+    {
+        var root = CreateTempDirectory();
+        await using var db = CreateDbContext();
+        var runner = Guid.NewGuid();
+        AddMachineRunner(db, runner);
+        AddRoutedApp(db, runner, paused: false);
+        await db.SaveChangesAsync();
+        var first = new RunnerGatewayRegistry((_, _) => Task.FromResult(GatewayAnswer.Apps));
+        var second = new RunnerGatewayRegistry((_, _) => Task.FromResult(GatewayAnswer.Apps));
+        Task<string> RoutesAfter(RunnerGatewayRegistry api) => CreateService(db, root, gateways: api).RefreshAsync()
+            .ContinueWith(_ => File.ReadAllText(Path.Combine(root, "managed-runtime-routes.yml")));
+
+        await first.ReportAsync(runner, "http://172.18.0.1:23456", Secret, default);
+        await RoutesAfter(first);
+        await RoutesAfter(second);
+        await second.ReportAsync(runner, "http://172.18.0.1:34567", Secret, default);
+        await RoutesAfter(second);
+        Assert.That(await RoutesAfter(first), Does.Contain(":34567").And.Not.Contain(":23456"));
+
+        var file = Path.Combine(root, ".runner-gateways");
+        await File.WriteAllTextAsync(file, System.Text.RegularExpressions.Regex.Replace(await File.ReadAllTextAsync(file), "\"ReportedAt\":\"\\d+", "\"ReportedAt\":\"2999"));
+        await RoutesAfter(first);
+        await first.ReportAsync(runner, null, null, default);
+        await RoutesAfter(first);
+        Assert.That(await RoutesAfter(second), Does.Not.Contain(":34567").And.Contain("/runtime-tunnel/"));
+    }
+
+    [Test]
     public async Task AfterARestartAGatewayThatNoLongerAnswersOrWhoseRunnerWasRemovedIsNotUsed()
     {
         var root = CreateTempDirectory();

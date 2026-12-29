@@ -26,6 +26,7 @@ public class InternalRuntimeController : ControllerBase
     private readonly PublishedAppsConfig publishedAppsConfig;
     private readonly ConfigurationService configurationService;
     private readonly IMemoryCache cache;
+    private readonly ActiveApiService? activeApi;
 
     // Every request of a private app asks for this check; a visitor loading a page fires dozens. The answer is reused
     // briefly, so a removed share or a paused app is honoured within this time at most.
@@ -39,9 +40,11 @@ public class InternalRuntimeController : ControllerBase
         ILogger<InternalRuntimeController> logger,
         IOptions<PublishedAppsConfig> publishedAppsConfig,
         ConfigurationService configurationService,
-        IMemoryCache cache)
+        IMemoryCache cache,
+        ActiveApiService? activeApi = null)
     {
         this.cache = cache;
+        this.activeApi = activeApi;
         this.configurationService = configurationService;
         this.dbContext = dbContext;
         this.authorizationService = authorizationService;
@@ -84,21 +87,27 @@ public class InternalRuntimeController : ControllerBase
         }
         if (validation.IsRenewalDue && IsPageLoad() && IsPlainNavigation()) return SignInRequired(appId);
 
-        // Keyed by the cookie's hash, so one visitor's answer is never another's; only a full success is kept.
-        var cacheKey = $"runtime-auth:{RuntimeAccessVersion.Current}:{appId:N}:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(cookie)))}";
-        if (!cache.TryGetValue(cacheKey, out bool isAdministrator))
-        {
-            if (await DenyAsync(appId, validation, cancellationToken) is { } denied) return denied;
-
-            isAdministrator = await authorizationService.IsSystemAdministratorAsync(validation.UserId, cancellationToken);
-            cache.Set(cacheKey, isAdministrator, AuthCacheLifetime);
-        }
+        var (denied, isAdministrator) = await CheckAccessAsync(appId, cookie, validation, cancellationToken);
+        if (denied is not null) return denied;
 
         // Tell the app who is using it: the role (the app hides controls) and a short-lived token (the API's proof, for
         // changes only a system administrator may make). Traefik copies these over whatever the browser sent.
         Response.Headers[ViewerHeaders.Role] = isAdministrator ? "administrator" : "user";
         Response.Headers[ViewerHeaders.Token] = viewerTokens.Create(appId, validation.UserId);
         return NoContent();
+    }
+
+    private async Task<(IActionResult? Denied, bool IsAdministrator)> CheckAccessAsync(
+        Guid appId, string cookie, RuntimeCookieValidationResult validation, CancellationToken cancellationToken)
+    {
+        var keepAnswer = activeApi?.MayKeepAnswers ?? true;
+        // Keyed by the cookie's hash, so one visitor's answer is never another's; only a full success is kept.
+        var cacheKey = $"runtime-auth:{RuntimeAccessVersion.Current}:{appId:N}:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(cookie)))}";
+        if (keepAnswer && cache.TryGetValue(cacheKey, out bool isAdministrator)) return (null, isAdministrator);
+        if (await DenyAsync(appId, validation, cancellationToken) is { } denied) return (denied, false);
+        isAdministrator = await authorizationService.IsSystemAdministratorAsync(validation.UserId, cancellationToken);
+        if (keepAnswer) cache.Set(cacheKey, isAdministrator, AuthCacheLifetime);
+        return (null, isAdministrator);
     }
 
     /// <summary>Null when the cookie's person may use the app now: still signed in to Studio, the app available and shared with them.</summary>

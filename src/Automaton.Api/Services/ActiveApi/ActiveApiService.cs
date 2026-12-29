@@ -1,4 +1,7 @@
 using System.Runtime.InteropServices;
+using DotNetCore.CAP.Processor;
+using DotNetCore.CAP.Transport;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Automaton.Api.Services;
 
@@ -25,7 +28,11 @@ public sealed class ActiveApiService(
     private bool clean;
     private TaskCompletionSource handOver = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    private DateTime activeSince;
+
     public bool IsActive { get; private set; }
+
+    public bool MayKeepAnswers => IsActive && !handOver.Task.IsCompleted && DateTime.UtcNow - activeSince >= timings.TakeOver;
 
     public void HandOver() => handOver.TrySetResult();
 
@@ -102,7 +109,7 @@ public sealed class ActiveApiService(
         {
             stopped = false;
             foreach (var service in services) await service.StartAsync(work.Token);
-            IsActive = true;
+            (activeSince, IsActive) = (DateTime.UtcNow, true);
             logger.LogInformation("This API does the background work");
             await WatchAsync(stoppingToken);
         }
@@ -136,8 +143,15 @@ public sealed class ActiveApiService(
             }
             foreach (var failed in services.OfType<BackgroundService>().Where(service => service.ExecuteTask is { IsFaulted: true } && reported.Add(service)))
                 logger.LogError(failed.ExecuteTask!.Exception, "Background service {Service} failed", failed.GetType().Name);
-            if (handOver.Task.IsCompleted) finishing ??= deployments.FinishRunningAsync(timings.Finish, token);
+            if (handOver.Task.IsCompleted) finishing ??= FinishAsync(token);
         }
+    }
+
+    private async Task FinishAsync(CancellationToken token)
+    {
+        await RunnerExecutionOperationService.FinishHostCommandsAsync(token);
+        await deployments.FinishRunningAsync(timings.Finish, token);
+        await RunnerExecutionOperationService.FinishHostCommandsAsync(token);
     }
 
     private async Task<bool> StopAsync()
@@ -178,6 +192,8 @@ public static class ActiveApiRegistration
         }
         services.AddSingleton(provider => new ActiveApiLock(connectionString, provider.GetRequiredService<ILogger<ActiveApiLock>>()));
         services.AddSingleton<ActiveApiMessages>();
+        services.Replace(ServiceDescriptor.Singleton<IDispatcher>(provider => new HoldingDispatcher(
+            ActivatorUtilities.CreateInstance<Dispatcher>(provider), TimeProvider.System, provider.GetRequiredService<ILogger<HoldingDispatcher>>())));
         services.AddSingleton(ActiveApiTimings.Default);
         services.AddSingleton<ActiveApiService>();
         services.AddHostedService(provider => provider.GetRequiredService<ActiveApiService>());

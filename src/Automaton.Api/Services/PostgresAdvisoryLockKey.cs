@@ -14,6 +14,14 @@ internal static class PostgresAdvisoryLockKey
               AND classid::bigint = @classid AND objid::bigint = @objid)
         """;
 
+    internal const string HeldInDatabaseSql = """
+        SELECT EXISTS (
+            SELECT 1 FROM pg_locks
+            WHERE locktype = 'advisory' AND granted AND objsubid = 1
+              AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+              AND classid::bigint = @classid AND objid::bigint = @objid)
+        """;
+
     internal static long From(string name)
         => BitConverter.ToInt64(SHA256.HashData(Encoding.UTF8.GetBytes(name)), 0);
 

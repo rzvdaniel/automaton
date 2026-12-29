@@ -145,10 +145,25 @@ public sealed class RunnerExecutionOperationService(
     private async Task<RunnerExecutionResult> QueueAndWaitAsync(
         Guid runnerId, Guid actor, RunnerExecutionRequest request, TimeSpan timeout, bool scrub, CancellationToken token)
     {
-        var id = await QueueAsync(runnerId, actor, request, token);
-        try { return await WaitForAnswerAsync(id, timeout); }
-        finally { if (scrub) await ScrubAsync(id, CancellationToken.None); }
+        if (scrub) Interlocked.Increment(ref hostCommands);
+        try
+        {
+            var id = await QueueAsync(runnerId, actor, request, token);
+            try { return await WaitForAnswerAsync(id, timeout); }
+            finally { if (scrub) await ScrubAsync(id, CancellationToken.None); }
+        }
+        finally { if (scrub) Interlocked.Decrement(ref hostCommands); }
     }
+
+    private static int hostCommands;
+
+    internal static async Task FinishHostCommandsAsync(CancellationToken token)
+    {
+        while (AreHostCommandsRunning()) await Task.Delay(200, token);
+    }
+
+    private static bool AreHostCommandsRunning()
+        => Volatile.Read(ref hostCommands) > 0 || ServerBackup.ServerBackupRunner.OneAtATime.CurrentCount == 0;
 
     /// <summary>
     /// Empties every stored <c>host-exec</c> request that still holds a script or input, as when the API restarted while one was waiting.
