@@ -11,6 +11,8 @@ using Serilog;
 
 namespace Automaton.Runner.Console.Services;
 
+internal sealed record TunnelDial(Uri Address, IReadOnlyDictionary<string, string> Headers);
+
 /// <summary>
 /// The Runner's end of the app tunnel. It opens a few outbound WebSocket connections to the API (no inbound port, no
 /// extra setup) and serves HTTP/2 on each with Kestrel, so the API's requests arrive as real HTTP/2 streams with
@@ -20,7 +22,8 @@ public sealed class RunnerTunnel(
     ConfigurationService configService,
     IOptions<TunnelForwarderConfig> options,
     MachineStaticSitePublisher? staticSitePublisher = null,
-    AppFilesTunnelHandler? appFiles = null) : IAsyncDisposable
+    AppFilesTunnelHandler? appFiles = null,
+    string? gatewaySecret = null) : IAsyncDisposable
 {
     internal const string ConnectPath = "api/runner-tunnel/connect";
     private static readonly Serilog.ILogger Logger = Log.ForContext<RunnerTunnel>();
@@ -33,7 +36,7 @@ public sealed class RunnerTunnel(
     private CancellationTokenSource? dialing;
     private Task[] dialLoops = [];
     private int openConnections;
-    private string? lastApiKey;
+    private TunnelDial? lastDial;
     private CancellationTokenSource? watching;
 
     /// <summary>Called before each request; false while the Runner is switching to another API instance.</summary>
@@ -51,7 +54,11 @@ public sealed class RunnerTunnel(
     internal int OpenConnections => Volatile.Read(ref openConnections);
 
     /// <summary>Opens the tunnel connections, replacing any open ones (a new hub connection means a new API instance may be active).</summary>
-    public async Task StartAsync(string apiKey, CancellationToken cancellationToken)
+    public Task StartAsync(string apiKey, CancellationToken cancellationToken)
+        => StartAsync(new TunnelDial(BuildAddress(configService.BaseUrl, ConnectPath),
+            new Dictionary<string, string> { ["X-API-Key"] = apiKey, ["RunnerId"] = configService.RunnerId }), cancellationToken);
+
+    internal async Task StartAsync(TunnelDial dial, CancellationToken cancellationToken)
     {
         await gate.WaitAsync(cancellationToken);
         try
@@ -60,11 +67,10 @@ public sealed class RunnerTunnel(
             await EnsureServerAsync(cancellationToken);
             var source = new CancellationTokenSource();
             dialing = source;
-            var address = BuildAddress(configService.BaseUrl);
             dialLoops = Enumerable.Range(0, Math.Max(1, config.TunnelConnections))
-                .Select(index => Task.Run(() => DialLoopAsync(index, address, apiKey, source.Token), CancellationToken.None))
+                .Select(index => Task.Run(() => DialLoopAsync(index, dial, source.Token), CancellationToken.None))
                 .ToArray();
-            lastApiKey = apiKey;
+            lastDial = dial;
             if (watching is null)
             {
                 watching = new CancellationTokenSource();
@@ -102,7 +108,7 @@ public sealed class RunnerTunnel(
 
     private async Task RedialAsync()
     {
-        try { if (lastApiKey is { } key) await StartAsync(key, CancellationToken.None); }
+        try { if (lastDial is { } dial) await StartAsync(dial, CancellationToken.None); }
         catch (Exception ex) when (ex is not OperationCanceledException) { Logger.Debug(ex, "Dialing the tunnel again failed"); }
     }
 
@@ -156,7 +162,7 @@ public sealed class RunnerTunnel(
         });
         var built = builder.Build();
         handler = new RunnerTunnelRequestHandler(
-            built.Services.GetRequiredService<Yarp.ReverseProxy.Forwarder.IHttpForwarder>(), config, staticSitePublisher, appFiles)
+            built.Services.GetRequiredService<Yarp.ReverseProxy.Forwarder.IHttpForwarder>(), config, staticSitePublisher, appFiles, gatewaySecret)
         {
             TryBeginRequest = () => TryBeginRequest(),
             CompleteRequest = () => CompleteRequest()
@@ -168,15 +174,15 @@ public sealed class RunnerTunnel(
     }
 
     // http(s)://host/ -> ws(s)://host/api/runner-tunnel/connect
-    internal static Uri BuildAddress(string baseUrl)
+    internal static Uri BuildAddress(string baseUrl, string path)
     {
-        var uri = new UriBuilder(new Uri(baseUrl.TrimEnd('/') + "/" + ConnectPath));
+        var uri = new UriBuilder(new Uri(baseUrl.TrimEnd('/') + "/" + path.TrimStart('/')));
         uri.Scheme = uri.Scheme == Uri.UriSchemeHttps ? "wss" : "ws";
         if (uri.Uri.IsDefaultPort) uri.Port = -1;
         return uri.Uri;
     }
 
-    private async Task DialLoopAsync(int index, Uri address, string apiKey, CancellationToken cancellationToken)
+    private async Task DialLoopAsync(int index, TunnelDial dial, CancellationToken cancellationToken)
     {
         var failures = 0;
         while (!cancellationToken.IsCancellationRequested)
@@ -184,10 +190,9 @@ public sealed class RunnerTunnel(
             try
             {
                 using var socket = new ClientWebSocket();
-                socket.Options.SetRequestHeader("X-API-Key", apiKey);
-                socket.Options.SetRequestHeader("RunnerId", configService.RunnerId);
+                foreach (var (name, value) in dial.Headers) socket.Options.SetRequestHeader(name, value);
                 socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
-                await socket.ConnectAsync(address, cancellationToken);
+                await socket.ConnectAsync(dial.Address, cancellationToken);
                 failures = 0;
                 Interlocked.Increment(ref openConnections);
                 try

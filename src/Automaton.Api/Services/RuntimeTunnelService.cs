@@ -37,7 +37,7 @@ public sealed class RuntimeTunnelService(
         var resolved = await ResolveAsync(appId, deploymentTargetId, context.Request, path, cancellationToken);
         if (resolved.Failure is { } failure)
             return new TunnelProbeResult(failure.StatusCode, new Dictionary<string, string[]>());
-        if (tunnels.TryAcquire(resolved.Runner!.Id) is not { } connection)
+        if (tunnels.TryAcquireForApps(resolved.Runner!.Id) is not { } connection)
             return new TunnelProbeResult(StatusCodes.Status503ServiceUnavailable, new Dictionary<string, string[]>());
 
         using var lease = connection;
@@ -96,7 +96,7 @@ public sealed class RuntimeTunnelService(
             return new ResolvedTunnelTarget(null, false, TunnelFailure.Text(StatusCodes.Status404NotFound, "The deployed app target was not found."));
         }
 
-        if (!IsServedByThisApi(runner.ApiInstanceId, apiInstanceIdentityService.ApiInstanceId, tunnels.IsConnected(runner.Id)))
+        if (!IsServedByThisApi(runner.ApiInstanceId, apiInstanceIdentityService.ApiInstanceId, tunnels.CarriesApps(runner.Id)))
         {
             logger.LogWarning(
                 "Runtime tunnel request rejected: AppId={AppId} TargetId={TargetId} RunnerId={RunnerId} Host={Host} RuntimePath={RuntimePath} RejectedReason={RejectedReason} RunnerApiInstanceId={RunnerApiInstanceId} CurrentApiInstanceId={CurrentApiInstanceId}",
@@ -114,8 +114,8 @@ public sealed class RuntimeTunnelService(
             return new ResolvedTunnelTarget(null, false, TunnelFailure.Text(StatusCodes.Status503ServiceUnavailable, "The assigned Runner must be upgraded to carry app traffic."));
         }
 
-        if (!RunnerPresenceEvaluator.IsOnline(runner.ConnectionId, runner.LastHeartbeatAtUtc, DateTime.UtcNow)
-            || !tunnels.IsConnected(runner.Id))
+        if (!tunnels.GatewayCarriesApps(runner.Id)
+            && (!RunnerPresenceEvaluator.IsOnline(runner.ConnectionId, runner.LastHeartbeatAtUtc, DateTime.UtcNow) || !tunnels.IsConnected(runner.Id)))
         {
             logger.LogWarning(
                 "Runtime tunnel request rejected: AppId={AppId} TargetId={TargetId} RunnerId={RunnerId} Host={Host} RuntimePath={RuntimePath} RejectedReason={RejectedReason}",

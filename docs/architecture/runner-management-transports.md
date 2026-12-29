@@ -141,7 +141,7 @@ A Machine Management Runner installed or upgraded by the current scripts publish
 
 `dotnet automaton-runner.dll gateway` (in `/app` of the Runner image) starts only the runtime gateway: no server connection, Docker or deploys. It needs `AUTOMATON_GATEWAY_ROUTE_FILE` (the route file) and `AUTOMATON_GATEWAY_SECRET`; without either it does not start. Mount the file's folder, not the file, because each change replaces the file. On a read-only file system it needs a writable `/tmp` (`--tmpfs /tmp`).
 
-- **Always on:** the Runner starts it by itself when app networks are on and the Runner has a gateway secret; otherwise the Runner carries the traffic. To switch it off in an emergency, create the file `app-gateway-off` in the Runner's configuration folder (`/opt/automaton/self-hosted-runners/<installation>`). No restart is needed, the file survives Runner upgrades, and deleting it switches the gateway on again. The server uses the gateway on its own machine only; on other machines apps stay with the Runner's tunnel (#2738).
+- **Always on:** the Runner starts it by itself when app networks are on and the Runner has a gateway secret; otherwise the Runner carries the traffic. To switch it off in an emergency, create the file `app-gateway-off` in the Runner's configuration folder (`/opt/automaton/self-hosted-runners/<installation>`). No restart is needed, the file survives Runner upgrades, and deleting it switches the gateway on again. On the server's own machine the proxy reaches the gateway directly; on other machines the gateway opens a tunnel of its own.
 - **Container:** `automaton-gateway-<installation>` runs the Runner's own image, not as root, read-only, without the Docker socket, and starts again with the machine. The Runner checks it every 5 seconds, connects it to each app's network and tells the server its address. After two failed checks the server uses the Runner's own gateway again.
 - **Replacing:** when its image is not the Runner's, the Runner starts a second gateway (`-next`) on another port, connects it to all app networks, waits until it answers with the current routes and tells the server its address. After 5 seconds the old one is renamed to `-previous`, and it is removed with its image 10 minutes later so that open connections can finish. If the new one does not answer, the old one stays, Home shows it and the Runner tries again after 10 minutes. A Runner stopped in the middle continues at its next start.
 - **Addresses:** the Runner and the gateway reach each other by their addresses in the Runner's own Docker network. A request is sent on to the Runner only once, so a reused address cannot make a loop.
@@ -149,7 +149,16 @@ A Machine Management Runner installed or upgraded by the current scripts publish
 - **Static sites:** the file also names the static server and the release each site serves now, and the gateway joins that server's network. The server is addressed as `<name>.<network>`, so an app cannot take over its name. A new release counts as published once the gateway knows it. When the static server does not answer, the gateway sends the request to the Runner, which starts it again.
 - **Deploys:** the old container is removed only after the gateway answers with the new version. After 10 seconds without that, app traffic goes back to the Runner first.
 - **Reading:** the gateway checks the file four times a second. A missing, broken or older file leaves the routes in use as they are. `/ready` answers 503 until a first file is read, and `/gateway-routes` gives the version in use to callers with the secret.
-- **Access:** every request needs the secret, also over loopback. The Runner's tunnel keeps using the Runner's own gateway.
+- **Access:** every request needs the secret, also over loopback.
+
+#### The gateway's own tunnel (#2738)
+
+- **Connection:** the gateway opens three WebSockets to `/api/gateway-tunnel/connect` and serves HTTP/2 on them like the Runner's [app tunnel](#app-tunnel-over-http2). It accepts requests for apps and static sites only, never for files or the Runner's own API.
+- **Key:** the server makes a random key for each machine and gives it to the Runner over the Runner's own connection (`ReportAppGateway`). The server keeps only its hash; the Runner writes it to `runner/gateway/tunnel.json`, readable by its own user only. The key opens this machine's gateway tunnel and nothing else. It ends when the Runner is removed or its API key is switched off: open tunnels are checked every 30 seconds, and a removal closes them at once.
+- **New key:** delete `tunnel.json`. The Runner gets a new key the next time it connects, for example after a restart, and the old key stops working.
+- **Choice:** the Runner names the gateway in use, and the server stores that name, so it is also known after a server restart. New visits go to the named gateway, then to the Runner's tunnel, then to another gateway of the machine. When the Runner names none, because its gateway is off or behind, all visits use the Runner's tunnel.
+- **Replacing:** the old gateway keeps its tunnel until it is removed, so its open connections can finish.
+- **Older versions:** a Runner without this, or a server that does not know `ReportAppGateway`, uses the Runner's tunnel as before.
 
 ## Focused production validation — 2026-10-03
 

@@ -66,6 +66,9 @@ public class Runner
     [MaxLength(128)]
     public string? InstallationId { get; set; }
 
+    [MaxLength(64)] public string? GatewayKeyHash { get; set; }
+    [MaxLength(12)] public string? GatewayId { get; set; }
+
     public Guid? ApiKeyId { get; set; }
     public virtual ApiKey? ApiKey { get; set; }
 

@@ -43,6 +43,8 @@ internal static class GatewayCommand
                 services.AddHostedService(provider => provider.GetRequiredService<GatewayRouteLoader>());
                 AddGateway(services);
                 services.AddHostedService(provider => provider.GetRequiredService<RunnerRuntimeGatewayService>());
+                services.AddHostedService(provider => new GatewayTunnel(new GatewayTunnelFile(Path.GetDirectoryName(Path.GetFullPath(path))!),
+                    provider.GetRequiredService<GatewayRouteLoader>(), provider.GetRequiredService<ILogger<GatewayTunnel>>()));
             })
             .Build();
 

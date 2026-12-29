@@ -132,6 +132,21 @@ public class AutomatonHub : Hub
         }
     }
 
+    [HubMethodName(GatewayTunnelProtocol.ReportMethod)]
+    public async Task<string?> ReportAppGateway(string? gatewayId, string? keyHash)
+    {
+        var runner = GetRunner();
+        try { await runnerIdentity.EnsureAsync(GetApiKeyId(), runner.Id, GetUserId(), Context.ConnectionAborted); }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or InvalidOperationException)
+        {
+            logger.LogWarning(ex, "Rejected app gateway report for runner {RunnerId}", runner.Id);
+            Context.Abort();
+            return null;
+        }
+        return await Context.GetHttpContext()!.RequestServices.GetRequiredService<GatewayTunnelKeyService>()
+            .ReportAsync(runner.Id, gatewayId, keyHash, Context.ConnectionAborted);
+    }
+
     public async Task ReportGatewayProblem(string? problem)
     {
         var runner = GetRunner();

@@ -1,7 +1,18 @@
 using System.Net;
 using System.Net.WebSockets;
 using System.Text;
+using Automaton.Api.Data;
+using Automaton.Api.Entities;
+using Automaton.Api.Services;
+using Automaton.Core.Enums;
+using Automaton.Core.Models;
 using Automaton.Runner.Console.Services;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
 
@@ -81,8 +92,9 @@ public sealed class GatewayContainerTests
         }
     }
 
-    [Test]
-    public async Task RealDocker_VisitorsAreAnsweredThroughADeployWhileTheRunnerIsAwayAndWhileTheGatewayIsReplaced()
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task RealDocker_VisitorsAreAnsweredThroughADeployWhileTheRunnerIsAwayAndWhileTheGatewayIsReplaced(bool throughTheTunnel)
     {
         if (!OperatingSystem.IsLinux()) Assert.Ignore("Needs Linux containers.");
         if (Environment.GetEnvironmentVariable("CI") is null && !File.Exists("/var/run/docker.sock")) Assert.Ignore("Docker is not available on this host.");
@@ -108,13 +120,20 @@ public sealed class GatewayContainerTests
         await Docker("pull", "-q", image);
         var setup = new AppGatewaySetup(image, gateway, ["-v", $"{runner}:/app:ro", "-v", $"{routes.FullName}:/routes:ro"], new GatewayFallback("192.0.2.1", 8080),
             (await Docker("image", "inspect", "-f", "{{.Id}}", image)).Trim());
+        await using var server = throughTheTunnel ? await TunnelServer.StartAsync(environment["AUTOMATON_RUNTIME_HOST_ADDRESS"]!, routes.FullName) : null;
         string? address = null;
+        async Task<bool> ReportAsync(AppGatewayService its)
+        {
+            if (server is not null) await server.ReportAsync(its.CurrentId);
+            Volatile.Write(ref address, its.CurrentUrl);
+            return true;
+        }
         AppGatewayService NewRunner(AppGatewaySetup its, RunnerRuntimeRegistry apps, bool pending)
         {
             AppGatewayService created = null!;
             return created = new AppGatewayService(new AppGatewayContainer(Execute, _ => Task.FromResult<AppGatewaySetup?>(its)),
                 new GatewayRouteWriter(Path.Combine(routes.FullName, "routes.json"), apps, (_, _) => pending, NullLogger.Instance), networks,
-                _ => { Volatile.Write(ref address, created.CurrentUrl); return Task.FromResult(true); }, NullLogger.Instance, () => true);
+                _ => ReportAsync(created), NullLogger.Instance, () => true);
         }
         using var service = NewRunner(setup, registry, pending: false);
         try
@@ -128,7 +147,8 @@ public sealed class GatewayContainerTests
             using var client = new HttpClient();
             client.DefaultRequestHeaders.Add(RunnerGatewayAccess.SecretHeader, Secret);
             var path = $"/apps/{app:D}/targets/{target:D}/";
-            await UntilAsync(async () => await client.GetStringAsync(address + path) == "v1", gateway);
+            string Page() => (server?.Url ?? Volatile.Read(ref address)) + path;
+            await UntilAsync(async () => await client.GetStringAsync(Page()) == "v1", gateway);
 
             await Start("v2");
             await Task.Delay(2000);
@@ -137,7 +157,7 @@ public sealed class GatewayContainerTests
             var visits = Task.Run(async () =>
             {
                 var answers = new List<(string Text, TimeSpan Took)>();
-                while (!stop.IsCancellationRequested) { var started = System.Diagnostics.Stopwatch.StartNew(); answers.Add((await client.GetStringAsync(Volatile.Read(ref address) + path), started.Elapsed)); Interlocked.Increment(ref answered); await Task.Delay(20); }
+                while (!stop.IsCancellationRequested) { var started = System.Diagnostics.Stopwatch.StartNew(); answers.Add((await client.GetStringAsync(Page()), started.Elapsed)); Interlocked.Increment(ref answered); await Task.Delay(20); }
                 return answers;
             });
             await Task.Delay(500);
@@ -153,7 +173,7 @@ public sealed class GatewayContainerTests
 
             using var socket = new ClientWebSocket();
             socket.Options.SetRequestHeader(RunnerGatewayAccess.SecretHeader, Secret);
-            await socket.ConnectAsync(new Uri(address!.Replace("http:", "ws:") + path), default);
+            await socket.ConnectAsync(new Uri(Page().Replace("http:", "ws:")), default);
             await socket.ReceiveAsync(new byte[64], default);
             var closed = socket.ReceiveAsync(new byte[64], default);
             var old = address;
@@ -180,6 +200,52 @@ public sealed class GatewayContainerTests
             foreach (var (name, value) in before) Environment.SetEnvironmentVariable(name, value);
             folder.Delete(recursive: true);
         }
+    }
+
+    private sealed class TunnelServer(WebApplication api, Guid runner, string url, string folder) : IAsyncDisposable
+    {
+        private readonly GatewayTunnelFile file = new(folder);
+
+        public string Url { get; } = $"{url}/runtime-tunnel";
+
+        public static async Task<TunnelServer> StartAsync(string host, string folder)
+        {
+            var (runner, database) = (Guid.NewGuid(), Guid.NewGuid().ToString("N"));
+            var builder = WebApplication.CreateSlimBuilder();
+            builder.Logging.ClearProviders();
+            builder.WebHost.UseUrls($"http://{host}:0");
+            builder.Services.AddDbContext<ApplicationDbContext>(options => options.UseInMemoryDatabase(database));
+            builder.Services.AddSingleton<RunnerTunnelRegistry>().AddScoped<GatewayTunnelKeyService>().AddAuthorization().AddHttpForwarder();
+            builder.Services.AddSingleton<TunnelLongLivedLimiter>().AddSingleton<RuntimeTunnelRequestSender>();
+            var api = builder.Build();
+            api.UseWebSockets();
+            api.MapGatewayTunnel();
+            api.Map("/runtime-tunnel/apps/{app:guid}/targets/{target:guid}/{**path}", (HttpContext context, RuntimeTunnelRequestSender sender, Guid app, Guid target, string? path)
+                => sender.ProxyAsync(context, app, target, new Automaton.Api.Entities.Runner { Id = runner }, path ?? string.Empty, staticSite: false));
+            await using (var scope = api.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+                db.Runners.Add(new Automaton.Api.Entities.Runner
+                {
+                    Id = runner, Name = "tunnel only", Purpose = RunnerPurposes.Managed, ApplicationProfile = RunnerApplicationProfiles.MachineManagement,
+                    ApiKey = new ApiKey { Id = Guid.NewGuid(), Name = "Runner", HashedKey = "hash", KeyPrefix = "test", IsActive = true }
+                });
+                await db.SaveChangesAsync();
+            }
+            await api.StartAsync();
+            return new TunnelServer(api, runner, api.Urls.First(), folder);
+        }
+
+        public async Task ReportAsync(string? gatewayId)
+        {
+            await using var scope = api.Services.CreateAsyncScope();
+            var key = await scope.ServiceProvider.GetRequiredService<GatewayTunnelKeyService>().ReportAsync(runner, gatewayId, file.KeyHash(url, runner), default);
+            if (key is null) return;
+            file.Write(new GatewayTunnelSettings(url, runner, key));
+            File.SetUnixFileMode(Path.Combine(folder, "tunnel.json"), (UnixFileMode)Convert.ToInt32("644", 8));
+        }
+
+        public ValueTask DisposeAsync() => api.DisposeAsync();
     }
 
     private static async Task<string> Docker(params string[] arguments)

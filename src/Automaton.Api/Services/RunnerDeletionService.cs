@@ -16,7 +16,8 @@ public sealed class RunnerDeletionService(
     RunnerDeletionPolicy deletionPolicy,
     IAuditEventService auditEventService,
     UserContextService userContextService,
-    RunnerExecutionRevocationService executions)
+    RunnerExecutionRevocationService executions,
+    RunnerTunnelRegistry? tunnels = null)
 {
     public async Task DeleteAsync(Guid id, CancellationToken cancellationToken, bool hostCleanupConfirmed = false,
         bool abandonOffline = false)
@@ -47,6 +48,7 @@ public sealed class RunnerDeletionService(
         dbContext.Runners.Remove(runner);
         await dbContext.SaveChangesAsync(cancellationToken);
         if (transaction is not null) await transaction.CommitAsync(cancellationToken);
+        tunnels?.CloseGateways(id);
 
         await RecordDeletedAsync(runner, abandonOffline, cancellationToken);
     }

@@ -3002,6 +3002,14 @@ namespace Automaton.Infrastructure.Migrations
                         .IsConcurrencyToken()
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("GatewayId")
+                        .HasMaxLength(12)
+                        .HasColumnType("citext");
+
+                    b.Property<string>("GatewayKeyHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("citext");
+
                     b.Property<string>("ImageDigest")
                         .HasMaxLength(256)
                         .HasColumnType("citext");

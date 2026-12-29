@@ -89,8 +89,19 @@ public sealed class RunnerTunnelRequestHandlerTests
         });
     }
 
-    private static RunnerTunnelRequestHandler CreateHandler()
-        => new(null!, new TunnelForwarderConfig(), staticSitePublisher: null);
+    [TestCase(TunnelDestinations.RuntimeGateway, "/apps/{0}/targets/{1}/x?y=1")]
+    [TestCase(TunnelDestinations.StaticSite, "/sites/{0}/x?y=1")]
+    [TestCase(TunnelDestinations.FastApi, null)]
+    [TestCase(TunnelDestinations.AppFiles, null)]
+    public async Task ResolveAsync_AGatewayCarriesAppsAndSitesOnly(string destination, string? expected)
+    {
+        var (app, target) = (Guid.NewGuid(), Guid.NewGuid());
+        var route = await CreateHandler("the-gateways-secret").ResolveAsync(Context("/x", "?y=1", destination, app, target), CancellationToken.None);
+        Assert.That(route?.Uri.PathAndQuery, Is.EqualTo(expected is null ? null : string.Format(expected, app, target)));
+    }
+
+    private static RunnerTunnelRequestHandler CreateHandler(string? gatewaySecret = null)
+        => new(null!, new TunnelForwarderConfig(), staticSitePublisher: null, gatewaySecret: gatewaySecret);
 
     private static DefaultHttpContext Context(string path, string query, string destination, Guid? appId, Guid? targetId)
     {

@@ -18,6 +18,7 @@ internal sealed class RunnerTunnelRequestHandler
     private readonly RunnerAppSlots slots;
     private readonly MachineStaticSitePublisher? staticSitePublisher;
     private readonly AppFilesTunnelHandler? appFiles;
+    private readonly string? gatewaySecret;
     private readonly HttpMessageInvoker invoker;
     private readonly ForwarderRequestConfig requestConfig;
 
@@ -25,8 +26,10 @@ internal sealed class RunnerTunnelRequestHandler
         IHttpForwarder forwarder,
         TunnelForwarderConfig config,
         MachineStaticSitePublisher? staticSitePublisher,
-        AppFilesTunnelHandler? appFiles = null)
+        AppFilesTunnelHandler? appFiles = null,
+        string? gatewaySecret = null)
     {
+        this.gatewaySecret = gatewaySecret;
         this.appFiles = appFiles;
         this.forwarder = forwarder;
         this.config = config;
@@ -94,7 +97,7 @@ internal sealed class RunnerTunnelRequestHandler
 
         Logger.Debug("Forwarding through {Destination}: {Method} {Uri}", route.Destination, context.Request.Method, route.Uri.AbsolutePath);
         var error = await forwarder.SendAsync(
-            context, route.Uri.GetLeftPart(UriPartial.Authority) + "/", invoker, requestConfig, new RouteTransformer(route.Uri));
+            context, route.Uri.GetLeftPart(UriPartial.Authority) + "/", invoker, requestConfig, new RouteTransformer(route.Uri, gatewaySecret));
         if (error != ForwarderError.None && !context.Response.HasStarted)
         {
             if (route.Destination == TunnelDestinations.StaticSite) staticSitePublisher?.ForgetEndpoint();
@@ -116,7 +119,7 @@ internal sealed class RunnerTunnelRequestHandler
         var headers = context.Request.Headers;
         var destination = headers[TunnelHeaders.Destination].ToString();
         var pathAndQuery = context.Request.Path.ToUriComponent() + context.Request.QueryString.Value;
-        if (destination == TunnelDestinations.FastApi)
+        if (destination == TunnelDestinations.FastApi && gatewaySecret is null)
             return pathAndQuery.StartsWith("//", StringComparison.Ordinal) || pathAndQuery.Contains("://", StringComparison.Ordinal)
                 ? null
                 : new Route(destination, new Uri(new Uri(config.FastApiUrl), pathAndQuery), null);
@@ -130,6 +133,9 @@ internal sealed class RunnerTunnelRequestHandler
         if (destination == TunnelDestinations.RuntimeGateway)
             return new Route(destination,
                 new Uri(new Uri(config.RuntimeGatewayUrl), $"/apps/{appId:D}/targets/{targetId:D}/{rawPath}{query}"), appId);
+
+        if (gatewaySecret is not null)
+            return new Route(destination, new Uri(new Uri(config.RuntimeGatewayUrl), $"/sites/{appId:D}/{rawPath}{query}"), appId);
 
         if (staticSitePublisher is null) return null;
         var endpoint = await staticSitePublisher.GetEndpointAsync(appId, targetId, cancellationToken);
@@ -161,7 +167,7 @@ internal sealed class RunnerTunnelRequestHandler
         return true;
     }
 
-    private sealed class RouteTransformer(Uri target) : HttpTransformer
+    private sealed class RouteTransformer(Uri target, string? gatewaySecret) : HttpTransformer
     {
         public override async ValueTask TransformRequestAsync(
             HttpContext httpContext, HttpRequestMessage proxyRequest, string destinationPrefix, CancellationToken cancellationToken)
@@ -171,6 +177,8 @@ internal sealed class RunnerTunnelRequestHandler
             proxyRequest.Headers.Host = null;
             foreach (var header in TunnelHeaders.All)
                 proxyRequest.Headers.Remove(header);
+            proxyRequest.Headers.Remove(RunnerGatewayAccess.SecretHeader);
+            if (gatewaySecret is not null) proxyRequest.Headers.TryAddWithoutValidation(RunnerGatewayAccess.SecretHeader, gatewaySecret);
         }
     }
 }

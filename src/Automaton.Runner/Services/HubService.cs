@@ -350,7 +350,8 @@ public class HubService : IRuntimeTunnelReconnectRequester
         try
         {
             await hub.InvokeAsync("ReportRuntimeGateway", url, gateway.Secret, cancellationToken);
-            return true;
+            return serviceProvider.GetService<AppGatewayReport>() is not { } report
+                || await report.SendAsync(hub, configService.BaseUrl, Guid.Parse(configService.RunnerId), cancellationToken);
         }
         catch (Exception ex)
         {
