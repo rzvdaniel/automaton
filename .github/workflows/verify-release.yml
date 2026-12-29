@@ -1,7 +1,7 @@
 name: Verify release
 
 # Runs the release check once per new test-server version (#1800). Server release starts it right after it upgrades the
-# test server; Agent Keeper starts it for a manual or missed upgrade (VERIFY_ENABLED, Verify now; apps#533). No schedule
+# test server; after a manual or missed upgrade, or once a usage limit has reset, start it by hand. No schedule
 # here. The version check makes extra starts harmless.
 on:
   workflow_dispatch:

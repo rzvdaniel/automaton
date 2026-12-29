@@ -1,7 +1,7 @@
 name: Agent issue
 
 on:
-  # agent-board.sh pick starts every issue this way; the runner lives here. A queued or running run is the lock.
+  # Started by hand for every issue; the runner lives here. One implementation runs at a time (concurrency group agent).
   workflow_dispatch:
     inputs:
       repo:
@@ -10,7 +10,7 @@ on:
       number:
         description: 'Issue number'
         required: true
-      # Set by Agent Keeper's AGENT_POOL; empty agent_* fall back to repo variables AGENT_CLI and AGENT_MODEL, empty review_cli to the implementation tool; an empty review_model never takes the implementation model (#2119).
+      # Empty agent_* fall back to repo variables AGENT_CLI and AGENT_MODEL, empty review_cli to the implementation tool; an empty review_model never takes the implementation model (#2119).
       agent_cli:
         description: 'Implementation tool: claude or agy (empty: repo variable AGENT_CLI)'
         required: false
@@ -90,9 +90,6 @@ jobs:
       STEP: settle
       RESULT: ${{ needs.run.result }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-      AGENT_PICKUP_URL: ${{ vars.AGENT_PICKUP_URL }}
-      AGENT_PICKUP_APP_ID: ${{ vars.AGENT_PICKUP_APP_ID }}
-      AGENT_PICKUP_KEY: ${{ secrets.AGENT_PICKUP_KEY }}
     steps:
       - name: Move the card
         run: bash "$HOME/automaton/.agents/tools/agent-issue-finish.sh"
@@ -107,9 +104,6 @@ jobs:
       NUMBER: ${{ inputs.number }}
       STEP: skipped
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-      AGENT_PICKUP_URL: ${{ vars.AGENT_PICKUP_URL }}
-      AGENT_PICKUP_APP_ID: ${{ vars.AGENT_PICKUP_APP_ID }}
-      AGENT_PICKUP_KEY: ${{ secrets.AGENT_PICKUP_KEY }}
     steps:
       - name: Move the card
         run: bash "$HOME/automaton/.agents/tools/agent-issue-finish.sh"

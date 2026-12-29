@@ -51,7 +51,7 @@ move_card() {
 gate_lines=""
 step=${STEP:-all}
 if [ "$step" = skipped ]; then
-  gh issue comment "$number" -R "$repo" --body "Agent run ${RUN_URL:-}: the run was skipped (the actor is not allowed to run agents). Moved to Inbox, it needs the owner. Comment here and move the card to Ready for agents to let it run again." >/dev/null || true
+  gh issue comment "$number" -R "$repo" --body "Agent run ${RUN_URL:-}: the run was skipped (the actor is not allowed to run agents). Moved to Inbox, it needs the owner. Comment here and start Agent issue by hand to let it run again." >/dev/null || true
   move_card Inbox || exit 1
   exit 0
 fi
@@ -158,7 +158,7 @@ delivers_whole() {
   gh pr view "$1" -R "$repo" --json body -q .body 2>/dev/null | grep -q -i -E "(^|[^a-z])((close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved):? +|^delivers all of +)(${repo//\//\\/})?#$number([^0-9]|$)"
 }
 if [ -n "$merged" ] && [ "${newer:-0}" -le "$merged" ] && ! delivers_whole "$merged"; then
-  gh issue comment "$number" -R "$repo" --body "Agent run ${RUN_URL:-}: PR #$merged merged but delivers only a part of this issue (it says Part of #$number, not Closes). The issue stays open and the card moved to Inbox. Comment here and move the card to Ready for agents for the next part. @rzvdaniel" >/dev/null || true
+  gh issue comment "$number" -R "$repo" --body "Agent run ${RUN_URL:-}: PR #$merged merged but delivers only a part of this issue (it says Part of #$number, not Closes). The issue stays open and the card moved to Inbox. Comment here and start Agent issue by hand for the next part. @rzvdaniel" >/dev/null || true
   move_card Inbox || true
 elif [ -n "$merged" ] && [ "${newer:-0}" -le "$merged" ]; then
   move_card Done || true
@@ -167,7 +167,6 @@ else
   for pr in $(prs_json open); do
     if defer "$pr" || deferred "$pr"; then
       echo "agent-issue-finish: PR $pr waits for its branch check; the card stays"
-      "$board" kick "$repo" "$number" || true
       exit 0
     fi
   done
@@ -189,9 +188,7 @@ else
   else
     why="the run ended without an agent/$number- pull request (implement job: ${RESULT:-unknown})."
   fi
-  gh issue comment "$number" -R "$repo" --body "Agent run ${RUN_URL:-}: not merged. Moved to Inbox, it needs the owner: $why Comment here and move the card to Ready for agents to let it run again. @rzvdaniel" >/dev/null || true
+  gh issue comment "$number" -R "$repo" --body "Agent run ${RUN_URL:-}: not merged. Moved to Inbox, it needs the owner: $why Comment here and start Agent issue by hand to let it run again. @rzvdaniel" >/dev/null || true
   move_card Inbox || true
 fi
-# Start Agent Keeper's Pick up now (#1953); the 10-minute timer stays as the safety net.
-"$board" kick "$repo" "$number" || true
 exit "$move_failed"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Return a card whose release check failed to Ready for agents and say a next round starts (#2466)."""
+"""Move a card whose release check failed to Inbox and say that a person decides the next round (#2797)."""
 import os
 import subprocess
 import sys
@@ -10,7 +10,7 @@ BOARD = os.path.join(HERE, "agent-board.sh")
 
 def comment_body(repo, number):
     return (
-        "Next round: the release check failed, so this card is back in Ready for agents. "
+        "The release check failed. Moved to Inbox, it needs the owner: nothing starts by itself. "
         f"The findings are in the check's comments above: https://github.com/{repo}/issues/{number}"
     )
 
@@ -20,7 +20,7 @@ def run(args):
 
 
 def return_card(repo, number, board=BOARD, runner=run):
-    runner(["bash", board, "move", repo, str(number), "Ready for agents"])
+    runner(["bash", board, "move", repo, str(number), "Inbox"])
     runner(["gh", "issue", "comment", str(number), "--repo", repo, "--body", comment_body(repo, number)])
 
 

@@ -96,7 +96,7 @@ check that took 18m51s without finding a product fault).
 
 **Before work** holds owner-only prerequisites (tokens, accounts, console clicks) with one checkbox (`- [ ]`) each.
 `.agents/tools/issue-check.py` comments while any **Before work** box is unticked (or when a **Done when**
-item names no check), so Agent Keeper's Pick up sends the card to Inbox until the owner ticks the box and fixes the
+item names no check), so nobody starts an agent on the issue until the owner has ticked the box and fixed the
 item.
 
 **Gate** (issues labelled `lesson` only) names the file the fix adds or changes under `.agents/tools/`,

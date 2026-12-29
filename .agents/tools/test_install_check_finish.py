@@ -171,15 +171,13 @@ class InstallCheckFinishTests(unittest.TestCase):
 
         self.assertEqual(rc, 0)
         # Nothing that starts an agent run or an install check: no workflow dispatch or re-run,
-        # no board pick/kick, and no move back to Ready for agents (which kicks the pickup).
+        # and no move back to Ready for agents.
         workflow_runs = [c for c in calls if c[:3] == ["gh", "workflow", "run"]]
         reruns = [c for c in calls if c[:3] == ["gh", "run", "rerun"]]
         self.assertEqual(workflow_runs, [])
         self.assertEqual(reruns, [])
         for c in calls:
             if any("agent-board.sh" in a for a in c):
-                self.assertNotIn("pick", c)
-                self.assertNotIn("kick", c)
                 self.assertNotIn("Ready for agents", c)
 
     def test_branch_without_open_pr_only_looks_up_pr(self):

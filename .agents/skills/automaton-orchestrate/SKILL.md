@@ -71,7 +71,7 @@ It does **not** write product code (exception: skills, docs and small chores the
   whether it becomes next work.
 - **Lessons loop.** End of day lists every open lesson in Inbox, one line each with your recommendation (fix now, later,
   drop); the owner answers in one message. The same root cause again: reopen the lesson (closed or not), comment
-  `recurred: <what happened>` and move it to Ready for agents. Monday's Morning report adds the weekly count: lessons
+  `recurred: <what happened>` and move it to Inbox. Monday's Morning report adds the weekly count: lessons
   filed, fixed, recurred.
 
 ## Delegating to an agent

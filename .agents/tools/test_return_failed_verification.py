@@ -12,12 +12,12 @@ class ReturnCardTests(unittest.TestCase):
     def run_once(self, calls, number):
         rfv.return_card("o/r", number, board="board.sh", runner=calls.append)
 
-    def test_first_failure_moves_then_comments_next_round(self):
+    def test_first_failure_moves_to_inbox_then_comments(self):
         calls = []
         self.run_once(calls, 7)
-        self.assertEqual(calls[0], ["bash", "board.sh", "move", "o/r", "7", "Ready for agents"])
+        self.assertEqual(calls[0], ["bash", "board.sh", "move", "o/r", "7", "Inbox"])
         self.assertEqual(calls[1][:5], ["gh", "issue", "comment", "7", "--repo"])
-        self.assertIn("next round", calls[1][-1].lower())
+        self.assertIn("nothing starts by itself", calls[1][-1])
         self.assertIn("issues/7", calls[1][-1])
 
     def test_repeated_failure_comments_again(self):

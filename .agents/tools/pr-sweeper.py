@@ -239,7 +239,7 @@ def sweep_pr(repo, pr, apply, run_url="", follow_up_minutes=0):
     msg = (f"{marker}\nPR sweeper: PR #{number} {what} (head {short(head)}).\n"
            + (f"Sweeper run: {run_url}\n" if run_url else "")
            + ("Nothing else retries automatically: the card stays stopped until a person fixes it "
-               "and moves it back to Ready for agents.\n"))
+               "or starts Agent issue again.\n"))
     errors = []
     if issue:
         done = subprocess.run(["bash", str(TOOLS_DIR / "agent-board.sh"), "move", repo, issue, "Inbox"],

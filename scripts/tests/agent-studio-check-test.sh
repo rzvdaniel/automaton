@@ -3,7 +3,7 @@
 set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 s="$repo/scripts/agent-studio-check.sh"
-tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+tmp="$(mktemp -d)"; trap 'kill "${listener:-}" 2>/dev/null || true; rm -rf "$tmp"' EXIT
 pw='S3cret-Pass$word'; tok='tok-ABC123-token'
 cat > "$tmp/accounts.env" <<EOT
 AUTOMATON_TEST_API_URL=https://api.test.example
@@ -23,4 +23,15 @@ for o in "$out" "$out2"; do
   [[ "$o" != *"$pw"* && "$o" != *"$tok"* && "$o" != *admin@test.example* ]] || fail "output leaks a secret"
 done
 if grep -rniE 'runner-01' "$s" "$repo/.github/workflows/server-release.yml" "$repo/.agents/skills/automaton-verify-release"; then fail "runner-01 address hardcoded"; fi
+mkdir -p "$tmp/home"
+exec 8>"$tmp/home/.agent-studio-check.lock"; flock 8
+if busy="$(HOME="$tmp/home" TMPDIR="$tmp" AUTOMATON_STUDIO_CHECK_WAIT=0 "$s" 2>&1 8>&-)"; then fail "two checks at once"; fi
+grep -q "waiting up to 0s" <<<"$busy" || fail "a second check with its own TMPDIR did not say that it waits: $busy"
+exec 8>&-
+python3 -c 'import socket,sys,time
+s=socket.socket(); s.bind(("127.0.0.1",0)); s.listen(); open(sys.argv[1],"w").write(str(s.getsockname()[1])); time.sleep(60)' "$tmp/port" &
+listener=$!
+for _ in $(seq 1 50); do [[ -s "$tmp/port" ]] && break; sleep 0.1; done
+if used="$(HOME="$tmp/home" AUTOMATON_STUDIO_CHECK_PORT="$(cat "$tmp/port")" "$s" 2>&1)"; then fail "started on a used port"; fi
+grep -q "already in use" <<<"$used" || fail "no message for a used port: $used"
 echo "agent-studio-check test passed"
