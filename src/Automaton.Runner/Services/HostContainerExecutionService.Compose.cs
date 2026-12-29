@@ -91,7 +91,7 @@ internal sealed class HostContainerComposeProjectExecutor(
         HostContainerScope scope, Guid candidateId, CancellationToken cancellationToken)
     {
         var listed = await executor(
-            ["docker", "ps", "--format", "{{.Label \"com.automaton.compose-candidate\"}} {{.Label \"com.docker.compose.project\"}}",
+            ["docker", "ps", "--format", "[{{json (.Label \"com.automaton.compose-candidate\")}},{{json (.Label \"com.docker.compose.project\")}}]",
                 "--filter", $"label=com.automaton.app-id={scope.AppId}",
                 "--filter", $"label=com.automaton.deployment-target-id={scope.DeploymentTargetId}", "--filter", "label=com.automaton.compose-candidate"],
             ComposeOperationTimeout, cancellationToken);
@@ -99,8 +99,8 @@ internal sealed class HostContainerComposeProjectExecutor(
         var projects = new HashSet<string>(StringComparer.Ordinal);
         foreach (var line in listed.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            var labels = line.Split(' ');
-            if (labels.Length == 2 && Guid.TryParse(labels[0], out var candidate) && candidate != candidateId
+            var labels = JsonSerializer.Deserialize<string[]>(line)!;
+            if (Guid.TryParse(labels[0], out var candidate) && candidate != candidateId
                 && labels[1] == HostContainerComposeDocumentBuilder.ProjectName(scope, candidate)) projects.Add(labels[1]);
         }
         foreach (var project in projects)

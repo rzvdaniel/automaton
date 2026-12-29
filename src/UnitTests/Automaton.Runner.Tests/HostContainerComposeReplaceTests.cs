@@ -66,7 +66,10 @@ public sealed class HostContainerComposeReplaceTests
     [Test]
     public async Task AContainerThatOnlyCarriesTheLabelsOfTheAppIsIgnored()
     {
-        foreign = $"{Guid.NewGuid():N} other-project\nnot-an-id {HostContainerComposeDocumentBuilder.ProjectName(scope, old)}\n";
+        var invented = Guid.NewGuid();
+        foreign = string.Concat(
+            Line(invented.ToString("N"), "other-project"), Line("not-an-id", HostContainerComposeDocumentBuilder.ProjectName(scope, old)),
+            Line($"x\",\"\"]\n{Line(invented.ToString("N"), HostContainerComposeDocumentBuilder.ProjectName(scope, invented))}", "automaton-apps"));
 
         var result = await RunAsync(HostContainerOperationKinds.ApplyComposeProject, next);
 
@@ -148,7 +151,7 @@ public sealed class HostContainerComposeReplaceTests
         if (line.StartsWith("docker ps --all"))
             return string.Join('\n', containers.Where(item => line.Contains(item.Value.Candidate.ToString("N"))).Select(item => item.Key));
         if (line.StartsWith("docker ps")) return foreign + string.Join('\n', containers.Values.Where(item => item.Running)
-            .Select(item => $"{item.Candidate:N} {HostContainerComposeDocumentBuilder.ProjectName(scope, item.Candidate)}"));
+            .Select(item => Line(item.Candidate.ToString("N"), HostContainerComposeDocumentBuilder.ProjectName(scope, item.Candidate)).Trim()));
         if (line.StartsWith("docker image inspect")) return "web@sha256:" + new string('c', 64);
         if (line.Contains(".Mounts")) return mounts;
         if (line.StartsWith("docker container inspect")) return Container(arguments[^1]);
@@ -174,6 +177,8 @@ public sealed class HostContainerComposeReplaceTests
             containers[id] = (candidate, verb != "stop");
         return Ok(line);
     }
+
+    private static string Line(string candidate, string project) => JsonSerializer.Serialize(new[] { candidate, project }) + "\n";
 
     private string Name(Guid candidate) => candidate == old ? "old" : "next";
 
