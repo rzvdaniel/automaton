@@ -402,8 +402,8 @@ remote_apps() {
 server_container() {
     # A Worker hidden by a compose profile is unknown to compose, but its container still holds the keys.
     local project fixed
-    read -r project fixed < <("${compose[@]}" config --format json | python3 -c 'import json, sys; config = json.load(sys.stdin); print(config.get("name", "automaton-server"), config["services"].get(sys.argv[1], {}).get("container_name", ""))' "$1")
-    docker ps -a --filter "label=com.docker.compose.service=$1" --format '{{.ID}} {{.Names}}' \
+    read -r project fixed < <("${compose[@]}" --profile '*' config --format json | python3 -c 'import json, sys; config = json.load(sys.stdin); print(config.get("name", "automaton-server"), config["services"].get(sys.argv[1], {}).get("container_name", ""))' "$1")
+    docker ps -a --no-trunc --filter "label=com.docker.compose.service=$1" --format '{{.ID}} {{.Names}}' \
         | awk -v fixed="$fixed" -v pattern="^$project-$1-[0-9]+$" '(fixed != "" ? $2 == fixed : $2 ~ pattern) && !found++ { print $1 }'
 }
 
