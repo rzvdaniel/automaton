@@ -422,11 +422,12 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
             applications, = self.studio_calls(log)
             self.assertIn('studio', applications)
 
-    def next_to_the_old_api(self, extra=None, memory_mb=700, bundle=None, edge=None):
+    def next_to_the_old_api(self, extra=None, memory_mb=700, bundle=None, edge=None, setting=None):
         edge = edge or self.EDGE % 'studio'
         (self.config / 'dynamic/installation.yml').write_text(edge)
-        with open(self.install / '.env', 'a') as stream:
-            stream.write('API_SIDE_BY_SIDE=true\n')
+        if setting is not None:
+            with open(self.install / '.env', 'a') as stream:
+                stream.write(f'API_SIDE_BY_SIDE={setting}\n')
         meminfo = self.root / 'meminfo'
         meminfo.write_text(f'MemTotal: 4000000 kB\nMemAvailable: {memory_mb * 1024} kB\n')
         log = self.root / 'docker.log'
@@ -455,6 +456,19 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
         self.assertEqual([start, hand_over, worker, remove], sorted([start, hand_over, worker, remove]))
         self.assertFalse([args for args in calls if args[0] == 'compose' and 'up' in args and 'api' in args and 'api=2' not in args])
         self.assertEqual((self.install / 'release.env').read_text(), manifest('2'))
+
+    def test_the_api_is_replaced_as_before_only_when_the_setting_is_false(self):
+        result, calls = self.next_to_the_old_api()
+        self.assertNotIn('API_SIDE_BY_SIDE', (self.install / '.env').read_text())
+        self.assertIn('Starting the new API next to the running one.', result.stdout, result.stderr)
+        for setting in ('true', 'false', '"False"'):  # the last line counts, as in Compose
+            (self.install / 'version').write_text('server-v0.1.1\n')
+            (self.install / 'release.env').write_text(manifest('1', store=False, age=False))
+            result, calls = self.next_to_the_old_api(setting=setting)
+            if setting == 'true':
+                self.position(calls, 'up', 'api=2')
+            else:
+                self.assert_replaced_as_before(result, calls, 'API_SIDE_BY_SIDE=false is set')
 
     def assert_old_api_kept(self, result, calls):
         self.assertNotEqual(result.returncode, 0)

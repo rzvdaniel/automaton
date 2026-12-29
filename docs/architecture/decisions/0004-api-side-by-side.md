@@ -57,7 +57,7 @@ sequenceDiagram
 - During the switch, every Traefik file with the API's address (the edge file and `store.yml`) names one container. Afterwards they name the service `api` again, so a container that is recreated later is found. An update that stopped halfway is put right by the next update and by the watchdog, before either starts containers.
 - The updater needs 600 MB of free memory for the second API (one uses about 300 MB). With less, it replaces the API as today and says why.
 - Until step 5, the updater replaces the API as before while an app is reached through the API's tunnel. The tunnel stays with the old API until it is removed, so such an app would be away longer than today.
-- `API_SIDE_BY_SIDE=true` in the `.env` of the installation turns this on until it has been tried on the test server; then it becomes the default.
+- This is the default. `API_SIDE_BY_SIDE=false` in the `.env` of the installation turns it off, and the updater replaces the API as before. (Releases up to 0.2.288 needed `API_SIDE_BY_SIDE=true`.) The install check fails when the API, the store, Studio or a private app fails a request during a side-by-side update.
 - The updater waits at most 15 minutes until the old API has handed over. If a backup or restore takes longer, it stops the old API anyway, as in every earlier update. Only the active API starts a backup, a restore or a drill, so two never run at once.
 - If the new API is not ready, it is removed. The old one never stopped, and the added columns stay unused.
 - After the switch the old API stays until the public checks pass, so going back is one change in Traefik. A release whose new values the old version cannot read is marked `stop-first` too.
@@ -70,7 +70,7 @@ sequenceDiagram
 | 1. The CI check for migrations, and the oldest version in the release (#2786, done) | Releases become fit for this; nothing changes for users |
 | 2. Studio side by side | Studio answers during an update |
 | 3. The lock for background work, messages and shared files (#2788, done) | Nothing changes with one API |
-| 4. The updater runs two APIs, on the test server first, then everywhere | API, store and private apps answer during an update |
+| 4. The updater runs two APIs, on the test server first, then everywhere (#2789) | API, store and private apps answer during an update |
 | 5. Gateways of other machines open their tunnel to the new API first | Their apps answer too |
 
 An update uses the new way when the installed version already has step 3, so the release that brings step 4 still has the gap once.

@@ -570,10 +570,11 @@ leave_out() {
     mapfile -t list < <(printf '%s\n' "${list[@]}" | grep -vx "$2" || true)
 }
 why_replace_the_api() {
-    local from available
+    local from available setting
     from=$(cat "$bundle/side-by-side-from" 2>/dev/null || true)
     available=$(awk '/^MemAvailable:/ { print int($2 / 1024) }' "${AUTOMATON_MEMINFO:-/proc/meminfo}")
-    if ! grep -qx 'API_SIDE_BY_SIDE=true' "$install_dir/.env"; then echo 'API_SIDE_BY_SIDE is not on'
+    setting=$(sed -nE 's/^[[:space:]]*API_SIDE_BY_SIDE[[:space:]]*=//p' "$install_dir/.env" | tail -n1 | tr -d "[:space:]\"'")
+    if [[ "${setting,,}" == false ]]; then echo 'API_SIDE_BY_SIDE=false is set'
     elif [[ ! "$from" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo 'the release does not name a version it can run next to'
     elif $allow_downgrade || [[ -z "${current_version:-}" ]]; then echo 'this is not an upgrade of a known version'
     elif dpkg --compare-versions "${current_version#server-v}" lt "$from"; then echo "the release can only run next to $from or newer"

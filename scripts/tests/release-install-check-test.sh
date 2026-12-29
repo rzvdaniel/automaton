@@ -173,6 +173,41 @@ fi
 [[ "$last_fail" == *'--only requires --target'* ]] \
     || fail_test "unexpected only-without-target message: $last_fail"
 
+# After an update: a side-by-side one must have no failed request; a replaced API is accepted only for a reason that lies in the release (#2789).
+(
+    source <(sed -n '/^# update-probe:begin/,/^# update-probe:end/p' "$repo/scripts/ci/release-install-check.sh")
+    probe_tool="$repo/scripts/ci/availability-probe.py"
+    probe_file="$work/probe.log"
+    remote() { printf '%s\n' "$update_log"; }
+    summary() { said+="$*"$'\n'; }
+    probe_report() { :; }
+    check_update() { said='' last_fail=''; require_no_failed_requests; }
+    answers() { local name i; for name in api store studio private-app; do for i in $(seq 1 20); do echo "$((i * 1000)) $name 200"; done; done > "$probe_file"; }
+
+    update_log='Starting the new API next to the running one.'
+    answers
+    check_update || fail_test "a quiet update failed: $last_fail"
+    [[ "$said" == *'answered every request'* ]] || fail_test "unexpected summary: $said"
+    echo '21000 private-app 502' >> "$probe_file"
+    if check_update; then fail_test 'a failed request of the private app was accepted'; fi
+    [[ "$last_fail" == *'private-app failed 1 request(s)'* ]] || fail_test "unexpected message: $last_fail"
+    answers; sed -i '/private-app/d' "$probe_file"
+    if check_update; then fail_test 'a private app that was not asked was accepted'; fi
+
+    : > "$probe_file"
+    for reason in 'the release can only run next to 0.2.300 or newer' 'the release does not name a version it can run next to' 'postgres changes too'; do
+        update_log="Replacing the API; it is away for a moment ($reason)."
+        check_update || fail_test "refused: $reason"
+        [[ "$said" == *"$reason"* ]] || fail_test "the reason is not in the summary: $said"
+    done
+    for update_log in '' 'Replacing the API; it is away for a moment (API_SIDE_BY_SIDE=false is set).' \
+        'Replacing the API; it is away for a moment (only 200 MB of memory is free, 600 MB is needed).' \
+        'Replacing the API; it is away for a moment (an app is reached through the API).'; do
+        if check_update; then fail_test "accepted: $update_log"; fi
+        [[ "$last_fail" == *'did not run side by side'* ]] || fail_test "unexpected message: $last_fail"
+    done
+)
+
 # CLI invocation checks: unknown step, restore-with-target, empty flags, conflicting modes, and missing probes exit non-zero.
 out=$(bash "$repo/scripts/ci/release-install-check.sh" --only bogus --target runner-01.automaton.monster 2>&1) && \
     fail_test 'expected CLI --only bogus to exit non-zero'
