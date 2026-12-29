@@ -362,7 +362,6 @@ compose_project=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])
 point_studio() { python3 "$bundle/configure.py" --config-dir "$config_dir" --project "$compose_project" --point-service studio "$1" >/dev/null; }
 container_name() { docker inspect -f '{{.Name}}' "$1" | tr -d /; }
 traefik_reload_seconds=${AUTOMATON_TRAEFIK_RELOAD_SECONDS:-5}
-# An interrupted update can leave two Studio containers; the oldest running one stays.
 keep_one_studio() {
     local all running keep extra
     all=$("${old_compose[@]}" ps -aq studio)
@@ -545,7 +544,6 @@ rollback() {
     fi
     exit 1
 }
-# Starts the new Studio next to the old one and moves Traefik to it, so that Studio keeps answering (ADR 0004).
 roll_studio() {
     local old old_name new new_name address
     old=$("${new_compose[@]}" ps -q studio) && old_name=$(container_name "$old") && point_studio "$old_name" || return 1
