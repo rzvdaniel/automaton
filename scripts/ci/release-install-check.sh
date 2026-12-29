@@ -1444,7 +1444,8 @@ REMOTE
 set -euo pipefail
 cd /root
 sha256sum -c automaton-server.tar.gz.sha256
-bash /opt/automaton-server/update.sh --version server-v$VERSION --bundle /root/automaton-server.tar.gz --checksum /root/automaton-server.tar.gz.sha256
+bash /opt/automaton-server/update.sh --version server-v$VERSION --bundle /root/automaton-server.tar.gz --checksum /root/automaton-server.tar.gz.sha256 2>&1 | tee /root/update.log
+if grep "the old API is still busy" /root/update.log; then exit 1; fi
 REMOTE
         install_cli_binary
     else

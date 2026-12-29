@@ -6,7 +6,7 @@ namespace Automaton.Api.ServerBackup;
 /// Starts the Runner backups whenever the host's own backup (the nightly one or Back up now) has finished a new attempt,
 /// so the nightly time stays the one setting that exists.
 /// </summary>
-public sealed class ServerBackupWatcher(IServiceScopeFactory scopeFactory, IConfiguration configuration, ILogger<ServerBackupWatcher> logger) : BackgroundService
+public sealed class ServerBackupWatcher(IServiceScopeFactory scopeFactory, IConfiguration configuration, ILogger<ServerBackupWatcher> logger, ActiveApiService activeApi) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -27,6 +27,7 @@ public sealed class ServerBackupWatcher(IServiceScopeFactory scopeFactory, IConf
 
     private async Task CheckAsync(CancellationToken token)
     {
+        if (!activeApi.MayStartLongWork) return;
         await using var scope = scopeFactory.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<RestoreDrillRunner>().RunAsync(DateTime.UtcNow, RestoreDrillRunner.Interval, token);
         var status = await InstallationBackups.ReadAsync(configuration, token);

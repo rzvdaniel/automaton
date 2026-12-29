@@ -24,7 +24,7 @@ d="$FAKE_DIR"
 case "$1" in
   inspect) cat "$d/inspect" ;;
   rm) echo "$*" >> "$d/removed" ;;
-  ps) [[ " $* " != *" -aq "* ]] || { [[ "$*" != *service=api* ]] || cat "$d/api-ids" 2>/dev/null; exit 0; }
+  ps) [[ " $* " != *" --no-trunc "* ]] || { [[ "$*" != *service=api* ]] || cat "$d/api-ids" 2>/dev/null; exit 0; }
       while read -r s st; do echo "$s $st"; done < "$d/containers" ;;
   volume) cat "$d/volumes" ;;
   compose)
@@ -129,7 +129,7 @@ class WatchdogTests(unittest.TestCase):
         (self.config / 'dynamic').mkdir()
         edge = self.config / 'dynamic/installation.yml'
         edge.write_text("url: 'http://automaton-server-api-2:8080'\n")
-        (self.fake / 'api-ids').write_text('id2\nid1\n')
+        (self.fake / 'api-ids').write_text('id9 automaton-app-1\nid2 automaton-server-api-2\nid1 automaton-server-api-1\n')
         for first, second, removed in (('api:installed', 'api:next', 'id2'), ('api:previous', 'api:installed', 'id1')):
             (self.fake / 'removed').unlink(missing_ok=True)
             (self.fake / 'inspect').write_text(f'true {second} 2026-01-02 id2 /automaton-server-api-2\ntrue {first} 2026-01-01 id1 /automaton-server-api-1\n')

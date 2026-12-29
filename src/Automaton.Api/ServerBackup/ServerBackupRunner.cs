@@ -25,8 +25,10 @@ public sealed class ServerBackupRunner(ApplicationDbContext db, BackupStorageSet
 
     internal static async Task<string?> StartOneAsync(ActiveApiService? api, CancellationToken token)
     {
-        if (api is { IsActive: false }) return "The server is starting or being updated. Try again in a few minutes.";
-        return await OneAtATime.WaitAsync(0, token) ? null : "A backup or restore is already running.";
+        if (!await OneAtATime.WaitAsync(0, token)) return "A backup or restore is already running.";
+        if (api is not { MayStartLongWork: false }) return null;
+        OneAtATime.Release();
+        return "The server is starting or being updated. Try again in a few minutes.";
     }
 
     /// <summary>Returns false when a run is already going.</summary>

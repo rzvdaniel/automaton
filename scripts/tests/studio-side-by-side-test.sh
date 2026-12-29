@@ -33,7 +33,7 @@ new_compose=(docker compose --project-directory "$work" -f "$work/compose.yaml")
 trap '"${new_compose[@]}" down -v >/dev/null 2>&1; rm -rf "$work"' EXIT
 traefik_reload_seconds=5
 compose_project=studio-side-by-side-test
-source <(grep -E '^(point_service|container_name)\(\)' "$repo/scripts/update-automaton.sh"; for name in roll_studio roll_api drop_new_api wait_for_new_api; do sed -n "/^$name() {/,/^}/p" "$repo/scripts/update-automaton.sh"; done)
+source <(grep -E '^(point_service|container_name)\(\)' "$repo/scripts/update-automaton.sh"; for name in own_containers roll_studio roll_api drop_new_api wait_for_new_api; do sed -n "/^$name() {/,/^}/p" "$repo/scripts/update-automaton.sh"; done)
 "${new_compose[@]}" up -d --wait
 curl -fsS --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:18098/ >/dev/null
 site=studio.test service=studio backup=$work

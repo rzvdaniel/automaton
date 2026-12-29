@@ -92,7 +92,8 @@ elif args[0]=='cp':
         item=tarfile.TarInfo('entry'); item.size=len(data)
         archive.addfile(item, io.BytesIO(data))
 elif args[0]=='ps':
-    if 'label=com.docker.compose.service=worker' in args: print('container-worker')
+    for service in ('api', 'worker'):
+        if 'label=com.docker.compose.service='+service in args: print('container-%s automaton-server-%s-1' % (service, service))
     if os.environ.get('FAKE_WEBSITE_HOST')=='1' and 'label=com.docker.compose.service=website-green' in args: print('abc123')
 elif args[0]=='compose':
     if 'config' in args and '--format' in args: print(open(args[args.index('-f')+1]).read())
@@ -126,6 +127,7 @@ elif args[0]=='compose':
             print('; Archive created by fake pg_dump')
         else: sys.exit(2)
     elif 'up' in args and 'api=2' in args: open(os.environ['FAKE_STATE']+'.two-apis','w').close()
+    elif 'up' in args and args[-1]=='worker' and '--force-recreate' not in args and os.environ.get('FAKE_WORKER_FAIL')=='1': sys.exit(1)
     elif 'up' in args and 'studio=2' in args:
         open(os.environ['FAKE_STATE']+'.two-studios','w').close()
         if os.environ.get('FAKE_STUDIO_FAIL')=='1': sys.exit(1)
@@ -469,6 +471,23 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
     def test_public_checks_that_fail_after_the_switch_bring_the_old_api_back(self):
         result, calls = self.next_to_the_old_api({'FAKE_NEW_API_BROKEN': '1'})
         self.assert_old_api_kept(result, calls)
+
+    def test_a_new_worker_that_fails_after_the_hand_over_brings_both_old_ones_back(self):
+        result, calls = self.next_to_the_old_api({'FAKE_WORKER_FAIL': '1', 'FAKE_MIGRATIONS_AFTER': '6'})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('the Worker did not become healthy', result.stderr)
+        self.assertIn('Rolled back', result.stderr)
+        hand_over = self.position(calls, 'kill', 'USR1', 'container-api')
+        remove = self.position(calls, 'rm', '-f', 'container-api-new')
+        old_worker = self.position(calls, 'up', 'worker', '--force-recreate', '--no-deps')
+        self.assertEqual([hand_over, remove, old_worker], sorted([hand_over, remove, old_worker]))
+        self.assertFalse([args for args in calls if args[0] in ('stop', 'rm') and 'container-api' in args])
+        self.assertNotIn('DROP SCHEMA', json.dumps(calls))
+
+    def test_the_api_is_replaced_as_before_while_an_app_is_reached_through_it(self):
+        (self.config / 'dynamic/managed-runtime-routes.yml').write_text('path: "/runtime-tunnel/apps/1"\n')
+        result, calls = self.next_to_the_old_api()
+        self.assert_replaced_as_before(result, calls, 'an app on another machine is reached through the API')
 
     def test_the_api_is_replaced_as_before_when_two_cannot_run(self):
         result, calls = self.next_to_the_old_api(memory_mb=599)

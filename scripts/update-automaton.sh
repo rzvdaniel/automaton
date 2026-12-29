@@ -361,12 +361,18 @@ done
 compose_project=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("name", "automaton-server"))' "$working/old-compose.json")
 point_service() { python3 "$bundle/configure.py" --config-dir "$config_dir" --project "$compose_project" --point-service "$1" "$2" >/dev/null; }
 container_name() { docker inspect -f '{{.Name}}' "$1" | tr -d /; }
+own_containers() {
+    local id
+    while read -r id; do
+        [[ ! "$(container_name "$id")" =~ ^$compose_project-$1-[0-9]+$ ]] || echo "$id"
+    done
+}
 traefik_reload_seconds=${AUTOMATON_TRAEFIK_RELOAD_SECONDS:-5}
 keep_one() {
     local service=$1 all running keep extra image
-    all=$("${old_compose[@]}" ps -aq "$service")
+    all=$("${old_compose[@]}" ps -aq "$service" | own_containers "$service")
     [[ "$all" == *$'\n'* ]] || return 0
-    running=$("${old_compose[@]}" ps -q "$service")
+    running=$("${old_compose[@]}" ps -q "$service" | own_containers "$service")
     [[ -n "$running" ]] || return 0
     echo "Removing the second $service container of an interrupted update."
     image=$(grep -m1 "^${service^^}_IMAGE=" "$install_dir/release.env" | cut -d= -f2-)
@@ -566,6 +572,8 @@ why_replace_the_api() {
     elif $allow_downgrade || [[ -z "${current_version:-}" ]]; then echo 'this is not an upgrade of a known version'
     elif dpkg --compare-versions "${current_version#server-v}" lt "$from"; then echo "the release can only run next to $from or newer"
     elif (( ${#changed_data_services[@]} )); then echo "${changed_data_services[*]} changes too"
+    elif grep -qs /runtime-tunnel/ "$config_dir/dynamic/managed-runtime-routes.yml"; then echo 'an app on another machine is reached through the API'
+    elif [[ "$(python3 "$bundle/configure.py" --config-dir "$config_dir" --project "$compose_project" --point-service api api)" == *skipped* ]]; then echo 'the API address is not in the Traefik files'
     elif ! can_run_twice api; then echo 'the API has a fixed container name or port'
     elif (( ${available:-0} < 600 )); then echo "only ${available:-0} MB of memory is free, 600 MB is needed"
     fi
@@ -592,7 +600,7 @@ roll_api() {
     point_service api "$(container_name "$old_api")" || return 1
     sleep "$traefik_reload_seconds"
     "${new_compose[@]}" up -d --no-deps --no-recreate --scale api=2 api || return 1
-    new_api=$("${new_compose[@]}" ps -aq api | grep -vxF "$old_api") && wait_for_new_api \
+    new_api=$("${new_compose[@]}" ps -aq api | own_containers api | grep -vxF "$old_api") && wait_for_new_api \
         && point_service api "$(container_name "$new_api")" || return 1
     sleep "$traefik_reload_seconds"
     public_checks_pass
@@ -601,7 +609,7 @@ drop_new_api() {
     docker start "$old_api" >/dev/null || true
     point_service api "$(container_name "$old_api")" || true
     sleep "$traefik_reload_seconds"
-    new_api=$("${new_compose[@]}" ps -aq api | grep -vxF "$old_api" || true)
+    new_api=$("${new_compose[@]}" ps -aq api | own_containers api | grep -vxF "$old_api" || true)
     if [[ -n "$new_api" ]]; then
         docker logs --tail 500 "$new_api" > "$backup/new-api.log" 2>&1 || true
         docker rm -f "$new_api" >/dev/null

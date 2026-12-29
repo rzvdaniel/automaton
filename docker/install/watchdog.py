@@ -21,6 +21,7 @@ If a volume is missing nothing is started (that would create an empty database);
 import argparse
 import json
 import os
+import re
 import smtplib
 import ssl
 import subprocess
@@ -253,9 +254,9 @@ def keep_one(host, service):
         return run(['python3', os.path.join(host.install_dir, 'configure.py'), '--config-dir', host.config_dir,
                     '--point-service', service, target], 30)[0] == 0
 
-    _, out = run(['docker', 'ps', '-aq', '--no-trunc', '--filter', 'label=com.docker.compose.project=automaton-server',
-                  '--filter', f'label=com.docker.compose.service={service}'])
-    ids = out.split()
+    _, out = run(['docker', 'ps', '-a', '--no-trunc', '--filter', 'label=com.docker.compose.project=automaton-server',
+                  '--filter', f'label=com.docker.compose.service={service}', '--format', '{{.ID}} {{.Names}}'])
+    ids = [line.split()[0] for line in out.splitlines() if re.fullmatch(rf'\S+ automaton-server-{service}-[0-9]+', line)]
     if len(ids) > 1:
         code, out = run(['docker', 'inspect', '-f', '{{.State.Running}} {{.Config.Image}} {{.Created}} {{.Id}} {{.Name}}'] + ids)
         image = read_env(os.path.join(host.install_dir, 'release.env'), f'{service.upper()}_IMAGE')
