@@ -5,6 +5,11 @@
 # AGENT_RECORD=1: post one line on the issue with the tool, model, minutes and whether the Claude fallback ran (#1864).
 # With agy, a failed run, a usage limit or a run that leaves no pull request for the issue runs once more on claude.
 set -euo pipefail
+# An implementation run shares the test server with other runs; a verification has it alone (#2793). Reviews and fix rounds take no lock.
+case "${PROMPT_FILE:-}" in *review-*|*fix-*) lock_mode= ;; *verify-*) lock_mode=exclusive ;; *) lock_mode=shared ;; esac
+if [ -n "$lock_mode" ] && [ -z "${TEST_SERVER_LOCK_HELD:-}" ]; then
+  exec bash "$(dirname "${BASH_SOURCE[0]}")/test-server-lock.sh" "$lock_mode" bash "${BASH_SOURCE[0]}" "$@"
+fi
 export PATH=$HOME/.local/bin:$HOME/.dotnet:$HOME/.dotnet/tools:$PATH DOTNET_ROOT=$HOME/.dotnet
 unset CLAUDE_CONFIG_DIR
 # The shared checkout stays on main: it holds this script and agent-board.sh. Each run works in its own worktree.

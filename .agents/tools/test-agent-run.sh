@@ -2,7 +2,7 @@
 # Test agent-run.sh with fake claude/agy/gh and a temp repo: shared checkout stays on main, worktree removed after the run.
 set -euo pipefail
 export GITHUB_RUN_ATTEMPT=1 # CI sets 2 on a rerun; the work folder name carries the attempt
-unset AGENT_CLI AGENT_MODEL AGENT_REPO AGENT_RECORD AGENT_EFFORT AGENT_FALLBACK_CLI AGENT_FALLBACK_MODEL AGENT_TASK_TIMEOUT AGENT_AGY_TIMEOUT AGENT_TIMEOUT_KILL_AFTER ISSUE_URL PR_URL
+unset TEST_SERVER_LOCK TEST_SERVER_LOCK_HELD AGENT_CLI AGENT_MODEL AGENT_REPO AGENT_RECORD AGENT_EFFORT AGENT_FALLBACK_CLI AGENT_FALLBACK_MODEL AGENT_TASK_TIMEOUT AGENT_AGY_TIMEOUT AGENT_TIMEOUT_KILL_AFTER ISSUE_URL PR_URL
 tools=$(cd "$(dirname "$0")" && pwd)
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 git init -q --bare "$t/origin.git"
@@ -46,7 +46,7 @@ HOME="$t/home" PATH="$t/bin:$PATH" AGENT_WORKDIR="$t/base" AGENT_WORK_ROOT="$t/w
 [ "$(git -C "$t/home/other" worktree list | wc -l)" = 1 ] || { echo "FAIL: other repo worktree left"; exit 1; }
 [ "$(git -C "$t/base" worktree list | wc -l)" = 1 ] || { echo "FAIL: automaton worktree used for other repo"; exit 1; }
 # #1871: a run for another repository fast-forwards the automaton checkout and re-runs a changed agent-run.sh
-mkdir -p "$t/base/.agents/tools"; cp -r "$tools/agent-run.sh" "$tools/agents" "$t/base/.agents/tools/"
+mkdir -p "$t/base/.agents/tools"; cp -r "$tools/agent-run.sh" "$tools/test-server-lock.sh" "$tools/agents" "$t/base/.agents/tools/"
 git -C "$t/base" add -f .; git -C "$t/base" -c user.name=t -c user.email=t@t commit -q -m tools; git -C "$t/base" push -q origin main
 git clone -q -b main "$t/origin.git" "$t/upd" 2>/dev/null; cd "$t/upd"
 { cat "$tools/agent-run.sh"; echo '# new version marker'; } > .agents/tools/agent-run.sh
@@ -269,4 +269,15 @@ flock -u 8; exec 8>&-
 wait "$waiting" || { echo "FAIL: the waiting run failed"; exit 1; }
 [ "$(cat "$t/locked")" = "$newest" ] || { echo "FAIL: the waiting run missed the newest main"; exit 1; }
 [ -e "$t/new-script" ] || { echo "FAIL: the waiting run kept the old script"; exit 1; }
+printf '#!/bin/sh\necho "$TEST_SERVER_LOCK_HELD" > "%s/lockmode"\n' "$t" > "$t/bin/claude"
+lrun() { rm -f "$t/lockmode"; HOME="$t/home" PATH="$t/bin:$PATH" AGENT_WORKDIR="$t/base" AGENT_WORK_ROOT="$t/work" PROMPT_FILE=$1 GITHUB_RUN_ID=33 bash "$tools/agent-run.sh" 8>&-; }
+exec 8> "$t/work.test-server.lock"; flock -x 8
+lrun review-main.md; [ -e "$t/lockmode" ] && [ -z "$(cat "$t/lockmode")" ] || { echo "FAIL: a review took the test server lock"; exit 1; }
+lrun prompt.md 2> "$t/lockwait" & waiting=$!
+for _ in $(seq 100); do grep -q "waiting for" "$t/lockwait" && break; sleep 0.1; done
+grep -q "waiting for" "$t/lockwait" && [ ! -e "$t/lockmode" ] || { echo "FAIL: the run did not wait for the test server lock"; exit 1; }
+flock -u 8; exec 8>&-
+wait "$waiting" || { echo "FAIL: the run after the test server lock failed"; exit 1; }
+[ "$(cat "$t/lockmode")" = shared ] || { echo "FAIL: an implementation run does not share the lock"; exit 1; }
+lrun verify-release.md; [ "$(cat "$t/lockmode")" = exclusive ] || { echo "FAIL: a verification does not take the lock alone"; exit 1; }
 echo "PASS"

@@ -31,11 +31,12 @@ jobs:
   run:
     # Only the owner or the bot dispatching; never a pull_request trigger.
     if: contains(fromJSON('["rzvdaniel","rzvdaniel-bot"]'), github.actor)
+    # Two issues can run at once; agent-run.sh takes the shared test server lock, so an upgrade or verification never overlaps (#2793).
     concurrency:
-      group: agent
+      group: agent-run-${{ inputs.repo }}-${{ inputs.number }}
       cancel-in-progress: false
     runs-on: [self-hosted, agent]
-    timeout-minutes: 160
+    timeout-minutes: 300
     steps:
       - name: Run the agent
         env:

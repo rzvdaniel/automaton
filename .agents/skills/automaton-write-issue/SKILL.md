@@ -106,6 +106,12 @@ PR that closes a lesson but changes none of those files (use `Part of #N` for a 
 
 Keep it short. Link related issues and PRs by number. No credentials, hostnames from secrets, or customer data.
 
+## Area label
+
+Set exactly one `area:` label (`apps`, `api`, `ci`, `cli`, `installer`, `runner`, `studio`, `website`) when the change stays in that
+area: two agents work at once only on issues of different areas. Set none when it crosses areas or touches migrations or other shared
+files; the issue then runs alone.
+
 ## UI changes
 
 No mock is required. Describe each state of the screen in words and name the existing page or component to reuse.

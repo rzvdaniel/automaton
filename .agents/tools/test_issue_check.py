@@ -183,13 +183,24 @@ class Run(unittest.TestCase):
 
     def test_fixed_removes_comment(self):
         self.comments = [{"id": 5, "body": ic.MARKER + "\nold", "user": {"login": "github-actions[bot]"}}]
-        self.assertEqual(ic.run(self.event(FEATURE, []), "o/r"), "ok")
+        self.assertEqual(ic.run(self.event(FEATURE, ["area:ci"]), "o/r"), "ok")
         self.assertEqual([(m, p) for m, p, _ in self.calls if m != "GET"],
                          [("DELETE", "repos/o/r/issues/comments/5")])
 
-    def test_valid_issue_without_label_does_nothing(self):
-        ic.run(self.event(FEATURE), "o/r")
+    def test_valid_issue_with_area_does_nothing(self):
+        ic.run(self.event(FEATURE, ["area:ci"]), "o/r")
         self.assertEqual([c for c in self.calls if c[0] != "GET"], [])
+
+    def test_valid_issue_without_area_gets_only_a_hint(self):
+        self.assertTrue(ic.run(self.event(FEATURE), "o/r").startswith("ok"))
+        self.assertEqual([c for c in self.calls if c[0] != "GET"],
+                         [("POST", "repos/o/r/issues/7/comments", {"body": ic.MARKER + "\n\n" + ic.AREA_HINT})])
+
+    def test_flagged_issue_gets_the_hint_only_without_area(self):
+        for labels, hinted in (([], True), (["area:ci"], False)):
+            self.calls = []
+            self.assertTrue(ic.run(self.event("**Goal**\nx", labels), "o/r").startswith("flagged"))
+            self.assertEqual(ic.AREA_HINT in self.calls[-1][2]["body"], hinted)
 
     def test_skip_labels_and_pull_requests(self):
         for l in ic.SKIP_LABELS:
@@ -219,7 +230,7 @@ class Run(unittest.TestCase):
         self.assertEqual(self.label_posts(), [("POST", "repos/o/r/issues/7/labels", {"labels": ["needs-shape"]})])
 
     def test_fixed_removes_needs_shape_on_plain_issue(self):
-        self.assertEqual(ic.run(self.event(FEATURE, ["needs-shape"]), "o/r"), "ok")
+        self.assertEqual(ic.run(self.event(FEATURE, ["needs-shape", "area:ci"]), "o/r"), "ok")
         self.assertIn(("DELETE", "repos/o/r/issues/7/labels/needs-shape", None), self.calls)
 
 

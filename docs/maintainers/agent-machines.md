@@ -1,6 +1,6 @@
 # Agent machines (GitHub Actions)
 
-Agent work runs as GitHub Actions jobs on our own machines (#1559). One job runs at a time (`concurrency: agent`), with a
+Agent work runs as GitHub Actions jobs on our own machines (#1559). Up to two issues run at once (below), each with a
 timeout and logs in the Actions run. Replaces `scripts/agent-queue/` once the pilot week passes.
 
 | Workflow | Trigger | What it does |
@@ -25,6 +25,23 @@ Before registering a runner, the owner checks (nothing in the repo enforces it):
 (`agent-issue.yml`, `verify-release.yml`, `pr-sweeper.yml`); no other workflow uses `runs-on: self-hosted`.
 The agent runs with permissions skipped as the bot: the prompt treats text from other logins as untrusted, and `pick` serves `rzvdaniel/automaton`, `automaton-apps` and `automaton-monster` (each needs a `~/<repo>` clone).
 
+## Two agents at once (#2793)
+
+Agent Keeper starts a second card when `AGENT_PARALLEL` is 2 and the card has an `area:<name>` label other than the running card's. A card
+without one runs alone. `agent-board.sh pick` still starts one at a time.
+
+`.agents/tools/test-server-lock.sh` keeps the test server steady while agents use it:
+
+| Job | Lock | What happens |
+| --- | --- | --- |
+| Implementation run (`agent-run.sh`) | shared | Runs beside other implementation runs |
+| Release verification (`agent-run.sh`) | exclusive | Waits for running agents; new runs wait behind it |
+| `upgrade-test-server` in `server-release.yml` | exclusive | The same |
+| Reviews and fix rounds | none | Run at any time, as before |
+
+A waiting job says so in its log and holds its runner while it waits, so with two runners a review can wait too. The lock files
+(`~/agent-work.test-server.*`) are per machine and user: all runners with the `agent` label must run on one machine as one user.
+
 ## Add an agent machine
 
 1. Install Claude Code, `gh` (logged in as rzvdaniel-bot), .NET and Node for the user `agent`; clone the repo to `~/automaton`.
@@ -34,7 +51,7 @@ The agent runs with permissions skipped as the bot: the prompt treats text from 
 3. Install it as a service: `sudo ./svc.sh install agent && sudo ./svc.sh start`.
 4. Add the repository secret `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`; set it, never print it).
 5. Install Agent Keeper (automaton-apps) on the machine; its Pick up Action starts the queue.
-6. Only one machine should carry the `agent` label unless you want jobs to spread; `concurrency: agent` queues per repository, not per machine.
+6. Only one machine may carry the `agent` label: the test server lock is a file on that machine.
 
 ## Which agent runs (#1864)
 

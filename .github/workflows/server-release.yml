@@ -730,13 +730,13 @@ jobs:
           gh run watch "$run_id" --exit-status --interval 20 > /dev/null
 
   # Upgrades the test server and its online Runners after a release on main is published (#1887).
-  # Shares the `agent` concurrency group with Verify release and Agent issue so an upgrade
-  # waits for any running verification or agent job to finish first.
+  # Shares the `agent` concurrency group with Verify release, and takes the exclusive test server lock, so an upgrade
+  # waits for a running verification and for every running agent, and new agent runs wait for it (#2793).
   upgrade-test-server:
     needs: publish
     if: github.ref == 'refs/heads/main'
     runs-on: [self-hosted, agent]
-    timeout-minutes: 130
+    timeout-minutes: 230
     permissions:
       contents: read
       actions: write
@@ -747,18 +747,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Upgrade test server and Runners
+      # One step, so no agent run starts between the upgrade and the website.
+      # The test server also serves the website from the released commit (#2056), so release verification can open the public pages.
+      - name: Upgrade test server, Runners and website
+        shell: bash .agents/tools/test-server-lock.sh exclusive bash -euo pipefail {0}
         env:
           VERSION: ${{ inputs.version }}
           UPGRADE_CANDIDATE: 'true'
           GITHUB_REPOSITORY: ${{ github.repository }}
-        run: bash .agents/tools/upgrade-test-server.sh "$VERSION"
-      # The test server also serves the website from the released commit (#2056), so release verification can open the public pages.
-      - name: Deploy the website on the test server
-        env:
-          VERSION: ${{ inputs.version }}
         run: |
-          set -euo pipefail
+          bash .agents/tools/upgrade-test-server.sh "$VERSION"
           if [[ ! -x /usr/local/bin/automaton-build-website ]]; then
             echo "::warning::/usr/local/bin/automaton-build-website is missing: the test server has no website yet (needs a website-green container, docs/maintainers/deploy-from-github.md). Skipping so the release check still starts (#2056)."
             exit 0

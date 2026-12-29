@@ -154,6 +154,14 @@ def comment_text(kind_, names):
             "This comment goes away once the issue is ready.")
 
 
+AREA_HINT = ("Hint: this issue has no `area:` label, so an agent works on it alone. If the change touches one area only, "
+             "add that label and it can run beside an issue of another area.")
+
+
+def lacks_area(labels):
+    return not any(l.startswith(("area:", "area/")) for l in labels)
+
+
 def api(method, path, data=None):
     req = urllib.request.Request("https://api.github.com/" + path, method=method,
                                  data=None if data is None else json.dumps(data).encode(),
@@ -200,19 +208,22 @@ def run(event, repo):
     shape = any(n.startswith(("Gate", "Tools", "Done when (an item needing")) for n in names)
     if shape and "needs-shape" not in labels:
         api("POST", f"repos/{repo}/issues/{number}/labels", {"labels": ["needs-shape"]})
-    if not names:
-        if "needs-shape" in labels:
-            api("DELETE", f"repos/{repo}/issues/{number}/labels/needs-shape")
+    hint = lacks_area(labels)
+    if not names and "needs-shape" in labels:
+        api("DELETE", f"repos/{repo}/issues/{number}/labels/needs-shape")
+    if not names and not hint:
         if existing:
             api("DELETE", f"repos/{repo}/issues/comments/{existing['id']}")
         return "ok"
-    text = comment_text(kind(labels, sections(issue.get("body"))), names)
+    text = comment_text(kind(labels, sections(issue.get("body"))), names) if names else MARKER
+    if hint:
+        text += "\n\n" + AREA_HINT
     if existing:
         if existing["body"] != text:
             api("PATCH", f"repos/{repo}/issues/comments/{existing['id']}", {"body": text})
     else:
         api("POST", f"repos/{repo}/issues/{number}/comments", {"body": text})
-    return "flagged: " + ", ".join(names)
+    return "flagged: " + ", ".join(names) if names else "ok (hint: no area label)"
 
 
 if __name__ == "__main__":
