@@ -6,7 +6,7 @@ public sealed record ActiveApiJob(IHostedService Service);
 
 public sealed record ActiveApiTimings(TimeSpan Check, TimeSpan TakeOver, TimeSpan HandOverPause, TimeSpan Finish, TimeSpan Stop)
 {
-    public static ActiveApiTimings Default { get; } = new(TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(45),
+    public static ActiveApiTimings Default { get; } = new(TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(60),
         TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(10), TimeSpan.FromSeconds(25));
 }
 
