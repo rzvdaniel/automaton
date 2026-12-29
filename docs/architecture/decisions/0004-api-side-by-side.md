@@ -6,8 +6,8 @@ Status: Accepted (29 December 2026). Step 7 of [ADR 0003](0003-app-gateway.md).
 
 - A server update replaces the API container. On production (0.2.285) the API and the store were away for 17 seconds and Studio for 12. Public apps on the main server were not. Private apps wait for the API, because Traefik asks it about each visitor, and so do apps on other machines, because their traffic goes through it.
 - The new API changes the database when it starts. If the update then fails, the updater restores the database from the backup, and anything written after the backup is lost.
-- 28 of the 34 migrations since the first PostgreSQL one only add tables, columns or indexes. Six drop or change something.
-- The API also does background work (deployments, schedules, cleanups, alerts, app routes) and keeps Runner connections in memory. Two APIs that both do this would do it twice.
+- 27 of the 34 migrations since the first PostgreSQL one only add tables, columns or indexes. Seven drop, change or fill in something.
+- The API also does background work (deployments, schedules, cleanups, alerts, app routes, messages from RabbitMQ) and keeps Runner connections in memory. Two APIs that both do this would do it twice.
 
 ## Decision
 
@@ -36,18 +36,22 @@ sequenceDiagram
 | A release that cannot do this | It says so, and the updater replaces the API as today, with the short gap. | Some changes are not worth two releases. | Forbidding them. |
 | Two containers | Compose runs the service `api` twice for a moment (`--no-recreate --scale api=2`). | The service keeps its name, so backup, restore and support commands do not change. | Permanent blue and green services. |
 | Switch | The updater rewrites the API address in Traefik's edge file. Private apps follow, because Traefik asks the API through its public address. | Traefik loads it without a restart, and open requests finish on the old API. | Both APIs behind one name: visitors would alternate between versions. |
-| Background work | Only the API that holds a PostgreSQL lock does it. | If it stops or crashes, the database frees the lock and the other one can take it. | A setting: after a crash nobody, or both, would work. |
+| Background work | Only the API that holds a PostgreSQL lock does it, reading messages included. | If it stops, crashes or loses the database, the lock is free and the other one can take it. | A setting: after a crash nobody, or both, would work. |
 | Other machines | Their gateways open a tunnel to the new API before visitors move, and keep the old one until then. | Their apps would otherwise be away until the tunnel is back. | Moving tunnels between processes. |
+| Worker | Replaced after the background work has moved, as today. If the update goes back before that, the old one was never stopped. | It has no visitors, and its messages wait in RabbitMQ. | Two Workers. |
 | Studio | The same way, without the database part. | It only serves files. | - |
 
 ## Rules
 
-- A migration may add a table, a nullable column, a column with a default, or an index. Dropping, renaming, changing a type or running SQL needs a mark in the release: `stop-first`. CI refuses a migration that does one of these without the mark.
+- A migration may add a table, a nullable column, a column with a default, or an index that is not unique. A unique index or a foreign key is allowed on a table that the same migration creates. Anything else (dropping, renaming, changing a type, a unique index or a foreign key on an existing table, SQL) needs a mark in the release: `stop-first`. CI refuses a migration that does one of these without the mark.
 - The release names the oldest version it can run next to. The updater compares it with the installed version, because a server can skip releases. If the installed one is older, it replaces the API as today.
-- A migration waits at most 5 seconds for a table lock. Then the new API stops and the old one carries on.
+- A migration waits at most 5 seconds for a table lock, and one statement may run for at most 30 seconds, because building an index blocks writes to its table. Then the new API stops and the old one carries on.
+- An API that loses its database connection stops its background work before the lock can be taken by the other one.
+- Files that both APIs can write, first of all the app routes, are written only by the API that holds the lock. A request to the other one that changes routes saves the change in the database, tells the active one and waits for it. So an older list never replaces a newer one: an app that was just made private stays private.
+- During the switch, every Traefik file with the API's address (the edge file and `store.yml`) names one container. Afterwards they name the service `api` again, so a container that is recreated later is found. An update that stopped halfway is put right by the next update and by the watchdog, before either starts containers.
 - The updater needs 600 MB of free memory for the second API (one uses about 300 MB). With less, it replaces the API as today and says why.
 - If the new API is not ready, it is removed. The old one never stopped, and the added columns stay unused.
-- After the switch the old API stays until the public checks pass, so going back is one change in Traefik.
+- After the switch the old API stays until the public checks pass, so going back is one change in Traefik. A release whose new values the old version cannot read is marked `stop-first` too.
 - The backup before each update stays.
 
 ## Steps
@@ -56,7 +60,7 @@ sequenceDiagram
 |---|---|
 | 1. The CI check for migrations, and the oldest version in the release | Releases become fit for this; nothing changes for users |
 | 2. Studio side by side | Studio answers during an update |
-| 3. The lock for background work | Nothing changes with one API |
+| 3. The lock for background work, messages and shared files | Nothing changes with one API |
 | 4. The updater runs two APIs, on the test server first, then everywhere | API, store and private apps answer during an update |
 | 5. Gateways of other machines open their tunnel to the new API first | Their apps answer too |
 
@@ -72,7 +76,8 @@ An update uses the new way when the installed version already has step 3, so the
 
 - In CI, the previous release's API runs its smoke test on a database that the new release has already changed.
 - In CI, two APIs run on one database: each background job runs once, also after the active one is killed.
-- The updater test covers: new API not ready, public checks fail after the switch, too little memory, installed version too old, `stop-first`.
+- In CI, an app is made private during the switch while the old API still finishes requests, and it stays private.
+- The updater test covers: new API not ready, public checks fail after the switch, too little memory, installed version too old, `stop-first`, and an update that stopped halfway.
 - The install check asks the API, the store, Studio and a private app during the update. None fails.
 
 ## Tried
