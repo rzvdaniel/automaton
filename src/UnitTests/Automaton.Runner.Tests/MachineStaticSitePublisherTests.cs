@@ -90,6 +90,53 @@ public sealed class MachineStaticSitePublisherTests
         Assert.That(publisher.ReadPublished(), Is.Null, "app routes do not depend on it");
     }
 
+    [Test, NonParallelizable]
+    public async Task TheRunnersOwnGatewayServesASiteAndStartsItsServerAgain()
+    {
+        const string secret = "gateway-secret-of-the-site-test";
+        using var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        probe.Start();
+        var port = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+        var before = new[] { RunnerGatewayAccess.SecretEnvironmentVariable, "AUTOMATON_RUNTIME_HTTP_PORT" }.ToDictionary(name => name, Environment.GetEnvironmentVariable);
+        Environment.SetEnvironmentVariable(RunnerGatewayAccess.SecretEnvironmentVariable, secret);
+        Environment.SetEnvironmentVariable("AUTOMATON_RUNTIME_HTTP_PORT", port.ToString());
+        var (app, target, release, starts) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 0);
+        var publisher = new MachineStaticSitePublisher(new RunnerWorkspaceService(), new MachineStaticServingOptions(),
+            (_, _) => Task.FromResult<MachineStaticServerEndpoint?>(new(++starts == 1 ? "gone.net" : "sites.net", 8080)), (_, _) => Task.FromResult(true));
+        var gateway = new RunnerRuntimeGatewayService(new RunnerRuntimeRegistry(), new HttpClient(new SiteServer()),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<RunnerRuntimeGatewayService>.Instance, sites: publisher);
+        try
+        {
+            WriteOutput(app, target, "dist", "site");
+            await publisher.PublishAsync(release, app, target, "dist", CancellationToken.None);
+            await gateway.StartAsync(default);
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            using (var refused = await client.GetAsync($"/sites/{app:D}/x")) Assert.That((int)refused.StatusCode, Is.EqualTo(403), "the tunnel does not come this way");
+            client.DefaultRequestHeaders.Add(RunnerGatewayAccess.SecretHeader, secret);
+            Assert.That(await client.GetStringAsync($"/sites/{app:D}/x"), Is.EqualTo($"sites.net/{app:D}/{release:D}/x"));
+            Assert.That(starts, Is.EqualTo(2));
+            foreach (var _ in new[] { 1, 2 })
+                using (var unknown = await client.GetAsync($"/sites/{Guid.NewGuid():D}/x")) Assert.That((int)unknown.StatusCode, Is.EqualTo(502));
+            await client.GetStringAsync($"/sites/{app:D}/x");
+            Assert.That(starts, Is.EqualTo(2), "an unknown site does not make the Runner look for the server again");
+            using var check = await client.GetAsync("/gateway-check");
+            Assert.That(check.Headers.Contains(RunnerGatewayAccess.ServesSitesHeader));
+        }
+        finally
+        {
+            await gateway.StopAsync(default);
+            foreach (var (name, value) in before) Environment.SetEnvironmentVariable(name, value);
+        }
+    }
+
+    private sealed class SiteServer : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => request.RequestUri!.Host == "gone.net" ? throw new HttpRequestException("refused")
+                : Task.FromResult(new HttpResponseMessage { Content = new StringContent(request.RequestUri.Host + request.RequestUri.AbsolutePath) });
+    }
+
     private sealed class RouteSwitch(Action asked) : IAppRouteSwitch
     {
         public Task WaitUntilSwitchedAsync(CancellationToken token)

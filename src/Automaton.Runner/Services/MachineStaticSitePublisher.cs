@@ -5,7 +5,6 @@ using Microsoft.Extensions.Options;
 
 namespace Automaton.Runner.Console.Services;
 
-/// <summary>The release each site serves now, and the container that serves them when the Runner has already found it.</summary>
 public sealed record PublishedStaticSites(IReadOnlyDictionary<Guid, Guid> Releases, MachineStaticServerEndpoint? Server);
 
 public sealed class MachineStaticSitePublisher

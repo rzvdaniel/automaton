@@ -89,7 +89,7 @@ public sealed class RunnerRuntimeGatewayService : IHostedService
     {
         var path = (context.Request.Path.Value ?? string.Empty).TrimStart('/');
         var end = path.IndexOf('/');
-        if (!IsAllowed(context)) context.Response.StatusCode = StatusCodes.Status403Forbidden;
+        if (!RunnerGatewayAccess.HasSecret(context, RunnerGatewayAccess.Secret)) context.Response.StatusCode = StatusCodes.Status403Forbidden;
         else if (!Guid.TryParseExact(end < 0 ? path : path[..end], "D", out var appId)) context.Response.StatusCode = StatusCodes.Status404NotFound;
         else await proxy.ProxySiteAsync(context, appId, end < 0 ? string.Empty : path[end..].TrimStart('/'));
     }

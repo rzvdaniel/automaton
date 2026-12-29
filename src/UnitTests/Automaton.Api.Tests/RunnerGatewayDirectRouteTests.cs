@@ -186,10 +186,11 @@ public class RunnerGatewayDirectRouteTests
         Assert.That(kept, Is.EqualTo("-p 10.1.1.1:23456:8080 -e AUTOMATON_GATEWAY_SECRET=abc123 -e AUTOMATON_RUNTIME_GATEWAY_URL=http://10.1.1.1:23456"));
     }
 
-    [TestCase(true, false)]
-    [TestCase(false, false)]
-    [TestCase(true, true)]
-    public async Task AStaticSiteGoesToAGatewayThatServesSites_OtherwiseToTheApi(bool servesSites, bool paused)
+    [TestCase(GatewayAnswer.AppsAndSites, false)]
+    [TestCase(GatewayAnswer.Apps, false)]
+    [TestCase(GatewayAnswer.None, false)]
+    [TestCase(GatewayAnswer.AppsAndSites, true)]
+    public async Task AStaticSiteGoesToAGatewayThatServesSites_OtherwiseToTheApi(object answer, bool paused)
     {
         var root = CreateTempDirectory();
         await using var db = CreateDbContext();
@@ -198,14 +199,14 @@ public class RunnerGatewayDirectRouteTests
         var (open, closed) = (AddSite(db, runner, "open-site", signIn: false, paused), AddSite(db, runner, "closed-site", signIn: true, paused));
         db.AppCustomDomains.Add(new AppCustomDomain { Id = Guid.NewGuid(), WebAppId = open, Host = "www.example.org", VerifiedAt = DateTime.UtcNow, CreatedAt = DateTime.UtcNow });
         await db.SaveChangesAsync();
-        var registry = new RunnerGatewayRegistry((_, _) => Task.FromResult(servesSites ? GatewayAnswer.AppsAndSites : GatewayAnswer.Apps));
+        var registry = new RunnerGatewayRegistry((_, _) => Task.FromResult((GatewayAnswer)answer));
         await registry.ReportAsync(runner, "http://172.18.0.1:23456", Secret, default);
         var service = CreateService(db, root, gateways: registry);
         await service.RefreshAsync();
         var file = Path.Combine(root, "managed-runtime-routes.yml");
         var content = (await File.ReadAllTextAsync(file)).ReplaceLineEndings("\n");
 
-        var direct = servesSites && !paused;
+        var direct = answer is GatewayAnswer.AppsAndSites && !paused;
         string Router(string host) => content.Split("\n  middlewares:\n")[0].Split("-runtime:\n").Single(part => part.Contains($"Host(`{host}`)", StringComparison.Ordinal));
         string Public(string slug) => Router(PublishedAppHostNames.BuildPublishedAppHost(slug, new PublishedAppsConfig().PublicBaseUrlHost));
         Assert.Multiple(() =>
