@@ -85,6 +85,8 @@ internal sealed class AppGatewayContainer(
         Require(await execute(["docker", "rm", "--force", existing.Id], Timeout, token), "remove the app gateway");
     }
 
+    public Task RemoveImageAsync(string image, CancellationToken token) => execute(["docker", "image", "rm", image], Timeout, token);
+
     public async Task RenameAsync(AppGatewayInstance instance, string name, CancellationToken token)
         => Require(await execute(["docker", "rename", instance.Id, name], Timeout, token), "rename the app gateway");
 

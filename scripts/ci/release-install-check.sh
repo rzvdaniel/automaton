@@ -1224,6 +1224,17 @@ echo "\$url" > /root/ci-neighbour-url
 for i in \$(seq 1 60); do [ "\$(curl -s -o /dev/null -w '%{http_code}' "\$url")" = 200 ] && break; sleep 5; done
 [ "\$(curl -s -o /dev/null -w '%{http_code}' "\$url")" = 200 ] || { echo "The app at \$url did not answer 200" >&2; exit 1; }
 [ "\$(curl -s -o /dev/null -w '%{http_code}' "\${url%/}/api-status")" = 200 ] || { echo "The app cannot use the Automaton API: \$(curl -s "\${url%/}/api-status" | head -c 300)" >&2; exit 1; }
+runner=\$(docker ps --filter name=^automaton-self-hosted- --format '{{.Names}}')
+for i in \$(seq 1 20); do [ -n "\$(docker ps -q --filter label=automaton.resource=app-gateway)" ] && break; sleep 3; done
+[ -n "\$(docker ps -q --filter label=automaton.resource=app-gateway)" ] || { echo "The Runner did not start the app gateway" >&2; docker logs --tail 40 "\$runner" 2>&1 | grep -i gateway >&2 || true; exit 1; }
+sleep 5
+docker stop "\$runner" >/dev/null
+sleep 2
+code=\$(curl -s -o /dev/null -w '%{http_code}' "\$url" || true)
+docker start "\$runner" >/dev/null
+[ "\$code" = 200 ] || { echo "The app answered \$code instead of 200 while the Runner was stopped" >&2; exit 1; }
+for i in \$(seq 1 30); do automaton runners | grep -w main | grep -qw connected && exit 0; sleep 3; done
+echo 'The Runner did not reconnect after its restart' >&2; exit 1
 REMOTE
     local apps probe neighbour logs schedule
     apps=$(remote 'export PATH="$HOME/.local/bin:$PATH"; automaton apps --json')
@@ -1236,6 +1247,7 @@ REMOTE
     wait_healthy
     remote "export PATH=\"\$HOME/.local/bin:\$PATH\"; cd /root/hello-probe && automaton action schedule delete $schedule --yes && for i in \$(seq 1 30); do automaton runners | grep -w main | grep -qw connected && exit 0; sleep 3; done; exit 1" >/dev/null \
         || { on_failure; fail 'App networks: could not delete the schedule, or the Runner did not reconnect'; }
+    summary '- app gateway: an app stays open while the Runner is stopped'
     summary '- app networks: two apps open and use the API, neither reaches the other or the inner service of the Runner, and logs of the API, Worker and Runner arrive'
 }
 move_running_apps() { # move_running_apps prepare|verify: apps on the shared network before the upgrade, on their own after it (#2692)

@@ -101,8 +101,13 @@ internal sealed class RunnerRuntimeGatewayProxy(
     internal static bool LeavesTheApp(string? path)
     {
         var decoded = path ?? string.Empty;
-        for (var next = Uri.UnescapeDataString(decoded); next != decoded; next = Uri.UnescapeDataString(decoded)) decoded = next;
-        return decoded.Split('/', '\\').Any(segment => segment is "." or "..");
+        for (var round = 0; round < 5; round++)
+        {
+            var next = Uri.UnescapeDataString(decoded);
+            if (next == decoded) return decoded.Split('/', '\\').Any(segment => segment is "." or "..");
+            decoded = next;
+        }
+        return true;
     }
 
     private static bool IsRefused(HttpRequestException exception)
