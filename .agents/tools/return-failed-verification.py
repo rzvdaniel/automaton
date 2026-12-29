@@ -20,7 +20,7 @@ def run(args):
 
 
 def return_card(repo, number, board=BOARD, runner=run):
-    runner(["bash", board, "move", repo, str(number), "Inbox"])
+    runner(["bash", board, "move", repo, str(number), "Inbox", "--add"])
     runner(["gh", "issue", "comment", str(number), "--repo", repo, "--body", comment_body(repo, number)])
 
 
