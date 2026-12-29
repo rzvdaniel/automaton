@@ -27,5 +27,5 @@ assert probe.summarize(two) == {"a": (400, 1, 0), "b": (0, 0, 0)}
 
 limited = rec([(0, 200), (200, 429), (400, 429), (600, 502), (800, 429), (1000, 200)])
 assert probe.summarize(limited) == {"app": (1000, 1, 3)}, probe.summarize(limited)
-assert 2 * 60 / probe.INTERVAL < 200
+assert 3 * 60 / probe.INTERVAL < 200
 print("ok")

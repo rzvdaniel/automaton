@@ -248,11 +248,32 @@ def notify(host, subject, text):
     return sent
 
 
+def keep_one(host, service):
+    def point(target):
+        return run(['python3', os.path.join(host.install_dir, 'configure.py'), '--config-dir', host.config_dir,
+                    '--point-service', service, target], 30)[0] == 0
+
+    _, out = run(['docker', 'ps', '-aq', '--no-trunc', '--filter', 'label=com.docker.compose.project=automaton-server',
+                  '--filter', f'label=com.docker.compose.service={service}'])
+    ids = out.split()
+    if len(ids) > 1:
+        code, out = run(['docker', 'inspect', '-f', '{{.State.Running}} {{.Config.Image}} {{.Created}} {{.Id}} {{.Name}}'] + ids)
+        image = read_env(os.path.join(host.install_dir, 'release.env'), f'{service.upper()}_IMAGE')
+        running = sorted((parts[1] != image, parts[2], parts[3], parts[4].lstrip('/'))
+                         for parts in map(str.split, out.splitlines()) if len(parts) == 5 and parts[0] == 'true')
+        if code != 0 or not running or not point(running[0][3]):
+            return
+        time.sleep(float(os.environ.get('AUTOMATON_TRAEFIK_RELOAD_SECONDS', '5')))
+        run(['docker', 'rm', '-f'] + [name for name in ids if name != running[0][2]])
+    point(service)
+
+
 def check_once(host):
     if host.busy():
         print('An update, restore or backup is running; checks skipped.')
         return 0
-    run(['python3', os.path.join(host.install_dir, 'configure.py'), '--config-dir', host.config_dir, '--point-service', 'studio', 'studio'], 30)
+    for service in ('studio', 'api'):
+        keep_one(host, service)
     services = host.names('services', DEFAULT_SERVICES)
     volume_problem, volumes_ok = check_volumes(host, host.names('volumes', DEFAULT_VOLUMES))
     problems = {}

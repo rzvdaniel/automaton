@@ -411,7 +411,7 @@ take_backup() {
     rm -rf -- "$working"
     mkdir -m 0700 "$working"
     local api worker
-    api=$("${compose[@]}" ps -aq api)
+    api=$("${compose[@]}" ps -aq api | head -n1)
     [[ -n "$api" ]] || { echo 'The API container is missing, so its Data Protection keys cannot be backed up. Start the server once (docker compose up -d api) or restore from an earlier backup; nothing was changed.' >&2; return 1; }
     worker=$(stopped_or_running_worker "$api")
     [[ -n "$worker" ]] || { echo 'The Worker container is missing, so its Data Protection keys cannot be backed up. Create it (docker compose create worker) or restore from an earlier backup; nothing was changed.' >&2; return 1; }

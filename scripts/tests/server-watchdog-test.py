@@ -22,7 +22,10 @@ VOLUMES = ['postgres-data', 'rabbitmq-data', 'api-data', 'api-keys', 'worker-key
 FAKE_DOCKER = r'''#!/usr/bin/env bash
 d="$FAKE_DIR"
 case "$1" in
-  ps) while read -r s st; do echo "$s $st"; done < "$d/containers" ;;
+  inspect) cat "$d/inspect" ;;
+  rm) echo "$*" >> "$d/removed" ;;
+  ps) [[ " $* " != *" -aq "* ]] || { [[ "$*" != *service=api* ]] || cat "$d/api-ids" 2>/dev/null; exit 0; }
+      while read -r s st; do echo "$s $st"; done < "$d/containers" ;;
   volume) cat "$d/volumes" ;;
   compose)
     case " $* " in
@@ -88,7 +91,7 @@ class WatchdogTests(unittest.TestCase):
 
     def run_watchdog(self):
         env = dict(os.environ, PATH=f'{self.root / "bin"}:{os.environ["PATH"]}', FAKE_DIR=str(self.fake),
-                   SERVICES=' '.join(SERVICES), VOLUMES=' '.join(VOLUMES), AUTOMATON_WATCHDOG_ALLOW_USER='1',
+                   SERVICES=' '.join(SERVICES), VOLUMES=' '.join(VOLUMES), AUTOMATON_WATCHDOG_ALLOW_USER='1', AUTOMATON_TRAEFIK_RELOAD_SECONDS='0',
                    AUTOMATON_INSTALL_LOCK_FILE=str(self.root / 'no-install.lock'), AUTOMATON_BACKUP_LOCK_FILE=str(self.root / 'no-backup.lock'))
         result = subprocess.run(['python3', str(SCRIPT), '--install-dir', str(self.install), '--state-dir', str(self.root / 'state')],
                               capture_output=True, text=True, env=env)
@@ -119,6 +122,20 @@ class WatchdogTests(unittest.TestCase):
         edge.write_text("servers: [{url: 'http://automaton-server-studio-2:80'}]\n")
         self.run_watchdog()
         self.assertEqual(edge.read_text(), "servers: [{url: 'http://studio:80'}]\n")
+
+    def test_removes_the_second_api_of_an_interrupted_update(self):
+        shutil.copy2(REPO / 'docker/install/configure.py', self.install / 'configure.py')
+        (self.install / 'release.env').write_text('API_IMAGE=api:installed\n')
+        (self.config / 'dynamic').mkdir()
+        edge = self.config / 'dynamic/installation.yml'
+        edge.write_text("url: 'http://automaton-server-api-2:8080'\n")
+        (self.fake / 'api-ids').write_text('id2\nid1\n')
+        for first, second, removed in (('api:installed', 'api:next', 'id2'), ('api:previous', 'api:installed', 'id1')):
+            (self.fake / 'removed').unlink(missing_ok=True)
+            (self.fake / 'inspect').write_text(f'true {second} 2026-01-02 id2 /automaton-server-api-2\ntrue {first} 2026-01-01 id1 /automaton-server-api-1\n')
+            self.assertEqual(self.run_watchdog(), 0, self.last)
+            self.assertEqual((self.fake / 'removed').read_text().split(), ['rm', '-f', removed])
+            self.assertEqual(edge.read_text(), "url: 'http://api:8080'\n")
 
     def test_missing_volume_alerts_with_restore_command_and_never_starts_containers(self):
         self.set_volumes([v for v in VOLUMES if v != 'postgres-data'])

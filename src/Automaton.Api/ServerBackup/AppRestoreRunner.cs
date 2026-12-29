@@ -12,7 +12,7 @@ public sealed record ReplacementAppRestore(Guid AppId, bool Restored, string? Er
 public sealed record AppRestoreOutcome(bool Accepted, string? Error, HostRestoreResult? Result);
 
 /// <summary>Asks the Runner that runs an app to restore that app's data from its own local backups or from the off-site repository, with the repository passwords the server keeps.</summary>
-public sealed class AppRestoreRunner(ApplicationDbContext db, BackupStorageSettings settings, IRunnerActionCommands runner, IServiceScopeFactory scopes, ILogger<AppRestoreRunner> logger, TimeSpan? presenceCheckInterval = null)
+public sealed class AppRestoreRunner(ApplicationDbContext db, BackupStorageSettings settings, IRunnerActionCommands runner, IServiceScopeFactory scopes, ILogger<AppRestoreRunner> logger, TimeSpan? presenceCheckInterval = null, ActiveApiService? activeApi = null)
 {
     private readonly TimeSpan presenceInterval = presenceCheckInterval ?? TimeSpan.FromSeconds(30);
 
@@ -30,7 +30,7 @@ public sealed class AppRestoreRunner(ApplicationDbContext db, BackupStorageSetti
         if (refusal is not null) return new(false, refusal, null);
         var runnerName = await RunnerNameIfOfflineAsync(db, id, token);
         if (runnerName is not null) return new(false, OfflineMessage(runnerName), null);
-        if (!await ServerBackupRunner.OneAtATime.WaitAsync(0, token)) return new(false, "A backup or restore is already running.", null);
+        if (await ServerBackupRunner.StartOneAsync(activeApi, token) is { } busy) return new(false, busy, null);
         var password = "";
         Task<string?>? watcher = null;
         var sourcePassword = "";

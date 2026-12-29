@@ -56,6 +56,8 @@ sequenceDiagram
 - RabbitMQ delivers a message again if an API stops before it confirms it, as today. Each handler accepts a repeat.
 - During the switch, every Traefik file with the API's address (the edge file and `store.yml`) names one container. Afterwards they name the service `api` again, so a container that is recreated later is found. An update that stopped halfway is put right by the next update and by the watchdog, before either starts containers.
 - The updater needs 600 MB of free memory for the second API (one uses about 300 MB). With less, it replaces the API as today and says why.
+- `API_SIDE_BY_SIDE=true` in the `.env` of the installation turns this on until it has been tried on the test server; then it becomes the default.
+- The updater waits at most 15 minutes until the old API has handed over. If a backup or restore takes longer, it stops the old API anyway, as in every earlier update. Only the active API starts a backup, a restore or a drill, so two never run at once.
 - If the new API is not ready, it is removed. The old one never stopped, and the added columns stay unused.
 - After the switch the old API stays until the public checks pass, so going back is one change in Traefik. A release whose new values the old version cannot read is marked `stop-first` too.
 - The backup before each update stays.

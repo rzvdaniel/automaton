@@ -18,15 +18,21 @@ public static class BackupOutcomes
 /// sends the server's own encrypted archive to the same storage, keeping the newest <c>Keep</c> of them.
 /// </summary>
 public sealed class ServerBackupRunner(ApplicationDbContext db, BackupStorageSettings settings, IRunnerActionCommands runner,
-    IBackupObjectStore store, IConfiguration configuration, ILogger<ServerBackupRunner> logger)
+    IBackupObjectStore store, IConfiguration configuration, ILogger<ServerBackupRunner> logger, ActiveApiService? activeApi = null)
 {
         private static readonly TimeSpan RunLimit = TimeSpan.FromHours(2);
     internal static readonly SemaphoreSlim OneAtATime = new(1, 1);
 
+    internal static async Task<string?> StartOneAsync(ActiveApiService? api, CancellationToken token)
+    {
+        if (api is { IsActive: false }) return "The server is starting or being updated. Try again in a few minutes.";
+        return await OneAtATime.WaitAsync(0, token) ? null : "A backup or restore is already running.";
+    }
+
     /// <summary>Returns false when a run is already going.</summary>
     public async Task<bool> RunAsync(DateTime now, CancellationToken token)
     {
-        if (!await OneAtATime.WaitAsync(0, token)) return false;
+        if (await StartOneAsync(activeApi, token) is not null) return false;
         try
         {
             var storage = await settings.GetAccessAsync(token);
