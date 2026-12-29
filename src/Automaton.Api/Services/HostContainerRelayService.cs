@@ -40,7 +40,7 @@ public sealed class HostContainerRelayService(
         var managedRequest = HostContainerRelayRequestPreparer.PrepareForMachine(
             request, state, machineContainerResources.Value);
         // Mounts of other apps' data come only from the stored, owner-approved grants, never from the caller.
-        if (managedRequest.Operation == HostContainerOperationKinds.ApplyComposeProject)
+        if (managedRequest.Operation is HostContainerOperationKinds.ApplyComposeProject or HostContainerOperationKinds.StartComposeProject)
             managedRequest = managedRequest with
             {
                 GrantedMounts = await dataGrants.ResolveMountsAsync(state.Target.WebAppId, state.MachineRunner.Id, cancellationToken)

@@ -120,6 +120,8 @@ public interface IApplicationContainerRuntime
         => throw new NotSupportedException("This application container runtime does not support managed Compose projects.");
     Task<DockerApplicationContainer?> InspectComposeProjectAsync(Guid appId, Guid deploymentTargetId, Guid candidateId, ApplicationContract contract, CancellationToken cancellationToken = default)
         => throw new NotSupportedException("This application container runtime does not support managed Compose projects.");
+    Task<DockerApplicationContainer> StartComposeProjectAsync(Guid appId, Guid deploymentTargetId, Guid candidateId, ApplicationContract contract, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("This application container runtime does not support managed Compose projects.");
     Task RemoveComposeProjectAsync(ApplicationContainerScope scope, Guid candidateId, CancellationToken cancellationToken = default)
         => throw new NotSupportedException("This application container runtime does not support managed Compose projects.");
 }

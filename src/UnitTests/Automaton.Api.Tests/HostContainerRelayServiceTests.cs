@@ -233,6 +233,46 @@ public sealed class HostContainerRelayServiceTests
     }
 
     [Test]
+    public async Task StartingAStoppedComposeAppCarriesOnlyTheStoredDataGrants()
+    {
+        using var fixture = RelayFixture.Create();
+        var ownerId = fixture.AssignMachineRunnerToPersonalWorkspace();
+        var compose = new ApplicationComposeSpec
+        {
+            PublicService = "web",
+            Services = [new() { Name = "web", Image = "nginx:1.27", Port = 8080 }],
+            Volumes = ["content"]
+        };
+        var source = new WebApp
+        {
+            Id = Guid.NewGuid(), Name = "source", Summary = "", Description = "", Definition = "",
+            ApplicationContractJson = ApplicationContractSerialization.Serialize(new ApplicationContract { Compose = compose })
+        };
+        fixture.Db.WebApps.Add(source);
+        fixture.Db.AppDeploymentTargets.Add(AppDeploymentTarget.CreateDefault(source.Id, fixture.MachineRunnerId));
+        fixture.Db.AppDataGrants.Add(new AppDataGrant
+        {
+            Id = Guid.NewGuid(), SourceAppId = source.Id, GranteeAppId = fixture.App.Id, Volume = "content"
+        });
+        await fixture.Db.SaveChangesAsync();
+
+        await fixture.Service.SubmitAsync(fixture.MachineApiKeyId, new HostContainerExecutionRequest
+        {
+            OperationId = fixture.OperationId,
+            Operation = HostContainerOperationKinds.StartComposeProject,
+            CandidateId = Guid.NewGuid(),
+            Compose = compose,
+            Scope = new(Guid.Empty, Guid.Empty, fixture.App.Id, fixture.Target.Id),
+            GrantedMounts = [new(Guid.NewGuid(), Guid.NewGuid(), "invented", "/granted/x/invented", false)]
+        }, CancellationToken.None);
+        var assignment = await fixture.RunnerOperations.AssignmentAsync(fixture.MachineApiKeyId,
+            fixture.OperationId, CancellationToken.None, authenticatedUserId: ownerId, runnerId: fixture.MachineRunnerId);
+
+        var mount = assignment.Request!.HostContainer!.GrantedMounts.Single();
+        Assert.That((mount.SourceAppId, mount.Volume, mount.ReadOnly), Is.EqualTo((source.Id, "content", true)));
+    }
+
+    [Test]
     public async Task MachineContainerDispatchFailsClosedWhenResourcePolicyIsInvalid()
     {
         using var fixture = RelayFixture.Create();

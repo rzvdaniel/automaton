@@ -40,13 +40,14 @@ prepare)
     docker ps -aq --filter label=automaton.resource=machine-static-server | xargs -r docker rm -f >/dev/null
     node_app one 'CI Move One'; node_app two 'CI Move Two'
     mkdir "$dir/static" && cd "$dir/static" && "$cli" new 'CI Move Static' --template static </dev/null
-    printf '%s\n' 'services:' '  web:' '    image: nginxinc/nginx-unprivileged:alpine' '    ports:' '      - "8080"' > "$dir/compose.yaml"
+    printf '%s\n' 'services:' '  web:' '    image: busybox:stable' '    command: ["sh", "-c", "test -s /data/index.html || cat /proc/sys/kernel/random/uuid > /data/index.html; exec httpd -f -p 8080 -h /data"]' '    ports:' '      - "8080"' '    volumes:' '      - data:/data' 'volumes:' '  data:' > "$dir/compose.yaml"
     "$cli" import-compose "$dir/compose.yaml" --out "$dir/compose" --name 'CI Move Compose' </dev/null
     cd "$dir/compose" && "$cli" create </dev/null
     for app in one two static compose; do
         deploy "$app" "ci-move-$app" > "$dir/$app.log" 2>&1 || { echo "FAIL: $app" >&2; tail -n 30 "$dir/$app.log" >&2; exit 1; }
     done
     curl -fsS "$(cat "$dir/one.url")/keep/before-the-update"; echo
+    curl -fsS "$(cat "$dir/compose.url")" > "$dir/compose.data"; test -s "$dir/compose.data"
     old=$(on_shared); echo "$old"
     [[ $(wc -l <<< "$old") -ge 4 ]] || { echo 'FAIL: the apps are not on the shared network before the update' >&2; exit 1; }
     ;;
@@ -60,10 +61,13 @@ verify)
     for app in one two static compose; do opens "$(cat "$dir/$app.url")"; done
     echo 'PASS: every app opens after its move'
     [[ "$(curl -fsS "$(cat "$dir/one.url")")" == before-the-update ]] || { echo 'FAIL: the app lost its data' >&2; exit 1; }
-    echo 'PASS: the moved app has its data'
+    compose_data() { [[ "$(curl -fsS "$(cat "$dir/compose.url")")" == "$(cat "$dir/compose.data")" ]] || { echo "FAIL: $1, the Compose app lost its data" >&2; exit 1; }; }
+    compose_data 'after the move'
+    echo 'PASS: the moved apps have their data'
     (cd "$dir/compose" && "$cli" deploy --non-interactive </dev/null >"$dir/compose.log" 2>&1) || { tail -n 30 "$dir/compose.log" >&2; exit 1; }
     opens "$(cat "$dir/compose.url")"
-    echo 'PASS: a Compose app deploys and opens on its own network'
+    compose_data 'after a deploy'
+    echo 'PASS: a Compose app deploys and opens on its own network, with its data'
     echo "$(app_id 'CI Move One') $(app_id 'CI Move Two')" > "$dir/ids"
     ;;
 remove)

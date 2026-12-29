@@ -5,6 +5,8 @@ namespace Automaton.Runner.Console.Services;
 
 internal static class RunnerRuntimeMetadataPolicy
 {
+    public static bool KeepsData(ApplicationComposeSpec? compose) => compose?.Services.Any(service => service.Mounts.Count > 0) == true;
+
     public static bool HasComposeContract(ApplicationContract contract) => contract.Compose is not null;
 
     public static bool HasComposeMetadata(RunnerRuntimeDeploymentMetadata? metadata)

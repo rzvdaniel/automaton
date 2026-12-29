@@ -111,23 +111,11 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         if (!RunnerRuntimeMetadataPolicy.IsOciCandidate(candidate) || candidate is null) return false;
         if (RunnerRuntimeMetadataPolicy.HasComposeMetadata(candidate) && string.IsNullOrWhiteSpace(candidate.ContainerId))
         {
-            if (candidate.ComposeCandidateId is not Guid composeCandidateId)
+            if (candidate.ComposeCandidateId is null)
                 throw new InvalidOperationException("Compose candidate recovery requires the typed project runtime and candidate identity.");
-            var contract = RunnerRuntimeMetadataPolicy.CreateApplicationContract(candidate);
-            var resumed = await containers.InspectComposeProjectAsync(
-                appId, targetId, composeCandidateId, contract, cancellationToken);
-            if (resumed is null)
-            {
-                var missing = new DockerContainerIdentity(string.Empty, false, false, new Dictionary<string, string>());
-                await DiscardInvalidCandidateAsync(metadata, candidate, missing, appId, targetId, cancellationToken);
-                return false;
-            }
-            candidate.ContainerId = resumed.Id;
-            candidate.ContainerName = resumed.Name;
-            candidate.ResolvedRuntimeImage = resumed.Image.ResolvedReference;
-            candidate.EffectivePort = resumed.HostPort;
-            candidate.EffectiveHost = NetworkHost(resumed.HostAddress);
-            await metadataStore.WriteAsync(metadata, cancellationToken);
+            var missing = new DockerContainerIdentity(string.Empty, false, false, new Dictionary<string, string>());
+            await DiscardInvalidCandidateAsync(metadata, candidate, missing, appId, targetId, cancellationToken);
+            return false;
         }
         var identity = await InspectAsync(appId, targetId, candidate.ContainerId ?? candidate.ContainerName!, cancellationToken);
         if (await PromoteReconciledCandidateAsync(metadata, candidate, identity, appId, targetId, currentIsOci, cancellationToken))
@@ -228,7 +216,8 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
     {
         if (!currentIsOci || string.IsNullOrWhiteSpace(metadata.ContainerId)) return;
         var identity = await InspectAsync(appId, targetId, metadata.ContainerId, cancellationToken);
-        if (identity.Exists && identity.Running && RunnerRuntimeMetadataPolicy.HasExpectedIdentity(identity, appId, targetId))
+        var replacementInterrupted = metadata is { ComposeCandidateId: not null, State: RuntimeReadinessState.Starting };
+        if (identity.Exists && identity.Running && !replacementInterrupted && RunnerRuntimeMetadataPolicy.HasExpectedIdentity(identity, appId, targetId))
         {
             if (identity.HostPort is > 0) { metadata.EffectivePort = identity.HostPort; metadata.EffectiveHost = NetworkHost(identity.HostAddress); }
             MarkReadyAfterInterruptedStart(metadata);
@@ -238,7 +227,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
             if (metadata.ComposeCandidateId is null) await EnableAutoRestartAsync(appId, targetId, identity.Id);
             return;
         }
-        if (identity.Exists && metadata.ComposeCandidateId is null)
+        if (identity.Exists)
         {
             if (!RunnerRuntimeMetadataPolicy.HasExpectedIdentity(identity, appId, targetId))
             {
@@ -291,7 +280,13 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
             logger.LogInformation("Starting stopped container {ContainerId} of {AppId}/{TargetId}.", identity.Id, appId, targetId);
             int? port;
             string? host = null;
-            if (containers is IScopedApplicationContainerRuntime scoped)
+            if (metadata.ComposeCandidateId is Guid project)
+            {
+                var started = await containers.StartComposeProjectAsync(
+                    appId, targetId, project, RunnerRuntimeMetadataPolicy.CreateApplicationContract(metadata), cancellationToken);
+                (port, host) = (started.HostPort, NetworkHost(started.HostAddress));
+            }
+            else if (containers is IScopedApplicationContainerRuntime scoped)
             {
                 var started = await scoped.StartApplicationAsync(new(appId, targetId), identity.Id, cancellationToken);
                 port = started.HostPort;
@@ -308,8 +303,8 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
             metadata.EffectiveHost = host;
             MarkReadyAfterInterruptedStart(metadata);
             await metadataStore.WriteAsync(metadata, cancellationToken);
-            Register(appId, targetId, identity.Id, metadata.ContainerName, port, host: host);
-            await EnableAutoRestartAsync(appId, targetId, identity.Id);
+            Register(appId, targetId, identity.Id, metadata.ContainerName, port, metadata.ComposeCandidateId, host);
+            if (metadata.ComposeCandidateId is null) await EnableAutoRestartAsync(appId, targetId, identity.Id);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
@@ -514,7 +509,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
 
     /// <summary>
     /// Replaces the running container with a new one from a copy of the deployed files, using the normal
-    /// start, readiness and promotion path; the old container keeps serving until the new one is ready (except for `runtime.update: stop-first`, which stops it first).
+    /// start, readiness and promotion path; the old container keeps serving until the new one is ready (except for `runtime.update: stop-first` and Compose apps with volumes, which stop it first).
     /// The copy gets a fresh candidate identity because brokered hosts name (and reuse) containers by it.
     /// Compose runtimes receive no app secrets, so they are left alone unless <paramref name="replaceCompose"/> (changed data grants).
     /// </summary>
@@ -567,8 +562,6 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
     {
         var contract = RunnerRuntimeMetadataPolicy.CreateApplicationContract(metadata);
         if (contract.Compose is null || metadata.ComposeCandidateId is not Guid project) return contract;
-        if (move && contract.Compose.Services.Any(service => service.Mounts.Count > 0))
-            throw new InvalidOperationException("it keeps data in volumes, which the old and the new copy would both write to. Deploy the app to move it.");
         try
         {
             var running = await containers.InspectComposeProjectAsync(appId, targetId, project, contract, cancellationToken);
@@ -781,7 +774,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         CancellationToken cancellationToken)
     {
         DockerApplicationContainer? started = null;
-        var previousStopped = false;
+        var previousStopped = ReplacesComposeWithData(attempt, previous);
         try
         {
             started = await CreateCandidateContainerAsync(attempt, cancellationToken);
@@ -802,6 +795,8 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
             var warning = await PromoteAsync(attempt.AppId, attempt.TargetId, previous, attempt.Candidate, cancellationToken);
             if (!RunnerRuntimeMetadataPolicy.HasComposeContract(attempt.Contract))
                 await EnableAutoRestartAsync(attempt.AppId, attempt.TargetId, started.Id);
+            if (previousStopped && RunnerRuntimeMetadataPolicy.HasComposeContract(attempt.Contract))
+                warning = $"The app was away for a moment: it keeps data in volumes, so the old version stopped before the new one started. {warning}".TrimEnd();
             return new RuntimeApplyResult { PromotionIrreversible = true, Warning = warning };
         }
         catch (Exception deploymentError)
@@ -817,6 +812,10 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         }
     }
 
+    private static bool ReplacesComposeWithData(RuntimeApplyAttempt attempt, RunnerRuntimeDeploymentMetadata? previous)
+        => previous is { ComposeCandidateId: not null } && !string.IsNullOrWhiteSpace(previous.ContainerId)
+            && RunnerRuntimeMetadataPolicy.KeepsData(attempt.Contract.Compose);
+
     private static bool StopsPreviousFirst(RuntimeApplyAttempt attempt, RunnerRuntimeDeploymentMetadata? previous)
         => attempt.Contract.Runtime.Update == RuntimeUpdateModes.StopFirst
             && attempt.ScopedRuntime is not null
@@ -828,6 +827,14 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
     {
         try
         {
+            if (previous.ComposeCandidateId is Guid project)
+            {
+                var restarted = await containers.StartComposeProjectAsync(attempt.AppId, attempt.TargetId, project,
+                    RunnerRuntimeMetadataPolicy.CreateApplicationContract(previous), CancellationToken.None);
+                (previous.EffectivePort, previous.EffectiveHost) = (restarted.HostPort, NetworkHost(restarted.HostAddress));
+                Register(attempt.AppId, attempt.TargetId, previous.ContainerId!, previous.ContainerName, restarted.HostPort, project, previous.EffectiveHost);
+                return string.Empty;
+            }
             var endpoint = await attempt.ScopedRuntime!.StartApplicationAsync(
                 new(attempt.AppId, attempt.TargetId), previous.ContainerId!, CancellationToken.None);
             // Docker assigns a new host port when a container starts again.
@@ -932,8 +939,15 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         if (previousStopped)
         {
             // After the candidate is gone, so a candidate that is still running cannot hold the lock.
-            var note = await RestartStoppedPreviousAsync(attempt, previous!);
-            if (note.Length > 0) output = output.Length > 0 ? $"{output}{Environment.NewLine}{note}" : note;
+            var note = cleaned || previous!.ComposeCandidateId is null
+                ? await RestartStoppedPreviousAsync(attempt, previous!)
+                : "The previous version was not started again: the failed one could not be removed, and both would write to the same data. Restart the Runner to try again.";
+            if (note.Length > 0)
+            {
+                logger.LogWarning("{AppId}/{TargetId}: {Note}", attempt.AppId, attempt.TargetId, note);
+                registry.MarkFailed(attempt.AppId, attempt.TargetId, note);
+                output = output.Length > 0 ? $"{output}{Environment.NewLine}{note}" : note;
+            }
         }
         try
         {

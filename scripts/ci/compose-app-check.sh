@@ -105,7 +105,7 @@ docker exec "$runner_name" touch /app/config/app-networks-off
 
 mkdir "$work/app" "$work/store" "$work/src"
 printf '%s\n' 'services:' '  web:' '    image: nginxinc/nginx-unprivileged:alpine' '    ports:' '      - "8080"' '  helper:' '    image: busybox:stable' '    command: ["sleep", "3600"]' > "$work/src/app.yaml"
-printf '%s\n' 'services:' '  store:' '    image: busybox:stable' '    command: ["sh", "-c", "echo ok > /data/index.html && exec httpd -f -p 8080 -h /data"]' '    ports:' '      - "8080"' '    volumes:' '      - data:/data' 'volumes:' '  data:' > "$work/src/store.yaml"
+printf '%s\n' 'services:' '  store:' '    image: busybox:stable' '    command: ["sh", "-c", "test -s /data/index.html || cat /proc/sys/kernel/random/uuid > /data/index.html; exec httpd -f -p 8080 -h /data"]' '    ports:' '      - "8080"' '    volumes:' '      - data:/data' 'volumes:' '  data:' > "$work/src/store.yaml"
 for name in app store; do
     "$cli" import-compose "$work/src/$name.yaml" --out "$work/$name" --name "CI Compose $name" </dev/null >/dev/null
     (cd "$work/$name" && "$cli" create </dev/null >/dev/null)
@@ -117,6 +117,31 @@ step 'Deploy'
 opens Deploy
 before="$(images)"; id="$(app_id 'CI Compose app')"; store_id="$(app_id 'CI Compose store')"
 [[ -n "$id" && -n "$store_id" ]] || fail 'the apps are not listed'
+
+step 'Deploy over data'
+store() { docker ps -q --no-trunc --filter label=com.docker.compose.service=store; }
+kept() { local c pid; c=$(store); [[ "$(wc -w <<<"$c")" == 1 ]] || return 0; pid=$(docker inspect -f '{{.State.Pid}}' "$c"); sudo nsenter -t "$pid" -n curl -s -m 5 http://127.0.0.1:8080/ || true; }
+keeps() { for _ in $(seq 1 24); do [[ "$(kept)" == "$data" ]] && return 0; sleep 5; done; fail "$1: the data app does not answer with its data, or runs more than once"; }
+order() { docker events --since "$1" --until "$(date +%s)" --filter type=container --filter label=com.docker.compose.service=store --filter event=start --filter event=die --format '{{.Action}} {{.Actor.ID}}'; }
+data=""; for _ in $(seq 1 24); do data="$(kept)"; [[ -n "$data" ]] && break; sleep 5; done
+[[ -n "$data" ]] || fail 'Deploy over data: the data app does not answer'
+first="$(store)"; since="$(date +%s)"
+(cd "$work/store" && timeout 240 "$cli" deploy --non-interactive </dev/null >"$work/store.log" 2>&1) || { tail -n 20 "$work/store.log" >&2; fail 'Deploy over data: the second deploy'; }
+second="$(store)"; keeps 'Deploy over data'; events="$(order "$since")"; echo "$events"
+[[ "$first" != "$second" && "$(head -n 2 <<<"$events")" == "die $first"$'\n'"start $second" ]] || fail 'Deploy over data: the old copy did not stop before the new one started'
+grep -q 'away for a moment' "$work/store.log" || fail 'Deploy over data: the output does not say that the app was away'
+
+step 'A broken version over data'
+cp "$work/store/compose.yaml" "$work/store.good"
+sed -i 's/exec httpd/exec no-such-server/' "$work/store/compose.yaml"
+cmp -s "$work/store/compose.yaml" "$work/store.good" && fail 'A broken version: the Compose file did not change'
+! (cd "$work/store" && timeout 240 "$cli" deploy --non-interactive </dev/null >"$work/store.log" 2>&1) || fail 'A broken version: the deploy succeeded'
+[[ "$(store)" == "$second" ]] || { tail -n 20 "$work/store.log" >&2; fail 'A broken version: the old copy does not run again'; }
+keeps 'A broken version'; mv "$work/store.good" "$work/store/compose.yaml"
+
+step 'Stopped containers start with the Runner'
+docker stop "$runner_name" "$second" >/dev/null; docker start "$runner_name" >/dev/null
+keeps 'Stopped containers'; [[ "$(store)" == "$second" ]] || fail 'Stopped containers: another copy runs'
 
 step 'Pause'
 "$cli" apps pause "$id" </dev/null >/dev/null || fail 'Pause: the server refused it'
@@ -148,5 +173,8 @@ for _ in $(seq 1 60); do [[ -z "$(docker port "$(web)" 2>/dev/null)" ]] && docke
 networks="$(docker inspect -f '{{range $n, $_ := .NetworkSettings.Networks}}{{$n}} {{end}}' "$(web)")"
 [[ "$networks" =~ ^automaton-[0-9a-f]+_default\ automaton-workload-[0-9a-f]+\ $ && -z "$(docker port "$(web)")" ]] || fail "Move: the app is on '$networks' or publishes a port"
 opens Move; pinned Move
+for _ in $(seq 1 36); do [[ -n "$(store)" && -z "$(docker port "$(store)" 2>/dev/null)" ]] && break; sleep 5; done
+[[ -z "$(docker port "$(store)")" && "$(store)" != "$second" ]] || fail 'Move: the data app did not move'
+keeps Move
 same_images Move
-echo "PASS: the Compose app deployed, paused, resumed, restarted and moved in $((SECONDS - started)) seconds"
+echo "PASS: the Compose app deployed, kept its data, paused, resumed, restarted and moved in $((SECONDS - started)) seconds"

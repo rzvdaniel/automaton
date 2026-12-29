@@ -7,7 +7,7 @@ public static class HostContainerRuntimeValidation
     public static bool IsRuntimeOperation(string operation) => operation is
         HostContainerOperationKinds.CreateApplicationContainer
         or HostContainerOperationKinds.ApplyComposeProject or HostContainerOperationKinds.InspectComposeProject
-        or HostContainerOperationKinds.RemoveComposeProject
+        or HostContainerOperationKinds.StartComposeProject or HostContainerOperationKinds.RemoveComposeProject
         or HostContainerOperationKinds.StartContainer or HostContainerOperationKinds.StopContainer
         or HostContainerOperationKinds.EnableAutoRestart
         or HostContainerOperationKinds.InspectContainer or HostContainerOperationKinds.GetContainerLogs
@@ -33,7 +33,7 @@ public static class HostContainerRuntimeValidation
         {
             HostContainerOperationKinds.CreateApplicationContainer => ValidateCreateRequest(request),
             HostContainerOperationKinds.ApplyComposeProject => ValidateComposeRequest(request),
-            HostContainerOperationKinds.InspectComposeProject => ValidateInspectComposeRequest(request),
+            HostContainerOperationKinds.InspectComposeProject or HostContainerOperationKinds.StartComposeProject => ValidateInspectComposeRequest(request),
             HostContainerOperationKinds.RemoveComposeProject => ValidateRemoveComposeRequest(request),
             _ => ValidateExistingContainerRequest(request)
         };
@@ -63,7 +63,7 @@ public static class HostContainerRuntimeValidation
         if (request.CandidateId == Guid.Empty || request.Compose is null || request.ContainerId is not null
             || request.RequestedImage is not null || request.Command is not null || request.Storage is not null
             || request.User is not null || request.ContainerPort != 0 || request.Environment!.Count != 0)
-            return "InspectComposeProject requires a normalized Compose model and candidate identity only.";
+            return "The Compose project operation requires a normalized Compose model and candidate identity only.";
         var errors = ApplicationContractValidator.ValidateForDeployment(new ApplicationContract { Compose = request.Compose });
         return errors.Count == 0 ? null : string.Join("; ", errors);
     }
