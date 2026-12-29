@@ -70,7 +70,7 @@ public sealed class MachineStaticServingContainerTests
 
             var endpoint = await container.EnsureAsync(new HostContainerScope(Guid.Empty, Guid.Empty, Guid.NewGuid(), Guid.NewGuid(), MachineRunnerId: runnerId), CancellationToken.None);
 
-            Assert.That(endpoint?.Address, Is.EqualTo(HostContainerRuntimeEndpoint.NetworkAlias(name)));
+            Assert.That(endpoint?.Address, Is.EqualTo($"{HostContainerRuntimeEndpoint.NetworkAlias(name)}.{MachineStaticServingContainer.NetworkName()}"));
             Assert.That(calls.Any(call => call is ["docker", "network", "connect", var network, _] && network == MachineStaticServingContainer.NetworkName()));
         }
         finally { AppNetworkService.InContainer = previousProbe; }
@@ -107,7 +107,7 @@ public sealed class MachineStaticServingContainerTests
             var endpoint = await container.EnsureAsync(scope, CancellationToken.None);
 
             Assert.That(containers, Is.EqualTo(new Dictionary<string, bool> { [name] = answers }), "one container is left, under its own name");
-            Assert.That(endpoint?.Address, Is.EqualTo(answers ? HostContainerRuntimeEndpoint.NetworkAlias(name) : "172.22.0.1"));
+            Assert.That(endpoint?.Address, Is.EqualTo(answers ? $"{HostContainerRuntimeEndpoint.NetworkAlias(name)}.{MachineStaticServingContainer.NetworkName()}" : "172.22.0.1"));
             Assert.That(docker.Changes, Is.EqualTo(changes));
             Assert.That(docker.PullCount, Is.EqualTo(1));
             docker.Pulls = true;

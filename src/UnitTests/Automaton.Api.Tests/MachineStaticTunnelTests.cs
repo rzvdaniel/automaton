@@ -65,6 +65,14 @@ public sealed class MachineStaticTunnelTests
     }
 
     [Test]
+    public async Task ForwardAsync_UsesStaticSiteDestinationOnItsOwnDomain()
+    {
+        await using var fixture = await StaticSiteFixture.CreateAsync();
+        Assert.That((await fixture.ForwardAsync("www.example.org")).Status, Is.EqualTo(StatusCodes.Status200OK));
+        Assert.That(fixture.LastRequest?.StaticSite, Is.True);
+    }
+
+    [Test]
     public async Task ForwardAsync_AnswersThePausedPageWithoutReachingTheRunner()
     {
         await using var fixture = await StaticSiteFixture.CreateAsync();
@@ -157,6 +165,8 @@ public sealed class MachineStaticTunnelTests
             var identity = new ApiInstanceIdentityService();
             var appId = Guid.NewGuid();
             var targetId = await AddPublishedSiteAsync(db, appId, identity, contract ?? StaticContract());
+            db.AppCustomDomains.Add(new AppCustomDomain { Id = Guid.NewGuid(), WebAppId = appId, Host = "www.example.org", VerifiedAt = DateTime.UtcNow });
+            await db.SaveChangesAsync();
             return new StaticSiteFixture(db, CreateRuntimeService(db, identity), appId, targetId);
         }
 
@@ -169,10 +179,10 @@ public sealed class MachineStaticTunnelTests
             }
         };
 
-        public Task<Outcome> ForwardAsync()
+        public Task<Outcome> ForwardAsync(string host = PublicHost)
         {
             var request = new DefaultHttpContext().Request;
-            request.Host = new HostString(PublicHost);
+            request.Host = new HostString(host);
             return ResolveAsync(request);
         }
 

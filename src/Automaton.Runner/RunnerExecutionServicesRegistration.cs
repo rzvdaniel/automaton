@@ -9,7 +9,8 @@ internal static class RunnerExecutionServicesRegistration
     {
         services.AddSingleton<InfrastructureCommandService>();
         services.AddSingleton<HostContainerExecutionService>();
-        services.AddSingleton<MachineStaticSitePublisher>();
+        services.AddSingleton(provider => ActivatorUtilities.CreateInstance<MachineStaticSitePublisher>(provider,
+            (Func<IAppRouteSwitch?>)provider.GetService<AppGatewayService>));
         services.AddSingleton<MachineApplicationStorageCleanup>();
         services.AddSingleton<RunnerSelfUpgradeService>(provider => {
             var configuration = provider.GetRequiredService<ConfigurationService>();

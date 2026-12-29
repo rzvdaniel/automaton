@@ -15,6 +15,10 @@ public sealed class RunnerRuntimeGatewayServiceTests(bool byRouteFile)
 {
     private Action syncRoutes = () => { };
     private GatewayRouteLoader? routes;
+    private GatewaySites? sites;
+
+    [TearDown]
+    public void ForgetSites() => sites = null;
 
     private HttpClient NewClient(HttpMessageHandler? handler = null)
     {
@@ -179,6 +183,37 @@ public sealed class RunnerRuntimeGatewayServiceTests(bool byRouteFile)
             Assert.ThrowsAsync<WebSocketException>(() => socket.ConnectAsync(new Uri(gateway.GetRoot(app + path).ToString().Replace("http:", "ws:")), default));
             Assert.That(socket.HttpStatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
         }
+    }
+
+    [Test, NonParallelizable]
+    public async Task AStaticSiteIsAskedInsideItsReleaseOnly()
+    {
+        if (!byRouteFile) Assert.Ignore("The Runner's own list is covered by the publisher's tests.");
+        var (site, release) = (Guid.NewGuid(), Guid.NewGuid());
+        sites = new GatewaySites("sites.net", 8080, [new GatewaySite(site, release)]);
+        var handler = new CapturingHandler();
+        await using var gateway = await StartGatewayAsync(Guid.NewGuid(), Guid.NewGuid(), handler, fallback: new GatewayFallback("172.30.0.9", 8080));
+        using var client = NewClient();
+        async Task<(HttpStatusCode, string?)> Ask(string path)
+        {
+            handler.Reset();
+            using var response = await client.GetAsync(gateway.GetRoot(path));
+            return (response.StatusCode, handler.Request?.RequestUri?.ToString());
+        }
+        Assert.That(await Ask($"/sites/{site:D}/a/b.css?v=1"), Is.EqualTo((HttpStatusCode.OK, $"http://sites.net:8080/{site:D}/{release:D}/a/b.css?v=1")));
+        Assert.That(handler.Request!.Headers.Contains(RunnerGatewayAccess.SecretHeader), Is.False);
+        foreach (var root in new[] { "", "/" }) Assert.That((await Ask($"/sites/{site:D}{root}")).Item2, Is.EqualTo($"http://sites.net:8080/{site:D}/{release:D}/"));
+        foreach (var path in new[] { "/%252E%252E/x", "/..%5C..%5Cx", "/a/..%2F..%2Fx" }) Assert.That(await Ask($"/sites/{site:D}{path}"), Is.EqualTo((HttpStatusCode.BadRequest, (string?)null)), path);
+        Assert.That(await Ask("/sites/x/"), Is.EqualTo((HttpStatusCode.NotFound, (string?)null)));
+        var other = $"/sites/{Guid.NewGuid():D}/x";
+        Assert.That(await Ask(other), Is.EqualTo((HttpStatusCode.OK, $"http://172.30.0.9:8080{other}")), "the Runner may know it");
+
+        handler.ResponseFactory = request => request.RequestUri!.Host == "sites.net" ? throw new HttpRequestException("gone") : Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        Assert.That(await Ask($"/sites/{site:D}/x"), Is.EqualTo((HttpStatusCode.OK, $"http://172.30.0.9:8080/sites/{site:D}/x")), "the Runner starts the server again");
+        client.DefaultRequestHeaders.Add(RunnerRuntimeGatewayProxy.ForwardedHeader, "1");
+        Assert.That((await Ask($"/sites/{site:D}/x")).Item1, Is.EqualTo(HttpStatusCode.BadGateway), "sent on only once");
+        client.DefaultRequestHeaders.Remove(RunnerGatewayAccess.SecretHeader);
+        Assert.That(await Ask($"/sites/{site:D}/x"), Is.EqualTo((HttpStatusCode.Forbidden, (string?)null)));
     }
 
     [Test, NonParallelizable]
@@ -468,7 +503,8 @@ public sealed class RunnerRuntimeGatewayServiceTests(bool byRouteFile)
         {
             if (previousSecret is null) Environment.SetEnvironmentVariable(RunnerGatewayAccess.SecretEnvironmentVariable, "gateway-secret-of-the-harness");
             var file = Path.Combine(folder.FullName, "routes.json");
-            var writer = new GatewayRouteWriter(file, registry, (_, _) => false, NullLogger.Instance);
+            var writer = new GatewayRouteWriter(file, registry, (_, _) => false, NullLogger.Instance,
+                () => sites is null ? null : new(sites.Published.ToDictionary(site => site.AppId, site => site.ReleaseId), new(sites.Host, sites.Port)));
             Assert.That(writer.Sync(fallback), Is.Not.Null);
             syncRoutes = () => { writer.Sync(fallback); routes!.Load(); };
             registry = new RunnerRuntimeRegistry();
@@ -532,7 +568,7 @@ public sealed class RunnerRuntimeGatewayServiceTests(bool byRouteFile)
         public HttpRequestMessage? Request { get; private set; }
         public void Reset() => Request = null;
         public string? Body { get; private set; }
-        public Func<HttpRequestMessage, Task<HttpResponseMessage>> ResponseFactory { get; init; }
+        public Func<HttpRequestMessage, Task<HttpResponseMessage>> ResponseFactory { get; set; }
             = _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent("runtime response")

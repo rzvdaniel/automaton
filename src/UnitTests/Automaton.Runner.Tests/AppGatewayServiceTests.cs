@@ -26,6 +26,7 @@ public sealed class AppGatewayServiceTests
     private string image = "sha256:runner";
     private TimeSpan drainTime = TimeSpan.FromMinutes(10);
     private bool serverHears;
+    private PublishedStaticSites? sites;
 
     [SetUp]
     public void SetUp()
@@ -46,6 +47,7 @@ public sealed class AppGatewayServiceTests
         docker = new FakeDocker(file);
         reported = [];
         on = serverHears = true;
+        sites = null;
         (image, drainTime) = ("sha256:runner", TimeSpan.FromMinutes(10));
         RunnerLogRoute.Clear();
         service = Service();
@@ -68,7 +70,7 @@ public sealed class AppGatewayServiceTests
         AppGatewayService created = null!;
         created = new AppGatewayService(
             Container(),
-            new GatewayRouteWriter(file, registry, (_, _) => pending, NullLogger.Instance),
+            new GatewayRouteWriter(file, registry, (_, _) => pending, NullLogger.Instance, () => sites),
             new AppNetworkService((arguments, _, token) => docker.Execute(arguments, default, token)),
             _ => { reported.Add(created.CurrentUrl); return Task.FromResult(serverHears); },
             NullLogger.Instance, () => on)
@@ -93,6 +95,22 @@ public sealed class AppGatewayServiceTests
         await service.RunOnceAsync(check: false, default);
         Assert.That(reported, Has.Count.EqualTo(1));
         Assert.That(docker.Calls.Count(call => call.StartsWith("docker network connect", StringComparison.Ordinal)), Is.EqualTo(1));
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task TheGatewayJoinsTheStaticServersNetworkBeforeItsSitesAreInTheFile(bool joins)
+    {
+        sites = new(new Dictionary<Guid, Guid> { [App] = Target }, new("sites.net", 8080));
+        docker.ConnectWorks = joins;
+        registry.Register(App, Target, 8080, "app");
+        await service.RunOnceAsync(check: true, default);
+        await service.RunOnceAsync(check: false, default);
+        var file = GatewayRouteFile.Parse(File.ReadAllText(this.file));
+        Assert.That(file.Sites?.Published, joins ? Has.Count.EqualTo(1) : Is.Null);
+        var connect = $"docker network connect {MachineStaticServingContainer.NetworkName()} {docker.Main.Id}";
+        Assert.That(docker.Calls.Count(call => call == connect), joins ? Is.EqualTo(1) : Is.GreaterThan(0));
+        Assert.That(reported, Is.EqualTo(new[] { docker.Url }));
     }
 
     [Test]
@@ -430,6 +448,7 @@ public sealed class AppGatewayServiceTests
         public List<string> Calls { get; } = [];
         public bool NetworksExist { get; set; } = true;
         public bool NewOnesAnswer { get; set; } = true;
+        public bool ConnectWorks { get; set; } = true;
         public string InstallationLabel { get; set; } = Installation;
         public FakeGateway Main => Gateways.Single(gateway => gateway.Name == AppGatewayContainer.Name);
         public string Url => Main.Url;
@@ -459,6 +478,7 @@ public sealed class AppGatewayServiceTests
             if (call.StartsWith("docker start", StringComparison.Ordinal)) return Task.FromResult(Failure("it does not start"));
             if (call.StartsWith("docker rename", StringComparison.Ordinal)) Gateways.Single(gateway => gateway.Id == arguments[2]).Name = arguments[3];
             if (call.StartsWith("docker rm", StringComparison.Ordinal)) { Gateways.Remove(found!); found!.Dispose(); }
+            if (call.StartsWith("docker network connect", StringComparison.Ordinal) && !ConnectWorks) return Task.FromResult(Failure("no such network"));
             if (call.StartsWith("docker network inspect", StringComparison.Ordinal))
                 return Task.FromResult(NetworksExist ? Success(System.Text.Json.JsonSerializer.Serialize(AppNetworkService.Labels(App, Target))) : Failure("No such network"));
             return Task.FromResult(Success(string.Empty));

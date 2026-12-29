@@ -6,7 +6,9 @@ using System.Text.Json;
 namespace Automaton.Api.Services;
 
 /// <summary>A Runner gateway the proxy can reach directly (#1181), with the secret the proxy adds to each request.</summary>
-public sealed record RunnerGateway(Uri Url, string Secret);
+public sealed record RunnerGateway(Uri Url, string Secret, bool ServesSites = false);
+
+internal enum GatewayAnswer { None, Apps, AppsAndSites }
 
 /// <summary>
 /// The Runners whose runtime gateway answered the server's probe. Only these get direct proxy routes; every other
@@ -16,13 +18,14 @@ public sealed record RunnerGateway(Uri Url, string Secret);
 public sealed class RunnerGatewayRegistry
 {
     public const string SecretHeader = "X-Automaton-Gateway-Secret";
+    public const string ServesSitesHeader = "X-Automaton-Gateway-Sites";
 
     private readonly ConcurrentDictionary<Guid, RunnerGateway> gateways = new();
-    private readonly Func<RunnerGateway, CancellationToken, Task<bool>> probe;
+    private readonly Func<RunnerGateway, CancellationToken, Task<GatewayAnswer>> probe;
 
     public RunnerGatewayRegistry() : this(ProbeAsync) { }
 
-    internal RunnerGatewayRegistry(Func<RunnerGateway, CancellationToken, Task<bool>> probe) => this.probe = probe;
+    internal RunnerGatewayRegistry(Func<RunnerGateway, CancellationToken, Task<GatewayAnswer>> probe) => this.probe = probe;
 
     private bool restored;
 
@@ -39,8 +42,8 @@ public sealed class RunnerGatewayRegistry
 
         await Task.WhenAll((stored ?? []).Where(pair => existingRunnerIds.Contains(pair.Key)).Select(async pair =>
         {
-            if (TryParse(pair.Value.Url, pair.Value.Secret, out var gateway) && await probe(gateway!, cancellationToken))
-                gateways.TryAdd(pair.Key, gateway!);
+            if (TryParse(pair.Value.Url, pair.Value.Secret, out var saved) && await CheckAsync(saved!, cancellationToken) is { } gateway)
+                gateways.TryAdd(pair.Key, gateway);
         }));
     }
 
@@ -63,13 +66,20 @@ public sealed class RunnerGatewayRegistry
     /// <summary>Probes the reported gateway and remembers it. Returns true when the set of direct routes changed.</summary>
     public async Task<bool> ReportAsync(Guid runnerId, string? url, string? secret, CancellationToken cancellationToken)
     {
-        if (!TryParse(url, secret, out var gateway) || !await probe(gateway!, cancellationToken))
+        if (!TryParse(url, secret, out var parsed) || await CheckAsync(parsed!, cancellationToken) is not { } gateway)
             return gateways.TryRemove(runnerId, out _);
 
         var previous = gateways.TryGetValue(runnerId, out var existing) ? existing : null;
-        gateways[runnerId] = gateway!;
-        return previous is null || previous.Url != gateway!.Url || previous.Secret != gateway.Secret;
+        gateways[runnerId] = gateway;
+        return previous != gateway;
     }
+
+    private async Task<RunnerGateway?> CheckAsync(RunnerGateway gateway, CancellationToken cancellationToken)
+        => await probe(gateway, cancellationToken) switch
+        {
+            GatewayAnswer.None => null,
+            var answer => gateway with { ServesSites = answer == GatewayAnswer.AppsAndSites }
+        };
 
     /// <summary>Only a plain http address with a private IP literal and a port: the server never calls out to names or public hosts.</summary>
     internal static bool TryParse(string? url, string? secret, out RunnerGateway? gateway)
@@ -95,18 +105,19 @@ public sealed class RunnerGatewayRegistry
         Timeout = TimeSpan.FromSeconds(5)
     };
 
-    private static async Task<bool> ProbeAsync(RunnerGateway gateway, CancellationToken cancellationToken)
+    private static async Task<GatewayAnswer> ProbeAsync(RunnerGateway gateway, CancellationToken cancellationToken)
     {
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(gateway.Url, "/gateway-check"));
             request.Headers.Add(SecretHeader, gateway.Secret);
             using var response = await ProbeClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-            return response.StatusCode == HttpStatusCode.NoContent;
+            if (response.StatusCode != HttpStatusCode.NoContent) return GatewayAnswer.None;
+            return response.Headers.Contains(ServesSitesHeader) ? GatewayAnswer.AppsAndSites : GatewayAnswer.Apps;
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
         {
-            return false;
+            return GatewayAnswer.None;
         }
     }
 }

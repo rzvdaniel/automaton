@@ -123,7 +123,7 @@ public sealed class RuntimeTunnelService(
             return new ResolvedTunnelTarget(null, false, TunnelFailure.Text(StatusCodes.Status503ServiceUnavailable, "The assigned Runner is not connected."));
         }
 
-        return new ResolvedTunnelTarget(runner, UsesMachineStaticSite(target, runner, request.Host.Host), null);
+        return new ResolvedTunnelTarget(runner, UsesMachineStaticSite(target, runner), null);
     }
 
     private sealed record TargetLookup(AppDeploymentTarget? Target, bool IsHostedRunner, IReadOnlyList<string> VerifiedDomains);
@@ -197,17 +197,8 @@ public sealed class RuntimeTunnelService(
         => !string.IsNullOrWhiteSpace(runnerApiInstanceId) &&
             string.Equals(runnerApiInstanceId, currentApiInstanceId, StringComparison.Ordinal);
 
-    private bool UsesMachineStaticSite(AppDeploymentTarget target, Runner runner, string host)
+    private static bool UsesMachineStaticSite(AppDeploymentTarget target, Runner runner)
         => target.IsDefault
             && ApplicationContractSerialization.Deserialize(target.WebApp.ApplicationContractJson).IsStaticSite
-            && RunnerApplicationProfiles.Normalize(runner.ApplicationProfile) == RunnerApplicationProfiles.MachineManagement
-            && (string.Equals(host,
-                    PublishedAppHostNames.BuildPrivateAppHost(target.WebAppId, publishedAppsConfig.PublicBaseUrlHost),
-                    StringComparison.OrdinalIgnoreCase)
-                || (target.WebApp.IsPublished
-                    && target.WebApp.RuntimeVisibility == AppRuntimeVisibilities.Public
-                    && !string.IsNullOrWhiteSpace(target.WebApp.PublicUrl)
-                    && string.Equals(host,
-                        PublishedAppHostNames.BuildPublishedAppHost(target.WebApp.PublicUrl, publishedAppsConfig.PublicBaseUrlHost),
-                        StringComparison.OrdinalIgnoreCase)));
+            && RunnerApplicationProfiles.Normalize(runner.ApplicationProfile) == RunnerApplicationProfiles.MachineManagement;
 }

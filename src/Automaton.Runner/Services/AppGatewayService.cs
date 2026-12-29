@@ -24,6 +24,7 @@ internal sealed class AppGatewayService(
     private readonly HttpClient http = new(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(3) };
     private readonly SemaphoreSlim routes = new(1, 1);
     private readonly HashSet<(string Gateway, DeploymentRuntimeKey App)> joined = [];
+    private readonly HashSet<string> joinedSites = [];
     private volatile AppGatewayInstance[] serving = [];
     private AppGatewayInstance? draining;
     private DateTime drainingSince;
@@ -245,12 +246,13 @@ internal sealed class AppGatewayService(
         {
             setup ??= await container.SetupAsync(token);
             var wanted = writer.Current(setup?.Runner);
-            if (DateTime.UtcNow - joinedSince > JoinAgainAfter) { joined.Clear(); joinedSince = DateTime.UtcNow; }
+            if (DateTime.UtcNow - joinedSince > JoinAgainAfter) { joined.Clear(); joinedSites.Clear(); joinedSince = DateTime.UtcNow; }
             joined.RemoveWhere(entry => !wanted.Routes.Any(route => route.AppId == entry.App.AppId && route.TargetId == entry.App.DeploymentTargetId));
             var reachable = new List<GatewayRoute>();
             foreach (var route in wanted.Routes)
                 if (await JoinAsync(route, token)) reachable.Add(route);
-            return writer.Write(wanted with { Routes = reachable });
+            var sites = wanted.Sites is not null && await JoinSitesAsync(token) ? wanted.Sites : null;
+            return writer.Write(wanted with { Routes = reachable, Sites = sites });
         }
         finally { routes.Release(); }
     }
@@ -268,6 +270,21 @@ internal sealed class AppGatewayService(
                 return false;
             }
             joined.Add(key);
+        }
+        return true;
+    }
+
+    private async Task<bool> JoinSitesAsync(CancellationToken token)
+    {
+        foreach (var gateway in serving.Where(gateway => !joinedSites.Contains(gateway.Id)))
+        {
+            try { await appNetworks.JoinNamedAsync(MachineStaticServingContainer.NetworkName(), gateway.Id, token); }
+            catch (InvalidOperationException exception)
+            {
+                Report(exception);
+                return false;
+            }
+            joinedSites.Add(gateway.Id);
         }
         return true;
     }

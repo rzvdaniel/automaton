@@ -13,6 +13,7 @@ namespace Automaton.Runner.Console.Services;
 internal static class RunnerGatewayAccess
 {
     public const string SecretHeader = "X-Automaton-Gateway-Secret";
+    public const string ServesSitesHeader = "X-Automaton-Gateway-Sites";
     public const string SecretEnvironmentVariable = "AUTOMATON_GATEWAY_SECRET";
     public const string UrlEnvironmentVariable = "AUTOMATON_RUNTIME_GATEWAY_URL";
 

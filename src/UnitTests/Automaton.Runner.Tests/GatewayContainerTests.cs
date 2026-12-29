@@ -28,10 +28,20 @@ public sealed class GatewayContainerTests
         var runner = AppContext.BaseDirectory.Replace("/UnitTests/Automaton.Runner.Tests/", "/Automaton.Runner/", StringComparison.Ordinal);
         Assert.That(File.Exists(Path.Combine(runner, "automaton-runner.dll")), runner);
         var registry = new RunnerRuntimeRegistry();
-        var writer = new GatewayRouteWriter(Path.Combine(folder.FullName, "routes.json"), registry, (_, _) => false, NullLogger.Instance);
+        var (site, release) = (Guid.NewGuid(), Guid.NewGuid());
+        var releases = new Dictionary<Guid, Guid> { [site] = release };
+        var writer = new GatewayRouteWriter(Path.Combine(folder.FullName, "routes.json"), registry, (_, _) => false, NullLogger.Instance,
+            () => new(releases, new($"{name}-sites.{name}", 8080)));
         try
         {
             await Docker("network", "create", name);
+            await Docker("create", "--name", $"{name}-sites", "--network", name, "nginx:alpine");
+            var siteFolder = Directory.CreateDirectory(Path.Combine(folder.FullName, "sites", site.ToString("D"), release.ToString("D")));
+            await File.WriteAllTextAsync(Path.Combine(siteFolder.FullName, "index.html"), "a static site");
+            await File.WriteAllTextAsync(Path.Combine(folder.FullName, "default.conf"), MachineStaticSitePublisher.BuildNginxConfiguration(releases, 8080));
+            await Docker("cp", Path.Combine(folder.FullName, "sites"), $"{name}-sites:/sites");
+            await Docker("cp", Path.Combine(folder.FullName, "default.conf"), $"{name}-sites:/etc/nginx/conf.d/default.conf");
+            await Docker("start", $"{name}-sites");
             foreach (var version in new[] { "v1", "v2" })
                 await Docker("run", "-d", "--name", $"{name}-{version}", "--network", name, "-e", $"NAME={version}", "python:3-alpine", "python", "-c", RunnerRuntimeGatewayServiceTests.AppServer);
             registry.Register(app, target, 8080, $"{name}-v1");
@@ -49,6 +59,8 @@ public sealed class GatewayContainerTests
             using (var refused = await client.GetAsync(path)) Assert.That(refused.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
             client.DefaultRequestHeaders.Add(RunnerGatewayAccess.SecretHeader, Secret);
             Assert.That(await client.GetStringAsync(path), Is.EqualTo("v1"));
+            await UntilAsync(async () => await client.GetStringAsync($"/sites/{site:D}/") == "a static site", name);
+            using (var missing = await client.GetAsync($"/sites/{site:D}/missing")) Assert.That(missing.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
             using var socket = new ClientWebSocket();
             socket.Options.SetRequestHeader(RunnerGatewayAccess.SecretHeader, Secret);
             await socket.ConnectAsync(new Uri($"ws://{address}{path}live"), default);
@@ -63,7 +75,7 @@ public sealed class GatewayContainerTests
         }
         finally
         {
-            foreach (var container in new[] { name, $"{name}-v1", $"{name}-v2" }) await AppNetworkServiceTests.Docker("rm", "-f", container);
+            foreach (var container in new[] { name, $"{name}-v1", $"{name}-v2", $"{name}-sites" }) await AppNetworkServiceTests.Docker("rm", "-f", container);
             await AppNetworkServiceTests.Docker("network", "rm", name);
             folder.Delete(recursive: true);
         }

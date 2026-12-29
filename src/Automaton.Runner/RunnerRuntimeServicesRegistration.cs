@@ -15,7 +15,8 @@ internal static class RunnerRuntimeServicesRegistration
         var file = Path.Combine(provider.GetRequiredService<RunnerWorkspaceService>().RunnerRoot, "gateway", AppGatewayContainer.RouteFileName);
         return new AppGatewayService(
             new AppGatewayContainer(docker.ExecuteTypedDockerAsync),
-            new GatewayRouteWriter(file, provider.GetRequiredService<RunnerRuntimeRegistry>(), provider.GetRequiredService<RunnerRuntimeContainerManager>().IsRecoveryPending, logger),
+            new GatewayRouteWriter(file, provider.GetRequiredService<RunnerRuntimeRegistry>(), provider.GetRequiredService<RunnerRuntimeContainerManager>().IsRecoveryPending, logger,
+                provider.GetRequiredService<MachineStaticSitePublisher>().ReadPublished),
             new AppNetworkService(docker.ExecuteTypedDockerAsync, runnerContainer: AppNetworkService.SelfContainer),
             token => provider.GetRequiredService<HubService>().ReportRuntimeGatewayAsync(token), logger);
     }

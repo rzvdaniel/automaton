@@ -131,10 +131,13 @@ internal sealed class AppNetworkService(
         return name;
     }
 
-    public async Task JoinRunnerToAsync(string network, CancellationToken token)
+    public Task JoinRunnerToAsync(string network, CancellationToken token)
+        => runnerContainer is null ? Task.CompletedTask : JoinNamedAsync(network, runnerContainer, token);
+
+    public async Task JoinNamedAsync(string network, string container, CancellationToken token)
     {
-        if (runnerContainer is null) return;
-        var result = await executor(["docker", "network", "connect", network, runnerContainer], Timeout, token);
+        RequireContainerName(container);
+        var result = await executor(["docker", "network", "connect", network, container], Timeout, token);
         if (!result.Success && !result.Error.Contains("already exists", StringComparison.OrdinalIgnoreCase)) Require(result, "join the app network");
     }
 

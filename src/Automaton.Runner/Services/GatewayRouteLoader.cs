@@ -10,10 +10,15 @@ public sealed class GatewayRouteLoader(string path, RunnerRuntimeRegistry regist
     private string? lastProblem;
     private long version;
     private GatewayFallback? fallback;
+    private GatewaySites? sites;
 
     public long Version => Interlocked.Read(ref version);
 
     public GatewayFallback? Fallback => Volatile.Read(ref fallback);
+
+    public MachineStaticServerEndpoint? FindSite(Guid appId)
+        => Volatile.Read(ref sites) is { } server && server.Published.FirstOrDefault(site => site.AppId == appId) is { } site
+            ? MachineStaticSitePublisher.WithSitePath(new MachineStaticServerEndpoint(server.Host, server.Port), appId, site.ReleaseId) : null;
 
     public override Task StartAsync(CancellationToken cancellationToken)
     {
@@ -45,6 +50,7 @@ public sealed class GatewayRouteLoader(string path, RunnerRuntimeRegistry regist
                 return;
             }
             Volatile.Write(ref fallback, routes.Fallback);
+            Volatile.Write(ref sites, routes.Sites);
             registry.ReplaceAll(routes.Routes.Select(route => new RunnerRuntimeRegistration(route.AppId, route.TargetId, route.Port, route.Host)));
             if (routes.Logs is { } logs) RunnerLogRoute.Choose(logs.AppId, logs.TargetId);
             else RunnerLogRoute.Clear();
