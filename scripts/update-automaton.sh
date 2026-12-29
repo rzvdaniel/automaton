@@ -358,16 +358,26 @@ application_services=()
 for service in $new_release_services; do
     [[ " postgres rabbitmq traefik " == *" $service "* ]] || application_services+=("$service")
 done
-keep_oldest_studio() {
-    local containers extra
-    containers=$("${old_compose[@]}" ps -q studio)
-    [[ "$containers" == *$'\n'* ]] || return 0
+compose_project=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("name", "automaton-server"))' "$working/old-compose.json")
+point_studio() { python3 "$bundle/configure.py" --config-dir "$config_dir" --project "$compose_project" --point-service studio "$1" >/dev/null; }
+container_name() { docker inspect -f '{{.Name}}' "$1" | tr -d /; }
+traefik_reload_seconds=${AUTOMATON_TRAEFIK_RELOAD_SECONDS:-5}
+# An interrupted update can leave two Studio containers; the oldest running one stays.
+keep_one_studio() {
+    local all running keep extra
+    all=$("${old_compose[@]}" ps -aq studio)
+    [[ "$all" == *$'\n'* ]] || return 0
+    running=$("${old_compose[@]}" ps -q studio)
+    [[ -n "$running" ]] || return 0
     echo 'Removing the second Studio container of an interrupted update.'
-    mapfile -t extra < <(xargs docker inspect -f '{{.Created}} {{.Id}}' <<< "$containers" | sort | cut -d' ' -f2 | tail -n +2)
+    keep=$(xargs docker inspect -f '{{.Created}} {{.Id}}' <<< "$running" | sort | head -n 1 | cut -d' ' -f2)
+    point_studio "$(container_name "$keep")"
+    sleep "$traefik_reload_seconds"
+    mapfile -t extra < <(grep -vxF "$keep" <<< "$all")
     docker rm -f "${extra[@]}" >/dev/null
-    python3 "$bundle/configure.py" --config-dir "$config_dir" --point-service studio studio >/dev/null
+    point_studio studio
 }
-keep_oldest_studio
+keep_one_studio
 old_store_container=$("${old_compose[@]}" ps -q store 2>/dev/null || true)
 old_application_services=()
 for service in $old_release_services; do
@@ -537,30 +547,33 @@ rollback() {
 }
 # Starts the new Studio next to the old one and moves Traefik to it, so that Studio keeps answering (ADR 0004).
 roll_studio() {
-    local point=(python3 "$bundle/configure.py" --config-dir "$config_dir" --point-service studio) old old_name new address
-    old=$("${new_compose[@]}" ps -q studio)
-    old_name=$(docker inspect -f '{{.Name}}' "$old" | tr -d /)
-    "${point[@]}" "$old_name" >/dev/null || return 1
+    local old old_name new new_name address
+    old=$("${new_compose[@]}" ps -q studio) && old_name=$(container_name "$old") && point_studio "$old_name" || return 1
     sleep "$traefik_reload_seconds"
-    if "${new_compose[@]}" up -d --no-deps --no-recreate --scale studio=2 --wait --wait-timeout 120 studio; then
-        new=$("${new_compose[@]}" ps -q studio | grep -vxF "$old")
-        address=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$new" | cut -d' ' -f1)
-        if curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-all-errors "http://$address/" >/dev/null \
-            && "${point[@]}" "$(docker inspect -f '{{.Name}}' "$new" | tr -d /)" >/dev/null; then
-            sleep "$traefik_reload_seconds"
-            docker stop "$old" >/dev/null && docker rm "$old" >/dev/null && "${point[@]}" studio >/dev/null
-            return
-        fi
+    if "${new_compose[@]}" up -d --no-deps --no-recreate --scale studio=2 --wait --wait-timeout 120 studio \
+        && new=$("${new_compose[@]}" ps -q studio | grep -vxF "$old") && new_name=$(container_name "$new") \
+        && address=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$new" | cut -d' ' -f1) \
+        && curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-all-errors "http://$address/" >/dev/null \
+        && point_studio "$new_name"; then
+        sleep "$traefik_reload_seconds"
+        { docker stop "$old" && docker rm "$old"; } >/dev/null && point_studio studio \
+            || echo 'Warning: the old Studio container could not be removed; the next update removes it.' >&2
+        return 0
     fi
-    "${point[@]}" "$old_name" >/dev/null || true
+    point_studio "$old_name" || true
     sleep "$traefik_reload_seconds"
     new=$("${new_compose[@]}" ps -aq studio | grep -vxF "$old" || true)
     [[ -z "$new" ]] || docker rm -f "$new" >/dev/null
-    "${point[@]}" studio >/dev/null || true
+    point_studio studio || true
     return 1
 }
-traefik_reload_seconds=${AUTOMATON_TRAEFIK_RELOAD_SECONDS:-5}
-if [[ "$(python3 "$bundle/configure.py" --config-dir "$config_dir" --point-service studio studio)" != RESULT=skipped ]]; then
+# Two containers cannot share a fixed name or a published port, which an operator override can add.
+if python3 - "$working/new-compose.json" <<'PY'
+import json, sys
+studio = json.load(open(sys.argv[1]))['services']['studio']
+sys.exit(bool(studio.get('container_name') or studio.get('ports')))
+PY
+then
     studio_untouched=true
     mapfile -t application_services < <(printf '%s\n' "${application_services[@]}" | grep -vx studio)
 fi

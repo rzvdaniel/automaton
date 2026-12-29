@@ -152,7 +152,6 @@ def check_containers(host, services, volumes_ok):
     problem = 'Automaton is down: ' + '; '.join(parts)
     if not volumes_ok:
         return problem + '. Nothing was started because the data volumes are missing too.'
-    run(['python3', os.path.join(host.install_dir, 'configure.py'), '--config-dir', host.config_dir, '--point-service', 'studio', 'studio'], 30)
     code, _ = run(host.compose + ['up', '-d', '--wait', '--wait-timeout', '240'], 300)
     again = host.containers() or {}
     if code == 0 and all(again.get(s) == 'running' for s in services):
@@ -253,6 +252,7 @@ def check_once(host):
     if host.busy():
         print('An update, restore or backup is running; checks skipped.')
         return 0
+    run(['python3', os.path.join(host.install_dir, 'configure.py'), '--config-dir', host.config_dir, '--point-service', 'studio', 'studio'], 30)
     services = host.names('services', DEFAULT_SERVICES)
     volume_problem, volumes_ok = check_volumes(host, host.names('volumes', DEFAULT_VOLUMES))
     problems = {}

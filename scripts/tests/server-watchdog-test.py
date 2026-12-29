@@ -112,12 +112,11 @@ class WatchdogTests(unittest.TestCase):
         self.assertEqual(self.run_watchdog(), 0)
         self.assertEqual(len(self.texts()), 1)
 
-    def test_starting_containers_undoes_the_address_of_an_interrupted_update(self):
+    def test_undoes_the_address_of_an_interrupted_update(self):
         shutil.copy2(REPO / 'docker/install/configure.py', self.install / 'configure.py')
         (self.config / 'dynamic').mkdir()
         edge = self.config / 'dynamic/installation.yml'
         edge.write_text("servers: [{url: 'http://automaton-server-studio-2:80'}]\n")
-        self.set_containers([s for s in SERVICES if s != 'studio'])
         self.run_watchdog()
         self.assertEqual(edge.read_text(), "servers: [{url: 'http://studio:80'}]\n")
 

@@ -9,7 +9,6 @@ from pathlib import Path
 import ipaddress
 import re
 import secrets
-import shutil
 import subprocess
 import tempfile
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -216,22 +215,26 @@ def ensure_studio_paths(root):
         os.replace(stream.name, path)
 
 
-def point_service(root, service, target):
-    """Send Traefik's requests for a Compose service to one container, or to the service name again."""
-    address = re.compile(rf'(https?://)(?:{re.escape(service)}|[A-Za-z0-9_-]+-{re.escape(service)}-[0-9]+)(?=:[0-9])')
+def point_service(root, project, service, target):
+    """Send Traefik's requests for a Compose service to one of its containers, or to the service name again."""
+    container = rf'{re.escape(project)}-{re.escape(service)}-[0-9]+'
+    if target != service and not re.fullmatch(container, target):
+        raise ValueError(f'{target!r} is not a container of {service}.')
+    address = re.compile(rf'(https?://)(?:{re.escape(service)}|{container})(?=:[0-9])'.encode())
     found = changed = False
     for path in sorted((root / 'dynamic').iterdir()):
         if path.suffix not in ('.yml', '.yaml') or path.is_symlink() or not path.is_file():
             continue
-        content = path.read_text()
-        updated, count = address.subn(lambda match: match[1] + target, content)
+        with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), 'rb') as source:
+            content, details = source.read(), os.fstat(source.fileno())
+        updated, count = address.subn(lambda match: match[1] + target.encode(), content)
         found = found or count > 0
         if updated == content:
             continue
-        with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as stream:
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
             stream.write(updated)
-        shutil.copystat(path, stream.name)
-        os.chown(stream.name, path.stat().st_uid, path.stat().st_gid)
+            os.fchown(stream.fileno(), details.st_uid, details.st_gid)
+            os.fchmod(stream.fileno(), details.st_mode & 0o777)
         os.replace(stream.name, path)
         changed = True
     return 'changed' if changed else 'unchanged' if found else 'skipped'
@@ -651,6 +654,7 @@ if __name__ == '__main__':
                         help='Route Studio pages whose path starts with "api" to Studio on an existing installation.')
     parser.add_argument('--point-service', nargs=2, metavar=('SERVICE', 'TARGET'),
                         help='Send Traefik requests for a Compose service to one container or service name.')
+    parser.add_argument('--project', default='automaton-server', help='Compose project of the containers for --point-service.')
     parser.add_argument('--ensure-custom-domain-resolver', action='store_true',
                         help='Add the HTTP-01 resolver for custom domains to an existing Cloudflare-mode installation.')
     parser.add_argument('--ensure-access-log', action='store_true',
@@ -692,7 +696,7 @@ if __name__ == '__main__':
             else:
                 print('Keeping the custom Runner image configured in HostedRunners.DockerImage.')
         elif args.point_service:
-            print('RESULT=' + point_service(args.config_dir, *args.point_service))
+            print('RESULT=' + point_service(args.config_dir, args.project, *args.point_service))
         elif args.ensure_custom_domain_resolver:
             if not (args.config_dir / 'installation.json').is_file():
                 raise ValueError('No existing installation configuration was found.')

@@ -72,7 +72,8 @@ if args[0]=='inspect':
     elif any('IPAddress' in arg for arg in args): print('192.0.2.7 ')
     else: print('true')
 elif args[0]=='rm':
-    if 'container-studio-new' in args or 'container-studio' in args: os.remove(os.environ['FAKE_STATE']+'.two-studios')
+    for state in ('.two-studios','.stopped-studio'):
+        if ('container-studio-new' in args or 'container-studio' in args) and os.path.exists(os.environ['FAKE_STATE']+state): os.remove(os.environ['FAKE_STATE']+state)
 elif args[:2]==['image','ls']:
     for line in os.environ.get('FAKE_IMAGE_LS','').split(';'):
         if line: print(line)
@@ -96,8 +97,10 @@ elif args[0]=='compose':
     if 'config' in args and '--format' in args: print(open(args[args.index('-f')+1]).read())
     elif 'config' in args and '--services' in args: print(*json.load(open(args[args.index('-f')+1]))['services'], sep=chr(10))
     elif 'ps' in args:
-        print('container-'+args[-1])
-        if args[-1]=='studio' and os.path.exists(os.environ['FAKE_STATE']+'.two-studios'): print('container-studio-new')
+        stopped=args[-1]=='studio' and os.path.exists(os.environ['FAKE_STATE']+'.stopped-studio')
+        if not stopped or '-aq' in args: print('container-'+args[-1])
+        if stopped: print('container-studio-new')
+        elif args[-1]=='studio' and os.path.exists(os.environ['FAKE_STATE']+'.two-studios'): print('container-studio-new')
     elif 'exec' in args:
         # The updater runs pg_dump (custom format) and pg_restore --list in the postgres service.
         if args[args.index('exec')+1:][:2]!=['-T','postgres']: sys.exit(2)
@@ -390,6 +393,25 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.studio_calls(log)[0], ['rm', '-f', 'container-studio-new'])
         self.assertEqual(edge.read_text(), self.EDGE % 'studio')
+
+    def test_a_stopped_studio_of_an_interrupted_update_is_removed_and_the_running_one_stays(self):
+        (self.config / 'dynamic/installation.yml').write_text(self.EDGE % 'automaton-server-studio-2')
+        Path(self.environment['FAKE_STATE'] + '.stopped-studio').touch()
+        log = self.root / 'docker.log'
+        result = self.update(*self.bundle(), extra={'FAKE_DOCKER_LOG': str(log)})
+        self.assertEqual(self.studio_calls(log)[0], ['rm', '-f', 'container-studio'], result.stderr)
+
+    def test_a_studio_with_a_fixed_name_or_port_is_replaced_as_before(self):
+        for addition in ({'container_name': 'my-studio'}, {'ports': [{'target': 80, 'published': '8090'}]}):
+            services = json.loads(compose())
+            services['services']['studio'].update(addition)
+            log = self.root / f'docker-{len(addition)}-{list(addition)[0]}.log'
+            (self.install / 'version').write_text('server-v0.1.1\n')
+            (self.install / 'release.env').write_text(manifest('1', store=False, age=False))
+            result = self.update(*self.bundle(compose_file=json.dumps(services)), extra={'FAKE_DOCKER_LOG': str(log)})
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            applications, = self.studio_calls(log)
+            self.assertIn('studio', applications)
 
     def test_upgrade_from_a_release_with_the_retired_store_image_succeeds(self):
         (self.install / 'release.env').write_text(manifest('1', store=True, age=True))
