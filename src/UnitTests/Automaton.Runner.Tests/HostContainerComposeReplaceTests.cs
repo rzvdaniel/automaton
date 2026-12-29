@@ -13,7 +13,8 @@ public sealed class HostContainerComposeReplaceTests
     private readonly Dictionary<string, (Guid Candidate, bool Running)> containers = [];
     private readonly List<string> events = [];
     private Guid old, next;
-    private Guid owner;
+    private string foreign = string.Empty;
+    private string mounts = string.Empty;
     private TaskCompletionSource? upBlocks;
     private TaskCompletionSource upStarted = null!;
     private bool stopFails;
@@ -25,7 +26,7 @@ public sealed class HostContainerComposeReplaceTests
     {
         originalAddress = Environment.GetEnvironmentVariable(AddressVariable);
         Environment.SetEnvironmentVariable(AddressVariable, "172.17.0.1");
-        (old, next, owner, upBlocks, stopFails) = (Guid.NewGuid(), Guid.NewGuid(), scope.AppId, null, false);
+        (old, next, upBlocks, stopFails, foreign, mounts) = (Guid.NewGuid(), Guid.NewGuid(), null, false, string.Empty, string.Empty);
         upStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
         containers.Clear();
         events.Clear();
@@ -51,17 +52,42 @@ public sealed class HostContainerComposeReplaceTests
         Assert.That(events, Is.EqualTo(new[] { "pull", "up next" }));
     }
 
-    [TestCase(true)]
-    [TestCase(false)]
-    public async Task NothingStartsWhenTheOldProjectCannotBeStoppedOrVerified(bool failsToStop)
+    [Test]
+    public async Task NothingStartsWhenTheOldProjectCannotBeStopped()
     {
-        stopFails = failsToStop;
-        if (!failsToStop) owner = Guid.NewGuid();
+        stopFails = true;
 
         var result = await RunAsync(HostContainerOperationKinds.ApplyComposeProject, next);
 
-        Assert.That(result.ErrorCode, Is.EqualTo(failsToStop ? "compose_stop" : "compose_ownership"));
+        Assert.That(result.ErrorCode, Is.EqualTo("compose_stop"));
         Assert.That(events, Does.Not.Contain("up next"));
+    }
+
+    [Test]
+    public async Task AContainerThatOnlyCarriesTheLabelsOfTheAppIsIgnored()
+    {
+        foreign = $"{Guid.NewGuid():N} other-project\nnot-an-id {HostContainerComposeDocumentBuilder.ProjectName(scope, old)}\n";
+
+        var result = await RunAsync(HostContainerOperationKinds.ApplyComposeProject, next);
+
+        Assert.That(result.Success, Is.True, result.Error);
+        Assert.That(events, Is.EqualTo(new[] { "pull", "stop old", "up next" }));
+    }
+
+    [TestCase(true, true, true)]
+    [TestCase(true, false, false)]
+    [TestCase(false, false, true)]
+    [TestCase(null, false, false)]
+    public async Task AStoppedProjectStartsOnlyWithDataItMayStillUse(bool? grantedReadOnly, bool mountedReadOnly, bool starts)
+    {
+        var grant = new HostContainerGrantedMount(Guid.NewGuid(), Guid.NewGuid(), "shared", "/shared", grantedReadOnly ?? false);
+        mounts = $"{HostContainerComposeDocumentBuilder.VolumeName(scope, "data")} true\n{HostContainerComposeDocumentBuilder.GrantedVolumeName(grant)} {(mountedReadOnly ? "false" : "true")}\n";
+        containers[new string('a', 64)] = (old, false);
+
+        var result = await RunAsync(HostContainerOperationKinds.StartComposeProject, old, grants: grantedReadOnly is null ? [] : [grant]);
+
+        Assert.That(result.Success, Is.EqualTo(starts), result.Error);
+        Assert.That(events.Contains("start old"), Is.EqualTo(starts));
     }
 
     [Test]
@@ -91,10 +117,11 @@ public sealed class HostContainerComposeReplaceTests
         Assert.That(events, Is.EqualTo(new[] { "pull", "stop old", "up next", "remove next", "start old" }));
     }
 
-    private Task<HostContainerExecutionResponse> RunAsync(string operation, Guid candidate, bool keepsData = true)
+    private Task<HostContainerExecutionResponse> RunAsync(string operation, Guid candidate, bool keepsData = true,
+        IReadOnlyList<HostContainerGrantedMount>? grants = null)
         => new HostContainerComposeProjectExecutor(DockerAsync).ExecuteAsync(new HostContainerExecutionRequest
         {
-            Scope = scope, Operation = operation, CandidateId = candidate,
+            Scope = scope, Operation = operation, CandidateId = candidate, GrantedMounts = grants ?? [],
             Compose = new ApplicationComposeSpec
             {
                 PublicService = "web", Volumes = keepsData ? ["data"] : [],
@@ -120,13 +147,15 @@ public sealed class HostContainerComposeReplaceTests
     {
         if (line.StartsWith("docker ps --all"))
             return string.Join('\n', containers.Where(item => line.Contains(item.Value.Candidate.ToString("N"))).Select(item => item.Key));
-        if (line.StartsWith("docker ps")) return string.Join('\n', containers.Where(item => item.Value.Running).Select(item => item.Key));
+        if (line.StartsWith("docker ps")) return foreign + string.Join('\n', containers.Values.Where(item => item.Running)
+            .Select(item => $"{item.Candidate:N} {HostContainerComposeDocumentBuilder.ProjectName(scope, item.Candidate)}"));
         if (line.StartsWith("docker image inspect")) return "web@sha256:" + new string('c', 64);
+        if (line.Contains(".Mounts")) return mounts;
         if (line.StartsWith("docker container inspect")) return Container(arguments[^1]);
         return line.StartsWith("docker volume inspect") ? JsonSerializer.Serialize(Labels(new()
         {
             ["com.automaton.resource"] = "compose-app-volume", ["com.automaton.compose-volume"] = "data"
-        }, scope.AppId)) : string.Empty;
+        })) : string.Empty;
     }
 
     private async Task<InfrastructureCommandResponse> ComposeAsync(IReadOnlyList<string> arguments, string line)
@@ -157,14 +186,14 @@ public sealed class HostContainerComposeReplaceTests
         Config = new { Labels = Labels(new()
         {
             ["com.automaton.compose-candidate"] = containers[id].Candidate.ToString("N"), ["com.docker.compose.service"] = "web"
-        }, containers[id].Candidate == old ? owner : scope.AppId) },
+        }) },
         NetworkSettings = new { Ports = new Dictionary<string, object>() }
     });
 
-    private Dictionary<string, string> Labels(Dictionary<string, string> labels, Guid appId) => new(labels)
+    private Dictionary<string, string> Labels(Dictionary<string, string> labels) => new(labels)
     {
         ["com.automaton.managed"] = "true", ["com.automaton.runtime-kind"] = "generic",
-        ["com.automaton.app-id"] = appId.ToString(), ["com.automaton.deployment-target-id"] = scope.DeploymentTargetId.ToString(),
+        ["com.automaton.app-id"] = scope.AppId.ToString(), ["com.automaton.deployment-target-id"] = scope.DeploymentTargetId.ToString(),
         ["com.automaton.machine-runner-id"] = scope.MachineRunnerId.ToString()
     };
 }

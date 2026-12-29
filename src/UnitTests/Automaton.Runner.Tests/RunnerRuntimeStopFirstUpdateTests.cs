@@ -158,13 +158,21 @@ public sealed class RunnerRuntimeStopFirstUpdateTests
     public async Task TheOldComposeAppStaysStoppedWhileTheFailedOneMayStillUseItsData()
     {
         var runtime = new LockingRuntime();
-        var (manager, appId, targetId, _) = await DeployedAsync(runtime, ComposeWithData());
+        var (manager, appId, targetId, registry) = await DeployedAsync(runtime, ComposeWithData());
         (runtime.FailNextStart, runtime.RemoveFails) = (true, true);
 
         var error = Assert.ThrowsAsync<InvalidOperationException>(() => manager.ApplyAsync(appId, targetId, ComposeWithData()));
 
         Assert.That(error!.Message, Does.Contain("could not be removed"));
         Assert.That(runtime.Events, Is.EqualTo(new[] { "start c1", "stop c1", "start c2 (fails)" }));
+        Assert.That(registry.StateReports().Single().Failed, Is.True);
+        await manager.StopAsync(CancellationToken.None);
+
+        runtime.RemoveFails = false;
+        manager = new RunnerRuntimeContainerManager(new RunnerWorkspaceService(), registry, runtime, NullLogger<RunnerRuntimeContainerManager>.Instance);
+        await manager.StartAsync(CancellationToken.None);
+
+        Assert.That(() => runtime.IsRunning("c1"), Is.True.After(5000, 20), "the Runner's next start removes the failed version and starts the old one");
         await manager.StopAsync(CancellationToken.None);
     }
 
@@ -315,7 +323,8 @@ public sealed class RunnerRuntimeStopFirstUpdateTests
         }
 
         public Task<DockerApplicationContainer?> InspectComposeProjectAsync(Guid appId, Guid targetId, Guid candidateId, ApplicationContract contract, CancellationToken cancellationToken = default)
-            => Task.FromResult(projects.GetValueOrDefault(candidateId));
+            => projects.TryGetValue(candidateId, out var project) ? Task.FromResult<DockerApplicationContainer?>(project)
+                : throw new InvalidOperationException("compose_incomplete: A partial Compose candidate already exists.");
 
         public async Task<DockerApplicationContainer> StartComposeProjectAsync(Guid appId, Guid targetId, Guid candidateId, ApplicationContract contract, CancellationToken cancellationToken = default)
         {

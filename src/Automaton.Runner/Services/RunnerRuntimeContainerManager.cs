@@ -111,23 +111,11 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         if (!RunnerRuntimeMetadataPolicy.IsOciCandidate(candidate) || candidate is null) return false;
         if (RunnerRuntimeMetadataPolicy.HasComposeMetadata(candidate) && string.IsNullOrWhiteSpace(candidate.ContainerId))
         {
-            if (candidate.ComposeCandidateId is not Guid composeCandidateId)
+            if (candidate.ComposeCandidateId is null)
                 throw new InvalidOperationException("Compose candidate recovery requires the typed project runtime and candidate identity.");
-            var contract = RunnerRuntimeMetadataPolicy.CreateApplicationContract(candidate);
-            var resumed = await containers.InspectComposeProjectAsync(
-                appId, targetId, composeCandidateId, contract, cancellationToken);
-            if (resumed is null)
-            {
-                var missing = new DockerContainerIdentity(string.Empty, false, false, new Dictionary<string, string>());
-                await DiscardInvalidCandidateAsync(metadata, candidate, missing, appId, targetId, cancellationToken);
-                return false;
-            }
-            candidate.ContainerId = resumed.Id;
-            candidate.ContainerName = resumed.Name;
-            candidate.ResolvedRuntimeImage = resumed.Image.ResolvedReference;
-            candidate.EffectivePort = resumed.HostPort;
-            candidate.EffectiveHost = NetworkHost(resumed.HostAddress);
-            await metadataStore.WriteAsync(metadata, cancellationToken);
+            var missing = new DockerContainerIdentity(string.Empty, false, false, new Dictionary<string, string>());
+            await DiscardInvalidCandidateAsync(metadata, candidate, missing, appId, targetId, cancellationToken);
+            return false;
         }
         var identity = await InspectAsync(appId, targetId, candidate.ContainerId ?? candidate.ContainerName!, cancellationToken);
         if (await PromoteReconciledCandidateAsync(metadata, candidate, identity, appId, targetId, currentIsOci, cancellationToken))
@@ -954,7 +942,12 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
             var note = cleaned || previous!.ComposeCandidateId is null
                 ? await RestartStoppedPreviousAsync(attempt, previous!)
                 : "The previous version was not started again: the failed one could not be removed, and both would write to the same data. Restart the Runner to try again.";
-            if (note.Length > 0) output = output.Length > 0 ? $"{output}{Environment.NewLine}{note}" : note;
+            if (note.Length > 0)
+            {
+                logger.LogWarning("{AppId}/{TargetId}: {Note}", attempt.AppId, attempt.TargetId, note);
+                registry.MarkFailed(attempt.AppId, attempt.TargetId, note);
+                output = output.Length > 0 ? $"{output}{Environment.NewLine}{note}" : note;
+            }
         }
         try
         {

@@ -61,6 +61,8 @@ internal sealed class HostContainerComposeProjectExecutor(
         {
             var owned = await InspectComposeContainerAsync(id, scope, request.CandidateId, hostAddress, cancellationToken);
             if (!owned.Success) return owned;
+            if (!await MountsAreStillAllowedAsync(id, request, cancellationToken))
+                return Failure("compose_granted_volume", "This version may use data of another app that it no longer has access to. Deploy the app again.");
         }
         if (RunnerRuntimeMetadataPolicy.KeepsData(compose)
             && await StopOtherProjectsAsync(scope, request.CandidateId, cancellationToken) is { } notStopped) return notStopped;
@@ -72,44 +74,43 @@ internal sealed class HostContainerComposeProjectExecutor(
         return await FindRunningPublicServiceAsync(scope, request.CandidateId, compose, hostAddress, cancellationToken);
     }
 
+    private async Task<bool> MountsAreStillAllowedAsync(string id, HostContainerExecutionRequest request, CancellationToken cancellationToken)
+    {
+        var mounts = await executor(
+            ["docker", "container", "inspect", "--format", "{{range .Mounts}}{{.Name}} {{.RW}}{{println}}{{end}}", id], ComposeOperationTimeout, cancellationToken);
+        var own = request.Compose!.Volumes.Select(volume => HostContainerComposeDocumentBuilder.VolumeName(request.Scope, volume)).ToHashSet(StringComparer.Ordinal);
+        return mounts.Success && mounts.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(line => line.Split(' '))
+            .Where(mount => mount[0].StartsWith("automaton-data-", StringComparison.Ordinal) && !own.Contains(mount[0]))
+            .All(mount => request.GrantedMounts.Any(grant => HostContainerComposeDocumentBuilder.GrantedVolumeName(grant) == mount[0]
+                && (!grant.ReadOnly || mount[^1] == "false")));
+    }
+
     /// <summary>Two copies of a Compose app must never write to the same volumes.</summary>
     private async Task<HostContainerExecutionResponse?> StopOtherProjectsAsync(
         HostContainerScope scope, Guid candidateId, CancellationToken cancellationToken)
     {
         var listed = await executor(
-            ["docker", "ps", "--quiet", "--filter", $"label=com.automaton.app-id={scope.AppId}",
+            ["docker", "ps", "--format", "{{.Label \"com.automaton.compose-candidate\"}} {{.Label \"com.docker.compose.project\"}}",
+                "--filter", $"label=com.automaton.app-id={scope.AppId}",
                 "--filter", $"label=com.automaton.deployment-target-id={scope.DeploymentTargetId}", "--filter", "label=com.automaton.compose-candidate"],
             ComposeOperationTimeout, cancellationToken);
         if (!listed.Success) return Failure("compose_stop", "Docker could not list the running version of the app.");
-        var projects = new HashSet<Guid>();
-        foreach (var id in listed.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        var projects = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var line in listed.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            var candidate = await ReadOwnedCandidateAsync(id, scope, cancellationToken);
-            if (candidate is null) return Failure("compose_ownership", "A running Compose service could not be verified as part of this app, so nothing was changed.");
-            if (candidate != candidateId) projects.Add(candidate.Value);
+            var labels = line.Split(' ');
+            if (labels.Length == 2 && Guid.TryParse(labels[0], out var candidate) && candidate != candidateId
+                && labels[1] == HostContainerComposeDocumentBuilder.ProjectName(scope, candidate)) projects.Add(labels[1]);
         }
         foreach (var project in projects)
         {
             var stopped = await executor(
-                ["docker", "compose", "--project-name", HostContainerComposeDocumentBuilder.ProjectName(scope, project), "stop", "--timeout", "60"],
+                ["docker", "compose", "--project-name", project, "stop", "--timeout", "60"],
                 ComposeOperationTimeout, cancellationToken);
             if (!stopped.Success) return Failure("compose_stop", "Docker Compose could not stop the running version of the app.");
         }
         return null;
-    }
-
-    private async Task<Guid?> ReadOwnedCandidateAsync(string id, HostContainerScope scope, CancellationToken cancellationToken)
-    {
-        var inspected = await executor(["docker", "container", "inspect", "--format", "{{json .}}", id], ComposeOperationTimeout, cancellationToken);
-        if (!inspected.Success) return null;
-        try
-        {
-            using var document = JsonDocument.Parse(inspected.Output);
-            RejectDuplicateProperties(document.RootElement);
-            var labels = ReadComposeContainerIdentity(document.RootElement, scope).Labels;
-            return Guid.TryParse(labels?.GetValueOrDefault("com.automaton.compose-candidate"), out var candidate) ? candidate : null;
-        }
-        catch (Exception exception) when (exception is JsonException or InvalidOperationException or KeyNotFoundException) { return null; }
     }
 
     private async Task<HostContainerExecutionResponse> ApplyComposeProjectAsync(
