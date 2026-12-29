@@ -15,7 +15,7 @@ class ReturnCardTests(unittest.TestCase):
     def test_first_failure_moves_to_inbox_then_comments(self):
         calls = []
         self.run_once(calls, 7)
-        self.assertEqual(calls[0], ["bash", "board.sh", "move", "o/r", "7", "Inbox"])
+        self.assertEqual(calls[0], ["bash", "board.sh", "move", "o/r", "7", "Inbox", "--add"])
         self.assertEqual(calls[1][:5], ["gh", "issue", "comment", "7", "--repo"])
         self.assertIn("nothing starts by itself", calls[1][-1])
         self.assertIn("issues/7", calls[1][-1])
