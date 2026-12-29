@@ -29,7 +29,7 @@ public sealed class ActiveApiService(
 
     public bool IsActive { get; private set; }
 
-    public bool MayKeepAnswers => IsActive && DateTime.UtcNow - activeSince >= timings.TakeOver;
+    public bool MayKeepAnswers => IsActive && !handOver.Task.IsCompleted && DateTime.UtcNow - activeSince >= timings.TakeOver;
 
     public void HandOver() => handOver.TrySetResult();
 
@@ -140,9 +140,15 @@ public sealed class ActiveApiService(
             }
             foreach (var failed in services.OfType<BackgroundService>().Where(service => service.ExecuteTask is { IsFaulted: true } && reported.Add(service)))
                 logger.LogError(failed.ExecuteTask!.Exception, "Background service {Service} failed", failed.GetType().Name);
-            if (handOver.Task.IsCompleted) finishing ??= Task.WhenAll(
-                deployments.FinishRunningAsync(timings.Finish, token), RunnerExecutionOperationService.FinishHostCommandsAsync(timings.Finish, token));
+            if (handOver.Task.IsCompleted) finishing ??= FinishAsync(token);
         }
+    }
+
+    private async Task FinishAsync(CancellationToken token)
+    {
+        await RunnerExecutionOperationService.FinishHostCommandsAsync(token);
+        await deployments.FinishRunningAsync(timings.Finish, token);
+        await RunnerExecutionOperationService.FinishHostCommandsAsync(token);
     }
 
     private async Task<bool> StopAsync()

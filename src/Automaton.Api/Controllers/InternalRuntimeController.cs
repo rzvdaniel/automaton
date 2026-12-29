@@ -100,7 +100,7 @@ public class InternalRuntimeController : ControllerBase
     private async Task<(IActionResult? Denied, bool IsAdministrator)> CheckAccessAsync(
         Guid appId, string cookie, RuntimeCookieValidationResult validation, CancellationToken cancellationToken)
     {
-        // Another API could change access without this one noticing, so answers are kept only while there is one.
+        // Another API could change access without this one noticing, so answers are not kept while one may take over.
         var keepAnswer = activeApi?.MayKeepAnswers ?? true;
         // Keyed by the cookie's hash, so one visitor's answer is never another's; only a full success is kept.
         var cacheKey = $"runtime-auth:{RuntimeAccessVersion.Current}:{appId:N}:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(cookie)))}";

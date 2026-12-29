@@ -157,11 +157,13 @@ public sealed class RunnerExecutionOperationService(
 
     private static int hostCommands;
 
-    internal static async Task FinishHostCommandsAsync(TimeSpan limit, CancellationToken token)
+    internal static async Task FinishHostCommandsAsync(CancellationToken token)
     {
-        for (var end = DateTime.UtcNow + limit; Volatile.Read(ref hostCommands) > 0 && DateTime.UtcNow < end;)
-            await Task.Delay(200, token);
+        while (AreHostCommandsRunning()) await Task.Delay(200, token);
     }
+
+    private static bool AreHostCommandsRunning()
+        => Volatile.Read(ref hostCommands) > 0 || ServerBackup.ServerBackupRunner.OneAtATime.CurrentCount == 0;
 
     /// <summary>
     /// Empties every stored <c>host-exec</c> request that still holds a script or input, as when the API restarted while one was waiting.

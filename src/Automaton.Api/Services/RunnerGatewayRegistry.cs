@@ -70,7 +70,8 @@ public sealed class RunnerGatewayRegistry
     /// <summary>Probes the reported gateway and remembers it. Returns true when the set of direct routes changed.</summary>
     public async Task<bool> ReportAsync(Guid runnerId, string? url, string? secret, CancellationToken cancellationToken)
     {
-        var reportedAt = DateTime.UtcNow;
+        var reportedAt = gateways.TryGetValue(runnerId, out var known) && known.ReportedAt > DateTime.UtcNow
+            ? known.ReportedAt.AddTicks(1) : DateTime.UtcNow;
         var gateway = TryParse(url, secret, out var parsed) ? await CheckAsync(parsed!, cancellationToken) : null;
         var previous = Find(runnerId);
         Remember(runnerId, new Known(gateway, reportedAt));

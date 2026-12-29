@@ -43,7 +43,9 @@ public sealed class ActiveApiPostgresTests
         Assert.That((first.Job.Running, second.Job.Running), Is.EqualTo((true, false)));
         Assert.That((first.Messages.Sending, second.Messages.Sending), Is.EqualTo((false, true)));
 
+        await Until(() => first.Service.MayKeepAnswers);
         first.Service.HandOver();
+        Assert.That(first.Service.MayKeepAnswers, Is.False);
         await Until(() => second.Job.Running);
         Assert.That((first.Job.Running, first.Messages.Sending, second.Messages.Sending), Is.EqualTo((false, true, false)));
         Assert.That(second.Job.StartedAt, Is.GreaterThanOrEqualTo(first.Job.StoppedAt));
@@ -178,6 +180,26 @@ public sealed class ActiveApiPostgresTests
         first.Deployments.Finish.SetResult();
         await Until(() => second.Job.Running);
         Assert.That((first.Deployments.Started, first.Deployments.Completed), Is.EqualTo((1, 1)));
+    }
+
+    [Test]
+    public async Task AHandOverWaitsForARunningBackupOrHostCommand()
+    {
+        await using var first = new Api(database.ConnectionString);
+        await using var second = new Api(database.ConnectionString);
+        await first.StartAsync();
+        await Until(() => first.Job.Running);
+        await second.StartAsync();
+        await ServerBackup.ServerBackupRunner.OneAtATime.WaitAsync();
+        try
+        {
+            first.Service.HandOver();
+            await Task.Delay(1500);
+            Assert.That((first.Job.Running, second.Job.Running), Is.EqualTo((true, false)));
+        }
+        finally { ServerBackup.ServerBackupRunner.OneAtATime.Release(); }
+        await Until(() => second.Job.Running);
+        Assert.That(first.Job.Running, Is.False);
     }
 
     [Test]

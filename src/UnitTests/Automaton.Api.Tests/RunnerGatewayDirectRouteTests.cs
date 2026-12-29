@@ -137,6 +137,9 @@ public class RunnerGatewayDirectRouteTests
         await RoutesAfter(second);
         Assert.That(await RoutesAfter(first), Does.Contain(":34567").And.Not.Contain(":23456"));
 
+        var file = Path.Combine(root, ".runner-gateways");
+        await File.WriteAllTextAsync(file, System.Text.RegularExpressions.Regex.Replace(await File.ReadAllTextAsync(file), "\"ReportedAt\":\"\\d+", "\"ReportedAt\":\"2999"));
+        await RoutesAfter(first);
         await first.ReportAsync(runner, null, null, default);
         await RoutesAfter(first);
         Assert.That(await RoutesAfter(second), Does.Not.Contain(":34567").And.Contain("/runtime-tunnel/"));
