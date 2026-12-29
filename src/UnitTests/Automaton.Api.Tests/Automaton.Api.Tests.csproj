@@ -30,4 +30,7 @@
     <Compile Include="..\Shared\RecordingCapPublisher.cs" Link="RecordingCapPublisher.cs" />
     <Compile Include="..\Shared\PostgresTestDatabase.cs" Link="PostgresTestDatabase.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\..\docker\install\stop-first.txt" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
 </Project>

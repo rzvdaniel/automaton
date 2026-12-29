@@ -1,0 +1,1 @@
+# One line for each change the previous version cannot run next to on the same database (ADR 0004): "<migration id or issue>: <reason>".
