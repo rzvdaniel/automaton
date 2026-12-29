@@ -494,4 +494,24 @@ class InstallationConfigurationTests(unittest.TestCase):
         self.assertFalse(self.root.exists())
 
 
+    def test_point_service_changes_only_this_servers_studio(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'dynamic').mkdir()
+            edge = root / 'dynamic/installation.yml'
+            other = b'http://studio-api:80 http://music-studio-1:3000 http://my.studio:80 \xff\n'
+            edge.write_bytes(b'http://studio:80 ' + other)
+            outside = root / 'outside.yml'
+            outside.write_text('http://studio:80')
+            (root / 'dynamic/link.yml').symlink_to(outside)
+            self.assertEqual(module.point_service(root, 'automaton-server', 'studio', 'automaton-server-studio-2'), 'changed')
+            self.assertEqual(edge.read_bytes(), b'http://automaton-server-studio-2:80 ' + other)
+            self.assertEqual(outside.read_text(), 'http://studio:80')
+            for target in ('', 'evil', 'automaton-server-studio-2:1/x'):
+                with self.assertRaises(ValueError):
+                    module.point_service(root, 'automaton-server', 'studio', target)
+            module.point_service(root, 'automaton-server', 'studio', 'studio')
+            self.assertEqual(edge.read_bytes(), b'http://studio:80 ' + other)
+
+
 if __name__ == '__main__': unittest.main()

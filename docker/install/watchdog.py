@@ -252,6 +252,7 @@ def check_once(host):
     if host.busy():
         print('An update, restore or backup is running; checks skipped.')
         return 0
+    run(['python3', os.path.join(host.install_dir, 'configure.py'), '--config-dir', host.config_dir, '--point-service', 'studio', 'studio'], 30)
     services = host.names('services', DEFAULT_SERVICES)
     volume_problem, volumes_ok = check_volumes(host, host.names('volumes', DEFAULT_VOLUMES))
     problems = {}

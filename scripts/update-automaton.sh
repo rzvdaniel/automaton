@@ -358,6 +358,25 @@ application_services=()
 for service in $new_release_services; do
     [[ " postgres rabbitmq traefik " == *" $service "* ]] || application_services+=("$service")
 done
+compose_project=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("name", "automaton-server"))' "$working/old-compose.json")
+point_studio() { python3 "$bundle/configure.py" --config-dir "$config_dir" --project "$compose_project" --point-service studio "$1" >/dev/null; }
+container_name() { docker inspect -f '{{.Name}}' "$1" | tr -d /; }
+traefik_reload_seconds=${AUTOMATON_TRAEFIK_RELOAD_SECONDS:-5}
+keep_one_studio() {
+    local all running keep extra
+    all=$("${old_compose[@]}" ps -aq studio)
+    [[ "$all" == *$'\n'* ]] || return 0
+    running=$("${old_compose[@]}" ps -q studio)
+    [[ -n "$running" ]] || return 0
+    echo 'Removing the second Studio container of an interrupted update.'
+    keep=$(xargs docker inspect -f '{{.Created}} {{.Id}}' <<< "$running" | sort | head -n 1 | cut -d' ' -f2)
+    point_studio "$(container_name "$keep")"
+    sleep "$traefik_reload_seconds"
+    mapfile -t extra < <(grep -vxF "$keep" <<< "$all")
+    docker rm -f "${extra[@]}" >/dev/null
+    point_studio studio
+}
+keep_one_studio
 old_store_container=$("${old_compose[@]}" ps -q store 2>/dev/null || true)
 old_application_services=()
 for service in $old_release_services; do
@@ -473,6 +492,7 @@ fi
 printf '%s\n' "$broker_output" | grep -v '^RESULT=' || true
 old_runner_image=$(grep -m1 '^RUNNER_IMAGE=' "$install_dir/release.env" | cut -d= -f2-)
 new_runner_image=$(grep -m1 '^RUNNER_IMAGE=' "$bundle/release.env" | cut -d= -f2-)
+studio_untouched=false
 recreate=()
 traefik_recreate=()
 [[ "$restart_traefik" != true ]] || traefik_recreate=(--force-recreate)  # Traefik reads traefik.yml only at start.
@@ -501,6 +521,7 @@ public_checks_pass() {
 rollback() {
     echo "Update failed: $1. Rolling back to ${current_version:-the previous release}." >&2
     local migrations_after restored=no
+    ! $studio_untouched || mapfile -t old_application_services < <(printf '%s\n' "${old_application_services[@]}" | grep -vx studio)
     migrations_after=$(migration_count "${new_compose[@]}")
     if [[ "$migrations_after" != "$migrations_before" || -z "$migrations_after" ]]; then
         echo 'A migration may have run: restoring the database from the pre-update backup.' >&2
@@ -523,6 +544,37 @@ rollback() {
     fi
     exit 1
 }
+roll_studio() {
+    local old old_name new new_name address
+    old=$("${new_compose[@]}" ps -q studio) && old_name=$(container_name "$old") && point_studio "$old_name" || return 1
+    sleep "$traefik_reload_seconds"
+    if "${new_compose[@]}" up -d --no-deps --no-recreate --scale studio=2 --wait --wait-timeout 120 studio \
+        && new=$("${new_compose[@]}" ps -q studio | grep -vxF "$old") && new_name=$(container_name "$new") \
+        && address=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$new" | cut -d' ' -f1) \
+        && curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-all-errors "http://$address/" >/dev/null \
+        && point_studio "$new_name"; then
+        sleep "$traefik_reload_seconds"
+        { docker stop "$old" && docker rm "$old"; } >/dev/null && point_studio studio \
+            || echo 'Warning: the old Studio container could not be removed; the next update removes it.' >&2
+        return 0
+    fi
+    point_studio "$old_name" || true
+    sleep "$traefik_reload_seconds"
+    new=$("${new_compose[@]}" ps -aq studio | grep -vxF "$old" || true)
+    [[ -z "$new" ]] || docker rm -f "$new" >/dev/null
+    point_studio studio || true
+    return 1
+}
+# Two containers cannot share a fixed name or a published port, which an operator override can add.
+if python3 - "$working/new-compose.json" <<'PY'
+import json, sys
+studio = json.load(open(sys.argv[1]))['services']['studio']
+sys.exit(bool(studio.get('container_name') or studio.get('ports')))
+PY
+then
+    studio_untouched=true
+    mapfile -t application_services < <(printf '%s\n' "${application_services[@]}" | grep -vx studio)
+fi
 changed_data_services=()
 for service in "${changed_infrastructure[@]}"; do
     [[ "$service" == traefik ]] || changed_data_services+=("$service")
@@ -533,6 +585,12 @@ if (( ${#changed_data_services[@]} )); then
 fi
 if ! "${new_compose[@]}" up -d --wait --wait-timeout 600 "${recreate[@]}" "${application_services[@]}"; then
     rollback 'services did not become healthy'
+fi
+if $studio_untouched; then
+    echo 'Updating Studio next to the running one.'
+    roll_studio || rollback 'the new Studio did not become healthy'
+    studio_untouched=false
+    application_services+=(studio)
 fi
 echo 'Checking that the new release answers.'
 # Recreate, not restart, so a newly added mount such as the certs folder (#1814) takes effect; an unchanged Traefik is left alone.

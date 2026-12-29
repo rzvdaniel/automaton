@@ -66,7 +66,14 @@ import io, json, os, sys, tarfile
 args=sys.argv[1:]
 if os.environ.get('FAKE_DOCKER_LOG'):
     with open(os.environ['FAKE_DOCKER_LOG'], 'a') as log: print(json.dumps(args), file=log)
-if args[0]=='inspect': print('true')
+if args[0]=='inspect':
+    if '{{.Name}}' in args: print('/automaton-server-studio-'+('2' if args[-1]=='container-studio-new' else '1'))
+    elif '{{.Created}} {{.Id}}' in args: print(*('2026-01-0%d %s' % (2 if name.endswith('new') else 1, name) for name in reversed(args[3:])), sep=chr(10))
+    elif any('IPAddress' in arg for arg in args): print('192.0.2.7 ')
+    else: print('true')
+elif args[0]=='rm':
+    for state in ('.two-studios','.stopped-studio'):
+        if ('container-studio-new' in args or 'container-studio' in args) and os.path.exists(os.environ['FAKE_STATE']+state): os.remove(os.environ['FAKE_STATE']+state)
 elif args[:2]==['image','ls']:
     for line in os.environ.get('FAKE_IMAGE_LS','').split(';'):
         if line: print(line)
@@ -89,7 +96,11 @@ elif args[0]=='ps':
 elif args[0]=='compose':
     if 'config' in args and '--format' in args: print(open(args[args.index('-f')+1]).read())
     elif 'config' in args and '--services' in args: print(*json.load(open(args[args.index('-f')+1]))['services'], sep=chr(10))
-    elif 'ps' in args: print('container-'+args[-1])
+    elif 'ps' in args:
+        stopped=args[-1]=='studio' and os.path.exists(os.environ['FAKE_STATE']+'.stopped-studio')
+        if not stopped or '-aq' in args: print('container-'+args[-1])
+        if stopped: print('container-studio-new')
+        elif args[-1]=='studio' and os.path.exists(os.environ['FAKE_STATE']+'.two-studios'): print('container-studio-new')
     elif 'exec' in args:
         # The updater runs pg_dump (custom format) and pg_restore --list in the postgres service.
         if args[args.index('exec')+1:][:2]!=['-T','postgres']: sys.exit(2)
@@ -112,6 +123,9 @@ elif args[0]=='compose':
             if sys.stdin.buffer.read()!=b'PGDMP-fake-custom-archive': sys.exit(1)
             print('; Archive created by fake pg_dump')
         else: sys.exit(2)
+    elif 'up' in args and 'studio=2' in args:
+        open(os.environ['FAKE_STATE']+'.two-studios','w').close()
+        if os.environ.get('FAKE_STUDIO_FAIL')=='1': sys.exit(1)
     elif 'up' in args:
         if os.environ.get('FAKE_UP_FAIL')=='1' and not os.path.exists(os.environ['FAKE_STATE']):
             open(os.environ['FAKE_STATE'],'w').close(); sys.exit(1)
@@ -143,7 +157,7 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
         self.systemd_dir.mkdir()
         # Never touch the host's systemd units or /var/lib/automaton.
         self.environment = os.environ | {'PATH': str(self.bin) + ':' + os.environ['PATH'],
-                                         'AUTOMATON_UPDATE_TEST': '1', 'FAKE_STATE': str(self.root / 'up-failed'), 'AUTOMATON_UPDATE_DIR': str(self.update_dir),
+                                         'AUTOMATON_UPDATE_TEST': '1', 'AUTOMATON_TRAEFIK_RELOAD_SECONDS': '0', 'FAKE_STATE': str(self.root / 'up-failed'), 'AUTOMATON_UPDATE_DIR': str(self.update_dir),
                                          'AUTOMATON_SYSTEMD_DIR': str(self.systemd_dir)}
 
     def bundle(self, target=None, compose_file=None, with_update_trigger=True, lines=None):
@@ -330,13 +344,74 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual((self.install / 'release.env').read_text(), manifest('2'))
         calls = [json.loads(line) for line in log.read_text().splitlines()]
-        up, = [args for args in calls if args[0] == 'compose' and 'up' in args and 'traefik' not in args]
-        self.assertEqual(sorted(up[up.index('600') + 1:]), ['api', 'studio', 'worker'])
+        up, = [args for args in calls if args[0] == 'compose' and 'up' in args and 'traefik' not in args and 'studio' not in args]
+        self.assertEqual(sorted(up[up.index('600') + 1:]), ['api', 'worker'])
         edge = json.loads((self.config / 'dynamic/store.yml').read_text())
         self.assertEqual(edge['http']['routers']['store']['rule'], 'Host(`store.example.invalid`)')
         self.assertEqual(edge['http']['services']['store']['loadBalancer']['servers'], [{'url': 'http://api:8080'}])
         self.assertEqual((self.config / 'dynamic/installation.yml').read_text(), 'http:\n  routers: {}\n')
         self.assertFalse((self.config / 'store-runtime-config.js').exists())
+
+    EDGE = "http:\n  services:\n    pages: {loadBalancer: {servers: [{url: 'http://%s:80'}]}}\n    studio-api: {loadBalancer: {servers: [{url: 'http://api:8080'}]}}\n"
+
+    def studio_calls(self, log):
+        calls = [json.loads(line) for line in log.read_text().splitlines()]
+        return [args for args in calls if args[0] in ('stop', 'rm') and 'container-store' not in args or args[0] == 'compose' and 'up' in args and 'traefik' not in args]
+
+    def test_the_new_studio_starts_next_to_the_old_one_which_is_removed_last(self):
+        edge = self.config / 'dynamic/installation.yml'
+        edge.write_text(self.EDGE % 'studio')
+        edge.chmod(0o640)
+        log = self.root / 'docker.log'
+        result = self.update(*self.bundle(), extra={'FAKE_DOCKER_LOG': str(log)})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        applications, studio, stop, remove = self.studio_calls(log)
+        self.assertNotIn('studio', applications)
+        self.assertTrue({'--no-recreate', '--no-deps', '--wait', 'studio=2'} <= set(studio))
+        self.assertEqual([stop, remove], [['stop', 'container-studio'], ['rm', 'container-studio']])
+        self.assertEqual(edge.read_text(), self.EDGE % 'studio')
+        self.assertEqual(edge.stat().st_mode & 0o777, 0o640)
+
+    def test_a_new_studio_that_is_not_healthy_leaves_the_old_one_in_use(self):
+        edge = self.config / 'dynamic/installation.yml'
+        edge.write_text(self.EDGE % 'studio')
+        log = self.root / 'docker.log'
+        result = self.update(*self.bundle(), extra={'FAKE_DOCKER_LOG': str(log), 'FAKE_STUDIO_FAIL': '1'})
+        self.assertIn('the new Studio did not become healthy', result.stderr)
+        self.assertIn('Rolled back', result.stderr)
+        _, _, remove, old = self.studio_calls(log)
+        self.assertEqual(remove, ['rm', '-f', 'container-studio-new'])
+        self.assertNotIn('studio', old)
+        self.assertEqual(edge.read_text(), self.EDGE % 'studio')
+
+    def test_an_interrupted_update_leaves_one_studio_for_the_next_one(self):
+        edge = self.config / 'dynamic/installation.yml'
+        edge.write_text(self.EDGE % 'automaton-server-studio-2')
+        Path(self.environment['FAKE_STATE'] + '.two-studios').touch()
+        log = self.root / 'docker.log'
+        result = self.update(*self.bundle(), extra={'FAKE_DOCKER_LOG': str(log)})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.studio_calls(log)[0], ['rm', '-f', 'container-studio-new'])
+        self.assertEqual(edge.read_text(), self.EDGE % 'studio')
+
+    def test_a_stopped_studio_of_an_interrupted_update_is_removed_and_the_running_one_stays(self):
+        (self.config / 'dynamic/installation.yml').write_text(self.EDGE % 'automaton-server-studio-2')
+        Path(self.environment['FAKE_STATE'] + '.stopped-studio').touch()
+        log = self.root / 'docker.log'
+        result = self.update(*self.bundle(), extra={'FAKE_DOCKER_LOG': str(log)})
+        self.assertEqual(self.studio_calls(log)[0], ['rm', '-f', 'container-studio'], result.stderr)
+
+    def test_a_studio_with_a_fixed_name_or_port_is_replaced_as_before(self):
+        for addition in ({'container_name': 'my-studio'}, {'ports': [{'target': 80, 'published': '8090'}]}):
+            services = json.loads(compose())
+            services['services']['studio'].update(addition)
+            log = self.root / f'docker-{len(addition)}-{list(addition)[0]}.log'
+            (self.install / 'version').write_text('server-v0.1.1\n')
+            (self.install / 'release.env').write_text(manifest('1', store=False, age=False))
+            result = self.update(*self.bundle(compose_file=json.dumps(services)), extra={'FAKE_DOCKER_LOG': str(log)})
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            applications, = self.studio_calls(log)
+            self.assertIn('studio', applications)
 
     def test_upgrade_from_a_release_with_the_retired_store_image_succeeds(self):
         (self.install / 'release.env').write_text(manifest('1', store=True, age=True))
