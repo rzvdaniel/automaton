@@ -29,6 +29,7 @@ public sealed class GatewayTunnelKeyService(ApplicationDbContext db, RunnerTunne
     {
         if (string.IsNullOrEmpty(key)) return (false, null);
         var runner = await db.Runners.AsNoTracking().Where(runner => runner.Id == runnerId && runner.ApiKey != null && runner.ApiKey.IsActive
+                && (runner.ApiKey.ExpiresAt == null || runner.ApiKey.ExpiresAt > DateTime.UtcNow)
                 && runner.Purpose == RunnerPurposes.Managed && runner.ApplicationProfile == RunnerApplicationProfiles.MachineManagement)
             .Select(runner => new { runner.GatewayKeyHash, runner.GatewayId }).SingleOrDefaultAsync(token);
         return runner?.GatewayKeyHash is { } hash && Same(hash, Hash(key)) ? (true, runner.GatewayId) : (false, null);

@@ -36,7 +36,8 @@ internal static class RunnerRuntimeServicesRegistration
         services.AddSingleton<IRuntimePortRefresher>(provider => provider.GetRequiredService<RunnerRuntimeContainerManager>());
         services.AddHostedService<RunnerRuntimeContainerHostedService>();
         services.AddSingleton(CreateAppGateway);
-        services.AddSingleton(provider => new GatewayTunnelFile(Path.GetDirectoryName(RouteFile(provider))!));
+        services.AddSingleton(provider => new AppGatewayReport(new GatewayTunnelFile(Path.GetDirectoryName(RouteFile(provider))!),
+            () => provider.GetRequiredService<AppGatewayService>().CurrentId, Serilog.Log.ForContext<AppGatewayReport>()));
         services.AddHostedService(provider => provider.GetRequiredService<AppGatewayService>());
         services.AddSingleton<RunnerRuntimeProcessManager>();
         services.AddSingleton<HubService>();

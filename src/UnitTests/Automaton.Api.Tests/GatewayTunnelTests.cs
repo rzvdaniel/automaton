@@ -16,7 +16,8 @@ namespace Automaton.Api.Tests;
 public sealed class GatewayTunnelTests
 {
     private const string Gateway = "0123456789ab";
-    private readonly RunnerTunnelRegistry registry = new();
+    private RunnerTunnelRegistry registry = null!;
+    private string database = null!;
     private WebApplication api = null!;
     private Guid runner;
     private Guid otherRunner;
@@ -25,7 +26,14 @@ public sealed class GatewayTunnelTests
     public async Task SetUp()
     {
         GatewayTunnelEndpoint.CheckInterval = TimeSpan.FromMilliseconds(100);
-        var database = Guid.NewGuid().ToString("N");
+        database = Guid.NewGuid().ToString("N");
+        await StartServerAsync();
+        (runner, otherRunner) = (await AddRunnerAsync(), await AddRunnerAsync());
+    }
+
+    private async Task StartServerAsync()
+    {
+        registry = new RunnerTunnelRegistry();
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -37,7 +45,6 @@ public sealed class GatewayTunnelTests
         api.UseWebSockets();
         api.MapGatewayTunnel();
         await api.StartAsync();
-        (runner, otherRunner) = (await AddRunnerAsync(), await AddRunnerAsync());
     }
 
     [TearDown]
@@ -62,6 +69,7 @@ public sealed class GatewayTunnelTests
 
     [TestCase("removed")]
     [TestCase("key off")]
+    [TestCase("key expired")]
     [TestCase("replaced")]
     public async Task AKeyThatEndsClosesTheOpenTunnelAndOpensNoOther(string how)
     {
@@ -75,11 +83,26 @@ public sealed class GatewayTunnelTests
             {
                 var row = await db.Runners.Include(item => item.ApiKey).SingleAsync(item => item.Id == runner);
                 if (how == "removed") db.Runners.Remove(row);
-                else row.ApiKey!.IsActive = false;
+                else if (how == "key off") row.ApiKey!.IsActive = false;
+                else row.ApiKey!.ExpiresAt = DateTime.UtcNow.AddSeconds(-1);
             });
 
         await UntilAsync(() => !registry.GatewayCarriesApps(runner));
         Assert.That(async () => await ConnectAsync(runner, key), Throws.TypeOf<WebSocketException>());
+    }
+
+    [Test]
+    public async Task AfterAServerRestartTheGatewayCarriesAppsBeforeTheRunnerIsBack()
+    {
+        var key = await ReportAsync(runner, Gateway);
+        await api.DisposeAsync();
+        await StartServerAsync();
+        Assert.That(registry.GatewayCarriesApps(runner), Is.False);
+
+        using var socket = await ConnectAsync(runner, key);
+        await UntilAsync(() => registry.GatewayCarriesApps(runner));
+        using var lease = registry.TryAcquireForApps(runner);
+        Assert.That(lease, Is.Not.Null);
     }
 
     [Test]
