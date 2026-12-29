@@ -1,0 +1,88 @@
+# ADR 0004: Two API versions side by side during an update
+
+Status: Proposed (29 December 2026). Step 7 of [ADR 0003](0003-app-gateway.md).
+
+## Context
+
+- A server update replaces the API container. On production (0.2.285) the API and the store were away for 17 seconds and Studio for 12. Public apps on the main server were not. Private apps wait for the API, because Traefik asks it about each visitor, and so do apps on other machines, because their traffic goes through it.
+- The new API changes the database when it starts. If the update then fails, the updater restores the database from the backup, and anything written after the backup is lost.
+- 28 of the 34 migrations since the first PostgreSQL one only add tables, columns or indexes. Six drop or change something.
+- The API also does background work (deployments, schedules, cleanups, alerts, app routes) and keeps Runner connections in memory. Two APIs that both do this would do it twice.
+
+## Decision
+
+The new API starts next to the old one, on the same database. Traefik moves to it when it is ready. Then the old one finishes its open requests and stops.
+
+```mermaid
+sequenceDiagram
+    participant U as Updater
+    participant O as Old API
+    participant D as Database
+    participant N as New API
+    participant T as Traefik
+    U->>N: start (old keeps answering)
+    N->>D: add what is new
+    N-->>U: ready, no background work yet
+    U->>T: send visitors to the new API
+    U->>O: stop background work, finish open requests
+    N->>D: take the "active" lock, start background work
+    U->>O: remove
+```
+
+| Question | Decision | Reason | Rejected |
+|---|---|---|---|
+| Database | One, shared by both versions. | There is one truth, and nothing to synchronise. | A replica with sync in both directions: both sides write during the switch, so the same row can change twice, and the sync must translate between two structures. A read-only replica: the new API must write. |
+| Database changes | Add first, remove in a later release. The old version ignores what is new. | Both versions work at every moment, and going back needs no restore. | Changing in place. |
+| A release that cannot do this | It says so, and the updater replaces the API as today, with the short gap. | Some changes are not worth two releases. | Forbidding them. |
+| Two containers | Compose runs the service `api` twice for a moment (`--no-recreate --scale api=2`). | The service keeps its name, so backup, restore and support commands do not change. | Permanent blue and green services. |
+| Switch | The updater rewrites the API address in Traefik's edge file. Private apps follow, because Traefik asks the API through its public address. | Traefik loads it without a restart, and open requests finish on the old API. | Both APIs behind one name: visitors would alternate between versions. |
+| Background work | Only the API that holds a PostgreSQL lock does it. | If it stops or crashes, the database frees the lock and the other one can take it. | A setting: after a crash nobody, or both, would work. |
+| Other machines | Their gateways open a tunnel to the new API before visitors move, and keep the old one until then. | Their apps would otherwise be away until the tunnel is back. | Moving tunnels between processes. |
+| Studio | The same way, without the database part. | It only serves files. | - |
+
+## Rules
+
+- A migration may add a table, a nullable column, a column with a default, or an index. Dropping, renaming, changing a type or running SQL needs a mark in the release: `stop-first`. CI refuses a migration that does one of these without the mark.
+- The release names the oldest version it can run next to. The updater compares it with the installed version, because a server can skip releases. If the installed one is older, it replaces the API as today.
+- A migration waits at most 5 seconds for a table lock. Then the new API stops and the old one carries on.
+- The updater needs 600 MB of free memory for the second API (one uses about 300 MB). With less, it replaces the API as today and says why.
+- If the new API is not ready, it is removed. The old one never stopped, and the added columns stay unused.
+- After the switch the old API stays until the public checks pass, so going back is one change in Traefik.
+- The backup before each update stays.
+
+## Steps
+
+| Step | Result |
+|---|---|
+| 1. The CI check for migrations, and the oldest version in the release | Releases become fit for this; nothing changes for users |
+| 2. Studio side by side | Studio answers during an update |
+| 3. The lock for background work | Nothing changes with one API |
+| 4. The updater runs two APIs, on the test server first, then everywhere | API, store and private apps answer during an update |
+| 5. Gateways of other machines open their tunnel to the new API first | Their apps answer too |
+
+An update uses the new way when the installed version already has step 3, so the release that brings step 4 still has the gap once.
+
+## Not solved here
+
+- The server itself restarting, or PostgreSQL or Traefik being updated.
+- A copy of the database on a second server. It protects against a broken server and is worth its own record, but it does not help an update.
+- Live connections (Studio's live view, the Runner's command connection) reconnect once, as today. A sign-in that is half done on the old API may have to be started again, as today.
+
+## Tests
+
+- In CI, the previous release's API runs its smoke test on a database that the new release has already changed.
+- In CI, two APIs run on one database: each background job runs once, also after the active one is killed.
+- The updater test covers: new API not ready, public checks fail after the switch, too little memory, installed version too old, `stop-first`.
+- The install check asks the API, the store, Studio and a private app during the update. None fails.
+
+## Tried
+
+On the test server with placeholder containers: `--scale api=2 --no-recreate` and a changed Traefik file, 589 of 589 requests answered during the switch. A request of 6 seconds that started on the old container finished there.
+
+## Owner's decisions
+
+To decide:
+
+1. One shared database, no replica for updates.
+2. A release that must change something in place may keep the short gap, and its release notes say so.
+3. Servers with too little free memory keep today's way.
