@@ -192,7 +192,8 @@ public static class ActiveApiRegistration
         }
         services.AddSingleton(provider => new ActiveApiLock(connectionString, provider.GetRequiredService<ILogger<ActiveApiLock>>()));
         services.AddSingleton<ActiveApiMessages>();
-        services.Replace(ServiceDescriptor.Singleton<IDispatcher>(provider => new HoldingDispatcher(ActivatorUtilities.CreateInstance<Dispatcher>(provider))));
+        services.Replace(ServiceDescriptor.Singleton<IDispatcher>(provider => new HoldingDispatcher(
+            ActivatorUtilities.CreateInstance<Dispatcher>(provider), TimeProvider.System, provider.GetRequiredService<ILogger<HoldingDispatcher>>())));
         services.AddSingleton(ActiveApiTimings.Default);
         services.AddSingleton<ActiveApiService>();
         services.AddHostedService(provider => provider.GetRequiredService<ActiveApiService>());

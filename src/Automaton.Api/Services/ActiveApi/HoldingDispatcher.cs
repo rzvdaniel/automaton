@@ -5,11 +5,10 @@ using DotNetCore.CAP.Transport;
 
 namespace Automaton.Api.Services;
 
-/// <summary>CAP sends a message that is published while it is stopped only after about four minutes; this sends it as soon as CAP runs again.</summary>
-public sealed class HoldingDispatcher(IDispatcher inner) : IDispatcher
+public sealed class HoldingDispatcher(IDispatcher inner, TimeProvider time, ILogger<HoldingDispatcher> logger) : IDispatcher
 {
     private static readonly TimeSpan RetriedByCap = TimeSpan.FromMinutes(3);
-    private readonly ConcurrentQueue<(MediumMessage Message, DateTime HeldAt)> held = new();
+    private readonly ConcurrentQueue<(MediumMessage Message, DateTimeOffset HeldAt)> held = new();
     private volatile Run? run;
 
     private sealed record Run(CancellationToken Stopping);
@@ -30,14 +29,21 @@ public sealed class HoldingDispatcher(IDispatcher inner) : IDispatcher
             await inner.EnqueueToPublish(message);
             return;
         }
-        held.Enqueue((message, DateTime.UtcNow));
+        held.Enqueue((message, time.GetUtcNow()));
         await SendHeldAsync();
     }
 
     private async Task SendHeldAsync()
     {
         while (IsRunning && held.TryDequeue(out var next))
-            if (DateTime.UtcNow - next.HeldAt < RetriedByCap) await inner.EnqueueToPublish(next.Message);
+        {
+            if (time.GetUtcNow() - next.HeldAt >= RetriedByCap) continue;
+            try { await inner.EnqueueToPublish(next.Message); }
+            catch (Exception exception)
+            {
+                logger.LogWarning(exception, "Message {MessageId} could not be sent; it is tried again in a few minutes", next.Message.DbId);
+            }
+        }
     }
 
     public ValueTask EnqueueToExecute(MediumMessage message, ConsumerExecutorDescriptor? descriptor = null)

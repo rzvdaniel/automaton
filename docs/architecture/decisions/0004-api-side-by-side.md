@@ -52,6 +52,7 @@ sequenceDiagram
 - The active API finishes running host commands, backups and restores before it gives up the lock, however long they take, and deployments for at most 10 minutes. The next API ends the ones left from before its own start, and any older than a day.
 - An API keeps its answers about who may open a private app (10 seconds) only after it has done the background work for a minute. Until then the other one could change access without it noticing.
 - Both APIs share the saved list of Runner gateways, and the newest report of a Runner wins.
+- CAP sends a message that is published while it is stopped only after about four minutes. The API holds such a message and sends it as soon as CAP runs again (`HoldingDispatcher`).
 - RabbitMQ delivers a message again if an API stops before it confirms it, as today. Each handler accepts a repeat.
 - During the switch, every Traefik file with the API's address (the edge file and `store.yml`) names one container. Afterwards they name the service `api` again, so a container that is recreated later is found. An update that stopped halfway is put right by the next update and by the watchdog, before either starts containers.
 - The updater needs 600 MB of free memory for the second API (one uses about 300 MB). With less, it replaces the API as today and says why.
