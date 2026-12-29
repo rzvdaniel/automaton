@@ -1,6 +1,9 @@
 using System.Diagnostics;
+using Automaton.Api.Config;
+using Automaton.Api.Constants;
 using Automaton.Api.Entities;
 using Automaton.Api.Services;
+using Automaton.Core.Models;
 using static Automaton.Api.Tests.BackendRouteConfigTestFixture;
 
 namespace Automaton.Api.Tests;
@@ -35,7 +38,7 @@ public class RunnerGatewayDirectRouteTests
     public async Task OnlyAReachableGatewayIsRemembered_AndChangesAreReported()
     {
         var reachable = false;
-        var registry = new RunnerGatewayRegistry((_, _) => Task.FromResult(reachable));
+        var registry = new RunnerGatewayRegistry((_, _) => Task.FromResult(reachable ? GatewayAnswer.Apps : GatewayAnswer.None));
         var runner = Guid.NewGuid();
 
         Assert.That(await registry.ReportAsync(runner, "http://172.18.0.1:23456", Secret, default), Is.False);
@@ -65,7 +68,7 @@ public class RunnerGatewayDirectRouteTests
         var tunnelApp = AddRoutedApp(db, otherRunner, paused: false);
         await db.SaveChangesAsync();
 
-        var registry = new RunnerGatewayRegistry((_, _) => Task.FromResult(true));
+        var registry = new RunnerGatewayRegistry((_, _) => Task.FromResult(GatewayAnswer.Apps));
         await registry.ReportAsync(directRunner, "http://172.18.0.1:23456", Secret, default);
         await CreateService(db, root, gateways: registry).RefreshAsync();
         var content = await File.ReadAllTextAsync(Path.Combine(root, "managed-runtime-routes.yml"));
@@ -98,11 +101,11 @@ public class RunnerGatewayDirectRouteTests
         var app = AddRoutedApp(db, runner, paused: false);
         await db.SaveChangesAsync();
 
-        var before = new RunnerGatewayRegistry((_, _) => Task.FromResult(true));
+        var before = new RunnerGatewayRegistry((_, _) => Task.FromResult(GatewayAnswer.Apps));
         await before.ReportAsync(runner, "http://172.18.0.1:23456", Secret, default);
         await CreateService(db, root, gateways: before).RefreshAsync();
 
-        var after = new RunnerGatewayRegistry((_, _) => Task.FromResult(true));
+        var after = new RunnerGatewayRegistry((_, _) => Task.FromResult(GatewayAnswer.Apps));
         await CreateService(db, root, gateways: after).RefreshAsync();
         var content = await File.ReadAllTextAsync(Path.Combine(root, "managed-runtime-routes.yml"));
         Assert.Multiple(() =>
@@ -124,16 +127,16 @@ public class RunnerGatewayDirectRouteTests
         AddRoutedApp(db, silent, paused: false);
         await db.SaveChangesAsync();
 
-        var before = new RunnerGatewayRegistry((_, _) => Task.FromResult(true));
+        var before = new RunnerGatewayRegistry((_, _) => Task.FromResult(GatewayAnswer.Apps));
         await before.ReportAsync(silent, "http://172.18.0.1:23456", Secret, default);
         await before.ReportAsync(removed, "http://172.18.0.2:23457", Secret, default);
         await CreateService(db, root, gateways: before).RefreshAsync();
 
-        var after = new RunnerGatewayRegistry((_, _) => Task.FromResult(false));
+        var after = new RunnerGatewayRegistry((_, _) => Task.FromResult(GatewayAnswer.None));
         await CreateService(db, root, gateways: after).RefreshAsync();
         Assert.That(after.Find(silent), Is.Null);
 
-        var answering = new RunnerGatewayRegistry((_, _) => Task.FromResult(true));
+        var answering = new RunnerGatewayRegistry((_, _) => Task.FromResult(GatewayAnswer.Apps));
         await CreateService(db, root, gateways: answering).RefreshAsync();
         Assert.Multiple(() =>
         {
@@ -148,7 +151,7 @@ public class RunnerGatewayDirectRouteTests
         if (OperatingSystem.IsWindows()) Assert.Ignore("Unix file modes only.");
         var root = CreateTempDirectory();
         await using var db = CreateDbContext();
-        var registry = new RunnerGatewayRegistry((_, _) => Task.FromResult(true));
+        var registry = new RunnerGatewayRegistry((_, _) => Task.FromResult(GatewayAnswer.Apps));
         await registry.ReportAsync(Guid.NewGuid(), "http://172.18.0.1:23456", Secret, default);
         await CreateService(db, root, gateways: registry).RefreshAsync();
 
@@ -181,6 +184,76 @@ public class RunnerGatewayDirectRouteTests
 
         var kept = await RunShAsync("docker() { echo ''; }\nruntime_host_address=10.1.1.1 gateway_port=23456 gateway_secret=abc123\n" + RunnerGatewayShell.Setup + "\nprintf '%s' \"$gateway_args\"");
         Assert.That(kept, Is.EqualTo("-p 10.1.1.1:23456:8080 -e AUTOMATON_GATEWAY_SECRET=abc123 -e AUTOMATON_RUNTIME_GATEWAY_URL=http://10.1.1.1:23456"));
+    }
+
+    [TestCase(true, false)]
+    [TestCase(false, false)]
+    [TestCase(true, true)]
+    public async Task AStaticSiteGoesToAGatewayThatServesSites_OtherwiseToTheApi(bool servesSites, bool paused)
+    {
+        var root = CreateTempDirectory();
+        await using var db = CreateDbContext();
+        var runner = Guid.NewGuid();
+        AddMachineRunner(db, runner);
+        var (open, closed) = (AddSite(db, runner, "open-site", signIn: false, paused), AddSite(db, runner, "closed-site", signIn: true, paused));
+        db.AppCustomDomains.Add(new AppCustomDomain { Id = Guid.NewGuid(), WebAppId = open, Host = "www.example.org", VerifiedAt = DateTime.UtcNow, CreatedAt = DateTime.UtcNow });
+        await db.SaveChangesAsync();
+        var registry = new RunnerGatewayRegistry((_, _) => Task.FromResult(servesSites ? GatewayAnswer.AppsAndSites : GatewayAnswer.Apps));
+        await registry.ReportAsync(runner, "http://172.18.0.1:23456", Secret, default);
+        var service = CreateService(db, root, gateways: registry);
+        await service.RefreshAsync();
+        var file = Path.Combine(root, "managed-runtime-routes.yml");
+        var content = (await File.ReadAllTextAsync(file)).ReplaceLineEndings("\n");
+
+        var direct = servesSites && !paused;
+        string Router(string host) => content.Split("\n  middlewares:\n")[0].Split("-runtime:\n").Single(part => part.Contains($"Host(`{host}`)", StringComparison.Ordinal));
+        string Public(string slug) => Router(PublishedAppHostNames.BuildPublishedAppHost(slug, new PublishedAppsConfig().PublicBaseUrlHost));
+        Assert.Multiple(() =>
+        {
+            foreach (var app in new[] { open, closed })
+            {
+                Assert.That(content, direct ? Does.Contain($"replacement: \"/sites/{app}/$1\"") : Does.Not.Contain("/sites/"));
+                Assert.That(content, direct ? Does.Not.Contain($"/runtime-tunnel/apps/{app}/") : Does.Contain($"/runtime-tunnel/apps/{app}/"));
+            }
+            foreach (var router in new[] { Public("open-site"), Public("closed-site"), Router("www.example.org") })
+                Assert.That(router, direct ? Does.Contain($"service: \"gateway-{runner:N}\"").And.Contain($"gateway-{runner:N}-secret") : Does.Not.Contain("gateway-"));
+            Assert.That(Public("closed-site"), Does.Contain($"slug-{closed:N}-auth"));
+            Assert.That(Public("open-site") + Router("www.example.org"), Does.Not.Contain("-auth"));
+        });
+
+        db.WebApps.Local.Single(app => app.Id == open).IsPublished = false;
+        await db.SaveChangesAsync();
+        await service.RefreshAsync();
+        content = await File.ReadAllTextAsync(file);
+        Assert.That(content, Does.Not.Contain("open-site").And.Not.Contain("www.example.org"), "unpublished");
+        Assert.That(content, Does.Contain($"private-{open:N}-auth"), "its private address still asks for sign-in");
+    }
+
+    [Test]
+    public async Task AGatewayThatStartsServingSitesChangesTheRoutes()
+    {
+        var answer = GatewayAnswer.Apps;
+        var registry = new RunnerGatewayRegistry((_, _) => Task.FromResult(answer));
+        var runner = Guid.NewGuid();
+        Assert.That(await registry.ReportAsync(runner, "http://172.18.0.1:23456", Secret, default), Is.True);
+        answer = GatewayAnswer.AppsAndSites;
+        Assert.That(await registry.ReportAsync(runner, "http://172.18.0.1:23456", Secret, default), Is.True);
+        Assert.That(registry.Find(runner)!.ServesSites, Is.True);
+    }
+
+    private static Guid AddSite(Automaton.Api.Data.ApplicationDbContext db, Guid runnerId, string slug, bool signIn, bool paused)
+    {
+        var appId = Guid.NewGuid();
+        var target = AppDeploymentTarget.CreateDefault(appId, runnerId);
+        target.GenericRuntimeDeployed = true;
+        AddApp(db, appId, target, ApplicationContractSerialization.Serialize(new ApplicationContract
+        {
+            Build = new ApplicationBuildSpec { Command = new ApplicationCommandSpec { Executable = "build" }, OutputDirectory = "dist" }
+        }));
+        var app = db.WebApps.Local.Single(item => item.Id == appId);
+        (app.PublicUrl, app.IsPublished, app.RequiresAuthentication, app.IsPaused) = (slug, true, signIn, paused);
+        (app.RuntimeVisibility, app.AccessStatus) = (Automaton.Api.Enums.AppRuntimeVisibilities.Public, Automaton.Api.Enums.AppAccessStatuses.Active);
+        return appId;
     }
 
     private static Guid AddRoutedApp(Automaton.Api.Data.ApplicationDbContext db, Guid runnerId, bool paused)

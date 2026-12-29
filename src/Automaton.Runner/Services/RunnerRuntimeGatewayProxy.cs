@@ -13,7 +13,8 @@ public interface IRuntimePortRefresher
 }
 
 internal sealed class RunnerRuntimeGatewayProxy(
-    RunnerRuntimeRegistry runtimeRegistry, HttpClient runtimeClient, IRuntimePortRefresher? portRefresher = null, Func<GatewayFallback?>? fallback = null)
+    RunnerRuntimeRegistry runtimeRegistry, HttpClient runtimeClient, IRuntimePortRefresher? portRefresher = null, Func<GatewayFallback?>? fallback = null,
+    Func<Guid, CancellationToken, Task<MachineStaticServerEndpoint?>>? findSite = null, Action? forgetSiteServer = null)
 {
     internal const string ForwardedHeader = "X-Automaton-Gateway-Forwarded";
     private const string RuntimeCookiePrefix = "automaton_runtime_";
@@ -25,7 +26,7 @@ internal sealed class RunnerRuntimeGatewayProxy(
             // After a restart of the machine the Runner's address can belong to a gateway, this one included.
             if (fallback?.Invoke() is { } runner && !context.Request.Headers.ContainsKey(ForwardedHeader))
             {
-                await ForwardToRunnerAsync(context, runner, appId, deploymentTargetId, path);
+                await ForwardToRunnerAsync(context, runner, $"/apps/{appId:D}/targets/{deploymentTargetId:D}", path);
                 return;
             }
             context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
@@ -69,14 +70,48 @@ internal sealed class RunnerRuntimeGatewayProxy(
         }
     }
 
-    private async Task ForwardToRunnerAsync(HttpContext context, GatewayFallback runner, Guid appId, Guid targetId, string? appPath)
+    public async Task ProxySiteAsync(HttpContext context, Guid appId, string path)
+    {
+        if (LeavesTheApp(path) || context.WebSockets.IsWebSocketRequest)
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            return;
+        }
+        var answered = await AnswerFromSiteServerAsync(context, appId, path);
+        if (answered is true) return;
+        if (fallback?.Invoke() is { } runner && !context.Request.Headers.ContainsKey(ForwardedHeader))
+        {
+            await ForwardToRunnerAsync(context, runner, $"/sites/{appId:D}", path);
+            return;
+        }
+        if (answered is false && forgetSiteServer is not null)
+        {
+            forgetSiteServer();
+            if (await AnswerFromSiteServerAsync(context, appId, path) is true) return;
+        }
+        await WriteUnavailableResponseAsync(context);
+    }
+
+    /// <summary>Null when no site of this app is published here, false when its server does not answer.</summary>
+    private async Task<bool?> AnswerFromSiteServerAsync(HttpContext context, Guid appId, string path)
+    {
+        if (findSite is null || await findSite(appId, context.RequestAborted) is not { } server) return null;
+        using var request = CreateRequest(context, server.Address, server.Port, server.PathPrefix + path);
+        HttpResponseMessage response;
+        try { response = await runtimeClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, context.RequestAborted); }
+        catch (HttpRequestException) { return false; }
+        using (response) await CopyResponseAsync(context, response);
+        return true;
+    }
+
+    private async Task ForwardToRunnerAsync(HttpContext context, GatewayFallback runner, string prefix, string? appPath)
     {
         if (LeavesTheApp(appPath))
         {
             context.Response.StatusCode = StatusCodes.Status400BadRequest;
             return;
         }
-        var path = $"/apps/{appId:D}/targets/{targetId:D}{NormalizePath(appPath)}";
+        var path = prefix + NormalizePath(appPath);
         var secret = context.Request.Headers[RunnerGatewayAccess.SecretHeader].ToString();
         if (context.WebSockets.IsWebSocketRequest)
         {

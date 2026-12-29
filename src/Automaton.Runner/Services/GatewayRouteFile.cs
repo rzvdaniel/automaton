@@ -8,9 +8,18 @@ public sealed record GatewayLogRoute(Guid AppId, Guid TargetId);
 
 public sealed record GatewayFallback(string Host, int Port);
 
-public sealed record GatewayRoutes(long Version, IReadOnlyList<GatewayRoute> Routes, GatewayLogRoute? Logs = null, GatewayFallback? Fallback = null)
+public sealed record GatewaySite(Guid AppId, Guid ReleaseId);
+
+public sealed record GatewaySites(string Host, int Port, IReadOnlyList<GatewaySite> Published)
 {
-    public bool SameRoutes(GatewayRoutes other) => Logs == other.Logs && Fallback == other.Fallback && Routes.SequenceEqual(other.Routes);
+    public bool Same(GatewaySites? other) => other is not null && (Host, Port) == (other.Host, other.Port) && Published.SequenceEqual(other.Published);
+}
+
+public sealed record GatewayRoutes(
+    long Version, IReadOnlyList<GatewayRoute> Routes, GatewayLogRoute? Logs = null, GatewayFallback? Fallback = null, GatewaySites? Sites = null)
+{
+    public bool SameRoutes(GatewayRoutes other)
+        => Logs == other.Logs && Fallback == other.Fallback && Routes.SequenceEqual(other.Routes) && (Sites?.Same(other.Sites) ?? other.Sites is null);
 }
 
 internal static class GatewayRouteFile
@@ -31,6 +40,8 @@ internal static class GatewayRouteFile
         var routes = JsonSerializer.Deserialize<GatewayRoutes>(text, JsonOptions) ?? throw new JsonException("The route file is empty.");
         if (routes.Version < 1) throw new JsonException("The route file has no version.");
         if (routes.Fallback is { } fallback && !(System.Net.IPAddress.TryParse(fallback.Host, out _) && IsUsable(fallback.Host, fallback.Port))) throw new JsonException("The route file has no usable fallback.");
+        if (routes.Sites is { } sites && (!IsUsable(sites.Host, sites.Port) || sites.Published.Any(site => site is null) || sites.Published.DistinctBy(site => site.AppId).Count() != sites.Published.Count))
+            throw new JsonException("The route file has static sites without a usable server, or names one twice.");
         var seen = new HashSet<DeploymentRuntimeKey>();
         foreach (var route in routes.Routes)
         {

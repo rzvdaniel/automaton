@@ -5,6 +5,9 @@ using Microsoft.Extensions.Options;
 
 namespace Automaton.Runner.Console.Services;
 
+/// <summary>The release each site serves now, and the container that serves them when the Runner has already found it.</summary>
+public sealed record PublishedStaticSites(IReadOnlyDictionary<Guid, Guid> Releases, MachineStaticServerEndpoint? Server);
+
 public sealed class MachineStaticSitePublisher
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
@@ -16,13 +19,16 @@ public sealed class MachineStaticSitePublisher
     private readonly Func<HostContainerScope, CancellationToken, Task<MachineStaticServerEndpoint?>> ensureContainer;
     private readonly Func<HostContainerScope, CancellationToken, Task<bool>> reloadContainer;
     private readonly Func<HostContainerScope, SemaphoreSlim, CancellationToken, Task>? moveContainer;
+    private readonly Func<IAppRouteSwitch?>? routeSwitch;
     private bool moveTried;
     private MachineStaticServerEndpoint? knownEndpoint;
 
     public MachineStaticSitePublisher(
         InfrastructureCommandService docker,
-        IOptions<MachineStaticServingOptions> options)
+        IOptions<MachineStaticServingOptions> options,
+        Func<IAppRouteSwitch?>? routeSwitch = null)
     {
+        this.routeSwitch = routeSwitch;
         workspace = new RunnerWorkspaceService();
         settings = options.Value;
         diskAdmission = new MachineWorkloadDiskAdmission();
@@ -37,8 +43,10 @@ public sealed class MachineStaticSitePublisher
         MachineStaticServingOptions settings,
         Func<HostContainerScope, CancellationToken, Task<MachineStaticServerEndpoint?>> ensureContainer,
         Func<HostContainerScope, CancellationToken, Task<bool>> reloadContainer,
-        MachineWorkloadDiskAdmission? diskAdmission = null)
+        MachineWorkloadDiskAdmission? diskAdmission = null,
+        Func<IAppRouteSwitch?>? routeSwitch = null)
     {
+        this.routeSwitch = routeSwitch;
         this.workspace = workspace;
         this.settings = settings;
         this.diskAdmission = diskAdmission ?? new MachineWorkloadDiskAdmission();
@@ -245,7 +253,17 @@ public sealed class MachineStaticSitePublisher
         moveTried = true;
         try { await moveContainer(CreateScope(CurrentRunnerId(), CurrentRunnerId()), operationGate, cancellationToken); }
         finally { ForgetEndpoint(); }
+        if (ReadIndex() is { Count: > 0 } published) await GetEndpointAsync(published.Keys.First(), cancellationToken);
     }
+
+    public PublishedStaticSites? ReadPublished()
+    {
+        try { return new PublishedStaticSites(ReadIndex(), knownEndpoint); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException) { return null; }
+    }
+
+    public Task<MachineStaticServerEndpoint?> GetEndpointAsync(Guid appId, CancellationToken cancellationToken)
+        => GetEndpointAsync(appId, CurrentRunnerId(), cancellationToken);
 
     public void ForgetEndpoint() => knownEndpoint = null;
 
@@ -305,7 +323,7 @@ public sealed class MachineStaticSitePublisher
         return builder.ToString();
     }
 
-    private static MachineStaticServerEndpoint WithSitePath(
+    internal static MachineStaticServerEndpoint WithSitePath(
         MachineStaticServerEndpoint endpoint,
         Guid appId,
         Guid releaseId)
@@ -358,6 +376,7 @@ public sealed class MachineStaticSitePublisher
         if (endpoint is not null && await reloadContainer(scope, cancellationToken))
         {
             await WriteIndexAsync(updated, cancellationToken);
+            if (routeSwitch?.Invoke() is { } gateway) await gateway.WaitUntilSwitchedAsync(CancellationToken.None);
             return endpoint;
         }
         await RestoreConfigurationAsync(previous, scope, CancellationToken.None);

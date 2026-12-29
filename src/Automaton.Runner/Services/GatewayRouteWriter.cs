@@ -8,17 +8,20 @@ internal sealed class GatewayRouteWriter
     private readonly RunnerRuntimeRegistry registry;
     private readonly Func<Guid, Guid, bool> isRecoveryPending;
     private readonly ILogger logger;
+    private readonly Func<PublishedStaticSites?>? readSites;
+    private GatewaySites? sites;
     private readonly Dictionary<DeploymentRuntimeKey, GatewayRoute> fromBefore = [];
     private GatewayRoutes? written;
     private string? lastProblem;
 
-    public GatewayRouteWriter(string path, RunnerRuntimeRegistry registry, Func<Guid, Guid, bool> isRecoveryPending, ILogger logger)
+    public GatewayRouteWriter(string path, RunnerRuntimeRegistry registry, Func<Guid, Guid, bool> isRecoveryPending, ILogger logger, Func<PublishedStaticSites?>? readSites = null)
     {
-        (this.path, this.registry, this.isRecoveryPending, this.logger) = (path, registry, isRecoveryPending, logger);
+        (this.path, this.registry, this.isRecoveryPending, this.logger, this.readSites) = (path, registry, isRecoveryPending, logger, readSites);
         try
         {
             if (!File.Exists(path)) return;
             written = GatewayRouteFile.Parse(File.ReadAllText(path));
+            sites = written.Sites;
             foreach (var route in written.Routes) fromBefore[new(route.AppId, route.TargetId)] = route;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
@@ -42,7 +45,18 @@ internal sealed class GatewayRouteWriter
             .Concat(fromBefore.Values).OrderBy(route => route.AppId).ThenBy(route => route.TargetId).ToArray();
         var logs = RunnerLogRoute.Decided ? RunnerLogRoute.Current
             : written?.Logs is { } before && routes.Any(route => route.AppId == before.AppId && route.TargetId == before.TargetId) ? before : null;
-        return new GatewayRoutes(0, routes, logs, fallback);
+        return new GatewayRoutes(0, routes, logs, fallback, CurrentSites());
+    }
+
+    private GatewaySites? CurrentSites()
+    {
+        if (readSites?.Invoke() is { } published)
+        {
+            var server = published.Server is { } known ? new GatewaySites(known.Address, known.Port, []) : sites;
+            sites = server is null || System.Net.IPAddress.TryParse(server.Host, out _) ? null
+                : server with { Published = published.Releases.OrderBy(site => site.Key).Select(site => new GatewaySite(site.Key, site.Value)).ToArray() };
+        }
+        return sites is { Published.Count: > 0 } ? sites : null;
     }
 
     public long? Write(GatewayRoutes routes)

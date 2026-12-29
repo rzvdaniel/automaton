@@ -71,6 +71,8 @@ public sealed class GatewayRouteFileTests
     [TestCase("{\"version\":9999999999999,\"routes\":[{\"appId\":\"APP\",\"targetId\":\"APP\",\"host\":\"app\",\"port\":0}]}")]
     [TestCase("{\"version\":9999999999999,\"routes\":[{\"appId\":\"APP\",\"targetId\":\"APP\",\"host\":\"app\"}]}")]
     [TestCase("{\"version\":9999999999999,\"routes\":[{\"appId\":\"APP\",\"targetId\":\"APP\",\"host\":\"a\",\"port\":80},{\"appId\":\"APP\",\"targetId\":\"APP\",\"host\":\"b\",\"port\":80}]}")]
+    [TestCase("{\"version\":9999999999999,\"routes\":[],\"sites\":{\"host\":\"a b\",\"port\":80,\"published\":[]}}")]
+    [TestCase("{\"version\":9999999999999,\"routes\":[],\"sites\":{\"host\":\"sites\",\"port\":80,\"published\":[null]}}")]
     [TestCase("{\"version\":1,\"routes\":[]}")]
     [TestCase(null)]
     public void ABrokenMissingOrOlderFileLeavesTheRoutesAsTheyAre(string? text)
@@ -171,6 +173,36 @@ public sealed class GatewayRouteFileTests
         loader.Load();
         Assert.That(gateway.Snapshot().Single().AppId, Is.EqualTo(App));
         Assert.That(loader.Fallback, Is.EqualTo(new GatewayFallback("172.30.0.1", 22158)));
+    }
+
+    [Test]
+    public void SitesFollowThePublisherAndStayWhileAStartingRunnerLooksForTheirServer()
+    {
+        var release = Guid.NewGuid();
+        PublishedStaticSites? published = new(new Dictionary<Guid, Guid> { [App] = release }, new("sites.net", 8080));
+        var registry = new RunnerRuntimeRegistry();
+        GatewayRouteWriter NewWriter() => new(file, registry, (_, _) => false, NullLogger.Instance, () => published);
+        var (writer, loader) = (NewWriter(), Loader(new RunnerRuntimeRegistry()));
+        MachineStaticServerEndpoint? Find()
+        {
+            writer.Sync();
+            loader.Load();
+            return loader.FindSite(App);
+        }
+        Assert.That(Find(), Is.EqualTo(new MachineStaticServerEndpoint("sites.net", 8080, $"/{App:D}/{release:D}/")));
+        var version = loader.Version;
+        Assert.That(Find(), Is.Not.Null);
+        Assert.That(loader.Version, Is.EqualTo(version), "nothing changed");
+
+        writer = NewWriter();
+        published = null;
+        Assert.That(Find()?.Address, Is.EqualTo("sites.net"), "the list could not be read");
+        published = new(new Dictionary<Guid, Guid> { [App] = release = Guid.NewGuid() }, null);
+        Assert.That(Find()?.PathPrefix, Is.EqualTo($"/{App:D}/{release:D}/"), "a new release while the server is not known again yet");
+        published = published with { Server = new("172.17.0.1", 32123) };
+        Assert.That(Find(), Is.Null, "a host port can later belong to something else");
+        published = new(new Dictionary<Guid, Guid>(), new("sites.net", 8080));
+        Assert.That(Find(), Is.Null, "unpublished");
     }
 
     [Test]

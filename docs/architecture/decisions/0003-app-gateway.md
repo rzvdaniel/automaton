@@ -4,7 +4,7 @@ Status: Accepted (28 December 2026). The owner approved this record after the me
 
 ## Context
 
-- Visitors reach an app through Traefik, then the Runner's gateway (`RunnerRuntimeGatewayService`), then the app's container. The API is asked only whether a visitor may open a private app. Static sites, paused apps and apps on machines whose gateway the server cannot reach go through the API and the Runner's tunnel instead.
+- Visitors reach an app through Traefik, then the Runner's gateway (`RunnerRuntimeGatewayService`), then the app's container. The API is asked only whether a visitor may open a private app. Paused apps, static sites (until step 5) and apps on machines whose gateway the server cannot reach go through the API and the Runner's tunnel instead.
 - The gateway runs inside the Runner process. A Runner upgrade stops that process, so every app on the machine is away until the new Runner has started, although the app containers keep running.
 - The same process holds the Docker socket and does deploys, builds and Actions. All apps on a machine share it for their traffic.
 - App networks (#2691) make the gateway the only way to an app. It must join the network of each app.
@@ -54,8 +54,8 @@ flowchart LR
 | 1. Measure (#2735, measured) | How long each kind of update interrupts apps today, and what the Runner can carry |
 | 2. The updater leaves an unchanged Traefik running (#2736, done) | Public container apps answer during a server update |
 | 3. The `gateway` command, the route file and its version, behind a setting that is off | Nothing changes for users |
-| 4. The Runner starts and replaces the gateway; on by default after the test server | Public apps answer during a Runner upgrade |
-| 5. Static sites go through the gateway | They no longer go through the API |
+| 4. The Runner starts and replaces the gateway; on by default (#2771, done) | Public apps answer during a Runner upgrade |
+| 5. Static sites go through the gateway (#2772, done) | They no longer go through the API |
 | 6. The gateway holds the tunnel for app traffic on other machines | Their apps answer during a Runner upgrade too |
 | 7. Two API versions side by side during an update, in a record of its own | Private apps and Studio answer during a server update |
 

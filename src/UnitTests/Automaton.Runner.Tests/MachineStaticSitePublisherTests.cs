@@ -70,6 +70,36 @@ public sealed class MachineStaticSitePublisherTests
     }
 
     [Test]
+    public async Task PublishAsync_WaitsUntilTheGatewayKnowsTheNewRelease()
+    {
+        var (app, target) = (Guid.NewGuid(), Guid.NewGuid());
+        var seen = new List<Guid>();
+        MachineStaticSitePublisher publisher = null!;
+        var gateway = new RouteSwitch(() => seen.Add(publisher.ReadPublished()!.Releases[app]));
+        publisher = new MachineStaticSitePublisher(new RunnerWorkspaceService(), new MachineStaticServingOptions(),
+            (_, _) => Task.FromResult<MachineStaticServerEndpoint?>(new("sites.net", 8080)), (_, _) => Task.FromResult(true), routeSwitch: () => gateway);
+        WriteOutput(app, target, "dist", "site");
+        var releases = new[] { Guid.NewGuid(), Guid.NewGuid() };
+        foreach (var release in releases) await publisher.PublishAsync(release, app, target, "dist", CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.That(seen, Is.EqualTo(releases));
+        Assert.That(publisher.ReadPublished()!.Server, Is.EqualTo(new MachineStaticServerEndpoint("sites.net", 8080)));
+        await publisher.UnpublishAsync(app, target, CancellationToken.None);
+        Assert.That(publisher.ReadPublished()!.Releases, Is.Empty);
+        File.WriteAllText(Path.Combine(new RunnerWorkspaceService().GetPublishedStaticMetadataRoot(), "sites.json"), "{broken");
+        Assert.That(publisher.ReadPublished(), Is.Null, "app routes do not depend on it");
+    }
+
+    private sealed class RouteSwitch(Action asked) : IAppRouteSwitch
+    {
+        public Task WaitUntilSwitchedAsync(CancellationToken token)
+        {
+            asked();
+            return Task.CompletedTask;
+        }
+    }
+
+    [Test]
     public async Task PublishAsync_SeparatesSitesAndRetainsWorkingVersionWhenReplacementFails()
     {
         var firstApp = Guid.NewGuid();

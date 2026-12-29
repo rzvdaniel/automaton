@@ -12,6 +12,7 @@ public sealed class RunnerRuntimeGatewayService : IHostedService
     private readonly RunnerRuntimeGatewayProxy proxy;
     private readonly ILogger<RunnerRuntimeGatewayService> logger;
     private readonly GatewayRouteLoader? routes;
+    private readonly bool servesSites;
     private WebApplication? application;
 
     public RunnerRuntimeGatewayService(
@@ -19,9 +20,13 @@ public sealed class RunnerRuntimeGatewayService : IHostedService
         HttpClient runtimeClient,
         ILogger<RunnerRuntimeGatewayService> logger,
         IRuntimePortRefresher? portRefresher = null,
-        GatewayRouteLoader? routes = null)
+        GatewayRouteLoader? routes = null,
+        MachineStaticSitePublisher? sites = null)
     {
-        proxy = new RunnerRuntimeGatewayProxy(runtimeRegistry, runtimeClient, portRefresher, routes is null ? null : () => routes.Fallback);
+        servesSites = routes is not null || sites is not null;
+        proxy = new RunnerRuntimeGatewayProxy(runtimeRegistry, runtimeClient, portRefresher, routes is null ? null : () => routes.Fallback,
+            routes is not null ? (appId, _) => Task.FromResult(routes.FindSite(appId)) : sites is not null ? sites.GetEndpointAsync : null,
+            sites is null ? null : sites.ForgetEndpoint);
         this.logger = logger;
         this.routes = routes;
     }
@@ -43,7 +48,11 @@ public sealed class RunnerRuntimeGatewayService : IHostedService
                 RunnerGatewayAccess.HasSecret(context, RunnerGatewayAccess.Secret) ? Results.Ok(new { version = routes.Version }) : Results.Unauthorized());
         // The server probes this to learn the secret works; it never answers without it.
         app.MapGet("/gateway-check", (HttpContext context) =>
-            RunnerGatewayAccess.HasSecret(context, RunnerGatewayAccess.Secret) ? Results.NoContent() : Results.Unauthorized());
+        {
+            if (!RunnerGatewayAccess.HasSecret(context, RunnerGatewayAccess.Secret)) return Results.Unauthorized();
+            if (servesSites) context.Response.Headers[RunnerGatewayAccess.ServesSitesHeader] = "1";
+            return Results.NoContent();
+        });
         app.Map("/logs", branch => branch.Run(async context =>
         {
             var status = RunnerLogRoute.Check(context, RunnerGatewayAccess.Secret, out var appId, out var targetId);
@@ -65,6 +74,7 @@ public sealed class RunnerRuntimeGatewayService : IHostedService
 
             await ProxyRuntimePathAsync(context);
         }));
+        app.Map("/sites", branch => branch.Run(ProxySiteAsync));
 
         application = app;
         await app.StartAsync(cancellationToken);
@@ -74,6 +84,15 @@ public sealed class RunnerRuntimeGatewayService : IHostedService
     // The Runner lets its own tunnel in over loopback; a gateway of its own has no tunnel, so everyone needs the secret.
     private bool IsAllowed(HttpContext context)
         => routes is null ? RunnerGatewayAccess.IsAllowed(context) : RunnerGatewayAccess.HasSecret(context, RunnerGatewayAccess.Secret);
+
+    private async Task ProxySiteAsync(HttpContext context)
+    {
+        var path = (context.Request.Path.Value ?? string.Empty).TrimStart('/');
+        var end = path.IndexOf('/');
+        if (!IsAllowed(context)) context.Response.StatusCode = StatusCodes.Status403Forbidden;
+        else if (!Guid.TryParseExact(end < 0 ? path : path[..end], "D", out var appId)) context.Response.StatusCode = StatusCodes.Status404NotFound;
+        else await proxy.ProxySiteAsync(context, appId, end < 0 ? string.Empty : path[end..].TrimStart('/'));
+    }
 
     private async Task ProxyRuntimePathAsync(HttpContext context)
     {

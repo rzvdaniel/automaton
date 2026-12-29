@@ -32,7 +32,8 @@ public class BackendRouteConfigService
         IReadOnlyList<string> OpenPaths,
         IReadOnlyList<CustomDomainRoute>? CustomDomains = null,
         Guid? RunnerId = null,
-        RunnerGateway? Gateway = null);
+        RunnerGateway? Gateway = null,
+        bool IsStaticSite = false);
 
     // A verified domain of a public app. The primary one (if any) is the app's address; the others redirect to it.
     private sealed record CustomDomainRoute(Guid Id, string Host, bool IsPrimary);
@@ -180,7 +181,8 @@ public class BackendRouteConfigService
                 candidate.ApplicationProfile))
             .Select(candidate =>
             {
-                var gateway = FindDirectGateway(candidate.ExecutionRunnerId, candidate.IsPaused, candidate.ApplicationContractJson);
+                var isStaticSite = IsStaticSite(candidate.ApplicationContractJson);
+                var gateway = FindDirectGateway(candidate.ExecutionRunnerId, candidate.IsPaused, isStaticSite, candidate.IsDefault);
                 return new RouteTarget(
                     candidate.WebAppId,
                     candidate.Id,
@@ -195,17 +197,23 @@ public class BackendRouteConfigService
                         ? null
                         : domains.Where(domain => domain.WebAppId == candidate.WebAppId).Select(domain => domain.Route).ToList(),
                     candidate.ExecutionRunnerId,
-                    gateway);
+                    gateway,
+                    isStaticSite is true);
             })
             .ToList();
     }
 
-    // A paused app answers with the tunnel's "paused" page and a static site is served by the Runner's static server,
-    // so both stay on the tunnel; so does any Runner whose gateway the server could not reach.
-    private RunnerGateway? FindDirectGateway(Guid? runnerId, bool isPaused, string contractJson)
+    // A paused app answers with the tunnel's "paused" page, so it stays on the tunnel; so does any Runner whose gateway
+    // the server could not reach, and a static site while the gateway is of a version that does not serve sites.
+    private RunnerGateway? FindDirectGateway(Guid? runnerId, bool isPaused, bool? isStaticSite, bool isDefault)
     {
-        if (isPaused || runnerId is not { } id || gateways?.Find(id) is not { } gateway) return null;
-        try { return ApplicationContractSerialization.Deserialize(contractJson).IsStaticSite ? null : gateway; }
+        if (isPaused || isStaticSite is null || runnerId is not { } id || gateways?.Find(id) is not { } gateway) return null;
+        return isStaticSite is false || isDefault && gateway.ServesSites ? gateway : null;
+    }
+
+    private static bool? IsStaticSite(string contractJson)
+    {
+        try { return ApplicationContractSerialization.Deserialize(contractJson).IsStaticSite; }
         catch (Exception exception) when (exception is System.Text.Json.JsonException or InvalidOperationException) { return null; }
     }
 
@@ -542,7 +550,9 @@ public class BackendRouteConfigService
         => PublishedAppHostNames.BuildPrivateTargetPath(appId, deploymentTargetId, false).TrimEnd('/');
 
     private static string BuildRuntimePath(RouteTarget route, string path)
-        => route.Gateway is not null
+        => route is { Gateway: not null, IsStaticSite: true }
+            ? $"/sites/{route.AppId}/{path}"
+            : route.Gateway is not null
             ? $"/apps/{route.AppId}/targets/{route.DeploymentTargetId}/{path}"
             : $"/runtime-tunnel/apps/{route.AppId}/targets/{route.DeploymentTargetId}/{path}";
 

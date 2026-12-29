@@ -284,7 +284,7 @@ internal sealed class MachineStaticServingContainer(
         if (labels.ContainsKey(HostContainerRuntimeEndpoint.PortLabel))
         {
             var own = HostContainerRuntimeEndpoint.ReadNetworkEndpoint(root, string.Empty, true, labels, false);
-            return new MachineStaticServerEndpoint(own.HostAddress!, own.HostPort!.Value);
+            return new MachineStaticServerEndpoint($"{own.HostAddress}.{NetworkName()}", own.HostPort!.Value);
         }
         var bindings = root.GetProperty("NetworkSettings").GetProperty("Ports")
             .GetProperty($"{containerPort}/tcp");
