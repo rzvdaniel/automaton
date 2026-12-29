@@ -119,6 +119,7 @@ jobs:
       - run: bash scripts/tests/uninstall-automaton-test.sh
       - run: bash -n scripts/ci/release-install-check.sh scripts/ci/destructive-checks.sh
       - run: python3 scripts/tests/server-release-cli-test.py
+      - run: python3 scripts/tests/side-by-side-from-test.py
       - run: python3 scripts/tests/workflow-names-test.py
       - run: python3 scripts/tests/resolve-infrastructure-images-test.py
       - run: python3 scripts/tests/release-hold-back-test.py

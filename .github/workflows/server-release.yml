@@ -248,21 +248,26 @@ jobs:
         run: |
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][a-zA-Z0-9.-]+)?$ ]]
           mkdir automaton-server
-          cp docker/install/{compose.yaml,configure.py,acme_responder.py,check_dns.py,explain_certificate_failure.py,host_security.py,backup.sh,restore-check.sh,cleanup.sh,fail2ban.sh,watchdog.py,restore.sh,reset-two-factor.sh,disable-company-sign-in.sh,update-from-request.sh,restart-from-request.sh,os-update-from-request.sh,infrastructure-lines.env,migrate-to-postgresql.sh,mysql_to_postgres.py,migration_app_check.py} automaton-server/
+          cp docker/install/{compose.yaml,configure.py,acme_responder.py,check_dns.py,explain_certificate_failure.py,host_security.py,backup.sh,restore-check.sh,cleanup.sh,fail2ban.sh,watchdog.py,restore.sh,reset-two-factor.sh,disable-company-sign-in.sh,update-from-request.sh,restart-from-request.sh,os-update-from-request.sh,infrastructure-lines.env,stop-first.txt,migrate-to-postgresql.sh,mysql_to_postgres.py,migration_app_check.py} automaton-server/
           cp -r docker/install/fail2ban automaton-server/fail2ban
           cp -r docker/production-host automaton-server/production-host
           cp scripts/install-automaton.sh automaton-server/install.sh
           cp scripts/update-automaton.sh automaton-server/update.sh
           cp src/automaton-vue/docs/install.md automaton-server/README.md
           printf 'server-v%s\n' "$VERSION" > automaton-server/version
+          mkdir previous-release
           previous=$(gh release list --limit 100 --json tagName,isPrerelease --jq '[.[] | select(.isPrerelease | not) | select(.tagName | startswith("server-v"))][0].tagName // empty')
           if [[ -n "$previous" ]]; then
-            mkdir previous-release
             gh release download "$previous" --pattern automaton-server.tar.gz --pattern automaton-server.tar.gz.sha256 --dir previous-release
             (cd previous-release && sha256sum -c automaton-server.tar.gz.sha256)
             tar -xzf previous-release/automaton-server.tar.gz -C previous-release automaton-server/release.env
             tar -xzf previous-release/automaton-server.tar.gz -C previous-release automaton-server/infrastructure-lines.env 2>/dev/null || true
+            tar -xzf previous-release/automaton-server.tar.gz -C previous-release automaton-server/stop-first.txt automaton-server/side-by-side-from 2>/dev/null || true
           fi
+          python3 scripts/ci/side-by-side-from.py --version "$VERSION" --list docker/install/stop-first.txt --previous previous-release/automaton-server > automaton-server/side-by-side-from
+          echo "Runs next to $(cat automaton-server/side-by-side-from) and newer."
+          touch previous-api.image
+          [[ -z "$previous" || "$(cat automaton-server/side-by-side-from)" == "$VERSION" ]] || sed -n 's/^API_IMAGE=//p' previous-release/automaton-server/release.env > previous-api.image
           {
             echo "API_IMAGE=$(cat server.image)"
             echo "WORKER_IMAGE=$(cat worker.image)"
@@ -320,6 +325,7 @@ jobs:
           path: |
             automaton-server.tar.gz
             automaton-server.tar.gz.sha256
+            previous-api.image
           retention-days: 3
 
   # Tests the candidate bundle on the build machine, beside the install check (#2554). `publish` waits for both parts,
@@ -362,7 +368,7 @@ jobs:
           bash -n automaton-server/update-from-request.sh
           bash -n automaton-server/restart-from-request.sh
           bash -n automaton-server/os-update-from-request.sh
-          sudo env AUTOMATON_RUN_INSTALL_SMOKE=1 bash scripts/tests/server-install-smoke.sh "$PWD/automaton-server"
+          sudo env AUTOMATON_RUN_INSTALL_SMOKE=1 PREVIOUS_API_IMAGE="$(cat previous-api.image)" bash scripts/tests/server-install-smoke.sh "$PWD/automaton-server"
       - name: Backup and restore round trip
         if: matrix.part == 'restore'
         # A release must prove its own backup restores: back up, wipe containers and volumes, restore, check the data.

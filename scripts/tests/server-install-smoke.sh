@@ -109,3 +109,13 @@ SELECT COUNT(*) FROM "Settings" WHERE "Key" = 'Installation.Complete';
 SQL
 [[ "$(cat "$fixture/marker")" == 1 ]]
 echo 'Isolated installation, readiness and concurrent administrator claim passed.'
+if [[ -n "${PREVIOUS_API_IMAGE:-}" ]]; then
+    API_IMAGE="$PREVIOUS_API_IMAGE" "${compose[@]}" up -d --no-deps --wait --wait-timeout 600 api
+    [[ "$(docker inspect -f '{{.Config.Image}}' "$("${compose[@]}" ps -q api)")" == "$PREVIOUS_API_IMAGE" ]]
+    address="http://$("${compose[@]}" port api 8080)"
+    curl -fsS "$address/api/install/status" | python3 -c 'import json,sys; assert json.load(sys.stdin)["installationComplete"]'
+    access_token=$(curl -fsS -H 'Content-Type: application/json' -d '{"email":"owner@example.invalid","password":"Isolated-Setup-Test-123!"}' "$address/api/Account/LoginUser" | python3 -c 'import json,sys; print(json.load(sys.stdin)["accessToken"])')
+    curl -fsS -X POST -H "Authorization: Bearer $access_token" "$address/api/install/checks" | python3 -c 'import json,sys; assert all(x["status"]!="error" for x in json.load(sys.stdin))'
+    curl -fsS -H "Authorization: Bearer $access_token" "$address/api/runners" >/dev/null
+    echo 'The previous API works on the database of this release.'
+fi

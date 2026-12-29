@@ -6,7 +6,7 @@ Status: Accepted (29 December 2026). Step 7 of [ADR 0003](0003-app-gateway.md).
 
 - A server update replaces the API container. On production (0.2.285) the API and the store were away for 17 seconds and Studio for 12. Public apps on the main server were not. Private apps wait for the API, because Traefik asks it about each visitor, and so do apps on other machines, because their traffic goes through it.
 - The new API changes the database when it starts. If the update then fails, the updater restores the database from the backup, and anything written after the backup is lost.
-- 27 of the 34 migrations since the first PostgreSQL one only add tables, columns or indexes. Seven drop, change or fill in something.
+- 26 of the 34 migrations since the first PostgreSQL one only add tables, columns or indexes. Eight do something the rules below do not allow.
 - The API also does background work (deployments, schedules, cleanups, alerts, app routes, messages from RabbitMQ) and keeps Runner connections in memory. Two APIs that both do this would do it twice.
 
 ## Decision
@@ -43,8 +43,8 @@ sequenceDiagram
 
 ## Rules
 
-- A migration may add a table, a nullable column, a column with a default, or an index that is not unique. A unique index or a foreign key is allowed on a table that the same migration creates. Anything else (dropping, renaming, changing a type, a unique index or a foreign key on an existing table, SQL) needs a mark in the release: `stop-first`. CI refuses a migration that does one of these without the mark.
-- The release names the oldest version it can run next to. The updater compares it with the installed version, because a server can skip releases. If the installed one is older, it replaces the API as today.
+- A migration may add a table, a nullable column, a column with a default, or an index that is not unique. A unique index or a foreign key is allowed on a table that the same migration creates. Anything else (dropping, renaming, changing a type, a unique index or a foreign key on an existing table, SQL) needs a line with the reason in `docker/install/stop-first.txt`. CI refuses such a migration without it (`SideBySideMigrationTests`).
+- The release names the oldest version it can run next to (`side-by-side-from` in its bundle): itself when that file has a new line, otherwise what the release before it said. The updater compares it with the installed version, because a server can skip releases. If the installed one is older, it replaces the API as today.
 - A migration waits at most 5 seconds for a table lock, and one statement may run for at most 30 seconds, because building an index blocks writes to its table. Then the new API stops and the old one carries on.
 - An API that loses its database connection stops its background work before the lock can be taken by the other one.
 - Files that both APIs can write, first of all the app routes, are written only by the API that holds the lock. A request to the other one that changes routes saves the change in the database, tells the active one and waits for it. So an older list never replaces a newer one: an app that was just made private stays private.
@@ -58,7 +58,7 @@ sequenceDiagram
 
 | Step | Result |
 |---|---|
-| 1. The CI check for migrations, and the oldest version in the release | Releases become fit for this; nothing changes for users |
+| 1. The CI check for migrations, and the oldest version in the release (#2786, done) | Releases become fit for this; nothing changes for users |
 | 2. Studio side by side | Studio answers during an update |
 | 3. The lock for background work, messages and shared files | Nothing changes with one API |
 | 4. The updater runs two APIs, on the test server first, then everywhere | API, store and private apps answer during an update |
