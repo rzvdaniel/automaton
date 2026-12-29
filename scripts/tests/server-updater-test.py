@@ -87,11 +87,14 @@ elif args[:2]==['image','prune'] or args[:2]==['builder','prune']:
     if os.environ.get('FAKE_PRUNE_FREES')=='1': open(os.environ['FAKE_PRUNED'],'w').close()
 elif args[:2]==['system','df']: print('TYPE TOTAL ACTIVE SIZE RECLAIMABLE')
 elif args[0]=='cp':
+    if args[1].startswith('container-app'): sys.exit(1)
     with tarfile.open(fileobj=sys.stdout.buffer, mode='w|') as archive:
         data=b'key-or-data'
         item=tarfile.TarInfo('entry'); item.size=len(data)
         archive.addfile(item, io.BytesIO(data))
 elif args[0]=='ps':
+    if '{{.ID}} {{.Names}}' in args: print('container-app automaton-app-1')
+    if '--no-trunc' not in args and '-a' in args: sys.exit(2)
     for service in ('api', 'worker'):
         if 'label=com.docker.compose.service='+service in args: print('container-%s automaton-server-%s-1' % (service, service))
     if os.environ.get('FAKE_WEBSITE_HOST')=='1' and 'label=com.docker.compose.service=website-green' in args: print('abc123')
@@ -419,8 +422,9 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
             applications, = self.studio_calls(log)
             self.assertIn('studio', applications)
 
-    def next_to_the_old_api(self, extra=None, memory_mb=700, bundle=None):
-        (self.config / 'dynamic/installation.yml').write_text(self.EDGE % 'studio')
+    def next_to_the_old_api(self, extra=None, memory_mb=700, bundle=None, edge=None):
+        edge = edge or self.EDGE % 'studio'
+        (self.config / 'dynamic/installation.yml').write_text(edge)
         with open(self.install / '.env', 'a') as stream:
             stream.write('API_SIDE_BY_SIDE=true\n')
         meminfo = self.root / 'meminfo'
@@ -429,7 +433,7 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
         log.unlink(missing_ok=True)
         result = self.update(*(bundle or self.bundle()), extra={'FAKE_DOCKER_LOG': str(log), 'AUTOMATON_MEMINFO': str(meminfo)} | (extra or {}))
         calls = [json.loads(line) for line in log.read_text().splitlines()]
-        self.assertEqual((self.config / 'dynamic/installation.yml').read_text(), self.EDGE % 'studio')
+        self.assertEqual((self.config / 'dynamic/installation.yml').read_text(), edge)
         return result, calls
 
     def position(self, calls, *words):
@@ -487,7 +491,11 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
     def test_the_api_is_replaced_as_before_while_an_app_is_reached_through_it(self):
         (self.config / 'dynamic/managed-runtime-routes.yml').write_text('path: "/runtime-tunnel/apps/1"\n')
         result, calls = self.next_to_the_old_api()
-        self.assert_replaced_as_before(result, calls, 'an app on another machine is reached through the API')
+        self.assert_replaced_as_before(result, calls, 'an app is reached through the API')
+
+    def test_the_api_is_replaced_as_before_when_traefik_cannot_be_pointed_at_one(self):
+        result, calls = self.next_to_the_old_api(edge='http:\n  routers: {}\n')
+        self.assert_replaced_as_before(result, calls, 'the API address is not in the Traefik files')
 
     def test_the_api_is_replaced_as_before_when_two_cannot_run(self):
         result, calls = self.next_to_the_old_api(memory_mb=599)

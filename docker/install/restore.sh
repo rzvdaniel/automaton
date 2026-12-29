@@ -206,8 +206,18 @@ fi
 echo 'Taking a safety backup of the current state...'
 bash "$install_dir/backup.sh" --install-dir "$install_dir" --safety
 
+server_container() {
+    local project fixed
+    read -r project fixed < <("${compose[@]}" --profile '*' config --format json | python3 -c 'import json, sys; config = json.load(sys.stdin); print(config.get("name", "automaton-server"), config["services"].get(sys.argv[1], {}).get("container_name", ""))' "$1")
+    docker ps -a --no-trunc --filter "label=com.docker.compose.service=$1" --format '{{.ID}} {{.Names}}' \
+        | awk -v fixed="$fixed" -v pattern="^$project-$1-[0-9]+$" '(fixed != "" ? $2 == fixed : $2 ~ pattern) && !found++ { print $1 }'
+}
+api=$(server_container api)
+worker=$(server_container worker)
+[[ -n "$api" && -n "$worker" ]] || { echo 'The API or Worker container is missing. Nothing was restored.' >&2; exit 1; }
+
 if [[ -n "$app" ]]; then
-    restore_app_data "$app" "$(docker inspect --format '{{.Config.Image}}' "$("${compose[@]}" ps -aq api)")" "$backup"
+    restore_app_data "$app" "$(docker inspect --format '{{.Config.Image}}' "$api")" "$backup"
     echo "Restored the data of $app from $name. The pre-restore state is kept as the newest backup in $backup_root."
     exit 0
 fi
@@ -216,8 +226,6 @@ applications=(api worker studio store)
 existing=$("${compose[@]}" config --services)
 services=()
 for service in "${applications[@]}"; do grep -Fxq "$service" <<<"$existing" && services+=("$service"); done
-api=$("${compose[@]}" ps -aq api)
-worker=$(docker ps -aq --filter "label=com.docker.compose.project=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$api")" --filter label=com.docker.compose.service=worker | head -n1)
 echo "Stopping ${services[*]}..."
 "${compose[@]}" stop "${services[@]}"
 

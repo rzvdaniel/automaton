@@ -361,6 +361,12 @@ done
 compose_project=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("name", "automaton-server"))' "$working/old-compose.json")
 point_service() { python3 "$bundle/configure.py" --config-dir "$config_dir" --project "$compose_project" --point-service "$1" "$2" >/dev/null; }
 container_name() { docker inspect -f '{{.Name}}' "$1" | tr -d /; }
+server_container() {
+    local project fixed
+    read -r project fixed < <("${old_compose[@]}" --profile '*' config --format json | python3 -c 'import json, sys; config = json.load(sys.stdin); print(config.get("name", "automaton-server"), config["services"].get(sys.argv[1], {}).get("container_name", ""))' "$1")
+    docker ps -a --no-trunc --filter "label=com.docker.compose.service=$1" --format '{{.ID}} {{.Names}}' \
+        | awk -v fixed="$fixed" -v pattern="^$project-$1-[0-9]+$" '(fixed != "" ? $2 == fixed : $2 ~ pattern) && !found++ { print $1 }'
+}
 own_containers() {
     local id
     while read -r id; do
@@ -456,8 +462,8 @@ cp -p "$install_dir/release.env" "$install_dir/compose.yaml" "$install_dir/.env"
 [[ ! -f "$install_dir/update.sh" ]] || cp -p "$install_dir/update.sh" "$backup/previous-update.sh"
 [[ ! -f "$install_dir/install.sh" ]] || cp -p "$install_dir/install.sh" "$backup/previous-install.sh"
 tar -C "$(dirname "$config_dir")" -czf "$backup/config.tar.gz" "$(basename "$config_dir")"
-api_container=$("${old_compose[@]}" ps -q api)
-worker_container=$("${old_compose[@]}" ps -q worker)
+api_container=$(server_container api)
+worker_container=$(server_container worker)
 docker cp "$api_container:/app/data-protection-keys/." - | gzip > "$backup/api-keys.tar.gz"
 docker cp "$worker_container:/app/data-protection-keys/." - | gzip > "$backup/worker-keys.tar.gz"
 docker cp "$api_container:/app/AppData/." - | gzip > "$backup/api-data.tar.gz"
@@ -572,7 +578,7 @@ why_replace_the_api() {
     elif $allow_downgrade || [[ -z "${current_version:-}" ]]; then echo 'this is not an upgrade of a known version'
     elif dpkg --compare-versions "${current_version#server-v}" lt "$from"; then echo "the release can only run next to $from or newer"
     elif (( ${#changed_data_services[@]} )); then echo "${changed_data_services[*]} changes too"
-    elif grep -qs /runtime-tunnel/ "$config_dir/dynamic/managed-runtime-routes.yml"; then echo 'an app on another machine is reached through the API'
+    elif grep -qs /runtime-tunnel/ "$config_dir/dynamic/managed-runtime-routes.yml"; then echo 'an app is reached through the API'
     elif [[ "$(python3 "$bundle/configure.py" --config-dir "$config_dir" --project "$compose_project" --point-service api api)" == *skipped* ]]; then echo 'the API address is not in the Traefik files'
     elif ! can_run_twice api; then echo 'the API has a fixed container name or port'
     elif (( ${available:-0} < 600 )); then echo "only ${available:-0} MB of memory is free, 600 MB is needed"
@@ -672,7 +678,7 @@ if [[ -z "$no_api_reason" ]]; then
     leave_out application_services worker
     no_deps=(--no-deps)
     worker_untouched=true
-    old_api=$("${old_compose[@]}" ps -q api)
+    old_api=$api_container
     roll_api || rollback 'the new API did not become healthy'
 else
     echo "Replacing the API; it is away for a moment ($no_api_reason)."
