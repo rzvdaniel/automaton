@@ -57,7 +57,7 @@ flowchart LR
 | 4. The Runner starts and replaces the gateway; on by default (#2771, done) | Public apps answer during a Runner upgrade |
 | 5. Static sites go through the gateway (#2772, done) | They no longer go through the API |
 | 6. The gateway holds the tunnel for app traffic on other machines (#2738, done) | Their apps answer during a Runner upgrade too |
-| 7. Two API versions side by side during an update, in a record of its own | Private apps and Studio answer during a server update |
+| 7. Two API versions side by side during an update ([ADR 0004](0004-api-side-by-side.md)) | Private apps and Studio answer during a server update |
 
 Step 7 needs database changes that the previous version can still work with, so it is decided separately. Until then private apps are away while the API restarts, because Traefik asks it for each visitor, and so are apps on other machines, because their traffic goes through it.
 
