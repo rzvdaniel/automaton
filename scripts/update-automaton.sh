@@ -358,6 +358,16 @@ application_services=()
 for service in $new_release_services; do
     [[ " postgres rabbitmq traefik " == *" $service "* ]] || application_services+=("$service")
 done
+keep_oldest_studio() {
+    local containers extra
+    containers=$("${old_compose[@]}" ps -q studio)
+    [[ "$containers" == *$'\n'* ]] || return 0
+    echo 'Removing the second Studio container of an interrupted update.'
+    mapfile -t extra < <(xargs docker inspect -f '{{.Created}} {{.Id}}' <<< "$containers" | sort | cut -d' ' -f2 | tail -n +2)
+    docker rm -f "${extra[@]}" >/dev/null
+    python3 "$bundle/configure.py" --config-dir "$config_dir" --point-service studio studio >/dev/null
+}
+keep_oldest_studio
 old_store_container=$("${old_compose[@]}" ps -q store 2>/dev/null || true)
 old_application_services=()
 for service in $old_release_services; do
@@ -473,6 +483,7 @@ fi
 printf '%s\n' "$broker_output" | grep -v '^RESULT=' || true
 old_runner_image=$(grep -m1 '^RUNNER_IMAGE=' "$install_dir/release.env" | cut -d= -f2-)
 new_runner_image=$(grep -m1 '^RUNNER_IMAGE=' "$bundle/release.env" | cut -d= -f2-)
+studio_untouched=false
 recreate=()
 traefik_recreate=()
 [[ "$restart_traefik" != true ]] || traefik_recreate=(--force-recreate)  # Traefik reads traefik.yml only at start.
@@ -501,6 +512,7 @@ public_checks_pass() {
 rollback() {
     echo "Update failed: $1. Rolling back to ${current_version:-the previous release}." >&2
     local migrations_after restored=no
+    ! $studio_untouched || mapfile -t old_application_services < <(printf '%s\n' "${old_application_services[@]}" | grep -vx studio)
     migrations_after=$(migration_count "${new_compose[@]}")
     if [[ "$migrations_after" != "$migrations_before" || -z "$migrations_after" ]]; then
         echo 'A migration may have run: restoring the database from the pre-update backup.' >&2
@@ -523,6 +535,35 @@ rollback() {
     fi
     exit 1
 }
+# Starts the new Studio next to the old one and moves Traefik to it, so that Studio keeps answering (ADR 0004).
+roll_studio() {
+    local point=(python3 "$bundle/configure.py" --config-dir "$config_dir" --point-service studio) old old_name new address
+    old=$("${new_compose[@]}" ps -q studio)
+    old_name=$(docker inspect -f '{{.Name}}' "$old" | tr -d /)
+    "${point[@]}" "$old_name" >/dev/null || return 1
+    sleep "$traefik_reload_seconds"
+    if "${new_compose[@]}" up -d --no-deps --no-recreate --scale studio=2 --wait --wait-timeout 120 studio; then
+        new=$("${new_compose[@]}" ps -q studio | grep -vxF "$old")
+        address=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$new" | cut -d' ' -f1)
+        if curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-all-errors "http://$address/" >/dev/null \
+            && "${point[@]}" "$(docker inspect -f '{{.Name}}' "$new" | tr -d /)" >/dev/null; then
+            sleep "$traefik_reload_seconds"
+            docker stop "$old" >/dev/null && docker rm "$old" >/dev/null && "${point[@]}" studio >/dev/null
+            return
+        fi
+    fi
+    "${point[@]}" "$old_name" >/dev/null || true
+    sleep "$traefik_reload_seconds"
+    new=$("${new_compose[@]}" ps -aq studio | grep -vxF "$old" || true)
+    [[ -z "$new" ]] || docker rm -f "$new" >/dev/null
+    "${point[@]}" studio >/dev/null || true
+    return 1
+}
+traefik_reload_seconds=${AUTOMATON_TRAEFIK_RELOAD_SECONDS:-5}
+if [[ "$(python3 "$bundle/configure.py" --config-dir "$config_dir" --point-service studio studio)" != RESULT=skipped ]]; then
+    studio_untouched=true
+    mapfile -t application_services < <(printf '%s\n' "${application_services[@]}" | grep -vx studio)
+fi
 changed_data_services=()
 for service in "${changed_infrastructure[@]}"; do
     [[ "$service" == traefik ]] || changed_data_services+=("$service")
@@ -533,6 +574,12 @@ if (( ${#changed_data_services[@]} )); then
 fi
 if ! "${new_compose[@]}" up -d --wait --wait-timeout 600 "${recreate[@]}" "${application_services[@]}"; then
     rollback 'services did not become healthy'
+fi
+if $studio_untouched; then
+    echo 'Updating Studio next to the running one.'
+    roll_studio || rollback 'the new Studio did not become healthy'
+    studio_untouched=false
+    application_services+=(studio)
 fi
 echo 'Checking that the new release answers.'
 # Recreate, not restart, so a newly added mount such as the certs folder (#1814) takes effect; an unchanged Traefik is left alone.

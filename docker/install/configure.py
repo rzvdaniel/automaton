@@ -9,6 +9,7 @@ from pathlib import Path
 import ipaddress
 import re
 import secrets
+import shutil
 import subprocess
 import tempfile
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -213,6 +214,27 @@ def ensure_studio_paths(root):
         with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as stream:
             stream.write(content)
         os.replace(stream.name, path)
+
+
+def point_service(root, service, target):
+    """Send Traefik's requests for a Compose service to one container, or to the service name again."""
+    address = re.compile(rf'(https?://)(?:{re.escape(service)}|[A-Za-z0-9_-]+-{re.escape(service)}-[0-9]+)(?=:[0-9])')
+    found = changed = False
+    for path in sorted((root / 'dynamic').iterdir()):
+        if path.suffix not in ('.yml', '.yaml') or path.is_symlink() or not path.is_file():
+            continue
+        content = path.read_text()
+        updated, count = address.subn(lambda match: match[1] + target, content)
+        found = found or count > 0
+        if updated == content:
+            continue
+        with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as stream:
+            stream.write(updated)
+        shutil.copystat(path, stream.name)
+        os.chown(stream.name, path.stat().st_uid, path.stat().st_gid)
+        os.replace(stream.name, path)
+        changed = True
+    return 'changed' if changed else 'unchanged' if found else 'skipped'
 
 
 def ensure_store(root):
@@ -627,6 +649,8 @@ if __name__ == '__main__':
                         help='Add the app store to an existing installation without changing credentials.')
     parser.add_argument('--ensure-studio-paths', action='store_true',
                         help='Route Studio pages whose path starts with "api" to Studio on an existing installation.')
+    parser.add_argument('--point-service', nargs=2, metavar=('SERVICE', 'TARGET'),
+                        help='Send Traefik requests for a Compose service to one container or service name.')
     parser.add_argument('--ensure-custom-domain-resolver', action='store_true',
                         help='Add the HTTP-01 resolver for custom domains to an existing Cloudflare-mode installation.')
     parser.add_argument('--ensure-access-log', action='store_true',
@@ -667,6 +691,8 @@ if __name__ == '__main__':
                 print('New Runners will use the Runner image from this release.')
             else:
                 print('Keeping the custom Runner image configured in HostedRunners.DockerImage.')
+        elif args.point_service:
+            print('RESULT=' + point_service(args.config_dir, *args.point_service))
         elif args.ensure_custom_domain_resolver:
             if not (args.config_dir / 'installation.json').is_file():
                 raise ValueError('No existing installation configuration was found.')

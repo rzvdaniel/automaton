@@ -4,6 +4,7 @@ containers again only while every volume exists, and says nothing while all is w
 import importlib.util
 import json
 import os
+import shutil
 import socket
 from pathlib import Path
 import subprocess
@@ -110,6 +111,15 @@ class WatchdogTests(unittest.TestCase):
         self.assertTrue((self.fake / 'up-calls').exists())
         self.assertEqual(self.run_watchdog(), 0)
         self.assertEqual(len(self.texts()), 1)
+
+    def test_starting_containers_undoes_the_address_of_an_interrupted_update(self):
+        shutil.copy2(REPO / 'docker/install/configure.py', self.install / 'configure.py')
+        (self.config / 'dynamic').mkdir()
+        edge = self.config / 'dynamic/installation.yml'
+        edge.write_text("servers: [{url: 'http://automaton-server-studio-2:80'}]\n")
+        self.set_containers([s for s in SERVICES if s != 'studio'])
+        self.run_watchdog()
+        self.assertEqual(edge.read_text(), "servers: [{url: 'http://studio:80'}]\n")
 
     def test_missing_volume_alerts_with_restore_command_and_never_starts_containers(self):
         self.set_volumes([v for v in VOLUMES if v != 'postgres-data'])
