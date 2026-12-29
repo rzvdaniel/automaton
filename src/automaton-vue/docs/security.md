@@ -13,10 +13,9 @@ How an Automaton installation protects apps, secrets and administrator control t
 - **Your server** runs the API, Worker and Studio in containers behind Traefik with HTTPS. You install and update it; the Automaton project hosts nothing for you.
 - **Self sign-up is disabled.** Accounts are created or invited by an administrator.
 - **Runners** are trusted management services, one per machine. A Runner connects to the server's message broker over TLS (port 5671) with its own credential and receives work only for the deployment targets assigned to it. Its API key works only for the Runner itself: it cannot read or change its owner's apps or other Runners.
+- **App gateways** carry visits to the apps of one machine. A gateway has a key of its own that only opens the connection for this traffic: it cannot deploy, read secrets, run Actions or act as the Runner.
 
 ## How apps are isolated
-
-- **App gateways** carry visits to the apps of one machine. A gateway has a key of its own that only opens the connection for this traffic: it cannot deploy, read secrets, run Actions or act as the Runner.
 
 User code does not run inside the Runner process. APIs, server-rendered sites, Actions and builds run in separate Docker containers that the Runner creates with:
 
