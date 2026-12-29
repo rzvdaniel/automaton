@@ -33,7 +33,8 @@ public sealed class AppGatewayServiceTests
         foreach (var (name, value) in new Dictionary<string, string?>
         {
             ["AUTOMATON_RUNNER_INSTALLATION_ID"] = Installation, ["AUTOMATON_RUNNER_ID"] = Guid.NewGuid().ToString(),
-            [RunnerGatewayAccess.SecretEnvironmentVariable] = Secret, ["AUTOMATON_RUNTIME_HOST_ADDRESS"] = "172.30.0.1"
+            [RunnerGatewayAccess.SecretEnvironmentVariable] = Secret, ["AUTOMATON_RUNTIME_HOST_ADDRESS"] = "172.30.0.1",
+            [RunnerGatewayAccess.UrlEnvironmentVariable] = null
         })
         {
             before[name] = Environment.GetEnvironmentVariable(name);
@@ -206,6 +207,7 @@ public sealed class AppGatewayServiceTests
         await Task.Delay(400);
         await upgraded.RunOnceAsync(check: true, default);
         Assert.That(docker.Gateways.Single().Image, Is.EqualTo("sha256:newer"));
+        Assert.That(docker.Calls.Where(call => call.StartsWith("docker image rm", StringComparison.Ordinal)), Is.EqualTo(new[] { "docker image rm sha256:runner" }));
     }
 
     [Test]
@@ -277,6 +279,17 @@ public sealed class AppGatewayServiceTests
     }
 
     [Test]
+    public async Task AnUnfinishedGatewayTakesThePlaceOfAnOldOneThatDoesNotRun()
+    {
+        docker.Add(AppGatewayContainer.Name!, "sha256:older").Running = false;
+        var unfinished = docker.Add(AppGatewayContainer.NextName, image);
+        await service.RunOnceAsync(check: true, default);
+        Assert.That(docker.Gateways, Is.EqualTo(new[] { unfinished }));
+        Assert.That(unfinished.Name, Is.EqualTo(AppGatewayContainer.Name));
+        Assert.That(service.CurrentUrl, Is.EqualTo(docker.Url));
+    }
+
+    [Test]
     public async Task ADeployRightAfterSwitchingOffStillWaitsForTheGatewayInUse()
     {
         registry.Register(App, Target, 8080, "app-v1");
@@ -312,9 +325,41 @@ public sealed class AppGatewayServiceTests
     }
 
     [Test]
-    public void ItIsOffByDefaultAndStopsBeforeTheContainerManager()
+    public void ItIsOnUnlessItsOffFileExistsOrTheRunnerHasNoSecret()
     {
-        Assert.That(AppGatewayService.Enabled, Is.False);
+        var (inContainer, offFile) = (AppNetworkService.InContainer, AppGatewayService.OffFile);
+        try
+        {
+            AppNetworkService.InContainer = () => true;
+            AppGatewayService.OffFile = Path.Combine(folder.FullName, "app-gateway-off");
+            Environment.SetEnvironmentVariable(RunnerGatewayAccess.UrlEnvironmentVariable, "http://172.30.0.1:22158");
+            Assert.That(AppGatewayService.Enabled, Is.True);
+            File.WriteAllText(AppGatewayService.OffFile, string.Empty);
+            Assert.That(AppGatewayService.Enabled, Is.False);
+            File.Delete(AppGatewayService.OffFile);
+            Environment.SetEnvironmentVariable(RunnerGatewayAccess.SecretEnvironmentVariable, null);
+            Assert.That(AppGatewayService.Enabled, Is.False);
+        }
+        finally { (AppNetworkService.InContainer, AppGatewayService.OffFile) = (inContainer, offFile); }
+    }
+
+    [Test]
+    public async Task ARunnerWithoutASecretStartsNoGatewayAndItsDeploysGoOn()
+    {
+        Environment.SetEnvironmentVariable(RunnerGatewayAccess.SecretEnvironmentVariable, null);
+        using var withoutSecret = new AppGatewayService(new AppGatewayContainer(docker.Execute), new GatewayRouteWriter(file, registry, (_, _) => false, NullLogger.Instance),
+            new AppNetworkService((arguments, _, token) => docker.Execute(arguments, default, token)), _ => Task.FromResult(serverHears), NullLogger.Instance);
+        registry.Register(App, Target, 8080, "app");
+        await withoutSecret.RunOnceAsync(check: true, default);
+        await withoutSecret.WaitUntilSwitchedAsync(default);
+        Assert.That(withoutSecret.CurrentUrl, Is.Null);
+        Assert.That(docker.Exists, Is.False);
+        Assert.That(registry.Snapshot().Single().Host, Is.EqualTo("app"));
+    }
+
+    [Test]
+    public void ItStopsBeforeTheContainerManager()
+    {
         var services = new ServiceCollection();
         RunnerRuntimeServicesRegistration.Add(services);
         var hosted = services.Where(entry => entry.ServiceType == typeof(IHostedService))

@@ -74,12 +74,38 @@ public sealed class RunnerRuntimeContainerManagerTests
         await manager.StopAsync(CancellationToken.None);
     }
 
-    private sealed class RecordingRouteSwitch(Action onWait) : IAppRouteSwitch
+    [Test]
+    public async Task ARouteTheGatewayNeverTakesLeavesTheOldContainerRunning()
+    {
+        var fake = new FakeContainerRuntime();
+        var gatewayAnswers = new TaskCompletionSource();
+        var waiting = new TaskCompletionSource();
+        var wait = false;
+        var gateway = new RecordingRouteSwitch(() => { if (wait) waiting.TrySetResult(); }, () => wait ? gatewayAnswers.Task : Task.CompletedTask);
+        var (appId, targetId) = (Guid.NewGuid(), Guid.NewGuid());
+        var manager = new RunnerRuntimeContainerManager(new RunnerWorkspaceService(), new RunnerRuntimeRegistry(), fake,
+            NullLogger<RunnerRuntimeContainerManager>.Instance, routeSwitch: () => gateway);
+        await manager.StartAsync(CancellationToken.None);
+        await manager.ApplyAsync(appId, targetId, Contract(19022));
+        wait = true;
+        var deploy = manager.ApplyAsync(appId, targetId, Contract(19022));
+        await waiting.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await Task.Delay(200);
+        Assert.That(deploy.IsCompleted, Is.False);
+        Assert.That(fake.StoppedContainers, Is.Empty);
+
+        gatewayAnswers.SetResult();
+        await deploy;
+        Assert.That(fake.StoppedContainers, Is.EqualTo(new[] { "container-1" }));
+        await manager.StopAsync(CancellationToken.None);
+    }
+
+    private sealed class RecordingRouteSwitch(Action onWait, Func<Task>? answer = null) : IAppRouteSwitch
     {
         public Task WaitUntilSwitchedAsync(CancellationToken token)
         {
             onWait();
-            return Task.CompletedTask;
+            return answer?.Invoke() ?? Task.CompletedTask;
         }
     }
 

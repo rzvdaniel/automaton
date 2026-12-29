@@ -37,7 +37,7 @@ internal sealed class AppGatewayService(
     private volatile bool reported;
     private readonly TaskCompletionSource started = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    internal static string OnFile { get; set; } = "/app/config/app-gateway-on";
+    internal static string OffFile { get; set; } = "/app/config/app-gateway-off";
 
     internal TimeSpan SwitchTimeout { get; init; } = TimeSpan.FromSeconds(10);
 
@@ -48,7 +48,7 @@ internal sealed class AppGatewayService(
     internal TimeSpan RouteChangeTime { get; init; } = TimeSpan.FromSeconds(5);
 
     public static bool Enabled
-        => File.Exists(OnFile)
+        => !File.Exists(OffFile)
             && AppNetworkService.Active && RunnerGatewayAccess.Published() is not null;
 
     private bool On => (isEnabled ?? (() => Enabled))();
@@ -137,9 +137,13 @@ internal sealed class AppGatewayService(
     {
         var name = AppGatewayContainer.RequireName();
         var found = await container.FindAsync(name, token);
+        if (found is { Running: false } && found.Image != wantedImage)
+        {
+            await container.RemoveAsync(name, token);
+            found = null;
+        }
         if (found is null && await container.FindAsync(AppGatewayContainer.NextName, token) is { } unfinished)
             await container.RenameAsync(unfinished, name, token);
-        if (found is { Running: false } && found.Image != wantedImage) await container.RemoveAsync(name, token);
         return await container.EnsureAsync(name, token);
     }
 
@@ -201,6 +205,7 @@ internal sealed class AppGatewayService(
         if (found?.Id != draining?.Id) (draining, drainingSince) = (found, DateTime.UtcNow);
         if (draining is null || DateTime.UtcNow - drainingSince < DrainTime) return;
         await container.RemoveAsync(AppGatewayContainer.PreviousName, token);
+        if (serving.All(gateway => gateway.Image != draining.Image)) await container.RemoveImageAsync(draining.Image, token);
         draining = null;
     }
 
