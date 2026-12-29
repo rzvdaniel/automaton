@@ -70,6 +70,32 @@ public sealed class ActiveApiPostgresTests
     }
 
     [Test]
+    public async Task OnlyACleanStopLetsTheNextApiStartAtOnce()
+    {
+        await using (var api = new Api(database.ConnectionString))
+        {
+            await api.StartAsync();
+            await Until(() => api.Job.Running);
+        }
+        Assert.That(await PreviousStoppedCleanlyAsync(), Is.True);
+
+        await using (var waiting = new Api(database.ConnectionString))
+        {
+            await waiting.StartAsync();
+            await Task.Delay(300);
+            Assert.That(waiting.Job.Starts, Is.Zero);
+        }
+        Assert.That(await PreviousStoppedCleanlyAsync(), Is.False);
+    }
+
+    private async Task<bool> PreviousStoppedCleanlyAsync()
+    {
+        await using var next = new ActiveApiLock(database.ConnectionString, NullLogger<ActiveApiLock>.Instance);
+        for (var attempt = 0; attempt < 50 && !await next.TryAcquireAsync(CancellationToken.None); attempt++) await Task.Delay(100);
+        return next.PreviousStoppedCleanly;
+    }
+
+    [Test]
     public async Task AFailedJobDoesNotStopTheOthers()
     {
         await using var api = new Api(database.ConnectionString, new FailingJob());
