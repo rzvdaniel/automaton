@@ -11,6 +11,7 @@ step() { echo "== $* ($((SECONDS - started))s)"; }
 app_id() { "$cli" apps | awk -F'\t' -v name="$1" '$2 == name { print $1 }'; }
 web() { docker ps -q --filter label=com.docker.compose.service=web | head -n1; }
 images() { docker ps --filter label=com.docker.compose.service --format '{{.Image}}' | sort | xargs; }
+same_images() { for _ in $(seq 1 12); do [[ "$(images)" == "$before" ]] && return 0; sleep 5; done; fail "$1: the images changed ($(images))"; }
 code() { local pid; pid=$(docker inspect -f '{{.State.Pid}}' "$1"); sudo nsenter -t "$pid" -n curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/ || true; }
 opens() { for _ in $(seq 1 36); do local c; c=$(web); [[ -n "$c" && "$(code "$c")" == 200 ]] && return 0; sleep 5; done; fail "$1: the app does not open"; }
 pinned() { local logs; logs="$(docker logs "$runner_name" 2>&1)" || fail "$1: the Runner's log could not be read"; [[ "$logs" != *'Could not read the images'* ]] || fail "$1: the Runner could not read the images of the running app"; }
@@ -124,7 +125,7 @@ closed Pause; pinned Pause
 step 'Resume'
 "$cli" apps resume "$id" </dev/null >/dev/null || fail 'Resume: the server refused it'
 opens Resume
-[[ "$(images)" == "$before" ]] || fail "Resume: the images changed ($(images))"
+same_images Resume
 
 step 'Restart without a deployment'
 started_at() { docker inspect -f '{{.State.StartedAt}}' "$(web)" 2>/dev/null; }
@@ -134,7 +135,7 @@ grant="$(curl -fs -H "authorization: Bearer $token" -H 'content-type: applicatio
     || fail 'Restart: the server refused the data grant'
 grant_id="$(node -e 'const j=JSON.parse(process.argv[1]);console.log((j.grantedOut[0]||{}).id||"")' "$grant")"
 restarted "$t0" Restart; opens Restart
-[[ "$(images)" == "$before" ]] || fail "Restart: the images changed ($(images))"
+same_images Restart
 t1="$(started_at)"
 curl -fs -X DELETE -H "authorization: Bearer $token" "$api_url/api/apps/$store_id/data-grants/$grant_id" >/dev/null || fail 'Restart: the server refused to remove the grant'
 restarted "$t1" 'Restart after removing the grant'; opens 'Restart after removing the grant'; pinned Restart
@@ -147,5 +148,5 @@ for _ in $(seq 1 60); do [[ -z "$(docker port "$(web)" 2>/dev/null)" ]] && docke
 networks="$(docker inspect -f '{{range $n, $_ := .NetworkSettings.Networks}}{{$n}} {{end}}' "$(web)")"
 [[ "$networks" =~ ^automaton-[0-9a-f]+_default\ automaton-workload-[0-9a-f]+\ $ && -z "$(docker port "$(web)")" ]] || fail "Move: the app is on '$networks' or publishes a port"
 opens Move; pinned Move
-[[ "$(images)" == "$before" ]] || fail "Move: the images changed ($(images))"
+same_images Move
 echo "PASS: the Compose app deployed, paused, resumed, restarted and moved in $((SECONDS - started)) seconds"
