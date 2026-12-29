@@ -12,7 +12,7 @@ mkdir "$work/bin"
 cat > "$work/bin/docker" <<'WRAP'
 #!/usr/bin/env bash
 case "$*" in
-  "compose config "*) echo '{"name": "automaton-server", "services": {"api": {}}}' ;;
+  "compose --profile * config "*) echo '{"name": "automaton-server", "services": {"api": {}}}' ;;
   "ps -a "*service=worker*) echo 'appcontainer automaton-app-1'; [[ -n ${FAKE_NO_WORKER:-} ]] || echo 'workercontainer automaton-server-worker-1' ;;
   "ps -a "*service=api*) printf '%s\n' 'appcontainer automaton-app-1' 'apicontainer automaton-server-api-2' 'secondcontainer automaton-server-api-3' ;;
   "cp appcontainer"*) exit 1 ;;
@@ -37,4 +37,9 @@ for archive in api-keys worker-keys; do
 done
 missing=$(FAKE_NO_WORKER=1 take_backup 2>&1 || true); echo "$missing" >&2
 grep -q "Worker container is missing" <<<"$missing" || fail "a missing worker was not reported"
+fixed=$(docker() { case "$*" in *config*) echo '{"name": "x", "services": {"api": {"container_name": "my-api"}}}' ;; *) printf '%s\n' 'a automaton-app-1' 'b my-api' ;; esac; }; server_container api)
+[[ "$fixed" == b ]] || fail "a fixed container name was not used: $fixed"
+for script in docker/install/restore.sh scripts/update-automaton.sh; do
+  [[ "$(sed -n '/^server_container() {/,/^}/p' "$repo/$script" | sed 's/old_compose/compose/')" == "$(sed -n '/^server_container() {/,/^}/p' "$repo/docker/install/backup.sh" | grep -v '^ *#')" ]] || fail "$script chooses containers differently"
+done
 echo 'backup-stopped-services-test: ok'
