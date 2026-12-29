@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# agent-tools.sh list: JSON of every agent tool adapter in agents/*.sh with its check result and models (for Agent Keeper).
+# agent-tools.sh list: JSON of every agent tool adapter in agents/*.sh with its check result and models.
 # Only tools with an adapter are listed; there is no discovery of anything else.
 set -uo pipefail
 dir=$(cd "$(dirname "$0")/agents" && pwd)

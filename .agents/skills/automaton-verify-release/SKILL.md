@@ -29,7 +29,7 @@ merge gate should have refused it), checked in full here.
 
 **Result:** one comment on the release summary issue: pass, or the findings. Pass means verification is done; the release may go to
 production (owner says "deploy") once the install check has passed too. A spot-check that fails gets `verification-failed` on its issue; reopen the issue or file a fix-forward
-issue in Ready for agents, and add `prod-harm` only when it would harm production (data loss, security, users
+issue in Inbox, and add `prod-harm` only when it would harm production (data loss, security, users
 locked out, a broken upgrade). Only `prod-harm` blocks the deploy. Anything else ships and is fixed in the next release.
 An install-check failure the previous release also had is not a regression: it does not block the deploy and becomes an issue.
 
@@ -51,7 +51,7 @@ the command Studio shows under **Runners → Upgrade runner**.
 ## Automatic start
 
 The `Verify release` workflow (`.github/workflows/verify-release.yml`) starts right after a release upgrades the test
-server (Agent Keeper starts it for missed or manual upgrades), ensures the pinned `"Release X.Y.Z"` issue exists, runs the release check (`.agents/jobs/verify-release.md`) once per new version, and posts one summary comment (`verified`, `verified-env-gap`, `verified-partial`, `failed`, `prod-harm`, `not spot-checked`, `ready to deploy: yes/no`) derived from the release's commits/PRs via `.agents/tools/release-summary.py`. After a failed run delete the state file
+server (by itself; after a manual or missed upgrade, or when a usage limit stopped it, run `gh workflow run verify-release.yml`), ensures the pinned `"Release X.Y.Z"` issue exists, runs the release check (`.agents/jobs/verify-release.md`) once per new version, and posts one summary comment (`verified`, `verified-env-gap`, `verified-partial`, `failed`, `prod-harm`, `not spot-checked`, `ready to deploy: yes/no`) derived from the release's commits/PRs via `.agents/tools/release-summary.py`. After a failed run delete the state file
 (`~/.local/state/automaton/verified-version`) and run `gh workflow run verify-release.yml`.
 
 ## Test accounts
@@ -159,7 +159,7 @@ sign in as the administrator and a regular user, and leave a screenshot of each 
 ones your change affects in the proof. A failure is a finding to fix or report, not something to skip.
 
 Name everything you create `e2e-<issue>-...` (apps, projects, API keys), so agents checking different issues do not
-collide. Remove it when done: `python .agents/tools/test-server-cleanup.py` lists it, `--apply` removes it. Test
+collide. Remove it when done: `python .agents/tools/test-server-cleanup.py --issue <N>` lists it, `--apply` removes it (never `--all`: another agent may be testing). Test
 accounts stay. A nightly timer removes `e2e-` items older than a day.
 
 ## Follow the docs
@@ -184,13 +184,13 @@ Once that site answers (`curl -s -o /dev/null -w '%{http_code}' <website address
 
 - Spot-checked issues get `verified`, `verified-env-gap` (only items the test server cannot show; never website pages once the test server serves them, see Website pages; the proof names
   what is missing) or `verification-failed`. Other issues get no label: their PR proof is the verification.
-- `verification-failed`: comment the findings and move the card to `Ready for agents`
-  (the label does it, posting a "next round" comment Agent Keeper reads (#2466); if the label is already on the issue, run `python3 .agents/tools/return-failed-verification.py <owner/repo> <number>`). Add `prod-harm`
+- `verification-failed`: comment the findings and move the card to `Inbox`
+  (the label does it and comments that nothing starts by itself (#2797); if the label is already on the issue, run `python3 .agents/tools/return-failed-verification.py <owner/repo> <number>`). Add `prod-harm`
   only when the failure would harm production (data loss, security, users locked out, a broken upgrade);
   other failures reopen the issue or get a fix-forward issue without `prod-harm` and do not block the deploy.
 - A spot-check that passes on an issue still labelled `verification-failed` removes that label when it adds `verified` (#2317).
 - **Closing:** issues close at merge (`Closes #N`). A `verification-failed` spot-check reopens its issue and moves it to
-  `Ready for agents`. The release summary issue lists what each deploy shipped.
+  `Inbox`. The release summary issue lists what each deploy shipped.
 
 ## Production
 

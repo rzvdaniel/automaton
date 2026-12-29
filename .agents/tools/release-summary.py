@@ -360,7 +360,7 @@ def collect_release_status(
     install_check = install_checks["quick"]
     blockers: list[str] = []
     if limit_resets:
-        blockers.append(f"verification waiting for the usage limit, resets {limit_resets}")
+        blockers.append(f"verification waiting for the usage limit, resets {limit_resets}; then start Verify release by hand")
     elif verify_outcome and verify_outcome != "success":
         blockers.append(f"verification run {verify_outcome}")
     if prod_harm:

@@ -20,7 +20,7 @@ that the end-to-end check runs after release on a maintainer's test server.
 - [ ] The CLI profile for the agent user, signed in against this server.
 - [ ] Headless browser for the agent user (`agent-browser install`; Chromium under `~/.agent-browser/browsers`).
 - [ ] `sudo` rules for the agent user (update script, website deploy); nothing broader.
-- [ ] The agent runner and Agent Keeper, started as the agent user.
+- [ ] The agent runner services, running as the agent user (`docs/maintainers/agent-machines.md`).
 - [ ] Try `scripts/agent-studio-check.sh` once.
 
 ## Production

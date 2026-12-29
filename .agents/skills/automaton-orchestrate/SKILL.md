@@ -71,7 +71,7 @@ It does **not** write product code (exception: skills, docs and small chores the
   whether it becomes next work.
 - **Lessons loop.** End of day lists every open lesson in Inbox, one line each with your recommendation (fix now, later,
   drop); the owner answers in one message. The same root cause again: reopen the lesson (closed or not), comment
-  `recurred: <what happened>` and move it to Ready for agents. Monday's Morning report adds the weekly count: lessons
+  `recurred: <what happened>` and move it to Inbox. Monday's Morning report adds the weekly count: lessons
   filed, fixed, recurred.
 
 ## Delegating to an agent
@@ -104,8 +104,8 @@ switches it on; if a post-deploy check fails, roll back and report instead of fi
 A PR with `Closes #N` closes its issue at merge (card to Done); the release summary issue records what reached
 production. An issue still open after its PR merged (`Part of #N`) is closed by hand when nothing is left, never sent
 back to Ready. After the production update run `python .agents/tools/close-released-issues.py --version server-vX.Y.Z`
-(dry run, then `--apply`) for the `Part of` leftovers. `verification-failed` goes back to an agent and stays
-open. Do not accept gaps yourself.
+(dry run, then `--apply`) for the `Part of` leftovers. `verification-failed` goes to Inbox, starts nothing by
+itself and stays open. Do not accept gaps yourself.
 
 ## Releases and production
 

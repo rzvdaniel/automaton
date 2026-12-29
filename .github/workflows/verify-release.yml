@@ -1,7 +1,7 @@
 name: Verify release
 
 # Runs the release check once per new test-server version (#1800). Server release starts it right after it upgrades the
-# test server; Agent Keeper starts it for a manual or missed upgrade (VERIFY_ENABLED, Verify now; apps#533). No schedule
+# test server; after a manual or missed upgrade, or once a usage limit has reset, start it by hand. No schedule
 # here. The version check makes extra starts harmless.
 on:
   workflow_dispatch:
@@ -43,7 +43,7 @@ jobs:
         env:
           ISSUE_URL: ${{ needs.check.outputs.version }}
         run: |
-          # Record the attempt first: a failed run must not restart every poll. A usage limit is the exception: agent-run.sh forgets the version then and the first poll after the reset retries. Otherwise run `verify-trigger.sh reset` on the runner to retry.
+          # Record the attempt first: a failed run must not restart every poll. A usage limit is the exception: agent-run.sh forgets the version then, so starting this workflow by hand after the reset retries. Otherwise run `verify-trigger.sh reset` on the runner to retry.
           # Several triggered runs can pass the check together; only the one that records the version goes on (exit 3).
           rc=0; bash "$HOME/automaton/.agents/tools/verify-trigger.sh" done "$ISSUE_URL" || rc=$?
           if [[ $rc -eq 3 ]]; then echo "claimed=false" >> "$GITHUB_OUTPUT"; exit 0; fi

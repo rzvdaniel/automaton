@@ -8,4 +8,5 @@ grep -q 'AGENT_REVIEW_CLI: ${{ inputs.review_cli || inputs.agent_cli' "$f" || fa
 grep -qE 'AGENT_REVIEW_MODEL: \$\{\{ inputs\.review_model \}\}[[:space:]]*$' "$f" || fail "review model must be the dispatch input only, so an unnamed one defaults to opus"
 awk '/^  finish:/{p=1;next} /^  [a-z]+:/{p=0} p&&/runs-on:/' "$f" | grep -qF 'runs-on: [self-hosted, agent]' || fail "finish is not on [self-hosted, agent]"
 ! grep -q 'github-hosted' "$f" || fail "hosted-runner step remains"
+if grep -rn "AGENT_PICKUP_" "$(dirname "$f")" "$(dirname "$f")/../../.agents/tools"; then fail "the retired Pick up settings are used again (#2797)"; fi
 echo "agent-issue-workflow-test: ok"

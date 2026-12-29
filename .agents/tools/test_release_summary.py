@@ -238,7 +238,7 @@ class ReleaseSummaryTests(unittest.TestCase):
         summary = rs.collect_release_status(c, REPO, "rzvdaniel/17", "0.2.200", verify_outcome="failure", limit_resets="18:50 UTC")
         body = rs.render_summary_comment(summary, REPO)
         self.assertFalse(summary["ready"])
-        self.assertIn("ready to deploy: no (verification waiting for the usage limit, resets 18:50 UTC)", body)
+        self.assertIn("ready to deploy: no (verification waiting for the usage limit, resets 18:50 UTC; then start Verify release by hand)", body)
         self.assertNotIn("ready to deploy: yes", body)
 
     def test_updates_existing_summary_comment_instead_of_duplicating(self):

@@ -11,7 +11,7 @@ A failed PR lookup or board move fails the job.
 
 When conclusion is "success", runs merge-gate.py --merge for the open PR on that branch.
 Otherwise quotes the failing step(s) on the PR and linked issue and stops the card in Inbox:
-nothing retries automatically, and only a person moves it back to Ready (#2016).
+nothing retries automatically, and only a person starts Agent issue again (#2016).
 """
 import argparse
 import json
@@ -211,7 +211,7 @@ def finish_install_check(
     msg = (
         f"Branch install check failed ({conclusion}): {run_url}\n"
         f"Failing step (untrusted workflow metadata): `{safe_failing}`\n"
-        "Nothing retries automatically: the card stays stopped until a person moves it back to Ready for agents (#2016).\n"
+        "Nothing retries automatically: the card stays stopped until a person starts Agent issue again (#2016).\n"
     )
     return stop_in_inbox(repo, issue_num, pr_num, msg, run_cmd, tools_dir)
 
@@ -224,7 +224,6 @@ def finish_in_done(repo: str, issue_num: str | None, pr_num: str, msg: str, run_
         if board_rc:
             msg += f"\nFailed to move #{issue_num} to Done (exit {board_rc})."
         run_cmd(["gh", "issue", "comment", issue_num, "-R", repo, "--body", msg])
-        run_cmd(["bash", str(tools_dir / "agent-board.sh"), "kick", repo, issue_num])
     run_cmd(["gh", "pr", "comment", pr_num, "-R", repo, "--body", msg])
     print(msg)
     return 1 if board_rc else 0

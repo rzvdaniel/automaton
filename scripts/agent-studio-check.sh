@@ -34,9 +34,14 @@ check="${1:-source-tab.check.ts}"
 [[ "$check" =~ ^[A-Za-z0-9._-]+\.check\.ts$ ]] || { echo "check must be a *.check.ts file name in smoke/checks" >&2; exit 1; }
 [[ -f "$repo/src/automaton-studio-vue/smoke/checks/$check" ]] || { echo "no such check: $check" >&2; exit 1; }
 
-# One browser at a time.
-exec 9>"${TMPDIR:-/tmp}/agent-studio-check.lock"
-flock -n 9 || { echo "another Studio check is running" >&2; exit 1; }
+# One browser at a time on this machine: in $HOME, because every agent run has its own TMPDIR.
+wait_s="${AUTOMATON_STUDIO_CHECK_WAIT:-600}"
+exec 9>"$HOME/.agent-studio-check.lock"
+if ! flock -n 9; then
+  echo "another Studio check is running; waiting up to ${wait_s}s" >&2
+  flock -w "$wait_s" 9 || { echo "another Studio check is still running" >&2; exit 1; }
+fi
+if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then echo "port $port is already in use; set AUTOMATON_STUDIO_CHECK_PORT" >&2; exit 1; fi
 
 cd "$repo/src/automaton-studio-vue"
 [[ -d node_modules ]] || npm ci --no-audit --no-fund >/dev/null
@@ -46,8 +51,8 @@ VITE_API_BASE_URL="" AUTOMATON_STUDIO_PROXY_TARGET="${api%/}" node_modules/.bin/
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; rm -f "$log"' EXIT
 for _ in $(seq 1 60); do
-  curl -fs -o /dev/null "http://127.0.0.1:$port/" && break
   kill -0 "$pid" 2>/dev/null || { echo "Studio did not start:" >&2; tail -n 20 "$log" >&2; exit 1; }
+  curl -fs -o /dev/null "http://127.0.0.1:$port/" && break
   sleep 1
 done
 echo "Studio from $(git -C "$repo" rev-parse --short HEAD) on 127.0.0.1:$port, API $(host_of "$api")"

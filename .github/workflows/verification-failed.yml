@@ -1,6 +1,6 @@
-name: Return failed verification to agents
+name: Move failed verification to Inbox
 
-# Moves an issue labelled `verification-failed` back to Ready for agents on board 17, with no owner step (#1854).
+# Moves an issue labelled `verification-failed` to Inbox on board 17; the owner decides the next round (#2797).
 on:
   issues:
     types: [labeled]
@@ -9,17 +9,14 @@ permissions:
   contents: read
 
 jobs:
-  return-to-agents:
+  move-to-inbox:
     if: github.event.label.name == 'verification-failed' && contains(fromJSON('["rzvdaniel","rzvdaniel-bot"]'), github.actor)
     runs-on: [self-hosted, agent]
     timeout-minutes: 5
     steps:
-      - name: Move card to Ready for agents and post the next-round comment
+      - name: Move card to Inbox and link the findings
         env:
           REPO: ${{ github.repository }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
-          AGENT_PICKUP_URL: ${{ vars.AGENT_PICKUP_URL }}
-          AGENT_PICKUP_APP_ID: ${{ vars.AGENT_PICKUP_APP_ID }}
-          AGENT_PICKUP_KEY: ${{ secrets.AGENT_PICKUP_KEY }}
           GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
         run: python3 "$HOME/automaton/.agents/tools/return-failed-verification.py" "$REPO" "$ISSUE_NUMBER"
