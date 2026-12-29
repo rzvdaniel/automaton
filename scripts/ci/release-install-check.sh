@@ -1447,7 +1447,7 @@ rm -rf /root/private-app && mkdir /root/private-app && cd /root/private-app
 automaton new 'CI Private' --template static
 automaton deploy --non-interactive
 REMOTE
-    local id token code='' anonymous
+    local id token code='' anonymous attempt
     id=$(remote 'export PATH="$HOME/.local/bin:$PATH"; automaton apps --json' | jq -r '[.apps[] | select((.name // .Name) == "CI Private")][0] | (.id // .Id) // empty')
     [[ -n "$id" ]] || fail 'Private app: it is not in the list of apps'
     token=$(jq -n --arg e "$email" --arg p "$password" '{email:$e,password:$p}' |
@@ -1459,12 +1459,16 @@ REMOTE
         || fail 'Private app: Studio could not open it'
     private_app_url=$(jq -r '.runtimeUrl // empty' "$work/private-app-launch")
     [[ -n "$private_app_url" && -s "$work/private-app-cookie" ]] || fail 'Private app: no address or cookie came back'
-    for _ in $(seq 1 36); do
-        code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -H @- "$private_app_url" <<< "Cookie: $(cat "$work/private-app-cookie")" || true)
+    for attempt in $(seq 1 24); do
+        code=$(curl -s -m 10 -o "$work/private-app-body" -w '%{http_code}' -H @- "$private_app_url" <<< "Cookie: $(cat "$work/private-app-cookie")" || true)
         [[ "$code" == 200 ]] && break
+        if [[ "$attempt $code" == '10 404' ]]; then # a deploy can lose the app's route; the next one brings it back (#2814)
+            summary '- private app: it had no address after its deploy (#2814), so it was deployed again'
+            remote 'export PATH="$HOME/.local/bin:$PATH"; cd /root/private-app && automaton deploy --non-interactive' || fail 'Private app: the second deploy failed'
+        fi
         sleep 5
     done
-    [[ "$code" == 200 ]] || fail "Private app: it answers $code to its owner"
+    [[ "$code" == 200 ]] || fail "Private app: it answers $code to its owner: $(head -c 200 "$work/private-app-body" 2>/dev/null | tr '\n' ' ')"
     anonymous=$(curl -s -m 10 -o /dev/null -w '%{http_code}' "$private_app_url" || true)
     [[ "$anonymous" == 401 ]] || fail "Private app: it answers $anonymous without a sign-in instead of 401"
 }
