@@ -461,7 +461,7 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
         result, calls = self.next_to_the_old_api()
         self.assertNotIn('API_SIDE_BY_SIDE', (self.install / '.env').read_text())
         self.assertIn('Starting the new API next to the running one.', result.stdout, result.stderr)
-        for setting in ('true', 'false', '"False"'):  # the last line counts, as in Compose
+        for setting in ('true', 'false', '"False" # until the disk is larger'):  # the last line counts, as in Compose
             (self.install / 'version').write_text('server-v0.1.1\n')
             (self.install / 'release.env').write_text(manifest('1', store=False, age=False))
             result, calls = self.next_to_the_old_api(setting=setting)

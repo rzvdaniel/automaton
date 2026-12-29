@@ -194,6 +194,12 @@ fi
     answers; sed -i '/private-app/d' "$probe_file"
     if check_update; then fail_test 'a private app that was not asked was accepted'; fi
 
+    answers; probe_died=true
+    if check_update; then fail_test 'a probe that stopped early was accepted'; fi
+    sleep 0.01 & probe_pid=$!; wait "$probe_pid"; probe_died=false; probe_stop
+    $probe_died || fail_test 'probe_stop did not notice that the probe was gone'
+    probe_died=false
+
     : > "$probe_file"
     for reason in 'the release can only run next to 0.2.300 or newer' 'the release does not name a version it can run next to' 'postgres changes too'; do
         update_log="Replacing the API; it is away for a moment ($reason)."

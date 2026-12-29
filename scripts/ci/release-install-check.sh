@@ -1378,6 +1378,7 @@ REMOTE
 # update-probe:begin (sourced by scripts/tests/release-install-check-test.sh)
 probe_pid=''
 probe_file=''
+probe_died=false
 private_app_url=''
 probe_rows=()
 probe_tool="$(dirname "${BASH_SOURCE[0]}")/availability-probe.py"
@@ -1395,7 +1396,8 @@ probe_start() { # probe_start PHASE: asks the public app, the private app, Studi
 }
 probe_stop() {
     [[ -n "$probe_pid" ]] || return 0
-    kill -TERM "$probe_pid" 2>/dev/null || true
+    probe_died=false
+    kill -TERM "$probe_pid" 2>/dev/null || probe_died=true
     wait "$probe_pid" 2>/dev/null || true
     probe_pid=''
     local name longest failed refused
@@ -1427,6 +1429,7 @@ require_no_failed_requests() { # after probe_stop: the API, the store, Studio an
         fail "The server update did not run side by side: ${reason:-the update log does not say why}"
         return 1
     fi
+    ! $probe_died || { fail 'The probe stopped before the server update ended, so nothing is proven'; return 1; }
     if ! found=$(python3 "$probe_tool" check "$probe_file" api store studio private-app); then
         probe_report
         fail "The server update was noticed: $(paste -sd';' <<< "$found")"
@@ -1451,13 +1454,13 @@ REMOTE
         curl -fsS -X POST "https://api.$domain/api/Account/LoginUser" -H 'Content-Type: application/json' --data-binary @- | jq -r '.accessToken // empty')
     [[ -n "$token" ]] || fail 'Private app: signing in as the administrator failed'
     (umask 077; curl -fsS -X POST "https://api.$domain/api/apps/$id/runtime-launch" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-        -d '{}' -D "$work/private-app-headers" -o "$work/private-app-launch"
+        -d '{}' -D "$work/private-app-headers" -o "$work/private-app-launch" || exit 1
         sed -nE 's/^set-cookie: *(automaton_runtime_[^;]+);.*/\1/Ip' "$work/private-app-headers" | tr -d '\r' | head -n1 > "$work/private-app-cookie") \
         || fail 'Private app: Studio could not open it'
     private_app_url=$(jq -r '.runtimeUrl // empty' "$work/private-app-launch")
     [[ -n "$private_app_url" && -s "$work/private-app-cookie" ]] || fail 'Private app: no address or cookie came back'
     for _ in $(seq 1 36); do
-        code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -b "$(cat "$work/private-app-cookie")" "$private_app_url" || true)
+        code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -H @- "$private_app_url" <<< "Cookie: $(cat "$work/private-app-cookie")" || true)
         [[ "$code" == 200 ]] && break
         sleep 5
     done
