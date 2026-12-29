@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using Automaton.Api.Config;
 using Automaton.Api.Entities;
 using Automaton.Api.Enums;
+using Automaton.Api.Extensions;
 using Automaton.Api.Services;
 using Automaton.Tests.Shared;
 using Microsoft.EntityFrameworkCore;
@@ -47,9 +48,40 @@ public sealed class ActiveApiPostgresTests
         Assert.That((first.Job.Running, first.Messages.Sending, second.Messages.Sending), Is.EqualTo((false, true, false)));
         Assert.That(second.Job.StartedAt, Is.GreaterThanOrEqualTo(first.Job.StoppedAt));
 
+        Assert.That(second.Service.MayKeepAnswers, Is.False);
+        await Until(() => second.Service.MayKeepAnswers);
+        Assert.That(first.Service.MayKeepAnswers, Is.False);
+
         await second.DisposeAsync();
         await Until(() => first.Job.Running);
         Assert.That(first.Job.Starts, Is.EqualTo(2));
+        first.Deployments.Finish.SetResult();
+        first.Deployments.Waiting.Enqueue(Guid.NewGuid());
+        await Until(() => first.Deployments.Completed == 1);
+    }
+
+    [Test]
+    public async Task AMigrationGivesUpEarlyOnlyNextToAnotherApi()
+    {
+        await using var blocker = new NpgsqlConnection(database.ConnectionString);
+        await blocker.OpenAsync();
+        await using var transaction = await blocker.BeginTransactionAsync();
+        await using (var block = new NpgsqlCommand("LOCK TABLE \"__EFMigrationsHistory\" IN ACCESS EXCLUSIVE MODE", blocker, transaction))
+            await block.ExecuteNonQueryAsync();
+        await using (var other = new ActiveApiLock(database.ConnectionString, NullLogger<ActiveApiLock>.Instance))
+        {
+            for (var attempt = 0; attempt < 50 && !await other.TryAcquireAsync(CancellationToken.None); attempt++) await Task.Delay(100);
+            await using var limited = database.Open();
+            var error = Assert.CatchAsync(() => DataExtensions.MigrateAsync(limited, CancellationToken.None));
+            Assert.That(error!.GetBaseException(), Is.InstanceOf<PostgresException>().With.Property("SqlState").EqualTo("55P03"));
+        }
+        await Task.Delay(300);
+        await using var alone = database.Open();
+        var migration = DataExtensions.MigrateAsync(alone, CancellationToken.None);
+        await Task.Delay(6500);
+        Assert.That(migration.IsCompleted, Is.False);
+        await transaction.RollbackAsync();
+        await migration;
     }
 
     [Test]

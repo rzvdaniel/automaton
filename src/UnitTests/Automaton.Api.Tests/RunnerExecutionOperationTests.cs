@@ -64,6 +64,21 @@ public sealed class RunnerExecutionOperationTests
     }
 
     [Test]
+    public async Task AHandOverWaitsForARunningHostCommand()
+    {
+        await using var db = Db();
+        var service = RunnerExecutionTestServices.Operations(db, new Publisher());
+        var command = service.QueueAndWaitScrubbedAsync(Guid.NewGuid(), Guid.NewGuid(), new(
+            AppActionCommand.Create("host-exec", new HostExecRequest("true", null, 60))), TimeSpan.FromSeconds(1), CancellationToken.None);
+        var finish = RunnerExecutionOperationService.FinishHostCommandsAsync(TimeSpan.FromSeconds(30), CancellationToken.None);
+        await Task.Delay(300);
+        Assert.That((command.IsCompleted, finish.IsCompleted), Is.EqualTo((false, false)));
+
+        Assert.CatchAsync(() => command);
+        await finish.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Test]
     public async Task ScrubEmptiesAHostBackupRequestWithItsPasswordAndStorageKey()
     {
         await using var db = Db();

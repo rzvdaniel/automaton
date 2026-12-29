@@ -145,9 +145,22 @@ public sealed class RunnerExecutionOperationService(
     private async Task<RunnerExecutionResult> QueueAndWaitAsync(
         Guid runnerId, Guid actor, RunnerExecutionRequest request, TimeSpan timeout, bool scrub, CancellationToken token)
     {
-        var id = await QueueAsync(runnerId, actor, request, token);
-        try { return await WaitForAnswerAsync(id, timeout); }
-        finally { if (scrub) await ScrubAsync(id, CancellationToken.None); }
+        if (scrub) Interlocked.Increment(ref hostCommands);
+        try
+        {
+            var id = await QueueAsync(runnerId, actor, request, token);
+            try { return await WaitForAnswerAsync(id, timeout); }
+            finally { if (scrub) await ScrubAsync(id, CancellationToken.None); }
+        }
+        finally { if (scrub) Interlocked.Decrement(ref hostCommands); }
+    }
+
+    private static int hostCommands;
+
+    internal static async Task FinishHostCommandsAsync(TimeSpan limit, CancellationToken token)
+    {
+        for (var end = DateTime.UtcNow + limit; Volatile.Read(ref hostCommands) > 0 && DateTime.UtcNow < end;)
+            await Task.Delay(200, token);
     }
 
     /// <summary>

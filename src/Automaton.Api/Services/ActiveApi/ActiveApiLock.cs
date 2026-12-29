@@ -1,3 +1,5 @@
+using Automaton.Api.Data;
+using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
 namespace Automaton.Api.Services;
@@ -34,6 +36,14 @@ public sealed class ActiveApiLock(string connectionString, ILogger<ActiveApiLock
         {
             if (connection != session) await session.DisposeAsync();
         }
+    }
+
+    internal static async Task<bool> IsHeldByAnyoneAsync(ApplicationDbContext db, CancellationToken token)
+    {
+        await using var command = new NpgsqlCommand(PostgresAdvisoryLockKey.HeldInDatabaseSql, (NpgsqlConnection)db.Database.GetDbConnection());
+        command.Parameters.AddWithValue("classid", PostgresAdvisoryLockKey.ClassId(Key));
+        command.Parameters.AddWithValue("objid", PostgresAdvisoryLockKey.ObjectId(Key));
+        return await command.ExecuteScalarAsync(token) is true;
     }
 
     public async Task<bool> IsHeldAsync(CancellationToken token)

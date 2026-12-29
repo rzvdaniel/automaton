@@ -20,36 +20,40 @@ public sealed class RunnerGatewayRegistry
     public const string SecretHeader = "X-Automaton-Gateway-Secret";
     public const string ServesSitesHeader = "X-Automaton-Gateway-Sites";
 
-    private readonly ConcurrentDictionary<Guid, RunnerGateway> gateways = new();
+    private readonly ConcurrentDictionary<Guid, Known> gateways = new();
     private readonly Func<RunnerGateway, CancellationToken, Task<GatewayAnswer>> probe;
 
     public RunnerGatewayRegistry() : this(ProbeAsync) { }
 
     internal RunnerGatewayRegistry(Func<RunnerGateway, CancellationToken, Task<GatewayAnswer>> probe) => this.probe = probe;
 
-    private bool restored;
+    private sealed record Known(RunnerGateway? Gateway, DateTime ReportedAt);
 
-    public IReadOnlyDictionary<Guid, RunnerGateway> Snapshot() => gateways.ToDictionary(pair => pair.Key, pair => pair.Value);
+    public IReadOnlyDictionary<Guid, RunnerGateway> Snapshot() => gateways.Where(pair => pair.Value.Gateway is not null).ToDictionary(pair => pair.Key, pair => pair.Value.Gateway!);
 
-    /// <summary>Takes back saved gateways that still answer and whose Runner exists, until it reports again (#2755).</summary>
+    /// <summary>Takes over saved gateways that are newer than the known ones: from before a restart (#2755), or from the other API during an update.</summary>
     public async Task RestoreAsync(string statePath, ISet<Guid> existingRunnerIds, CancellationToken cancellationToken)
     {
-        if (restored) return;
-        restored = true;
         Dictionary<Guid, StoredGateway>? stored;
         try { stored = File.Exists(statePath) ? JsonSerializer.Deserialize<Dictionary<Guid, StoredGateway>>(await File.ReadAllTextAsync(statePath, cancellationToken)) : null; }
         catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException) { return; }
 
-        await Task.WhenAll((stored ?? []).Where(pair => existingRunnerIds.Contains(pair.Key)).Select(async pair =>
+        await Task.WhenAll((stored ?? []).Where(pair => existingRunnerIds.Contains(pair.Key) && IsNewer(pair.Key, pair.Value.ReportedAt)).Select(async pair =>
         {
-            if (TryParse(pair.Value.Url, pair.Value.Secret, out var saved) && await CheckAsync(saved!, cancellationToken) is { } gateway)
-                gateways.TryAdd(pair.Key, gateway);
+            var gateway = TryParse(pair.Value.Url, pair.Value.Secret, out var saved) ? await CheckAsync(saved!, cancellationToken) : null;
+            Remember(pair.Key, new Known(gateway, pair.Value.ReportedAt));
         }));
     }
 
+    private bool IsNewer(Guid runnerId, DateTime reportedAt) => !gateways.TryGetValue(runnerId, out var known) || known.ReportedAt < reportedAt;
+
+    private void Remember(Guid runnerId, Known latest)
+        => gateways.AddOrUpdate(runnerId, latest, (_, known) => known.ReportedAt <= latest.ReportedAt ? latest : known);
+
     public async Task SaveAsync(string statePath, CancellationToken cancellationToken)
     {
-        var content = JsonSerializer.Serialize(Snapshot().ToDictionary(pair => pair.Key, pair => new StoredGateway(pair.Value.Url.ToString(), pair.Value.Secret)));
+        var content = JsonSerializer.Serialize(gateways.ToDictionary(pair => pair.Key,
+            pair => new StoredGateway(pair.Value.Gateway?.Url.ToString(), pair.Value.Gateway?.Secret, pair.Value.ReportedAt)));
         var tempPath = statePath + ".tmp";
         var options = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write };
         if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
@@ -59,19 +63,18 @@ public sealed class RunnerGatewayRegistry
         File.Move(tempPath, statePath, overwrite: true);
     }
 
-    private sealed record StoredGateway(string Url, string Secret);
+    private sealed record StoredGateway(string? Url, string? Secret, DateTime ReportedAt = default);
 
-    public RunnerGateway? Find(Guid runnerId) => gateways.TryGetValue(runnerId, out var gateway) ? gateway : null;
+    public RunnerGateway? Find(Guid runnerId) => gateways.TryGetValue(runnerId, out var known) ? known.Gateway : null;
 
     /// <summary>Probes the reported gateway and remembers it. Returns true when the set of direct routes changed.</summary>
     public async Task<bool> ReportAsync(Guid runnerId, string? url, string? secret, CancellationToken cancellationToken)
     {
-        if (!TryParse(url, secret, out var parsed) || await CheckAsync(parsed!, cancellationToken) is not { } gateway)
-            return gateways.TryRemove(runnerId, out _);
-
-        var previous = gateways.TryGetValue(runnerId, out var existing) ? existing : null;
-        gateways[runnerId] = gateway;
-        return previous != gateway;
+        var reportedAt = DateTime.UtcNow;
+        var gateway = TryParse(url, secret, out var parsed) ? await CheckAsync(parsed!, cancellationToken) : null;
+        var previous = Find(runnerId);
+        Remember(runnerId, new Known(gateway, reportedAt));
+        return previous != Find(runnerId);
     }
 
     private async Task<RunnerGateway?> CheckAsync(RunnerGateway gateway, CancellationToken cancellationToken)
