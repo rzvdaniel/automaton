@@ -45,7 +45,7 @@ public sealed class ActiveApiPostgresTests
         first.Service.HandOver();
         await Until(() => second.Job.Running);
         Assert.That((first.Job.Running, first.Messages.Sending, second.Messages.Sending), Is.EqualTo((false, true, false)));
-        Assert.That(second.Job.StartedAt - first.Job.StoppedAt, Is.GreaterThanOrEqualTo(Fast.TakeOver - TimeSpan.FromMilliseconds(50)));
+        Assert.That(second.Job.StartedAt, Is.GreaterThanOrEqualTo(first.Job.StoppedAt));
 
         await second.DisposeAsync();
         await Until(() => first.Job.Running);
@@ -60,12 +60,13 @@ public sealed class ActiveApiPostgresTests
         await Until(() => first.Job.Running);
         await using var second = new Api(database.ConnectionString);
         await second.StartAsync();
-        await Until(() => second.Messages.Sending);
-
+        var killedAt = DateTime.UtcNow;
         await ExecuteAsync("SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND granted AND pid <> pg_backend_pid() AND database = (SELECT oid FROM pg_database WHERE datname = current_database())");
         await Until(() => first.Job.Stops == 1 && (first.Job.Running || second.Job.Running));
         Assert.That(first.Job.Running && second.Job.Running, Is.False);
-        if (second.Job.Running) Assert.That(second.Job.StartedAt, Is.GreaterThan(first.Job.StoppedAt));
+        var startedAt = second.Job.Running ? second.Job.StartedAt : first.Job.StartedAt;
+        Assert.That(startedAt, Is.GreaterThan(first.Job.StoppedAt));
+        Assert.That(startedAt - killedAt, Is.GreaterThanOrEqualTo(Fast.TakeOver - TimeSpan.FromMilliseconds(100)));
     }
 
     [Test]
@@ -95,7 +96,7 @@ public sealed class ActiveApiPostgresTests
         await Until(() => first.Job.Running);
         first.Service.HandOver();
         await Until(() => first.Lifetime.ApplicationStopping.IsCancellationRequested);
-        await using (var other = new ActiveApiLock(database.ConnectionString))
+        await using (var other = new ActiveApiLock(database.ConnectionString, NullLogger<ActiveApiLock>.Instance))
             Assert.That(await other.TryAcquireAsync(CancellationToken.None), Is.False);
         stubborn.Release.SetResult();
         await first.DisposeAsync();
@@ -177,7 +178,7 @@ public sealed class ActiveApiPostgresTests
 
         public Api(string connectionString, params IHostedService[] more)
         {
-            activeLock = new ActiveApiLock(connectionString);
+            activeLock = new ActiveApiLock(connectionString, NullLogger<ActiveApiLock>.Instance);
             Service = new ActiveApiService([new(Job), new(Deployments), .. more.Select(job => new ActiveApiJob(job))], activeLock, Messages,
                 Deployments, Lifetime, Fast, NullLogger<ActiveApiService>.Instance);
         }

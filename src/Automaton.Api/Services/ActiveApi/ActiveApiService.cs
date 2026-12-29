@@ -22,6 +22,7 @@ public sealed class ActiveApiService(
     private const PosixSignal UserSignal1 = (PosixSignal)10;
     private readonly IReadOnlyList<IHostedService> services = jobs.Select(job => job.Service).ToList();
     private bool stopped = true;
+    private bool clean;
     private TaskCompletionSource handOver = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public bool IsActive { get; private set; }
@@ -61,7 +62,7 @@ public sealed class ActiveApiService(
             logger.LogCritical(exception, "Background work cannot go on; the API stops");
             lifetime.StopApplication();
         }
-        finally { if (stopped) await activeLock.ReleaseAsync(); }
+        finally { if (stopped) await activeLock.ReleaseAsync(clean); }
     }
 
     private async Task BecomeActiveAsync(CancellationToken token)
@@ -71,7 +72,8 @@ public sealed class ActiveApiService(
         {
             if (await TryAcquireAsync(token))
             {
-                if (!waited) return;
+                if (activeLock.PreviousStoppedCleanly) return;
+                logger.LogInformation("The last API did not stop its background work cleanly; waiting {Wait}", timings.TakeOver);
                 await Task.Delay(timings.TakeOver, token);
                 if (await activeLock.IsHeldAsync(token)) return;
             }
@@ -108,12 +110,13 @@ public sealed class ActiveApiService(
         {
             IsActive = false;
             await work.CancelAsync();
-            stopped = await StopAsync();
+            clean = stopped = await StopAsync();
         }
         if (!stopped) await Task.Delay(Timeout.Infinite, stoppingToken);
         stoppingToken.ThrowIfCancellationRequested();
         var handedOver = handOver.Task.IsCompleted;
-        await activeLock.ReleaseAsync();
+        await activeLock.ReleaseAsync(clean);
+        clean = false;
         logger.LogInformation("This API stopped the background work");
         return handedOver ? timings.HandOverPause : TimeSpan.Zero;
     }
@@ -173,7 +176,7 @@ public static class ActiveApiRegistration
                 ?? descriptor.ImplementationFactory?.Invoke(provider)
                 ?? ActivatorUtilities.CreateInstance(provider, descriptor.ImplementationType!))));
         }
-        services.AddSingleton(_ => new ActiveApiLock(connectionString));
+        services.AddSingleton(provider => new ActiveApiLock(connectionString, provider.GetRequiredService<ILogger<ActiveApiLock>>()));
         services.AddSingleton<ActiveApiMessages>();
         services.AddSingleton(ActiveApiTimings.Default);
         services.AddSingleton<ActiveApiService>();
