@@ -2,6 +2,7 @@
 """Print the oldest server version this release can run next to on one database: itself after a new stop-first.txt line (ADR 0004)."""
 import argparse
 from pathlib import Path
+import re
 
 
 def changes(path):
@@ -12,7 +13,8 @@ def side_by_side_from(version, listed, previous):
     old_list, old_value = previous / 'stop-first.txt', previous / 'side-by-side-from'
     if not old_list.is_file() or not old_value.is_file() or changes(listed) - changes(old_list):
         return version
-    return old_value.read_text().strip()
+    value = old_value.read_text().strip()
+    return value if re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', value) else version
 
 
 if __name__ == '__main__':

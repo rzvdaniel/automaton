@@ -43,7 +43,7 @@ sequenceDiagram
 
 ## Rules
 
-- A migration may add a table, a nullable column, a column with a default, or an index that is not unique. A unique index or a foreign key is allowed on a table that the same migration creates. Anything else (dropping, renaming, changing a type, a unique index or a foreign key on an existing table, SQL) needs a line with the reason in `docker/install/stop-first.txt`. CI refuses such a migration without it (`SideBySideMigrationTests`).
+- A migration may add a table, a nullable column, a column with a default, or an index that is not unique. A unique index or a foreign key is allowed on a table that the same migration creates, if it does not keep the old version from deleting rows elsewhere. Anything else (dropping, renaming, changing a type, a unique index or a foreign key on an existing table, SQL) needs a line with the reason in `docker/install/stop-first.txt`. CI refuses such a migration without it (`SideBySideMigrationTests`).
 - The release names the oldest version it can run next to (`side-by-side-from` in its bundle): itself when that file has a new line, otherwise what the release before it said. The updater compares it with the installed version, because a server can skip releases. If the installed one is older, it replaces the API as today.
 - A migration waits at most 5 seconds for a table lock, and one statement may run for at most 30 seconds, because building an index blocks writes to its table. Then the new API stops and the old one carries on.
 - An API that loses its database connection stops its background work before the lock can be taken by the other one.

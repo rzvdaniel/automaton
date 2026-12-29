@@ -29,6 +29,10 @@ class SideBySideFromTests(unittest.TestCase):
     def test_a_previous_release_without_the_files_counts_as_unknown(self):
         self.assertEqual(self.value('A: old\n'), '0.2.300')
 
+    def test_a_value_that_is_not_a_version_is_not_passed_on(self):
+        for value in ('', 'latest', '0.2.290\n$(id)'):
+            self.assertEqual(self.value('A: old\n', 'A: old\n', value), '0.2.300')
+
 
 if __name__ == '__main__':
     unittest.main()
