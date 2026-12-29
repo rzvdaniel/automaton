@@ -5,6 +5,7 @@ using Automaton.Api.Messaging;
 using Automaton.Api.Services;
 using Automaton.Tests.Shared;
 using DotNetCore.CAP;
+using DotNetCore.CAP.Internal;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -44,6 +45,8 @@ public sealed class ActiveApiMessagesTests
         await SendAsync(second, "2");
         await ReceivedAsync("first", "2");
 
+        await first.GetRequiredService<IConsumerRegister>().ReStartAsync(force: true);
+        await Task.Delay(1000);
         first.GetRequiredService<ActiveApiService>().HandOver();
         await UntilAsync(() => second.GetRequiredService<ActiveApiService>().IsActive);
         await SendAsync(first, "3");

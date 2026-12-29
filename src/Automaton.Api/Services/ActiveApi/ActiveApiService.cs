@@ -6,11 +6,10 @@ public sealed record ActiveApiJob(IHostedService Service);
 
 public sealed record ActiveApiTimings(TimeSpan Check, TimeSpan TakeOver, TimeSpan HandOverPause, TimeSpan Finish, TimeSpan Stop)
 {
-    public static ActiveApiTimings Default { get; } = new(TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15),
+    public static ActiveApiTimings Default { get; } = new(TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(45),
         TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(10), TimeSpan.FromSeconds(25));
 }
 
-/// <summary>Runs the background jobs only while this API holds the lock, so two APIs can share one database (ADR 0004).</summary>
 public sealed class ActiveApiService(
     IEnumerable<ActiveApiJob> jobs,
     ActiveApiLock activeLock,
@@ -22,6 +21,7 @@ public sealed class ActiveApiService(
 {
     private const PosixSignal UserSignal1 = (PosixSignal)10;
     private readonly IReadOnlyList<IHostedService> services = jobs.Select(job => job.Service).ToList();
+    private bool stopped = true;
     private TaskCompletionSource handOver = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public bool IsActive { get; private set; }
@@ -56,7 +56,12 @@ public sealed class ActiveApiService(
         {
             logger.LogDebug("The API stops its background work");
         }
-        finally { await activeLock.ReleaseAsync(); }
+        catch (Exception exception)
+        {
+            logger.LogCritical(exception, "Background work cannot go on; the API stops");
+            lifetime.StopApplication();
+        }
+        finally { if (stopped) await activeLock.ReleaseAsync(); }
     }
 
     private async Task BecomeActiveAsync(CancellationToken token)
@@ -93,6 +98,7 @@ public sealed class ActiveApiService(
         using var work = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         try
         {
+            stopped = false;
             foreach (var service in services) await service.StartAsync(work.Token);
             IsActive = true;
             logger.LogInformation("This API does the background work");
@@ -102,8 +108,10 @@ public sealed class ActiveApiService(
         {
             IsActive = false;
             await work.CancelAsync();
-            await StopAsync();
+            stopped = await StopAsync();
         }
+        if (!stopped) await Task.Delay(Timeout.Infinite, stoppingToken);
+        stoppingToken.ThrowIfCancellationRequested();
         var handedOver = handOver.Task.IsCompleted;
         await activeLock.ReleaseAsync();
         logger.LogInformation("This API stopped the background work");
@@ -113,6 +121,7 @@ public sealed class ActiveApiService(
     private async Task WatchAsync(CancellationToken token)
     {
         Task? finishing = null;
+        var reported = new HashSet<BackgroundService>();
         while (finishing is not { IsCompleted: true })
         {
             await Task.WhenAny(finishing ?? handOver.Task, Task.Delay(timings.Check, token));
@@ -122,24 +131,21 @@ public sealed class ActiveApiService(
                 logger.LogWarning("This API lost the lock for background work");
                 return;
             }
-            var failed = services.OfType<BackgroundService>().FirstOrDefault(service => service.ExecuteTask is { IsFaulted: true });
-            if (failed is not null)
-            {
-                logger.LogCritical(failed.ExecuteTask!.Exception, "Background service {Service} failed; the API stops", failed.GetType().Name);
-                lifetime.StopApplication();
-                return;
-            }
+            foreach (var failed in services.OfType<BackgroundService>().Where(service => service.ExecuteTask is { IsFaulted: true } && reported.Add(service)))
+                logger.LogError(failed.ExecuteTask!.Exception, "Background service {Service} failed", failed.GetType().Name);
             if (handOver.Task.IsCompleted) finishing ??= deployments.FinishRunningAsync(timings.Finish, token);
         }
     }
 
-    private async Task StopAsync()
+    private async Task<bool> StopAsync()
     {
         using var limit = new CancellationTokenSource(timings.Stop);
         await Task.WhenAll(services.Select(service => StopAsync(service, limit.Token)));
-        if (services.OfType<BackgroundService>().All(service => service.ExecuteTask is null or { IsCompleted: true })) return;
-        logger.LogCritical("Background work did not stop in time; the API stops");
+        messages.StopReceiving();
+        if (!limit.IsCancellationRequested && services.OfType<BackgroundService>().All(service => service.ExecuteTask is null or { IsCompleted: true })) return true;
+        logger.LogCritical("Background work did not stop in time; the API stops and keeps the lock until then");
         lifetime.StopApplication();
+        return false;
     }
 
     private async Task StopAsync(IHostedService service, CancellationToken token)

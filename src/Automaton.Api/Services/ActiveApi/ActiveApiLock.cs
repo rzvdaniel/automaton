@@ -32,6 +32,9 @@ public sealed class ActiveApiLock(string connectionString) : IAsyncDisposable
     }
 
     public async Task<bool> IsHeldAsync(CancellationToken token)
+        => await AskAsync(token) || await AskAsync(token);
+
+    private async Task<bool> AskAsync(CancellationToken token)
     {
         if (connection is not { State: System.Data.ConnectionState.Open } session) return false;
         try

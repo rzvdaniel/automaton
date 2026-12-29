@@ -1,10 +1,10 @@
+using System.Collections.Concurrent;
 using Automaton.Api.Config;
 using Automaton.Api.Entities;
 using Automaton.Api.Enums;
 using Automaton.Api.Services;
 using Automaton.Tests.Shared;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Hosting.Internal;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -69,11 +69,56 @@ public sealed class ActiveApiPostgresTests
     }
 
     [Test]
-    public async Task AFailedJobStopsTheApi()
+    public async Task AFailedJobDoesNotStopTheOthers()
     {
         await using var api = new Api(database.ConnectionString, new FailingJob());
         await api.StartAsync();
+        await Until(() => api.Job.Running);
+        await Task.Delay(500);
+        Assert.That((api.Job.Running, api.Lifetime.ApplicationStopping.IsCancellationRequested), Is.EqualTo((true, false)));
+    }
+
+    [Test]
+    public async Task AnErrorInTheActiveApiItselfStopsTheApi()
+    {
+        await using var api = new Api(database.ConnectionString) { Messages = { Broken = true } };
+        await api.StartAsync();
         await Until(() => api.Lifetime.ApplicationStopping.IsCancellationRequested);
+    }
+
+    [Test]
+    public async Task WorkThatDoesNotStopKeepsTheLockAndStopsTheApi()
+    {
+        var stubborn = new StubbornJob();
+        var first = new Api(database.ConnectionString, stubborn);
+        await first.StartAsync();
+        await Until(() => first.Job.Running);
+        first.Service.HandOver();
+        await Until(() => first.Lifetime.ApplicationStopping.IsCancellationRequested);
+        await using (var other = new ActiveApiLock(database.ConnectionString))
+            Assert.That(await other.TryAcquireAsync(CancellationToken.None), Is.False);
+        stubborn.Release.SetResult();
+        await first.DisposeAsync();
+    }
+
+    [Test]
+    public async Task AHandOverLetsTheRunningDeploymentFinishAndStartsNoOther()
+    {
+        await using var first = new Api(database.ConnectionString);
+        await using var second = new Api(database.ConnectionString);
+        first.Deployments.Waiting.Enqueue(Guid.NewGuid());
+        await first.StartAsync();
+        await Until(() => first.Deployments.Started == 1);
+        await second.StartAsync();
+
+        first.Service.HandOver();
+        first.Deployments.Waiting.Enqueue(Guid.NewGuid());
+        await Task.Delay(1500);
+        Assert.That((first.Job.Running, second.Job.Running, first.Deployments.Started), Is.EqualTo((true, false, 1)));
+
+        first.Deployments.Finish.SetResult();
+        await Until(() => second.Job.Running);
+        Assert.That((first.Deployments.Started, first.Deployments.Completed), Is.EqualTo((1, 1)));
     }
 
     [Test]
@@ -133,13 +178,12 @@ public sealed class ActiveApiPostgresTests
         public Api(string connectionString, params IHostedService[] more)
         {
             activeLock = new ActiveApiLock(connectionString);
-            var dispatcher = new DeploymentOperationDispatcher(new ServiceCollection().BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
-                NullLogger<DeploymentOperationDispatcher>.Instance, Options.Create(new DeploymentDispatchOptions()));
-            Service = new ActiveApiService([new(Job), new(dispatcher), .. more.Select(job => new ActiveApiJob(job))], activeLock, Messages,
-                dispatcher, Lifetime, Fast, NullLogger<ActiveApiService>.Instance);
+            Service = new ActiveApiService([new(Job), new(Deployments), .. more.Select(job => new ActiveApiJob(job))], activeLock, Messages,
+                Deployments, Lifetime, Fast, NullLogger<ActiveApiService>.Instance);
         }
 
         public Job Job { get; } = new();
+        public StubDeployments Deployments { get; } = new();
         public StubMessages Messages { get; } = new();
         public ApplicationLifetime Lifetime { get; } = new(NullLogger<ApplicationLifetime>.Instance);
         public ActiveApiService Service { get; }
@@ -155,9 +199,11 @@ public sealed class ActiveApiPostgresTests
 
     private sealed class StubMessages() : ActiveApiMessages(null!, null!)
     {
+        public bool Broken { get; set; }
         public bool Sending { get; private set; }
+        public override void StopReceiving() { }
         public override Task StartSendingAsync(CancellationToken token) { Sending = true; return Task.CompletedTask; }
-        public override void StopSending() => Sending = false;
+        public override void StopSending() => Sending = Broken ? throw new InvalidOperationException("broken") : false;
     }
 
     private sealed class Job : BackgroundService
@@ -172,6 +218,30 @@ public sealed class ActiveApiPostgresTests
             try { await Task.Delay(Timeout.Infinite, stoppingToken); }
             finally { (Stops, StoppedAt, Running) = (Stops + 1, DateTime.UtcNow, false); }
         }
+    }
+
+    private sealed class StubDeployments() : DeploymentOperationDispatcher(null!, NullLogger<DeploymentOperationDispatcher>.Instance,
+        Options.Create(new DeploymentDispatchOptions()))
+    {
+        public readonly ConcurrentQueue<Guid> Waiting = new();
+        public readonly TaskCompletionSource Finish = new();
+        public int Started, Completed;
+
+        protected override Task<IReadOnlyList<Guid>> FindOperationsAsync(int available, IReadOnlyCollection<Guid> running, CancellationToken stoppingToken)
+            => Task.FromResult<IReadOnlyList<Guid>>(Waiting.TryDequeue(out var id) ? [id] : []);
+
+        protected override async Task RunOperationAsync(Guid operationId, CancellationToken stoppingToken)
+        {
+            Started++;
+            await Finish.Task.WaitAsync(stoppingToken);
+            Completed++;
+        }
+    }
+
+    private sealed class StubbornJob : BackgroundService
+    {
+        public readonly TaskCompletionSource Release = new();
+        protected override Task ExecuteAsync(CancellationToken stoppingToken) => Release.Task;
     }
 
     private sealed class FailingJob : BackgroundService

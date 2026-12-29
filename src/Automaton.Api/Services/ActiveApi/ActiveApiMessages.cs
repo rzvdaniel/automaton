@@ -22,6 +22,15 @@ public class ActiveApiMessages(IServiceProvider services, ILogger<ActiveApiMessa
         await services.GetRequiredService<IDispatcher>().StartAsync(sending.Token);
     }
 
+    // After a reconnect CAP's own stop no longer reaches its consumers, and Pulse is not part of the interface.
+    public virtual void StopReceiving()
+    {
+        var consumers = services.GetRequiredService<IConsumerRegister>();
+        var pulse = consumers.GetType().GetMethod("Pulse") ?? throw new MissingMethodException(consumers.GetType().Name, "Pulse");
+        try { pulse.CreateDelegate<Action>(consumers)(); }
+        catch (ObjectDisposedException) { logger.LogDebug("The message consumers had already stopped"); }
+    }
+
     public virtual void StopSending()
     {
         sending?.Cancel();

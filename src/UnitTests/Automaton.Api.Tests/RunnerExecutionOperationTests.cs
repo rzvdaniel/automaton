@@ -55,6 +55,7 @@ public sealed class RunnerExecutionOperationTests
         var other = await service.QueueAsync(runner, Guid.NewGuid(), new(AppActionCommand.Create("read-logs", new { })), CancellationToken.None);
         var before = (await db.RunnerExecutionOperations.AsNoTracking().SingleAsync(o => o.Id == other)).ProtectedRequest;
 
+        Assert.That(await service.SweepHostExecAsync(CancellationToken.None, DateTime.UtcNow.AddMinutes(-1)), Is.EqualTo(0), "a request of this run stays");
         Assert.That(await service.SweepHostExecAsync(CancellationToken.None), Is.EqualTo(1));
         var swept = await db.RunnerExecutionOperations.AsNoTracking().SingleAsync(o => o.Id == leftover);
         Assert.That(swept.CompletedAtUtc, Is.Not.Null);
