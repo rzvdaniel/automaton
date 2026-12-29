@@ -196,7 +196,7 @@ fi
 
     answers; probe_died=true
     if check_update; then fail_test 'a probe that stopped early was accepted'; fi
-    sleep 0.01 & probe_pid=$!; wait "$probe_pid"; probe_died=false; probe_stop
+    probe_phase=test; sleep 0.01 & probe_pid=$!; wait "$probe_pid"; probe_died=false; probe_stop
     $probe_died || fail_test 'probe_stop did not notice that the probe was gone'
     probe_died=false
 

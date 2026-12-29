@@ -164,7 +164,9 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
         self.systemd_dir = self.root / 'systemd'
         self.systemd_dir.mkdir()
         # Never touch the host's systemd units or /var/lib/automaton.
-        self.environment = os.environ | {'PATH': str(self.bin) + ':' + os.environ['PATH'],
+        meminfo = self.root / 'meminfo'
+        meminfo.write_text('MemTotal: 4000000 kB\nMemAvailable: 716800 kB\n')  # not this machine's own memory
+        self.environment = os.environ | {'AUTOMATON_MEMINFO': str(meminfo), 'PATH': str(self.bin) + ':' + os.environ['PATH'],
                                          'AUTOMATON_UPDATE_TEST': '1', 'AUTOMATON_TRAEFIK_RELOAD_SECONDS': '0', 'FAKE_STATE': str(self.root / 'up-failed'), 'FAKE_EDGE': str(self.config / 'dynamic/installation.yml'), 'AUTOMATON_UPDATE_DIR': str(self.update_dir),
                                          'AUTOMATON_SYSTEMD_DIR': str(self.systemd_dir)}
 
@@ -363,6 +365,10 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
 
     EDGE = "http:\n  services:\n    pages: {loadBalancer: {servers: [{url: 'http://%s:80'}]}}\n    studio-api: {loadBalancer: {servers: [{url: 'http://api:8080'}]}}\n"
 
+    def replace_the_api(self):
+        with open(self.install / '.env', 'a') as stream:
+            stream.write('API_SIDE_BY_SIDE=false\n')
+
     def studio_calls(self, log):
         calls = [json.loads(line) for line in log.read_text().splitlines()]
         return [args for args in calls if args[0] in ('stop', 'rm') and 'container-store' not in args or args[0] == 'compose' and 'up' in args and 'traefik' not in args]
@@ -371,6 +377,7 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
         edge = self.config / 'dynamic/installation.yml'
         edge.write_text(self.EDGE % 'studio')
         edge.chmod(0o640)
+        self.replace_the_api()
         log = self.root / 'docker.log'
         result = self.update(*self.bundle(), extra={'FAKE_DOCKER_LOG': str(log)})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -411,6 +418,7 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
         self.assertEqual(self.studio_calls(log)[0], ['rm', '-f', 'container-studio'], result.stderr)
 
     def test_a_studio_with_a_fixed_name_or_port_is_replaced_as_before(self):
+        self.replace_the_api()
         for addition in ({'container_name': 'my-studio'}, {'ports': [{'target': 80, 'published': '8090'}]}):
             services = json.loads(compose())
             services['services']['studio'].update(addition)
