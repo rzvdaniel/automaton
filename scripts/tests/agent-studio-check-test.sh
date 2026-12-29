@@ -23,4 +23,9 @@ for o in "$out" "$out2"; do
   [[ "$o" != *"$pw"* && "$o" != *"$tok"* && "$o" != *admin@test.example* ]] || fail "output leaks a secret"
 done
 if grep -rniE 'runner-01' "$s" "$repo/.github/workflows/server-release.yml" "$repo/.agents/skills/automaton-verify-release"; then fail "runner-01 address hardcoded"; fi
+mkdir -p "$tmp/home"
+exec 8>"$tmp/home/.agent-studio-check.lock"; flock 8
+if busy="$(HOME="$tmp/home" TMPDIR="$tmp" AUTOMATON_STUDIO_CHECK_WAIT=0 "$s" 2>&1 8>&-)"; then fail "two checks at once"; fi
+grep -q "another Studio check" <<<"$busy" || fail "a second check with its own TMPDIR did not see the first: $busy"
+exec 8>&-
 echo "agent-studio-check test passed"

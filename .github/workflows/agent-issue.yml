@@ -36,7 +36,7 @@ jobs:
       group: agent-run-${{ inputs.repo }}-${{ inputs.number }}
       cancel-in-progress: false
     runs-on: [self-hosted, agent]
-    timeout-minutes: 300
+    timeout-minutes: 400
     steps:
       - name: Run the agent
         env:

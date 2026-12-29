@@ -159,7 +159,7 @@ sign in as the administrator and a regular user, and leave a screenshot of each 
 ones your change affects in the proof. A failure is a finding to fix or report, not something to skip.
 
 Name everything you create `e2e-<issue>-...` (apps, projects, API keys), so agents checking different issues do not
-collide. Remove it when done: `python .agents/tools/test-server-cleanup.py` lists it, `--apply` removes it. Test
+collide. Remove it when done: `python .agents/tools/test-server-cleanup.py --issue <N>` lists it, `--apply` removes it (never `--all`: another agent may be testing). Test
 accounts stay. A nightly timer removes `e2e-` items older than a day.
 
 ## Follow the docs

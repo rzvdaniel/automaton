@@ -13,7 +13,7 @@ Release cards (#2303): each release has one card on board 17, the `Release X.Y.Z
 
 Daily report (#2324): `daily-report.yml` runs `.agents/tools/daily-report.py` at 06:00 UTC and writes one `Report YYYY-MM-DD` issue in the private `rzvdaniel/automaton-reports` as `rzvdaniel-bot` (`AGENT_GH_TOKEN`), mentioning the owner, and closes the previous one. The window starts at the last report; a second run on one day adds nothing. The text is never printed to logs.
 
-Picking (Agent Keeper's Pick up, board 17; `agent-board.sh pick` by hand): state lives in the board Status only, never in labels. It does nothing while an `agent-issue.yml` run is queued or in progress; takes the top **Ready for agents** card; a card with no **Done when** or an unticked **Before work** box goes to **Inbox** with one comment; otherwise it dispatches `agent-issue.yml` and moves the card to **Running**. A failed run puts the card back in **Inbox** with the failure comment; moving it to Ready is the owner's "run again".
+Picking (Agent Keeper's Pick up, board 17; `agent-board.sh pick` by hand): state lives in the board Status only, never in labels. It does nothing while as many `agent-issue.yml` runs as `AGENT_PARALLEL` allows (one for `agent-board.sh pick`) are queued or in progress; takes the top **Ready for agents** card; a card with no **Done when** or an unticked **Before work** box goes to **Inbox** with one comment; otherwise it dispatches `agent-issue.yml` and moves the card to **Running**. A failed run puts the card back in **Inbox** with the failure comment; moving it to Ready is the owner's "run again".
 
 Agent workflows never use `pull_request` triggers, and fork PRs must not be allowed to run on self-hosted runners
 (Settings → Actions → General → "Require approval for all outside collaborators"; do not enable self-hosted runners for forks).
@@ -41,6 +41,7 @@ without one runs alone. `agent-board.sh pick` still starts one at a time.
 
 A waiting job says so in its log and holds its runner while it waits, so with two runners a review can wait too. The lock files
 (`~/agent-work.test-server.*`) are per machine and user: all runners with the `agent` label must run on one machine as one user.
+Cancelling an upgrade frees the lock while `update.sh`, which runs as root, may still be working: check the test server before starting runs.
 
 ## Add an agent machine
 

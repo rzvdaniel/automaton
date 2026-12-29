@@ -7,7 +7,8 @@ configured test account), or anything without the prefix. Never point it at prod
 
 Usage:
   python .agents/tools/test-server-cleanup.py                 # dry run: list what would be removed
-  python .agents/tools/test-server-cleanup.py --apply         # remove it
+  python .agents/tools/test-server-cleanup.py --issue 123 --apply   # remove only e2e-123-...: what an agent run uses
+  python .agents/tools/test-server-cleanup.py --all --apply   # remove everything, also what other running agents are testing
   python .agents/tools/test-server-cleanup.py --apply --older-than-hours 24   # nightly timer
 
 Credentials come from the agent credentials file (default ~/.automaton-test/accounts.env, or
@@ -84,6 +85,11 @@ def items(api, path):
 
 def tagged(name):
     return (name or "").lower().startswith(PREFIX)
+
+
+def limit_to_issue(issue):
+    global PREFIX
+    PREFIX = f"e2e-{issue}-"
 
 
 def remove_app(api, app):
@@ -172,8 +178,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--apply", action="store_true", help="remove; without it, only list")
     parser.add_argument("--older-than-hours", type=float, help="only items not changed for this long")
+    parser.add_argument("--issue", type=int, help="only items named e2e-<issue>-...")
+    parser.add_argument("--all", action="store_true", help="with --apply: also what other running agents are testing")
     parser.add_argument("--credentials", help="credentials file")
     args = parser.parse_args()
+    if args.apply and args.issue is None and args.older_than_hours is None and not args.all:
+        parser.error("--apply needs --issue <number> (your own items), --older-than-hours or --all")
+    if args.issue is not None:
+        limit_to_issue(args.issue)
     path = args.credentials or next((f for f in DEFAULT_FILES if os.path.exists(os.path.expanduser(f))), None)
     if not path:
         sys.exit("No credentials file found.")
