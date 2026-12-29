@@ -1378,11 +1378,11 @@ REMOTE
 probe_pid=''
 probe_file=''
 probe_rows=()
-probe_start() { # probe_start PHASE: asks the public app, Studio and the API every 800 ms from this machine until probe_stop
+probe_start() { # probe_start PHASE: asks the public app, Studio, the API and the store every second from this machine until probe_stop
     probe_file="$work/probe-${1// /-}.log"
     local app_url
     app_url=$(remote 'cat /root/ci-app-url 2>/dev/null' || true)
-    local targets=("studio=https://studio.$domain/" "api=https://api.$domain/health")
+    local targets=("studio=https://studio.$domain/" "api=https://api.$domain/health" "store=https://store.$domain/")
     [[ -z "$app_url" ]] || targets+=("public-app=$app_url")
     python3 "$(dirname "${BASH_SOURCE[0]}")/availability-probe.py" probe --out "$probe_file" "${targets[@]}" &
     probe_pid=$!
@@ -1433,6 +1433,7 @@ REMOTE
 
     step "Upgrade $first to $VERSION"
     wait_install_lock
+    remote "echo API_SIDE_BY_SIDE=true >> /opt/automaton-server/.env"
     probe_start "server update"
     traefik_state='c=$(docker ps -q --filter label=com.docker.compose.service=traefik | head -n1); printf "%s %s %s" "$(docker inspect -f "{{.State.StartedAt}}" "$c")" "$(sha256sum /etc/automaton/traefik.yml 2>/dev/null | cut -d" " -f1)" "$(docker inspect -f "{{.Image}}" "$c")"'
     traefik_before=$(remote "$traefik_state" 2>/dev/null || true)
@@ -1443,7 +1444,8 @@ REMOTE
 set -euo pipefail
 cd /root
 sha256sum -c automaton-server.tar.gz.sha256
-bash /opt/automaton-server/update.sh --version server-v$VERSION --bundle /root/automaton-server.tar.gz --checksum /root/automaton-server.tar.gz.sha256
+bash /opt/automaton-server/update.sh --version server-v$VERSION --bundle /root/automaton-server.tar.gz --checksum /root/automaton-server.tar.gz.sha256 2>&1 | tee /root/update.log
+if grep "the old API is still busy" /root/update.log; then exit 1; fi
 REMOTE
         install_cli_binary
     else

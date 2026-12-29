@@ -12,10 +12,10 @@ mkdir "$work/bin"
 cat > "$work/bin/docker" <<'WRAP'
 #!/usr/bin/env bash
 case "$*" in
-  "inspect "*) echo automaton ;;
-  "ps -aq "*) [[ -z ${FAKE_NO_WORKER:-} ]] || exit 0
-     case "$*" in *service=worker*) echo workercontainer ;; esac ;;
-  "compose ps -aq api") echo apicontainer ;;
+  "compose config "*) echo '{"name": "automaton-server", "services": {"api": {}}}' ;;
+  "ps -a "*service=worker*) echo 'appcontainer automaton-app-1'; [[ -n ${FAKE_NO_WORKER:-} ]] || echo 'workercontainer automaton-server-worker-1' ;;
+  "ps -a "*service=api*) printf '%s\n' 'appcontainer automaton-app-1' 'apicontainer automaton-server-api-2' 'secondcontainer automaton-server-api-3' ;;
+  "cp appcontainer"*) exit 1 ;;
   "compose exec -T postgres pg_restore --data-only"*) cat > /dev/null; printf 'COPY public.apps (id) FROM stdin;\n1\n\\.\n' ;;
   "compose exec "*) cat > /dev/null; echo fake-dump ;;
   "cp "*) tar -cf - -C "$FAKE_KEYS" . ;;
@@ -25,7 +25,7 @@ chmod +x "$work/bin/docker"
 export PATH="$work/bin:$PATH"
 mkdir "$work/keys"; echo key > "$work/keys/key.xml"; export FAKE_KEYS=$work/keys
 
-source <(sed -n '/^stopped_or_running_worker() {/,/^}/p;/^take_backup() {/,/^}/p' "$repo/docker/install/backup.sh")
+source <(sed -n '/^server_container() {/,/^}/p;/^take_backup() {/,/^}/p' "$repo/docker/install/backup.sh")
 compose=(docker compose); install_dir=$work/install; backup_root=$install_dir/backups/nightly; age_image=
 name_pattern='^automaton-'; keep=7; safety=''; max_safety_backups=3
 list_backups() { :; }

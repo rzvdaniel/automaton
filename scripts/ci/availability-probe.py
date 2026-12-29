@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Asks addresses every 0.8 s on new connections and reports how long each was away (#2735).
+"""Asks addresses every second on new connections and reports how long each was away (#2735).
 
   availability-probe.py probe --out FILE NAME=URL [NAME=URL ...]   runs until it gets SIGTERM
   availability-probe.py summary FILE                                prints one markdown row per address
@@ -11,8 +11,8 @@ import threading
 import time
 import urllib.request
 
-# The API and an app behind its tunnel share 200 requests a minute per visitor; 2 addresses at 0.8 s stay below it.
-INTERVAL = 0.8
+# The API, the store and an app behind the API's tunnel share 200 requests a minute per visitor; 3 addresses a second stay below it.
+INTERVAL = 1.0
 TIMEOUT = 2.0
 
 

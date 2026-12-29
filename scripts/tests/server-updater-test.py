@@ -67,13 +67,14 @@ args=sys.argv[1:]
 if os.environ.get('FAKE_DOCKER_LOG'):
     with open(os.environ['FAKE_DOCKER_LOG'], 'a') as log: print(json.dumps(args), file=log)
 if args[0]=='inspect':
-    if '{{.Name}}' in args: print('/automaton-server-studio-'+('2' if args[-1]=='container-studio-new' else '1'))
-    elif '{{.Created}} {{.Id}}' in args: print(*('2026-01-0%d %s' % (2 if name.endswith('new') else 1, name) for name in reversed(args[3:])), sep=chr(10))
+    if '{{.Name}}' in args: print('/automaton-server-%s-%d' % (args[-1].split('-')[1], 2 if args[-1].endswith('-new') else 1))
+    elif '{{.Config.Image}} {{.Created}} {{.Id}}' in args: print(*('%s 2026-01-0%d %s' % (os.environ.get('FAKE_NEW_IMAGE','new') if name.endswith('new') else 'old', 2 if name.endswith('new') else 1, name) for name in reversed(args[3:])), sep=chr(10))
+    elif any('RestartCount' in arg for arg in args): print('running 1 starting' if os.environ.get('FAKE_API_FAIL')=='1' else 'running 0 healthy')
     elif any('IPAddress' in arg for arg in args): print('192.0.2.7 ')
     else: print('true')
 elif args[0]=='rm':
-    for state in ('.two-studios','.stopped-studio'):
-        if ('container-studio-new' in args or 'container-studio' in args) and os.path.exists(os.environ['FAKE_STATE']+state): os.remove(os.environ['FAKE_STATE']+state)
+    for state, service in (('.two-studios','studio'),('.stopped-studio','studio'),('.two-apis','api')):
+        if ('container-'+service+'-new' in args or 'container-'+service in args) and os.path.exists(os.environ['FAKE_STATE']+state): os.remove(os.environ['FAKE_STATE']+state)
 elif args[:2]==['image','ls']:
     for line in os.environ.get('FAKE_IMAGE_LS','').split(';'):
         if line: print(line)
@@ -91,7 +92,8 @@ elif args[0]=='cp':
         item=tarfile.TarInfo('entry'); item.size=len(data)
         archive.addfile(item, io.BytesIO(data))
 elif args[0]=='ps':
-    if 'label=com.docker.compose.service=worker' in args: print('container-worker')
+    for service in ('api', 'worker'):
+        if 'label=com.docker.compose.service='+service in args: print('container-%s automaton-server-%s-1' % (service, service))
     if os.environ.get('FAKE_WEBSITE_HOST')=='1' and 'label=com.docker.compose.service=website-green' in args: print('abc123')
 elif args[0]=='compose':
     if 'config' in args and '--format' in args: print(open(args[args.index('-f')+1]).read())
@@ -100,13 +102,14 @@ elif args[0]=='compose':
         stopped=args[-1]=='studio' and os.path.exists(os.environ['FAKE_STATE']+'.stopped-studio')
         if not stopped or '-aq' in args: print('container-'+args[-1])
         if stopped: print('container-studio-new')
-        elif args[-1]=='studio' and os.path.exists(os.environ['FAKE_STATE']+'.two-studios'): print('container-studio-new')
+        elif args[-1] in ('studio','api') and os.path.exists(os.environ['FAKE_STATE']+'.two-'+args[-1]+'s'): print('container-'+args[-1]+'-new')
     elif 'exec' in args:
         # The updater runs pg_dump (custom format) and pg_restore --list in the postgres service.
         if args[args.index('exec')+1:][:2]!=['-T','postgres']: sys.exit(2)
         command=args[args.index('postgres')+1:]
         if command[0]=='psql' and '-c' in command and 'DROP SCHEMA public CASCADE' in command[command.index('-c')+1]:
             open(os.environ['FAKE_STATE']+'.schema-reset','w').close()
+        elif command[0]=='psql' and 'pg_locks' in command[-1]: print('' if os.environ.get('FAKE_BUSY_API')=='1' else '192.0.2.7')
         elif command[0]=='psql':
             print(os.environ.get('FAKE_MIGRATIONS_AFTER','5') if os.environ.get('FAKE_UP_FAIL') and os.path.exists(os.environ['FAKE_STATE']) else '5')
         elif command[0]=='pg_restore' and '--single-transaction' in command and '--exit-on-error' in command and '--clean' not in command:
@@ -123,6 +126,8 @@ elif args[0]=='compose':
             if sys.stdin.buffer.read()!=b'PGDMP-fake-custom-archive': sys.exit(1)
             print('; Archive created by fake pg_dump')
         else: sys.exit(2)
+    elif 'up' in args and 'api=2' in args: open(os.environ['FAKE_STATE']+'.two-apis','w').close()
+    elif 'up' in args and args[-1]=='worker' and '--force-recreate' not in args and os.environ.get('FAKE_WORKER_FAIL')=='1': sys.exit(1)
     elif 'up' in args and 'studio=2' in args:
         open(os.environ['FAKE_STATE']+'.two-studios','w').close()
         if os.environ.get('FAKE_STUDIO_FAIL')=='1': sys.exit(1)
@@ -132,7 +137,7 @@ elif args[0]=='compose':
 ''')
         (self.bin / 'curl').write_text("""#!/bin/sh
 case "$*" in
-  *api.example.invalid/health) echo "${FAKE_API_HEALTH-ok}" ;;
+  *api.example.invalid/health) if [ "${FAKE_NEW_API_BROKEN:-}" = 1 ] && grep -q automaton-server-api-2 "$FAKE_EDGE"; then echo broken; else echo "${FAKE_API_HEALTH-ok}"; fi ;;
   *store.example.invalid*) [ "${FAKE_STORE_DNS_MISSING:-}" != 1 ] || exit 6 ;;
   *) echo '{"installationComplete":true}' ;;
 esac
@@ -157,7 +162,7 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
         self.systemd_dir.mkdir()
         # Never touch the host's systemd units or /var/lib/automaton.
         self.environment = os.environ | {'PATH': str(self.bin) + ':' + os.environ['PATH'],
-                                         'AUTOMATON_UPDATE_TEST': '1', 'AUTOMATON_TRAEFIK_RELOAD_SECONDS': '0', 'FAKE_STATE': str(self.root / 'up-failed'), 'AUTOMATON_UPDATE_DIR': str(self.update_dir),
+                                         'AUTOMATON_UPDATE_TEST': '1', 'AUTOMATON_TRAEFIK_RELOAD_SECONDS': '0', 'FAKE_STATE': str(self.root / 'up-failed'), 'FAKE_EDGE': str(self.config / 'dynamic/installation.yml'), 'AUTOMATON_UPDATE_DIR': str(self.update_dir),
                                          'AUTOMATON_SYSTEMD_DIR': str(self.systemd_dir)}
 
     def bundle(self, target=None, compose_file=None, with_update_trigger=True, lines=None):
@@ -169,6 +174,7 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
         (source / 'version').write_text('server-v0.1.2\n')
         if lines is not None:
             (source / 'infrastructure-lines.env').write_text(lines)
+        (source / 'side-by-side-from').write_text('0.1.1\n')
         shutil.copy2(REPO / 'scripts/update-automaton.sh', source / 'update.sh')
         shutil.copy2(REPO / 'scripts/install-automaton.sh', source / 'install.sh')
         shutil.copy2(REPO / 'docker/install/cleanup.sh', source / 'cleanup.sh')
@@ -412,6 +418,104 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             applications, = self.studio_calls(log)
             self.assertIn('studio', applications)
+
+    def next_to_the_old_api(self, extra=None, memory_mb=700, bundle=None):
+        (self.config / 'dynamic/installation.yml').write_text(self.EDGE % 'studio')
+        with open(self.install / '.env', 'a') as stream:
+            stream.write('API_SIDE_BY_SIDE=true\n')
+        meminfo = self.root / 'meminfo'
+        meminfo.write_text(f'MemTotal: 4000000 kB\nMemAvailable: {memory_mb * 1024} kB\n')
+        log = self.root / 'docker.log'
+        log.unlink(missing_ok=True)
+        result = self.update(*(bundle or self.bundle()), extra={'FAKE_DOCKER_LOG': str(log), 'AUTOMATON_MEMINFO': str(meminfo)} | (extra or {}))
+        calls = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertEqual((self.config / 'dynamic/installation.yml').read_text(), self.EDGE % 'studio')
+        return result, calls
+
+    def position(self, calls, *words):
+        return next(index for index, args in enumerate(calls) if set(words) <= set(args))
+
+    def assert_replaced_as_before(self, result, calls, reason):
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(reason, result.stdout)
+        self.assertFalse([args for args in calls if 'api=2' in args or 'kill' in args])
+        self.assertIn('api', next(args for args in calls if args[0] == 'compose' and 'up' in args))
+
+    def test_the_new_api_starts_next_to_the_old_one_and_takes_over_before_it_is_removed(self):
+        result, calls = self.next_to_the_old_api()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        start = self.position(calls, 'up', 'api=2', '--no-deps', '--no-recreate')
+        hand_over = self.position(calls, 'kill', 'USR1', 'container-api')
+        worker = self.position(calls, 'up', 'worker', '--no-deps')
+        remove = self.position(calls, 'rm', 'container-api')
+        self.assertEqual([start, hand_over, worker, remove], sorted([start, hand_over, worker, remove]))
+        self.assertFalse([args for args in calls if args[0] == 'compose' and 'up' in args and 'api' in args and 'api=2' not in args])
+        self.assertEqual((self.install / 'release.env').read_text(), manifest('2'))
+
+    def assert_old_api_kept(self, result, calls):
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Rolled back', result.stderr)
+        self.position(calls, 'rm', '-f', 'container-api-new')
+        self.assertFalse([args for args in calls if args[0] in ('stop', 'rm') and 'container-api' in args])
+        self.assertFalse([args for args in calls if args[0] == 'compose' and 'up' in args and 'worker' in args])
+        text = json.dumps(calls)
+        self.assertNotIn('DROP SCHEMA', text)
+        self.assertNotIn('--single-transaction', text)
+        self.assertEqual((self.install / 'version').read_text().strip(), 'server-v0.1.1')
+
+    def test_a_new_api_that_is_not_ready_is_removed_and_the_database_is_not_restored(self):
+        result, calls = self.next_to_the_old_api({'FAKE_API_FAIL': '1', 'FAKE_MIGRATIONS_AFTER': '6'})
+        self.assert_old_api_kept(result, calls)
+        self.assertFalse([args for args in calls if 'kill' in args])
+
+    def test_public_checks_that_fail_after_the_switch_bring_the_old_api_back(self):
+        result, calls = self.next_to_the_old_api({'FAKE_NEW_API_BROKEN': '1'})
+        self.assert_old_api_kept(result, calls)
+
+    def test_a_new_worker_that_fails_after_the_hand_over_brings_both_old_ones_back(self):
+        result, calls = self.next_to_the_old_api({'FAKE_WORKER_FAIL': '1', 'FAKE_MIGRATIONS_AFTER': '6'})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('the Worker did not become healthy', result.stderr)
+        self.assertIn('Rolled back', result.stderr)
+        hand_over = self.position(calls, 'kill', 'USR1', 'container-api')
+        remove = self.position(calls, 'rm', '-f', 'container-api-new')
+        old_worker = self.position(calls, 'up', 'worker', '--force-recreate', '--no-deps')
+        self.assertEqual([hand_over, remove, old_worker], sorted([hand_over, remove, old_worker]))
+        self.assertFalse([args for args in calls if args[0] in ('stop', 'rm') and 'container-api' in args])
+        self.assertNotIn('DROP SCHEMA', json.dumps(calls))
+
+    def test_the_api_is_replaced_as_before_while_an_app_is_reached_through_it(self):
+        (self.config / 'dynamic/managed-runtime-routes.yml').write_text('path: "/runtime-tunnel/apps/1"\n')
+        result, calls = self.next_to_the_old_api()
+        self.assert_replaced_as_before(result, calls, 'an app on another machine is reached through the API')
+
+    def test_the_api_is_replaced_as_before_when_two_cannot_run(self):
+        result, calls = self.next_to_the_old_api(memory_mb=599)
+        self.assert_replaced_as_before(result, calls, 'only 599 MB of memory is free')
+
+    def test_the_api_is_replaced_as_before_when_the_installed_version_is_too_old_or_the_release_is_marked(self):
+        archive, checksum = self.bundle()
+        source = self.root / 'bundle-source/automaton-server'
+        (source / 'side-by-side-from').write_text('0.1.2\n')
+        with tarfile.open(archive, 'w:gz') as tar:
+            tar.add(source, arcname='automaton-server')
+        checksum.write_text(f'{hashlib.sha256(archive.read_bytes()).hexdigest()}  automaton-server.tar.gz\n')
+        result, calls = self.next_to_the_old_api(bundle=(archive, checksum))
+        self.assert_replaced_as_before(result, calls, 'can only run next to 0.1.2 or newer')
+
+    def test_a_busy_old_api_is_stopped_after_the_limit(self):
+        result, calls = self.next_to_the_old_api({'FAKE_BUSY_API': '1', 'AUTOMATON_HAND_OVER_SECONDS': '1'})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('the old API is still busy', result.stderr)
+
+    def test_an_update_that_stopped_halfway_leaves_the_installed_api(self):
+        for image, removed in (('new', 'container-api-new'), ('example.invalid/api@sha256:' + '1' * 64, 'container-api')):
+            (self.install / 'version').write_text('server-v0.1.1\n')
+            (self.install / 'release.env').write_text(manifest('1', store=False, age=False))
+            Path(self.environment['FAKE_STATE'] + '.two-apis').touch()
+            result, calls = self.next_to_the_old_api({'FAKE_NEW_IMAGE': image}, memory_mb=1)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertLess(self.position(calls, 'rm', '-f', removed), self.position(calls, 'up'))
 
     def test_upgrade_from_a_release_with_the_retired_store_image_succeeds(self):
         (self.install / 'release.env').write_text(manifest('1', store=True, age=True))

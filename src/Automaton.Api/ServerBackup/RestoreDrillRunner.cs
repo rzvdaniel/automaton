@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Automaton.Api.ServerBackup;
 
-public sealed class RestoreDrillRunner(BackupStorageSettings settings, IRunnerActionCommands runner, ILogger<RestoreDrillRunner> logger)
+public sealed class RestoreDrillRunner(BackupStorageSettings settings, IRunnerActionCommands runner, ILogger<RestoreDrillRunner> logger, ActiveApiService? activeApi = null)
 {
     public static readonly TimeSpan Interval = TimeSpan.FromDays(7);
     private static readonly TimeSpan RunLimit = TimeSpan.FromHours(1);
@@ -12,7 +12,7 @@ public sealed class RestoreDrillRunner(BackupStorageSettings settings, IRunnerAc
     /// <summary>Drills every online machine whose last drill is older than <paramref name="olderThan"/>; returns false when a backup or drill is already running.</summary>
     public async Task<bool> RunAsync(DateTime now, TimeSpan olderThan, CancellationToken token)
     {
-        if (!await ServerBackupRunner.OneAtATime.WaitAsync(0, token)) return false;
+        if (await ServerBackupRunner.StartOneAsync(activeApi, token) is not null) return false;
         try
         {
             var last = (await settings.GetDrillsAsync(token)).ToDictionary(item => item.RunnerId, item => item.FinishedAtUtc);

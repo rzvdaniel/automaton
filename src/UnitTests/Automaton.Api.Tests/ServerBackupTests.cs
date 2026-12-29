@@ -71,6 +71,16 @@ public sealed class ServerBackupTests
     }
 
     [Test]
+    public async Task AnApiThatWaitsForAnotherOneStartsNoBackupOrRestore()
+    {
+        using var waiting = new ActiveApiService([], null!, null!, null!, null!, ActiveApiTimings.Default, null!);
+        Assert.That(await ServerBackupRunner.StartOneAsync(waiting, default), Does.Contain("being updated"));
+        Assert.That(await ServerBackupRunner.StartOneAsync(null, default), Is.Null);
+        Assert.That(await ServerBackupRunner.StartOneAsync(null, default), Does.Contain("already running"));
+        ServerBackupRunner.OneAtATime.Release();
+    }
+
+    [Test]
     public async Task RestoreSendsTheAppsRunnerItsOwnPasswordsAndStorageOnlyForAStorageRestore()
     {
         var (_, settings, fake, _, db) = SetUp();

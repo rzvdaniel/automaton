@@ -32,7 +32,9 @@ public sealed class ActiveApiService(
 
     public bool IsActive { get; private set; }
 
-    public bool MayKeepAnswers => IsActive && !handOver.Task.IsCompleted && DateTime.UtcNow - activeSince >= timings.TakeOver;
+    public bool MayStartLongWork => IsActive && !handOver.Task.IsCompleted;
+
+    public bool MayKeepAnswers => MayStartLongWork && DateTime.UtcNow - activeSince >= timings.TakeOver;
 
     public void HandOver() => handOver.TrySetResult();
 

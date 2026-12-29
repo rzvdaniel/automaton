@@ -359,24 +359,33 @@ for service in $new_release_services; do
     [[ " postgres rabbitmq traefik " == *" $service "* ]] || application_services+=("$service")
 done
 compose_project=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("name", "automaton-server"))' "$working/old-compose.json")
-point_studio() { python3 "$bundle/configure.py" --config-dir "$config_dir" --project "$compose_project" --point-service studio "$1" >/dev/null; }
+point_service() { python3 "$bundle/configure.py" --config-dir "$config_dir" --project "$compose_project" --point-service "$1" "$2" >/dev/null; }
 container_name() { docker inspect -f '{{.Name}}' "$1" | tr -d /; }
+own_containers() {
+    local id
+    while read -r id; do
+        [[ ! "$(container_name "$id")" =~ ^$compose_project-$1-[0-9]+$ ]] || echo "$id"
+    done
+}
 traefik_reload_seconds=${AUTOMATON_TRAEFIK_RELOAD_SECONDS:-5}
-keep_one_studio() {
-    local all running keep extra
-    all=$("${old_compose[@]}" ps -aq studio)
+keep_one() {
+    local service=$1 all running keep extra image
+    all=$("${old_compose[@]}" ps -aq "$service" | own_containers "$service")
     [[ "$all" == *$'\n'* ]] || return 0
-    running=$("${old_compose[@]}" ps -q studio)
+    running=$("${old_compose[@]}" ps -q "$service" | own_containers "$service")
     [[ -n "$running" ]] || return 0
-    echo 'Removing the second Studio container of an interrupted update.'
-    keep=$(xargs docker inspect -f '{{.Created}} {{.Id}}' <<< "$running" | sort | head -n 1 | cut -d' ' -f2)
-    point_studio "$(container_name "$keep")"
+    echo "Removing the second $service container of an interrupted update."
+    image=$(grep -m1 "^${service^^}_IMAGE=" "$install_dir/release.env" | cut -d= -f2-)
+    keep=$(xargs docker inspect -f '{{.Config.Image}} {{.Created}} {{.Id}}' <<< "$running" \
+        | awk -v image="$image" '{ print ($1 == image ? 0 : 1), $2, $3 }' | sort | head -n 1 | cut -d' ' -f3)
+    point_service "$service" "$(container_name "$keep")"
     sleep "$traefik_reload_seconds"
     mapfile -t extra < <(grep -vxF "$keep" <<< "$all")
     docker rm -f "${extra[@]}" >/dev/null
-    point_studio studio
+    point_service "$service" "$service"
 }
-keep_one_studio
+keep_one studio
+keep_one api
 old_store_container=$("${old_compose[@]}" ps -q store 2>/dev/null || true)
 old_application_services=()
 for service in $old_release_services; do
@@ -521,9 +530,15 @@ public_checks_pass() {
 rollback() {
     echo "Update failed: $1. Rolling back to ${current_version:-the previous release}." >&2
     local migrations_after restored=no
-    ! $studio_untouched || mapfile -t old_application_services < <(printf '%s\n' "${old_application_services[@]}" | grep -vx studio)
+    ! $studio_untouched || leave_out old_application_services studio
     migrations_after=$(migration_count "${new_compose[@]}")
-    if [[ "$migrations_after" != "$migrations_before" || -z "$migrations_after" ]]; then
+    if [[ -n "$old_api" ]]; then
+        echo 'The previous API kept running; the database stays as it is.' >&2
+        drop_new_api
+        leave_out old_application_services api
+        ! $worker_untouched || leave_out old_application_services worker
+        no_deps=(--no-deps)
+    elif [[ "$migrations_after" != "$migrations_before" || -z "$migrations_after" ]]; then
         echo 'A migration may have run: restoring the database from the pre-update backup.' >&2
         "${new_compose[@]}" stop "${application_services[@]}" >&2 || true
         # pg_restore --clean would leave tables, sequences and types the new migration created, so the next update would fail
@@ -536,7 +551,7 @@ rollback() {
         fi
     fi
     if { (( ${#changed_data_services[@]} == 0 )) || "${old_compose[@]}" up -d --no-deps --wait --wait-timeout 600 --force-recreate "${changed_data_services[@]}" >&2; } \
-        && "${old_compose[@]}" up -d --wait --wait-timeout 600 --force-recreate "${old_application_services[@]}" >&2 \
+        && { (( ${#old_application_services[@]} == 0 )) || "${old_compose[@]}" up -d "${no_deps[@]}" --wait --wait-timeout 600 --force-recreate "${old_application_services[@]}" >&2; } \
         && "${old_compose[@]}" up -d --no-deps "${traefik_recreate[@]}" traefik >&2 && public_checks_pass; then
         echo "Rolled back: the server answers on ${current_version:-the previous release}. Database restored: $restored. Recovery backup: $backup" >&2
     else
@@ -544,36 +559,103 @@ rollback() {
     fi
     exit 1
 }
+leave_out() {
+    local -n list=$1
+    mapfile -t list < <(printf '%s\n' "${list[@]}" | grep -vx "$2" || true)
+}
+why_replace_the_api() {
+    local from available
+    from=$(cat "$bundle/side-by-side-from" 2>/dev/null || true)
+    available=$(awk '/^MemAvailable:/ { print int($2 / 1024) }' "${AUTOMATON_MEMINFO:-/proc/meminfo}")
+    if ! grep -qx 'API_SIDE_BY_SIDE=true' "$install_dir/.env"; then echo 'API_SIDE_BY_SIDE is not on'
+    elif [[ ! "$from" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo 'the release does not name a version it can run next to'
+    elif $allow_downgrade || [[ -z "${current_version:-}" ]]; then echo 'this is not an upgrade of a known version'
+    elif dpkg --compare-versions "${current_version#server-v}" lt "$from"; then echo "the release can only run next to $from or newer"
+    elif (( ${#changed_data_services[@]} )); then echo "${changed_data_services[*]} changes too"
+    elif grep -qs /runtime-tunnel/ "$config_dir/dynamic/managed-runtime-routes.yml"; then echo 'an app on another machine is reached through the API'
+    elif [[ "$(python3 "$bundle/configure.py" --config-dir "$config_dir" --project "$compose_project" --point-service api api)" == *skipped* ]]; then echo 'the API address is not in the Traefik files'
+    elif ! can_run_twice api; then echo 'the API has a fixed container name or port'
+    elif (( ${available:-0} < 600 )); then echo "only ${available:-0} MB of memory is free, 600 MB is needed"
+    fi
+}
+can_run_twice() {
+    python3 - "$working/new-compose.json" "$1" <<'PY'
+import json, sys
+service = json.load(open(sys.argv[1]))['services'][sys.argv[2]]
+sys.exit(bool(service.get('container_name') or service.get('ports')))
+PY
+}
+old_api='' new_api='' worker_untouched=false no_deps=()
+wait_for_new_api() {
+    local end=$((SECONDS + 600)) state restarts health
+    while (( SECONDS < end )); do
+        read -r state restarts health < <(docker inspect -f '{{.State.Status}} {{.RestartCount}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$new_api")
+        [[ "$health" != healthy ]] || return 0
+        [[ "$state" == running || "$state" == created ]] && (( restarts == 0 )) || return 1
+        sleep 2
+    done
+    return 1
+}
+roll_api() {
+    point_service api "$(container_name "$old_api")" || return 1
+    sleep "$traefik_reload_seconds"
+    "${new_compose[@]}" up -d --no-deps --no-recreate --scale api=2 api || return 1
+    new_api=$("${new_compose[@]}" ps -aq api | own_containers api | grep -vxF "$old_api") && wait_for_new_api \
+        && point_service api "$(container_name "$new_api")" || return 1
+    sleep "$traefik_reload_seconds"
+    public_checks_pass
+}
+drop_new_api() {
+    docker start "$old_api" >/dev/null || true
+    point_service api "$(container_name "$old_api")" || true
+    sleep "$traefik_reload_seconds"
+    new_api=$("${new_compose[@]}" ps -aq api | own_containers api | grep -vxF "$old_api" || true)
+    if [[ -n "$new_api" ]]; then
+        docker logs --tail 500 "$new_api" > "$backup/new-api.log" 2>&1 || true
+        docker rm -f "$new_api" >/dev/null
+    fi
+    point_service api api || true
+}
+background_api_address() {
+    local key
+    key=$(python3 -c 'import hashlib; key = int.from_bytes(hashlib.sha256(b"automaton:active-api").digest()[:8], "little"); print(f"classid::bigint = {key >> 32} AND objid::bigint = {key & 0xFFFFFFFF}")')
+    "${new_compose[@]}" exec -T postgres psql -U automaton -d automaton -tAc "SELECT host(client_addr) FROM pg_locks JOIN pg_stat_activity USING (pid) WHERE locktype = 'advisory' AND granted AND objsubid = 1 AND $key" < /dev/null 2>/dev/null || true
+}
+hand_over_api() {
+    local end=$((SECONDS + ${AUTOMATON_HAND_OVER_SECONDS:-900})) addresses holder
+    addresses=" $(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$new_api")"
+    docker kill --signal USR1 "$old_api" >/dev/null || true
+    while (( SECONDS < end )); do
+        holder=$(background_api_address)
+        [[ -z "$holder" || "$addresses" != *" $holder "* ]] || return 0
+        sleep 2
+    done
+    echo 'Warning: the old API is still busy, for example with a backup; it is stopped now, as in every earlier update.' >&2
+}
 roll_studio() {
     local old old_name new new_name address
-    old=$("${new_compose[@]}" ps -q studio) && old_name=$(container_name "$old") && point_studio "$old_name" || return 1
+    old=$("${new_compose[@]}" ps -q studio) && old_name=$(container_name "$old") && point_service studio "$old_name" || return 1
     sleep "$traefik_reload_seconds"
     if "${new_compose[@]}" up -d --no-deps --no-recreate --scale studio=2 --wait --wait-timeout 120 studio \
         && new=$("${new_compose[@]}" ps -q studio | grep -vxF "$old") && new_name=$(container_name "$new") \
         && address=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$new" | cut -d' ' -f1) \
         && curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-all-errors "http://$address/" >/dev/null \
-        && point_studio "$new_name"; then
+        && point_service studio "$new_name"; then
         sleep "$traefik_reload_seconds"
-        { docker stop "$old" && docker rm "$old"; } >/dev/null && point_studio studio \
+        { docker stop "$old" && docker rm "$old"; } >/dev/null && point_service studio studio \
             || echo 'Warning: the old Studio container could not be removed; the next update removes it.' >&2
         return 0
     fi
-    point_studio "$old_name" || true
+    point_service studio "$old_name" || true
     sleep "$traefik_reload_seconds"
     new=$("${new_compose[@]}" ps -aq studio | grep -vxF "$old" || true)
     [[ -z "$new" ]] || docker rm -f "$new" >/dev/null
-    point_studio studio || true
+    point_service studio studio || true
     return 1
 }
-# Two containers cannot share a fixed name or a published port, which an operator override can add.
-if python3 - "$working/new-compose.json" <<'PY'
-import json, sys
-studio = json.load(open(sys.argv[1]))['services']['studio']
-sys.exit(bool(studio.get('container_name') or studio.get('ports')))
-PY
-then
+if can_run_twice studio; then
     studio_untouched=true
-    mapfile -t application_services < <(printf '%s\n' "${application_services[@]}" | grep -vx studio)
+    leave_out application_services studio
 fi
 changed_data_services=()
 for service in "${changed_infrastructure[@]}"; do
@@ -583,7 +665,19 @@ if (( ${#changed_data_services[@]} )); then
     echo "Updating ${changed_data_services[*]}."
     "${new_compose[@]}" up -d --no-deps --wait --wait-timeout 600 "${changed_data_services[@]}" || rollback 'infrastructure services did not become healthy'
 fi
-if ! "${new_compose[@]}" up -d --wait --wait-timeout 600 "${recreate[@]}" "${application_services[@]}"; then
+no_api_reason=$(why_replace_the_api)
+if [[ -z "$no_api_reason" ]]; then
+    echo 'Starting the new API next to the running one.'
+    leave_out application_services api
+    leave_out application_services worker
+    no_deps=(--no-deps)
+    worker_untouched=true
+    old_api=$("${old_compose[@]}" ps -q api)
+    roll_api || rollback 'the new API did not become healthy'
+else
+    echo "Replacing the API; it is away for a moment ($no_api_reason)."
+fi
+if (( ${#application_services[@]} )) && ! "${new_compose[@]}" up -d "${no_deps[@]}" --wait --wait-timeout 600 "${recreate[@]}" "${application_services[@]}"; then
     rollback 'services did not become healthy'
 fi
 if $studio_untouched; then
@@ -598,6 +692,16 @@ echo 'Updating Traefik.'
 "${new_compose[@]}" up -d --no-deps --wait --wait-timeout 120 "${traefik_recreate[@]}" traefik || rollback 'Traefik did not start'
 if ! public_checks_pass; then
     rollback 'public route validation failed'
+fi
+if [[ -n "$old_api" ]]; then
+    echo 'Moving the background work to the new API.'
+    hand_over_api
+    worker_untouched=false
+    "${new_compose[@]}" up -d --no-deps --wait --wait-timeout 600 "${recreate[@]}" worker || rollback 'the Worker did not become healthy'
+    { docker stop -t 60 "$old_api" && docker rm "$old_api"; } >/dev/null && point_service api api \
+        || echo 'Warning: the old API container could not be removed; the next update removes it.' >&2
+    old_api=''
+    application_services+=(api worker)
 fi
 # store.<domain> now goes through the API (#1931): point its route there, then remove the retired store container.
 echo 'Pointing store.'"$domain"' at Front Keeper or its install hint.'
