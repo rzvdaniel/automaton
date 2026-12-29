@@ -346,12 +346,19 @@ public sealed class AppGatewayServiceTests
     [Test]
     public async Task ARunnerWithoutASecretStartsNoGatewayAndItsDeploysGoOn()
     {
+        var inContainer = AppNetworkService.InContainer;
+        AppNetworkService.InContainer = () => true;
+        Environment.SetEnvironmentVariable(RunnerGatewayAccess.UrlEnvironmentVariable, "http://172.30.0.1:22158");
         Environment.SetEnvironmentVariable(RunnerGatewayAccess.SecretEnvironmentVariable, null);
         using var withoutSecret = new AppGatewayService(new AppGatewayContainer(docker.Execute), new GatewayRouteWriter(file, registry, (_, _) => false, NullLogger.Instance),
             new AppNetworkService((arguments, _, token) => docker.Execute(arguments, default, token)), _ => Task.FromResult(serverHears), NullLogger.Instance);
         registry.Register(App, Target, 8080, "app");
-        await withoutSecret.RunOnceAsync(check: true, default);
-        await withoutSecret.WaitUntilSwitchedAsync(default);
+        try
+        {
+            await withoutSecret.RunOnceAsync(check: true, default);
+            await withoutSecret.WaitUntilSwitchedAsync(default);
+        }
+        finally { AppNetworkService.InContainer = inContainer; }
         Assert.That(withoutSecret.CurrentUrl, Is.Null);
         Assert.That(docker.Exists, Is.False);
         Assert.That(registry.Snapshot().Single().Host, Is.EqualTo("app"));

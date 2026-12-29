@@ -156,6 +156,8 @@ public sealed class RunnerRuntimeGatewayServiceTests(bool byRouteFile)
     [TestCase("/..%5C..%5C..%5CB/targets/T/x", false)]
     [TestCase("/a%3F/%252e%252e/%252e%252e/x", false)]
     [TestCase("/%25252E%25252E/x", false)]
+    [TestCase("/%25252525252541/x", false)]
+    [TestCase("/100%25", true)]
     [TestCase("/a%2Fb/..c/d.e", true)]
     public async Task ARequestForwardedToTheRunnerStaysInsideItsApp(string path, bool forwarded)
     {

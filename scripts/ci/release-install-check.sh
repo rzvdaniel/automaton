@@ -1230,7 +1230,7 @@ for i in \$(seq 1 20); do [ -n "\$(docker ps -q --filter label=automaton.resourc
 sleep 5
 docker stop "\$runner" >/dev/null
 sleep 2
-code=\$(curl -s -o /dev/null -w '%{http_code}' "\$url")
+code=\$(curl -s -o /dev/null -w '%{http_code}' "\$url" || true)
 docker start "\$runner" >/dev/null
 [ "\$code" = 200 ] || { echo "The app answered \$code instead of 200 while the Runner was stopped" >&2; exit 1; }
 for i in \$(seq 1 30); do automaton runners | grep -w main | grep -qw connected && exit 0; sleep 3; done

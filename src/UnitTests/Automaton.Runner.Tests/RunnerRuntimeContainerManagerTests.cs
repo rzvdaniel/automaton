@@ -75,7 +75,7 @@ public sealed class RunnerRuntimeContainerManagerTests
     }
 
     [Test]
-    public async Task ARouteTheGatewayNeverTakesLeavesTheOldContainerRunning()
+    public async Task TheOldContainerKeepsRunningWhileTheGatewayHasNotTakenTheNewRoute()
     {
         var fake = new FakeContainerRuntime();
         var gatewayAnswers = new TaskCompletionSource();
