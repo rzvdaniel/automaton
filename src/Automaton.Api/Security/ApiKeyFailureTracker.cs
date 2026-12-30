@@ -10,7 +10,7 @@ namespace Automaton.Api.Security;
 public sealed class ApiKeyFailureTracker(IMemoryCache cache, IOptions<RateLimitingOptions> options)
 {
     /// <summary>Response header Traefik's access log keeps, so fail2ban can see a rejected key (value <see cref="HeaderValue"/>).</summary>
-    public const string HeaderName = "X-Automaton-Auth-Failure";
+    public const string HeaderName = Automaton.Core.Models.AppPageHeaders.AuthFailureHeader;
     public const string HeaderValue = "api-key";
 
     private sealed class Counter { public int Count; }

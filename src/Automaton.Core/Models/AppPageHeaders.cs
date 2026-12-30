@@ -4,6 +4,7 @@ namespace Automaton.Core.Models;
 public static class AppPageHeaders
 {
     public const string FrameAncestorsHeader = "X-Automaton-Frame-Ancestors";
+    public const string AuthFailureHeader = "X-Automaton-Auth-Failure";
 
     public static string FrameAncestors(IEnumerable<string> origins)
         => string.Join(' ', origins.Select(origin => Uri.TryCreate(origin, UriKind.Absolute, out var uri) ? uri : null)

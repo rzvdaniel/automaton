@@ -282,7 +282,8 @@ internal sealed class RunnerRuntimeGatewayProxy(
         IHeaderDictionary destination,
         ISet<string> connectionTokens)
     {
-        foreach (var header in headers.Where(header => !IsHopByHopHeader(header.Key, connectionTokens)))
+        foreach (var header in headers.Where(header => !IsHopByHopHeader(header.Key, connectionTokens)
+            && !header.Key.Equals(AppPageHeaders.AuthFailureHeader, StringComparison.OrdinalIgnoreCase)))
             destination[header.Key] = header.Value.ToArray();
     }
 

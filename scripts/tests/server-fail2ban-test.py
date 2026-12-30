@@ -13,9 +13,9 @@ REPO = Path(__file__).resolve().parents[2]
 SOURCE = REPO / 'docker/install/fail2ban'
 
 
-def line(host, status, request_host, method, path, auth_failure=None):
+def line(host, status, request_host, method, path, auth_failure=None, router='api@file'):
     fields = {'ClientAddr': f'{host}:5', 'ClientHost': host, 'DownstreamStatus': status, 'RequestHost': request_host,
-              'RequestMethod': method, 'RequestPath': path, 'time': '2026-11-18T10:46:00Z'}
+              'RequestMethod': method, 'RequestPath': path, 'RouterName': router, 'time': '2026-11-18T10:46:00Z'}
     if auth_failure:
         fields['downstream_X-Automaton-Auth-Failure'] = auth_failure
     return json.dumps(dict(sorted(fields.items())), separators=(',', ':'))
@@ -53,6 +53,14 @@ class FilterTests(unittest.TestCase):
         ok = [line('6.6.6.6', 401, 'api.x.com', 'GET', '/api/apps'), line('6.6.6.6', 429, 'api.x.com', 'GET', '/api/apps'),
               line('6.6.6.6', 200, 'api.x.com', 'GET', '/api/apps')]
         self.assertEqual(self.matches('automaton-signin', bad + ok), 2)
+
+    def test_signin_filter_never_counts_the_answer_of_an_app(self):
+        app = 'private-0f3c-runtime@file'
+        answers = [line('5.5.5.5', 401, 'a.apps.x.com', 'POST', '/api/Account/LoginUser', router=app),
+                   line('5.5.5.5', 401, 'a.apps.x.com', 'GET', '/', 'api-key', router=app)]
+        self.assertEqual(self.matches('automaton-signin', answers), 0)
+        hidden = line('5.5.5.5', 401, 'api.x.com', 'POST', '/api/Account/LoginUser?"RouterName":"x-runtime@file"')
+        self.assertEqual(self.matches('automaton-signin', [hidden]), 1)
 
 
 class InstallScriptTests(unittest.TestCase):
