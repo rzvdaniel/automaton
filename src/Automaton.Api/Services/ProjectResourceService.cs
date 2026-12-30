@@ -19,6 +19,7 @@ public class ProjectResourceService
     private readonly ProjectResourceAuthorizationService authorizationService;
     private readonly ProjectCredentialResourceService credentialResourceService;
     private readonly IAuditEventService auditEventService;
+    private readonly BackendRouteConfigService routes;
     private readonly Serilog.ILogger logger;
 
     private Guid UserId => userContextService.GetUserId();
@@ -28,13 +29,15 @@ public class ProjectResourceService
         UserContextService userContextService,
         ProjectResourceAuthorizationService authorizationService,
         ProjectCredentialResourceService credentialResourceService,
-        IAuditEventService auditEventService)
+        IAuditEventService auditEventService,
+        BackendRouteConfigService routes)
     {
         this.dbContext = dbContext;
         this.userContextService = userContextService;
         this.authorizationService = authorizationService;
         this.credentialResourceService = credentialResourceService;
         this.auditEventService = auditEventService;
+        this.routes = routes;
         this.logger = Serilog.Log.ForContext<ProjectResourceService>();
     }
 
@@ -295,6 +298,7 @@ public class ProjectResourceService
             target.UpdatedAt = DateTimeOffset.UtcNow;
         }
         await dbContext.SaveChangesAsync(cancellationToken);
+        if (affectedTargets.Count > 0) await RefreshRoutesAsync(projectId, runnerId);
 
         // Audit
         await auditEventService.WriteAsync(
@@ -311,6 +315,15 @@ public class ProjectResourceService
             },
             cancellationToken);
         return true;
+    }
+
+    private async Task RefreshRoutesAsync(Guid projectId, Guid runnerId)
+    {
+        try { await routes.RefreshAsync(CancellationToken.None); }
+        catch (Exception exception)
+        {
+            logger.Warning(exception, "Could not refresh app routes after removing runner {RunnerId} from project {ProjectId}", runnerId, projectId);
+        }
     }
 
     /// <summary>

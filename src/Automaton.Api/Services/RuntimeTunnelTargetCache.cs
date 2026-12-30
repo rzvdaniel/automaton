@@ -5,7 +5,7 @@ namespace Automaton.Api.Services;
 /// <summary>
 /// Remembers what a tunnel request looked up (target, Runner, hosted-Runner check) for a few seconds, so a page that
 /// loads many files at once costs one database round trip instead of one connection per file. Requests that arrive
-/// while the lookup runs wait for it. A failed lookup is never remembered.
+/// while the lookup runs wait for it. A failed lookup, or one that <c>found</c> rejects, is never remembered.
 /// </summary>
 public sealed class RuntimeTunnelTargetCache
 {
@@ -24,7 +24,7 @@ public sealed class RuntimeTunnelTargetCache
         this.time = time;
     }
 
-    public async Task<T> GetOrLoadAsync<T>(Guid appId, Guid targetId, Func<Task<T>> load) where T : class
+    public async Task<T> GetOrLoadAsync<T>(Guid appId, Guid targetId, Func<Task<T>> load, Func<T, bool>? found = null) where T : class
     {
         var key = (appId, targetId);
         var now = time.GetUtcNow();
@@ -36,7 +36,9 @@ public sealed class RuntimeTunnelTargetCache
             (_, existing) => existing.ExpiresAt > now ? existing : new Entry(now + timeToLive, new Lazy<Task<object>>(() => Load(load))));
         try
         {
-            return (T)await entry.Value.Value;
+            var result = (T)await entry.Value.Value;
+            if (found?.Invoke(result) == false) entries.TryRemove(new KeyValuePair<(Guid, Guid), Entry>(key, entry));
+            return result;
         }
         catch
         {

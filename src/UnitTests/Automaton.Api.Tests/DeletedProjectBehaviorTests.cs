@@ -36,7 +36,7 @@ public sealed class DeletedProjectBehaviorTests
         var audit = new NoAudit();
         var authorization = new ProjectResourceAuthorizationService(db, audit);
         var resources = new ProjectResourceService(db, user, authorization,
-            new ProjectCredentialResourceService(db, authorization, audit), audit);
+            new ProjectCredentialResourceService(db, authorization, audit), audit, null!);
         var controller = new ProjectResourcesController(resources, NullLogger<ProjectResourcesController>.Instance)
         {
             ControllerContext = new() { HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(
@@ -62,7 +62,7 @@ public sealed class DeletedProjectBehaviorTests
         var audit = new NoAudit();
         var authorization = new ProjectResourceAuthorizationService(db, audit);
         var resources = new ProjectResourceService(db, user, authorization,
-            new ProjectCredentialResourceService(db, authorization, audit), audit);
+            new ProjectCredentialResourceService(db, authorization, audit), audit, null!);
         var controller = new ProjectResourcesController(resources, NullLogger<ProjectResourcesController>.Instance)
         {
             ControllerContext = new() { HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(
