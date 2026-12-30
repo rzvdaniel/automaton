@@ -248,7 +248,7 @@ const scheduleSummary = (item: { cron?: string | null; timeZone?: string | null;
 </script>
 
 <template>
-  <div class="install-app">
+  <div class="install-app" :class="{ 'install-app--scrolls': manifest.connections?.length }">
     <div v-if="loadError" class="install-note" role="alert">{{ loadError }}</div>
     <div v-else-if="!source" class="text-color-secondary">Loading…</div>
 
@@ -476,6 +476,9 @@ h2 { margin: 0; font-family: var(--display); font-size: 16px; }
 .prose :deep(.table-scroll) { overflow-x: auto; max-width: 100%; margin: 12px 0; }
 .prose :deep(table) { border-collapse: collapse; font-size: 14px; }
 .prose :deep(th), .prose :deep(td) { border: 1px solid var(--line); padding: 6px 10px; vertical-align: top; }
+.install-app--scrolls { height: auto; }
+.install-app--scrolls .install-list-card { padding-bottom: 12px; }
+.install-app--scrolls .list { overflow: visible; }
 
 @media (max-width: 900px) {
   .install-app { height: auto; }

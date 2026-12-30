@@ -83,7 +83,7 @@ defineExpose({ connect })
 </template>
 
 <style scoped>
-.connect { display: flex; flex-direction: column; flex: none; gap: 12px; max-height: 45vh; overflow-y: auto; padding: 16px 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--paper); box-sizing: border-box; }
+.connect { display: flex; flex-direction: column; flex: none; gap: 12px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--paper); box-sizing: border-box; }
 h2 { margin: 0; font-family: var(--display); font-size: 16px; }
 .need { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 .need + .need { padding-top: 12px; border-top: 1px solid var(--line); }
@@ -92,5 +92,4 @@ p { margin: 0; overflow-wrap: anywhere; }
 .check { display: flex; align-items: flex-start; gap: 8px; }
 .check small { display: block; }
 code { font-family: var(--mono); font-size: 12px; }
-@media (max-width: 900px) { .connect { max-height: none; } }
 </style>
