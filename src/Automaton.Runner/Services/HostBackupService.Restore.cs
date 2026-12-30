@@ -17,6 +17,7 @@ internal sealed partial class HostBackupService
         var localRepository = Path.Combine(workspace.WorkspaceRoot, "backups", "restic");
         Directory.CreateDirectory(localRepository);
         await FindWorkspaceVolumeAsync(token);
+        await ClearLocksAsync(localRepository, request.RepositoryPassword, token);
         var app = (await FindAppsAsync(token)).FirstOrDefault(item => item.AppId == request.AppId)
             ?? throw new InvalidOperationException("This machine holds no data for that app. Deploy the app here first.");
         if (app.DataFolder is null)
@@ -64,27 +65,66 @@ internal sealed partial class HostBackupService
 
     private async Task<string> RestoreWhileStoppedAsync(AppSources app, string localRepository, IReadOnlyDictionary<string, string> environment, CancellationToken token)
     {
-        var stopped = new List<string>();
+        await SettleAsync(app.AppId, token);
+        var running = await ListContainersAsync(app.AppId, token);
+        // An app that runs again after a cut-off restore was started by its owner: its data counts as good.
+        var before = running.Count == 0 ? Recall(app.AppId) : null;
+        var stopped = before is null ? [] : (await ListContainersAsync(app.AppId, token, all: true)).Intersect(before.Containers).ToList();
+        var work = new OpenWork(app.AppId, Stopped: true, [.. running, .. stopped], Safety: before?.Safety, CutOff: before is not null);
+        Remember(work);
         Exception? failure = null;
-        var safety = "";
         try
         {
-            foreach (var id in await ListContainersAsync(app.AppId, token))
-            {
-                var stop = await run(["stop", id], environment, CancellationToken.None);
-                if (stop.ExitCode != 0) throw new InvalidOperationException("Could not stop the app for its restore: " + Tail(stop.Error));
-                stopped.Add(id);
-                token.ThrowIfCancellationRequested();
-            }
-            safety = (await SnapshotLocalAsync(app, localRepository, environment, "safety-" + Tag(app), token)).Snapshot;
-            await ForgetAsync(app, localRepository, localRepository, SafetyKeep, environment, token, "safety-" + Tag(app));
-            var includes = Paths(app).SelectMany(path => new[] { "--include", path });
-            // Once it overwrites the app's data it must finish: a cancel here would start the app on half-restored data.
-            var restore = await run(ResticArguments(localRepository, app, localRepository, environment,
-                ["restore", "latest", "--tag", Tag(app), "--target", "/", "--delete", .. includes], withSources: true, local: true, writable: true), environment, CancellationToken.None);
-            if (restore.ExitCode != 0) throw new InvalidOperationException("The restore failed; the safety backup of the current data is kept: " + Tail(restore.Error));
+            await StopForRestoreAsync(running, stopped, environment, token);
+            // A second safety backup would hold the incomplete data, and could push out the good one.
+            if (before is null) work = work with { Safety = await SafetyBackupAsync(app, localRepository, environment, token) };
+            var error = await ReplaceDataAsync(app, work, localRepository, environment);
+            if (error is null) work = work with { CutOff = false };
+            else throw new InvalidOperationException("The restore failed; the safety backup of the current data is kept: " + error);
         }
         catch (Exception exception) when (exception is InvalidOperationException or OperationCanceledException) { failure = exception; }
+        if (!work.CutOff) await StartAfterRestoreAsync(app.AppId, stopped, environment, failure);
+        return failure is null ? work.Safety ?? "" : throw failure;
+    }
+
+    private async Task StopForRestoreAsync(IReadOnlyList<string> running, List<string> stopped, IReadOnlyDictionary<string, string> environment, CancellationToken token)
+    {
+        foreach (var id in running)
+        {
+            var stop = await run(["stop", id], environment, CancellationToken.None);
+            if (stop.ExitCode != 0) throw new InvalidOperationException("Could not stop the app for its restore: " + Tail(stop.Error));
+            stopped.Add(id);
+            token.ThrowIfCancellationRequested();
+        }
+    }
+
+    private async Task<string> SafetyBackupAsync(AppSources app, string localRepository, IReadOnlyDictionary<string, string> environment, CancellationToken token)
+    {
+        var safety = (await SnapshotLocalAsync(app, localRepository, environment, "safety-" + Tag(app), token)).Snapshot;
+        await ForgetAsync(app, localRepository, localRepository, SafetyKeep, environment, token, "safety-" + Tag(app));
+        return safety;
+    }
+
+    /// <summary>
+    /// Once it overwrites the app's data it must finish: a cancel here would start the app on half-restored data. Its container
+    /// is kept until the result is known, so a new Runner can still read how it ended. Returns the error, or null.
+    /// </summary>
+    private async Task<string?> ReplaceDataAsync(AppSources app, OpenWork work, string localRepository, IReadOnlyDictionary<string, string> environment)
+    {
+        var includes = Paths(app).SelectMany(path => new[] { "--include", path });
+        var replace = ResticArguments(localRepository, app, localRepository, environment,
+            ["restore", "latest", "--tag", Tag(app), "--target", "/", "--delete", .. includes], withSources: true, local: true, writable: true)
+            .Where(argument => argument != "--rm").ToList();
+        var writer = replace[replace.IndexOf("--name") + 1];
+        Remember(work with { Writer = writer });
+        var restore = await run(replace, environment, CancellationToken.None);
+        Remember(work with { CutOff = work.CutOff && restore.ExitCode != 0 });
+        await run(["rm", writer], environment, CancellationToken.None);
+        return restore.ExitCode == 0 ? null : Tail(restore.Error);
+    }
+
+    private async Task StartAfterRestoreAsync(Guid appId, IReadOnlyList<string> stopped, IReadOnlyDictionary<string, string> environment, Exception? failure)
+    {
         var notResumed = new List<string>();
         foreach (var id in stopped)
         {
@@ -93,6 +133,6 @@ internal sealed partial class HostBackupService
         }
         if (notResumed.Count > 0)
             throw new InvalidOperationException("Could not start the app again after its restore: " + string.Join("; ", notResumed) + (failure is null ? "" : " (" + failure.Message + ")"));
-        return failure is null ? safety : throw failure;
+        Forget(appId);
     }
 }

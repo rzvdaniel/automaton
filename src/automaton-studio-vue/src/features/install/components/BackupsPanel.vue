@@ -305,7 +305,7 @@ function formatSize(bytes: number) {
               <div v-for="row in shownMachines" :key="row.id" class="backup-item" data-test="machine-row">
                 <button type="button" class="backup-head" :aria-expanded="openMachine === row.id" @click="openMachine = openMachine === row.id ? null : row.id">
                   <span class="machine-name"><b>{{ row.name }}</b><span class="studio-muted">{{ row.sub }}</span></span>
-                  <span>{{ row.when }}<span class="studio-muted"> {{ row.size }}</span></span>
+                  <span class="flex flex-wrap column-gap-2"><span>{{ row.when }}</span><span class="studio-muted">{{ row.size }}</span></span>
                   <span class="studio-pill" :class="{ 'studio-pill--off': row.bad || row.localOnly }">{{ row.problem }}</span>
                   <span class="studio-muted backup-hint">{{ openMachine === row.id ? 'Hide apps' : `${row.apps.length} app${row.apps.length === 1 ? '' : 's'}` }}</span>
                 </button>

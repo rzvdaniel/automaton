@@ -237,9 +237,11 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
                 registry.MarkFailed(appId, targetId, message);
                 return;
             }
+            ThrowWhenHeld(appId, targetId);
             await StartStoppedContainerAsync(metadata, identity, appId, targetId, cancellationToken);
             return;
         }
+        ThrowWhenHeld(appId, targetId);
         logger.LogWarning("Container {ContainerId} is missing; starting the runtime again from its deployed files.", metadata.ContainerId);
         if (!workspace.RuntimeArtifactExists(metadata.ArtifactRoot))
         {
@@ -256,6 +258,16 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
             registry.MarkFailed(appId, targetId, ex.Message);
             throw;
         }
+    }
+
+    /// <summary>Why an app must stay stopped for now (its data is being restored, or is incomplete), or null.</summary>
+    internal Func<Guid, string?> StartHold { get; set; } = _ => null;
+
+    private void ThrowWhenHeld(Guid appId, Guid targetId)
+    {
+        if (StartHold(appId) is not { } reason) return;
+        registry.MarkFailed(appId, targetId, reason);
+        throw new InvalidOperationException(reason);
     }
 
     /// <summary>The Runner stopped while it replaced this container, which serves again: a restart or a move needs "ready".</summary>
@@ -1263,7 +1275,16 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         }
     }
 
-    private async Task RetryPendingReconciliationAsync(CancellationToken cancellationToken)
+    private readonly SemaphoreSlim retrying = new(1, 1);
+
+    internal async Task RetryPendingReconciliationAsync(CancellationToken cancellationToken)
+    {
+        await retrying.WaitAsync(cancellationToken);
+        try { await RetryPendingAsync(cancellationToken); }
+        finally { retrying.Release(); }
+    }
+
+    private async Task RetryPendingAsync(CancellationToken cancellationToken)
     {
         string[] paths;
         lock (gate) paths = pendingReconciliation.ToArray();

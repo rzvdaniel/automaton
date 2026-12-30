@@ -45,6 +45,31 @@ public sealed class RunnerRuntimeRebootRecoveryTests
     }
 
     [Test]
+    public async Task AnAppHeldByARestoreIsNotStartedUntilTheHoldEnds()
+    {
+        var (fake, registry, workspace, appId, targetId) = Setup();
+        var first = Manager(fake, registry, workspace);
+        await first.StartAsync(CancellationToken.None);
+        await first.ApplyAsync(appId, targetId, RunnerRuntimeContainerManagerTests.Contract(fake.NextPort));
+        await first.StopAsync(CancellationToken.None);
+        fake.Reboot();
+
+        var registryAfter = new RunnerRuntimeRegistry();
+        var restarted = Manager(fake, registryAfter, workspace);
+        string? hold = "A restore is still replacing the data.";
+        restarted.StartHold = id => id == appId ? hold : null;
+        await restarted.StartAsync(CancellationToken.None);
+        await restarted.RetryPendingReconciliationAsync(CancellationToken.None);
+        Assert.That(fake.StartedExisting, Is.Empty);
+
+        hold = null;
+        await restarted.RetryPendingReconciliationAsync(CancellationToken.None);
+        Assert.That(fake.StartedExisting, Is.EqualTo(new[] { "container-1" }));
+        Assert.That(registryAfter.Snapshot(), Has.Count.EqualTo(1));
+        await restarted.StopAsync(CancellationToken.None);
+    }
+
+    [Test]
     public async Task StoppedOwnedContainerIsStartedNotRecreatedAndItsNewPortIsRegistered()
     {
         var (fake, registry, workspace, appId, targetId) = Setup();
