@@ -229,6 +229,32 @@ public class RuntimeTunnelPolicyTests
     }
 
     [Test]
+    public async Task ResolveAsync_FindsAnAppAsSoonAsItsDeployEnds()
+    {
+        var appId = Guid.NewGuid();
+        await using var dbContext = CreateDbContext();
+        var (target, identity) = await SeedGenericRuntimeDeploymentAsync(dbContext, appId);
+        target.GenericRuntimeDeployed = false;
+        await dbContext.SaveChangesAsync();
+        var service = CreateRuntimeTunnelService(dbContext, identity, new RuntimeTunnelTargetCache());
+        var request = new DefaultHttpContext().Request;
+        request.Host = new HostString($"app-{appId:N}.apps.automaton.monster");
+
+        var early = await service.ResolveAsync(appId, target.Id, request, string.Empty, CancellationToken.None);
+        target.GenericRuntimeDeployed = true;
+        await dbContext.SaveChangesAsync();
+        var after = await service.ResolveAsync(appId, target.Id, request, string.Empty, CancellationToken.None);
+
+        Assert.That(early.Failure?.StatusCode, Is.EqualTo(StatusCodes.Status404NotFound));
+        Assert.That(after.Failure, Is.Null);
+
+        target.GenericRuntimeDeployed = false;
+        await dbContext.SaveChangesAsync();
+        var remembered = await service.ResolveAsync(appId, target.Id, request, string.Empty, CancellationToken.None);
+        Assert.That(remembered.Failure, Is.Null);
+    }
+
+    [Test]
     public async Task ResolveAsync_AnswersUpgradeNeededForARunnerThatPredatesTheHttp2Tunnel()
     {
         var appId = Guid.NewGuid();
@@ -301,7 +327,8 @@ public class RuntimeTunnelPolicyTests
 
     private static RuntimeTunnelService CreateRuntimeTunnelService(
         ApplicationDbContext dbContext,
-        ApiInstanceIdentityService identity)
+        ApiInstanceIdentityService identity,
+        RuntimeTunnelTargetCache? cache = null)
     {
         var tunnels = new RunnerTunnelRegistry();
         foreach (var runner in dbContext.Runners.AsNoTracking().ToList())
@@ -312,7 +339,7 @@ public class RuntimeTunnelPolicyTests
             Options.Create(new PublishedAppsConfig { PublicBaseUrl = "https://apps.automaton.monster" }),
             identity,
             NullLogger<RuntimeTunnelService>.Instance,
-            new RuntimeTunnelTargetCache(TimeSpan.Zero, TimeProvider.System));
+            cache ?? new RuntimeTunnelTargetCache(TimeSpan.Zero, TimeProvider.System));
     }
 
     private static ApplicationDbContext CreateDbContext() => new(

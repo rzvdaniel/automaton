@@ -42,6 +42,55 @@ public sealed class ProjectRunnerApiKeyTests
         Assert.That(await db.ProjectRunners.AnyAsync(), Is.False);
     }
 
+    [Test]
+    public async Task RemovingARunnerRemovesTheRoutesOfItsApps()
+    {
+        var (db, project, owner, runner) = Setup();
+        await AddDeployedAppAsync(db, project, owner, runner);
+        var root = BackendRouteConfigTestFixture.CreateTempDirectory();
+        await BackendRouteConfigTestFixture.CreateService(db, root).RefreshAsync();
+        var routeFile = Path.Combine(root, "managed-runtime-routes.yml");
+        Assert.That(File.Exists(routeFile), Is.True);
+
+        Assert.That(await Controller(db, owner, root).RemoveRunnerFromProject(project, runner), Is.TypeOf<NoContentResult>());
+
+        Assert.That(File.Exists(routeFile), Is.False);
+    }
+
+    [Test]
+    public async Task ARunnerIsRemovedAlsoWhenTheRoutesCannotBeWritten()
+    {
+        var (db, project, owner, runner) = Setup();
+        await AddDeployedAppAsync(db, project, owner, runner);
+        var notADirectory = Path.Combine(BackendRouteConfigTestFixture.CreateTempDirectory(), "file");
+        await File.WriteAllTextAsync(notADirectory, "");
+        db.WebApps.Add(DeployedApp(runner));
+        await db.SaveChangesAsync();
+
+        Assert.That(await Controller(db, owner, notADirectory).RemoveRunnerFromProject(project, runner), Is.TypeOf<NoContentResult>());
+
+        Assert.That(await db.ProjectRunners.AnyAsync(), Is.False);
+    }
+
+    private static async Task AddDeployedAppAsync(ApplicationDbContext db, Guid project, Guid owner, Guid runner)
+    {
+        await Controller(db, owner).AddRunnerToProject(project, runner);
+        var app = DeployedApp(runner);
+        app.ProjectId = project;
+        db.WebApps.Add(app);
+        await db.SaveChangesAsync();
+    }
+
+    private static WebApp DeployedApp(Guid runner)
+    {
+        var id = Guid.NewGuid();
+        var target = AppDeploymentTarget.CreateDefault(id, runner);
+        target.GenericRuntimeDeployed = true;
+        return new WebApp { Id = id, Name = "app", Summary = "", Description = "", Definition = "{}",
+            ApplicationContractJson = BackendRouteConfigTestFixture.GenericRuntimeContractJson(),
+            Created = DateTime.UtcNow, Updated = DateTime.UtcNow, DeploymentTargets = { target } };
+    }
+
     private static (ApplicationDbContext Db, Guid Project, Guid Owner, Guid Runner) Setup()
     {
         var db = AppAuthorizationTestData.CreateDbContext();
@@ -58,13 +107,14 @@ public sealed class ProjectRunnerApiKeyTests
         return (db, project, owner, runner);
     }
 
-    private static ProjectResourcesController Controller(ApplicationDbContext db, Guid userId)
+    private static ProjectResourcesController Controller(ApplicationDbContext db, Guid userId, string? routeRoot = null)
     {
         var user = AppAuthorizationTestData.CreateUserContextService(userId);
         var audit = new NoAudit();
         var authorization = new ProjectResourceAuthorizationService(db, audit);
         var service = new ProjectResourceService(db, user, authorization,
-            new ProjectCredentialResourceService(db, authorization, audit), audit);
+            new ProjectCredentialResourceService(db, authorization, audit), audit,
+            BackendRouteConfigTestFixture.CreateService(db, routeRoot ?? BackendRouteConfigTestFixture.CreateTempDirectory()));
         var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, userId.ToString())], "Test"));
         return new ProjectResourcesController(service, NullLogger<ProjectResourcesController>.Instance)
         {

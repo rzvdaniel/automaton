@@ -58,7 +58,7 @@ public sealed class RuntimeTunnelService(
         CancellationToken cancellationToken)
     {
         var lookup = await targetCache.GetOrLoadAsync(
-            appId, deploymentTargetId, () => LoadAsync(appId, deploymentTargetId));
+            appId, deploymentTargetId, () => LoadAsync(appId, deploymentTargetId), found: result => result.Target is not null);
         var target = lookup.Target;
 
         if (target?.ExecutionRunner is not { } runner)
