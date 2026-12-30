@@ -63,8 +63,8 @@ export interface ConnectionOption {
 const base = (appId: string, name: string) => `/api/apps/${appId}/connections/${encodeURIComponent(name)}`
 
 export const appConnectionsService = {
-  async get(appId: string): Promise<AppConnections> {
-    return (await apiClient.get(`/api/apps/${appId}/connections`)).data
+  async get(appId: string, timeout?: number): Promise<AppConnections> {
+    return (await apiClient.get(`/api/apps/${appId}/connections`, { timeout })).data
   },
   async options(app: string, offer: string): Promise<ConnectionOption[]> {
     return (await apiClient.get('/api/app-connections/options', { params: { app, offer } })).data

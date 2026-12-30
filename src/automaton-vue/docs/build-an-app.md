@@ -191,7 +191,7 @@ What to expect:
 - There are no WebSockets, and a browser cannot use the address: call it from the app's server side.
 - Static sites and Compose apps receive no secrets, so they can offer something but not ask.
 
-**Remove** (or `automaton connections remove`) stops a connection at once and ends its running requests within seconds; **New token** under Details (or `renew-token`) replaces the token. When an update of the other app offers more paths, the old ones go on and the new ones wait for approval.
+**Remove** (or `automaton connections remove`) stops a connection at once and ends its running requests within seconds; **New token** under Details (or `renew-token`) replaces the token. When an update of the other app offers more paths, the old ones go on and the new ones wait for approval. Deleting an app ends its connections; Studio first names the apps that use it.
 
 ## Give the app its own docs
 
