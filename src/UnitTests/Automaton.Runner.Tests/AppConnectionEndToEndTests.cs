@@ -217,6 +217,7 @@ public sealed class AppConnectionEndToEndTests
         for (var i = 0; i < 30; i++) await AskAsync("acn_old");
         Assert.That(await AskAsync("acn_old"), Is.EqualTo(HttpStatusCode.TooManyRequests));
         for (var i = 0; i < 300; i++) await AskAsync($"acn_{i}");
+        Assert.That(_written.Count(line => line.StartsWith("log Many requests between apps with a wrong token")), Is.EqualTo(1));
         Assert.That(await AskAsync(Token), Is.EqualTo(HttpStatusCode.OK));
     }
 
@@ -257,6 +258,24 @@ public sealed class AppConnectionEndToEndTests
         finally { release.SetResult(true); }
         await Task.WhenAll(turns);
         Assert.That(await Task.WhenAll(wrong), Is.All.EqualTo(HttpStatusCode.Forbidden));
+    }
+
+    [Test]
+    public async Task ChecksOfTokensRunAFewAtATime()
+    {
+        var limits = _api.Services.GetRequiredService<AppConnectionLimits>();
+        var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = 0;
+        var checks = Enumerable.Range(0, 100).Select(i => limits.CheckAsync($"10.0.0.{i}", () =>
+        {
+            Interlocked.Increment(ref started);
+            return release.Task;
+        }, default)).ToList();
+
+        Assert.That(started, Is.EqualTo(32));
+        release.SetResult(true);
+        await Task.WhenAll(checks);
+        Assert.That(started, Is.EqualTo(100));
     }
 
     [Test]
