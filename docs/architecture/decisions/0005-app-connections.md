@@ -1,6 +1,6 @@
 # ADR 0005: An app uses another app only through an approved connection
 
-Status: Proposed (30 December 2026), for #2441. The mock was approved on 11 December 2026.
+Status: Accepted (30 December 2026), for #2441. The mock was approved on 11 December 2026.
 
 ## Context
 
@@ -86,7 +86,9 @@ It then finds `LOGS_URL` and `LOGS_TOKEN` in its environment.
 - In CI: an update that asks for more keeps the old rights only, and so does an offer that grows.
 - On the test server: the same with two apps on two machines.
 
-## Owner's decisions needed
+## Owner's decisions
+
+Decided on 30 December 2026:
 
 1. Requests between apps go through the API.
 2. The manager of the offering app approves; sensitive offers need a system administrator.
