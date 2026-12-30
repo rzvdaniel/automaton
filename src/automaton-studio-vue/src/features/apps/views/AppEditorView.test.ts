@@ -10,6 +10,8 @@ import { appsService } from '../services/apps.service'
 import type { AppDeploymentTarget } from '../types/apps.types'
 import AppOverview from '../components/AppOverview.vue'
 import AppActivity from '../components/AppActivity.vue'
+import { appConnectionsService, type AppConnections } from '../services/app-connections.service'
+import { connectionWarning } from '../utils/connection-warning'
 
 vi.mock('primevue/useconfirm', () => ({
   useConfirm: () => ({ require: (options: { accept?: () => void }) => options.accept?.() }),
@@ -206,6 +208,19 @@ describe('AppEditorView shows deploying and deleting as they happen (#2400)', ()
     expect(wrapper.get('[data-testid="app-health"]').text()).toBe('healthy')
     expect(wrapper.get('[data-testid="more-actions"]').attributes('disabled')).toBeUndefined()
     wrapper.unmount()
+  })
+})
+
+describe('Deleting an app that others use (#2441)', () => {
+  it('names the apps with an approved connection before asking', async () => {
+    const item = (id: string, name: string, allowed: string[]) => ({ app: { id, name }, allowed, waiting: [], status: 'approved' })
+    const used = { canUse: [], usedBy: [item('a', 'Log Stats', ['GET /x']), item('a', 'Log Stats', ['GET /y']), item('b', 'Server Keeper', ['GET /x']), item('c', 'Only asked', [])] }
+    vi.mocked(appConnectionsService.get).mockResolvedValue(used as unknown as AppConnections)
+    expect(await connectionWarning('app-1')).toBe(' Log Stats and Server Keeper use this app and may stop working.')
+    vi.mocked(appConnectionsService.get).mockRejectedValue(new Error('offline'))
+    expect(await connectionWarning('app-1')).toBe(' Studio could not check whether other apps use it.')
+    vi.mocked(appConnectionsService.get).mockResolvedValue({ canUse: [], usedBy: [] })
+    expect(await connectionWarning('app-1')).toBe('')
   })
 })
 

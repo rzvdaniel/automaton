@@ -1,8 +1,12 @@
+using System.Reflection;
 using System.Security.Claims;
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using Automaton.Api.Data;
 using Automaton.Api.Entities;
 using Automaton.Api.Enums;
 using Automaton.Api.Home;
+using Automaton.Api.Mcp;
 using Automaton.Api.Notifications;
 using Automaton.Api.ServerHealth;
 using Automaton.Api.Services;
@@ -14,6 +18,7 @@ using Automaton.Core.Models;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using ModelContextProtocol.Server;
 
 using static Automaton.Api.Tests.BackendRouteConfigTestFixture;
 
@@ -388,6 +393,37 @@ public sealed class AppConnectionServiceTests
         Assert.That(await HomeAsync(_asker), Is.Empty);
         Assert.That(await FeedAsync(_asker), Is.Empty);
     }
+
+    [Test]
+    public async Task TheMcpServerShowsConnectionsToThePeopleWhoManageTheApp()
+    {
+        await As(_asker).ChooseAsync(_stats, "LOGS", _logs, default);
+
+        var asked = await McpAsync(_asker, _stats);
+        Assert.That(asked, Does.Contain("GET /search/*").And.Contain("\"Status\":\"waiting\"")
+            .And.Contain($"https://studio.example.com/apps/{_logs}?view=connections"));
+        Assert.That(asked, Does.Not.Contain(_db.AppConnections.Single().TokenHash!));
+        Assert.That(await McpAsync(_keeper, _logs), Does.Contain("Log Stats"));
+        Assert.ThrowsAsync<KeyNotFoundException>(() => McpAsync(_keeper, _stats));
+        Assert.ThrowsAsync<KeyNotFoundException>(() => McpAsync(Guid.NewGuid(), _logs));
+    }
+
+    [Test]
+    public void TheMcpServerHasNoToolThatChangesAConnection()
+    {
+        var tools = typeof(AppMcpTools).Assembly.GetTypes().SelectMany(type => type.GetMethods())
+            .Select(method => method.GetCustomAttribute<McpServerToolAttribute>()).OfType<McpServerToolAttribute>()
+            .Where(tool => tool.Name!.Contains("connection", StringComparison.OrdinalIgnoreCase)).ToList();
+
+        Assert.That(tools.Select(tool => (tool.Name, tool.ReadOnly)), Is.EqualTo(new[] { ("app_connections", true) }));
+        Assert.That(typeof(AppMcpManager).GetConstructors().Single().GetParameters().Select(item => item.ParameterType), Has.None.EqualTo(typeof(AppConnectionService)));
+    }
+
+    private async Task<string> McpAsync(Guid person, Guid appId)
+        => JsonSerializer.Serialize(await new AppMcpReader(null!, null!, null!, _db, null!, null!, null!, As(person),
+            new ConfigurationService(new ConfigurationBuilder().AddInMemoryCollection(
+                new Dictionary<string, string?> { ["AppConfig:WebsiteUrl"] = "https://studio.example.com" }).Build())).ConnectionsAsync(appId, default),
+            new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
 
     private AuditEvent Approval(string message, DateTime at)
         => new() { Id = Guid.NewGuid(), EntityId = _stats, EventType = "AppConnectionApproved", Message = message, CreatedAtUtc = at };

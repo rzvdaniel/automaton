@@ -4,6 +4,7 @@ import { useConfirm } from 'primevue/useconfirm'
 import { useToast } from 'primevue/usetoast'
 import { useAppsStore } from '../stores/apps.store'
 import { useAuthStore } from '@/features/auth/stores/auth.store'
+import { connectionWarning } from './connection-warning'
 import type { App } from '../types/apps.types'
 
 const deleting = ref(false)
@@ -16,11 +17,12 @@ export function useDeleteApp(app: () => App) {
   const toast = useToast()
   const confirm = useConfirm()
   const appsStore = useAppsStore()
-  function askDelete() {
+  async function askDelete() {
     const current = app()
+    const warning = await connectionWarning(current.id)
     confirm.require({
       header: 'Delete this app?',
-      message: `Delete "${current.name}" and all of its data? This cannot be undone.`,
+      message: `Delete "${current.name}" and all of its data? This cannot be undone.${warning}`,
       icon: 'pi pi-exclamation-triangle',
       acceptClass: 'p-button-danger',
       acceptLabel: 'Delete',

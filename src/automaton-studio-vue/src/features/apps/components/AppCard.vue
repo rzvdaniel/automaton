@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useConfirm } from 'primevue/useconfirm'
+import { connectionWarning } from '../utils/connection-warning'
 import { useToast } from 'primevue/usetoast'
 import Card from 'primevue/card'
 import Button from 'primevue/button'
@@ -218,8 +219,9 @@ const offerDeleteWithoutCleanup = () => {
 }
 
 const handleDelete = async () => {
+  const warning = await connectionWarning(props.app.id)
   confirm.require({
-    message: `Are you sure you want to delete "${props.app.name}"? This action cannot be undone.`,
+    message: `Are you sure you want to delete "${props.app.name}"? This action cannot be undone.${warning}`,
     header: 'Confirm Delete',
     icon: 'pi pi-exclamation-triangle',
     acceptClass: 'p-button-danger',

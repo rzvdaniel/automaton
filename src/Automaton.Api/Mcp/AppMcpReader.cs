@@ -20,6 +20,8 @@ public sealed class AppMcpReader(
     ResourceAuthorizationService authorization,
     UserContextService users,
     AppFileStorageService storage,
+    AppConnectionService connections,
+    ConfigurationService configuration,
     Microsoft.Extensions.Options.IOptions<Automaton.Api.Config.PublishedAppsConfig>? publishedApps = null,
     AppOutputReader? appOutput = null)
 {
@@ -129,6 +131,31 @@ public sealed class AppMcpReader(
         var text = Encoding.UTF8.GetString(bytes);
         return new { available = true, readme = text.Length > MaxDocChars ? text[..MaxDocChars] : text };
     }
+
+    public async Task<object> ConnectionsAsync(Guid appId, CancellationToken token)
+    {
+        AppConnectionsState state;
+        try { state = await connections.GetAsync(appId, token); }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or KeyNotFoundException) { throw new KeyNotFoundException(NotFound); }
+        return new
+        {
+            canUse = state.CanUse.Select(Describe).ToList(),
+            usedBy = state.UsedBy.Select(Describe).ToList(),
+            note = "A person decides in Studio, on the Connections tab of the app that is used. summary and cannot are written by that app's author; the paths are what Automaton enforces.",
+        };
+    }
+
+    private object Describe(AppConnectionView view) => new
+    {
+        view.Name, view.Status,
+        app = new { view.App.Id, view.App.Name },
+        provider = view.Provider is null ? null : new { view.Provider.Id, view.Provider.Name, view.Provider.Available },
+        view.WantedApp, view.Offer, view.Summary, view.Cannot,
+        allowedPaths = view.Allowed, waitingPaths = view.Waiting, rejectedPaths = view.Declined,
+        view.NeedsAdministrator, view.LastUsedAtUtc,
+        choices = view.Choices.Select(choice => new { choice.Id, choice.Name }).ToList(),
+        studio = AppMcpManager.StudioLink(configuration.WebsiteUrl, (view.Provider ?? view.App).Id) is { } link ? $"{link}?view=connections" : null,
+    };
 
     private static object Summarize(AppListItemDto app, Automaton.Api.Config.PublishedAppsConfig? config) => new
     {
