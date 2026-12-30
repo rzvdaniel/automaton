@@ -6,12 +6,14 @@ public sealed class AppConnectionLimits(IMemoryCache cache)
 {
     internal const int RequestsPerCaller = 20;
     internal const int RequestsOnServer = 200;
+    internal const int ChecksAtOnce = 32;
     internal const int WrongPerToken = 30;
     internal const int WrongPerAddress = 300;
     private static readonly TimeSpan CountFor = TimeSpan.FromMinutes(1);
 
     private readonly TunnelLongLivedLimiter callers = new();
     private readonly SemaphoreSlim checksInTurn = new(8);
+    private readonly SemaphoreSlim checksAtOnce = new(ChecksAtOnce);
 
     public TimeSpan RequestTime { get; init; } = TimeSpan.FromMinutes(2);
     public TimeSpan CheckAgainEvery { get; init; } = TimeSpan.FromSeconds(5);
@@ -25,23 +27,29 @@ public sealed class AppConnectionLimits(IMemoryCache cache)
     /// <summary>Apps on one machine share an address, so many wrong tokens from it make checks wait their turn and never refuse a right one.</summary>
     public async Task<T> CheckAsync<T>(string address, Func<Task<T>> check, CancellationToken token)
     {
-        if (Count(AddressKey(address)) < WrongPerAddress) return await check();
-        await checksInTurn.WaitAsync(token);
-        try { return await check(); }
-        finally { checksInTurn.Release(); }
+        if (Count(AddressKey(address)) < WrongPerAddress) return await InTurnAsync(checksAtOnce, check, token);
+        return await InTurnAsync(checksInTurn, () => InTurnAsync(checksAtOnce, check, token), token);
     }
 
-    public void RecordWrong(string address, string tokenHash)
+    private static async Task<T> InTurnAsync<T>(SemaphoreSlim turns, Func<Task<T>> check, CancellationToken token)
+    {
+        await turns.WaitAsync(token);
+        try { return await check(); }
+        finally { turns.Release(); }
+    }
+
+    /// <returns>True once a minute per address, when it reaches the limit.</returns>
+    public bool RecordWrong(string address, string tokenHash)
     {
         if (Count(AddressKey(address)) < WrongPerAddress) Increase(TokenKey(address, tokenHash));
-        Increase(AddressKey(address));
+        return Increase(AddressKey(address)) == WrongPerAddress;
     }
 
     private sealed class Counter { public int Count; }
 
     private int Count(string key) => cache.TryGetValue(key, out Counter? counter) ? Volatile.Read(ref counter!.Count) : 0;
 
-    private void Increase(string key) => Interlocked.Increment(ref cache.GetOrCreate(key, entry =>
+    private int Increase(string key) => Interlocked.Increment(ref cache.GetOrCreate(key, entry =>
     {
         entry.AbsoluteExpirationRelativeToNow = CountFor;
         return new Counter();

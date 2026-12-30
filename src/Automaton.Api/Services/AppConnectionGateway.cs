@@ -62,7 +62,8 @@ public sealed class AppConnectionGateway(
         var evaluator = new AppConnectionEvaluator(db);
         var grant = await limits.CheckAsync(address,
             () => evaluator.FindAsync(asked.ConnectionId, tokenHash, context.RequestAborted), context.RequestAborted);
-        if (grant is null) limits.RecordWrong(address, tokenHash);
+        if (grant is null && limits.RecordWrong(address, tokenHash))
+            logger.LogWarning("Many requests between apps with a wrong token from {ClientIP}", address);
         if (grant is not { Allowed.Count: > 0, Provider: { } provider })
         {
             await RefuseAsync(context, StatusCodes.Status403Forbidden, NotApproved);
