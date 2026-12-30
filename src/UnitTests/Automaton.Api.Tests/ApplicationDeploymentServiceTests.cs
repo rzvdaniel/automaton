@@ -80,6 +80,28 @@ public sealed class ApplicationDeploymentServiceTests
     }
 
     [Test]
+    public async Task ADeployThatFailsBeforeTheRunnerCanBeRepeated()
+    {
+        await using var fixture = await DeploymentFixture.CreateAsync();
+        var app = await fixture.Db.WebApps.SingleAsync(item => item.Id == fixture.AppId);
+        var stored = ApplicationContractSerialization.Deserialize(app.ApplicationContractJson);
+        stored.Settings = [new() { Name = "GONE_WITH_THE_NEXT_DEPLOY" }];
+        app.ApplicationContractJson = ApplicationContractSerialization.Serialize(stored);
+        await fixture.Db.SaveChangesAsync();
+        fixture.Db.SavingChanges += (_, _) =>
+        {
+            if (fixture.Db.ChangeTracker.Entries<WebApp>().Any(entry => entry.State == EntityState.Modified)) throw new InvalidOperationException("not stored");
+        };
+
+        var exception = Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Service.DeployPackageAsync(
+            fixture.AppId, fixture.OwnerId, fixture.Target.Slug, fixture.CreatePackage(hasRuntime: true), clean: true, CancellationToken.None));
+
+        Assert.That(exception!.Message, Is.EqualTo("not stored"));
+        var target = await fixture.Db.AppDeploymentTargets.AsNoTracking().SingleAsync(item => item.Id == fixture.Target.Id);
+        Assert.That((target.Status, target.ActiveDeploymentOperationId), Is.EqualTo((DeploymentTargetStatus.Failed, (Guid?)null)));
+    }
+
+    [Test]
     public async Task ADeployedAppHasItsRouteWhenTheRoutesAreRewrittenDuringItsDeploy()
     {
         await using var fixture = await DeploymentFixture.CreateAsync(routesRewrittenDuringDeploy: true);

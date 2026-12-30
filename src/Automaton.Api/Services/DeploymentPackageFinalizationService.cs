@@ -108,6 +108,8 @@ public sealed class DeploymentPackageFinalizationService(
             approval.TokenHash = null;
             approval.UpdatedAtUtc = DateTime.UtcNow;
         }
+        // A runtime that is replaced, such as a static site, cannot always have the connections of the new one.
+        if (ApplicationContractValidator.Validate(stored).Count > 0) stored.Connections = [];
         app.ApplicationContractJson = ApplicationContractSerialization.Serialize(stored);
         await dataContext.SaveChangesAsync(cancellationToken);
     }

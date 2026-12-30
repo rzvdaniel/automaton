@@ -21,7 +21,7 @@ public static class CliDiagnosticsWriter
         foreach (var check in result.Checks)
         {
             var status = check.IsWarning ? "[yellow]warn[/]" : check.Success ? "[green]pass[/]" : "[red]fail[/]";
-            table.AddRow(check.Name, status, check.Message);
+            table.AddRow(check.Name, status, Markup.Escape(check.Message));
         }
 
         AnsiConsole.Write(table);
@@ -32,7 +32,7 @@ public static class CliDiagnosticsWriter
             AnsiConsole.MarkupLine("[yellow]Next steps:[/]");
             foreach (var nextStep in result.NextSteps)
             {
-                AnsiConsole.MarkupLine($" - {nextStep}");
+                AnsiConsole.MarkupLine($" - {Markup.Escape(nextStep)}");
             }
         }
     }

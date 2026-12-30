@@ -29,8 +29,7 @@ public static class PermissionsCommand
         try
         {
             var directory = Directory.GetCurrentDirectory();
-            var project = config.TryLoadProjectConfig(directory)
-                ?? throw new InvalidOperationException("automaton.json was not found.");
+            var project = config.LoadProjectConfig(directory);
             var resolved = config.ResolveContext(project, directory, null);
             if (string.IsNullOrWhiteSpace(resolved.AppId))
                 throw new InvalidOperationException("The project is not linked to an Automaton app.");

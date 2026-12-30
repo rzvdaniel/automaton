@@ -210,6 +210,8 @@ public sealed class AppDeploymentTargetStateService(ApplicationDbContext dataCon
         await dataContext.SaveChangesAsync(cancellationToken);
     }
 
+    public void ForgetUnsavedChanges() => dataContext.ChangeTracker.Clear();
+
     public async Task MarkCompletedAsync(
         Guid appId,
         Guid deploymentTargetId,

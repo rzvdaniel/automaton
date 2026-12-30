@@ -21,8 +21,7 @@ public static class DeleteCommand
             {
                 if (!confirmed) throw new InvalidOperationException("Pass --yes to delete the linked remote app and its runtime/data.");
                 var directory = Directory.GetCurrentDirectory();
-                var project = config.TryLoadProjectConfig(directory)
-                    ?? throw new InvalidOperationException("automaton.json was not found.");
+                var project = config.LoadProjectConfig(directory);
                 var appContext = config.ResolveContext(project, directory);
                 if (string.IsNullOrWhiteSpace(appContext.AppId) || string.IsNullOrWhiteSpace(appContext.Server) || string.IsNullOrWhiteSpace(appContext.ApiKey))
                     throw new InvalidOperationException("The current folder needs a linked app and server credentials.");

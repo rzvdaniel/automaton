@@ -51,13 +51,13 @@ public sealed class ValidationService
 
         var configPath = Path.Combine(directory, AutomatonConfigFileName);
         var configFileExists = File.Exists(configPath);
-        var projectConfig = _config.TryLoadProjectConfig(directory);
+        var projectConfig = _config.TryLoadProjectConfig(directory, out var configProblem);
         var resolved = _config.ResolveContext(projectConfig, directory);
         var resolvedServer = resolved.Server;
         var resolvedApiKey = resolved.ApiKey;
         var resolvedAppId = resolved.AppId;
 
-        var appLinkCheck = ValidateAppLink(configFileExists, projectConfig, resolvedAppId, resolvedServer, nextSteps);
+        var appLinkCheck = ValidateAppLink(configFileExists, projectConfig, configProblem, resolvedAppId, resolvedServer, nextSteps);
         checks.Add(appLinkCheck);
 
         checks.Add(ValidateApplicationContract(projectConfig, directory));
@@ -148,6 +148,7 @@ public sealed class ValidationService
     private static ValidationCheckResult ValidateAppLink(
         bool configFileExists,
         Models.AutomatonConfig? projectConfig,
+        string? configProblem,
         string? resolvedAppId,
         string? resolvedServer,
         ISet<string> nextSteps)
@@ -161,8 +162,8 @@ public sealed class ValidationService
 
         if (projectConfig == null)
         {
-            nextSteps.Add("Fix the automaton.json file so it contains valid JSON");
-            return new ValidationCheckResult(ValidationCheckNames.AppLink, false, "automaton.json is invalid or unreadable");
+            nextSteps.Add("Fix the automaton.json file");
+            return new ValidationCheckResult(ValidationCheckNames.AppLink, false, $"automaton.json is invalid or unreadable: {configProblem}");
         }
 
         if (string.IsNullOrWhiteSpace(resolvedAppId))

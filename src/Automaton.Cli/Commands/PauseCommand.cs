@@ -92,8 +92,10 @@ public static class PauseCommand
     private static string ResolveLinkedAppId(ConfigService config, out string server, out string apiKey, string? environmentName = null)
     {
         var directory = Directory.GetCurrentDirectory();
-        var project = config.TryLoadProjectConfig(directory)
-            ?? throw new InvalidOperationException("automaton.json was not found. Run this in an app folder, or use: automaton apps pause APP");
+        var project = config.TryLoadProjectConfig(directory, out var problem)
+            ?? throw new InvalidOperationException(problem is null
+                ? "automaton.json was not found. Run this in an app folder, or use: automaton apps pause APP"
+                : $"automaton.json is invalid or unreadable. {problem}");
         var resolved = config.ResolveContext(project, directory, environmentName);
         if (string.IsNullOrWhiteSpace(resolved.AppId))
             throw new InvalidOperationException("The project is not linked to an Automaton app.");
