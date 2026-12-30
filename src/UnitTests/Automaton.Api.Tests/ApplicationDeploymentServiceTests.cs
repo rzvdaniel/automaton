@@ -92,6 +92,60 @@ public sealed class ApplicationDeploymentServiceTests
     }
 
     [Test]
+    public async Task AFailedFirstDeployLeavesNoRouteBehind()
+    {
+        await using var fixture = await DeploymentFixture.CreateAsync(failAfterRouteWrite: new IOException("publishing failed"));
+
+        await DeploymentPackageTestScenarios.FailFinalizationAsync(fixture);
+
+        Assert.That(File.Exists(fixture.RouteFilePath), Is.False);
+    }
+
+    [Test]
+    public async Task ADeployHandedToAnotherAttemptNoLongerDecidesTheRoute()
+    {
+        await using var fixture = await DeploymentFixture.CreateAsync(
+            failAfterRouteWrite: new DeploymentOperationRunnerOwnershipChangedException(Guid.NewGuid()));
+
+        Assert.ThrowsAsync<DeploymentOperationRunnerOwnershipChangedException>(() => fixture.Service.DeployPackageAsync(
+            fixture.AppId, fixture.OwnerId, fixture.Target.Slug, fixture.CreatePackage(hasRuntime: true), clean: false, CancellationToken.None));
+        await BackendRouteConfigTestFixture.CreateService(fixture.Db, Path.GetDirectoryName(fixture.RouteFilePath)!).RefreshAsync();
+
+        Assert.That(File.Exists(fixture.RouteFilePath), Is.False);
+    }
+
+    [TestCase(false, true)]
+    [TestCase(true, false)]
+    public async Task OnlyANewAppWaitsUntilItsRouteCanBeLoaded(bool deployedBefore, bool waits)
+    {
+        var loadTime = TimeSpan.FromSeconds(2);
+        await using var fixture = await DeploymentFixture.CreateAsync(initialGenericMarker: deployedBefore, routeLoadTime: loadTime);
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        var deploy = DeploymentPackageTestScenarios.DeployRuntimeAsync(fixture);
+        while (!File.Exists(fixture.RouteFilePath) && !deploy.IsCompleted) await Task.Delay(5);
+        var routeWritten = started.Elapsed;
+
+        await deploy;
+
+        Assert.That(started.Elapsed - routeWritten, waits
+            ? Is.GreaterThan(loadTime - TimeSpan.FromMilliseconds(200)) : Is.LessThan(loadTime));
+    }
+
+    [Test]
+    public async Task AFinishedDeployNoLongerDecidesTheRoute()
+    {
+        await using var fixture = await DeploymentFixture.CreateAsync();
+        await DeploymentPackageTestScenarios.DeployRuntimeAsync(fixture);
+        Assert.That(File.Exists(fixture.RouteFilePath), Is.True);
+
+        (await fixture.Db.AppDeploymentTargets.SingleAsync(item => item.Id == fixture.Target.Id)).GenericRuntimeDeployed = false;
+        await fixture.Db.SaveChangesAsync();
+        await BackendRouteConfigTestFixture.CreateService(fixture.Db, Path.GetDirectoryName(fixture.RouteFilePath)!).RefreshAsync();
+
+        Assert.That(File.Exists(fixture.RouteFilePath), Is.False);
+    }
+
+    [Test]
     public async Task AcceptingPackage_PersistsOperationBeforeReturning()
     {
         await using var fixture = await DeploymentFixture.CreateAsync();
@@ -227,7 +281,9 @@ public sealed class ApplicationDeploymentServiceTests
             DeployAppPackageResult? runnerResult = null,
             TimeSpan? runnerInvocationDelay = null,
             string? runnerApiCompatibilityVersion = null,
-            bool routesRewrittenDuringDeploy = false)
+            bool routesRewrittenDuringDeploy = false,
+            Exception? failAfterRouteWrite = null,
+            TimeSpan? routeLoadTime = null)
             => DeploymentFixtureFactory.CreateAsync(new DeploymentFixtureSettings(
                 initialGenericMarker,
                 routeRootAsFile,
@@ -236,7 +292,9 @@ public sealed class ApplicationDeploymentServiceTests
                 runnerResult,
                 runnerInvocationDelay,
                 runnerApiCompatibilityVersion,
-                routesRewrittenDuringDeploy));
+                routesRewrittenDuringDeploy,
+                failAfterRouteWrite,
+                routeLoadTime));
         public IFormFile CreatePackage(bool hasRuntime, IReadOnlyDictionary<string, string>? sourceFiles = null)
             => DeploymentPackageArchiveFactory.Create(AppId, packagePath, hasRuntime, sourceFiles);
 

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Automaton.Api.Data;
 using Automaton.Api.Entities;
 using Automaton.Api.Models;
@@ -16,8 +17,12 @@ public sealed class DeploymentPackageFinalizationService(
     ApplicationDbContext dataContext,
     AppFileStorageService fileStorageService,
     BackendRouteConfigService backendRouteConfigService,
-    MachineStaticAppPublicationService? staticPublication = null)
+    MachineStaticAppPublicationService? staticPublication = null,
+    TimeSpan? routeLoadTime = null)
 {
+    // Traefik loads a changed route file at most every 2 seconds; until then a new app answers 404 (#2821).
+    private static readonly TimeSpan DefaultRouteLoadTime = TimeSpan.FromSeconds(3);
+
     public async Task FinalizeAsync(
         Guid appId,
         Guid deploymentTargetId,
@@ -38,12 +43,15 @@ public sealed class DeploymentPackageFinalizationService(
             metadata.DevelopmentMode = AppDevelopmentModes.Local;
             metadata.SourceModifiedAtUtc = DateTime.UtcNow;
         });
-        await backendRouteConfigService.RefreshAsync(
-            cancellationToken,
-            deploymentTargetId,
-            packageApplication.Runtime.Command is not null
-                || packageApplication.Compose is not null || packageApplication.IsStaticSite);
+        var hasRoute = packageApplication.Runtime.Command is not null
+            || packageApplication.Compose is not null || packageApplication.IsStaticSite;
+        var isNewRoute = hasRoute && !await dataContext.AppDeploymentTargets
+            .AnyAsync(target => target.Id == deploymentTargetId && target.GenericRuntimeDeployed, cancellationToken);
+        await backendRouteConfigService.RefreshAsync(cancellationToken, deploymentTargetId, hasRoute);
+        var written = Stopwatch.StartNew();
         await RepublishStaticSiteAsync(appId, deploymentTargetId, ownerId, packageApplication, cancellationToken);
+        var remaining = (routeLoadTime ?? DefaultRouteLoadTime) - written.Elapsed;
+        if (isNewRoute && remaining > TimeSpan.Zero) await Task.Delay(remaining, cancellationToken);
     }
 
     // Moving the Live environment to another Runner removes the published copy from the old Runner.
@@ -103,7 +111,13 @@ public sealed class DeploymentPackageFinalizationService(
         await dataContext.SaveChangesAsync(cancellationToken);
     }
 
-    public Task RestoreRoutesAsync() => backendRouteConfigService.RefreshAsync(CancellationToken.None);
+    public Task RestoreRoutesAsync(Guid deploymentTargetId)
+    {
+        ForgetPendingRoute(deploymentTargetId);
+        return backendRouteConfigService.RefreshAsync(CancellationToken.None);
+    }
+
+    public void ForgetPendingRoute(Guid deploymentTargetId) => backendRouteConfigService.ForgetPending(deploymentTargetId);
 
     internal async Task<Guid> ResolveSourceOwnerIdAsync(Guid appId, Guid actingUserId, CancellationToken cancellationToken)
     {

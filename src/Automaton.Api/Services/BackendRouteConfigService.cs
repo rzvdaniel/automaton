@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using Automaton.Api.Config;
 using Automaton.Api.Data;
@@ -16,6 +17,8 @@ public class BackendRouteConfigService
     // The service is scoped, so concurrent deploys each have an instance but share one route file and one temporary
     // file. Refreshes run one at a time, and the later one reads the database after the earlier one has written.
     private static readonly SemaphoreSlim RefreshLock = new(1, 1);
+    // Apps whose deploy is not saved yet, so that a refresh by another request keeps their routes (#2821).
+    private static readonly ConcurrentDictionary<Guid, bool> PendingTargets = new();
     internal static readonly long RouteFilesLockKey = PostgresAdvisoryLockKey.From("automaton:route-files");
 
     private readonly ApplicationDbContext dbContext;
@@ -61,23 +64,28 @@ public class BackendRouteConfigService
     /// Reconciles managed runtime routes from target-local promotion state.
     /// A pending state is accepted only while a validated generic package
     /// deployment is completing its API-side finalization; it is not persisted
-    /// or inferred from the mutable application contract.
+    /// or inferred from the mutable application contract. Every refresh keeps it until <see cref="ForgetPending"/>.
     /// </summary>
     public virtual async Task RefreshAsync(
         CancellationToken cancellationToken = default,
         Guid? pendingGenericRuntimeTargetId = null,
         bool? pendingGenericRuntimeDeployed = null)
     {
-        var eligibleTargets = CreateEligibleTargets(
-            pendingGenericRuntimeTargetId,
-            pendingGenericRuntimeDeployed);
+        if (pendingGenericRuntimeTargetId.HasValue != pendingGenericRuntimeDeployed.HasValue)
+        {
+            throw new ArgumentException(
+                "A pending generic runtime target and its deployment state must be supplied together.",
+                nameof(pendingGenericRuntimeTargetId));
+        }
+
+        if (pendingGenericRuntimeTargetId is { } targetId) PendingTargets[targetId] = pendingGenericRuntimeDeployed!.Value;
 
         await RefreshLock.WaitAsync(cancellationToken);
         try
         {
             await using var otherApi = await WaitForOtherApiAsync(cancellationToken);
             await RestoreGatewaysAsync(cancellationToken);
-            var routes = await LoadSelfHostedRoutesAsync(eligibleTargets, cancellationToken);
+            var routes = await LoadSelfHostedRoutesAsync(CreateEligibleTargets(), cancellationToken);
 
             await WriteRoutesAsync(routes, cancellationToken);
             await SaveGatewaysAsync(cancellationToken);
@@ -87,6 +95,8 @@ public class BackendRouteConfigService
             RefreshLock.Release();
         }
     }
+
+    public void ForgetPending(Guid deploymentTargetId) => PendingTargets.TryRemove(deploymentTargetId, out _);
 
     // Two APIs can share the files during an update. The later one reads the database after the earlier one has written.
     private async Task<NpgsqlConnection?> WaitForOtherApiAsync(CancellationToken cancellationToken)
@@ -128,28 +138,15 @@ public class BackendRouteConfigService
         }
     }
 
-    private IQueryable<Automaton.Api.Entities.AppDeploymentTarget> CreateEligibleTargets(
-        Guid? pendingGenericRuntimeTargetId,
-        bool? pendingGenericRuntimeDeployed)
+    private IQueryable<Automaton.Api.Entities.AppDeploymentTarget> CreateEligibleTargets()
     {
-        if (pendingGenericRuntimeTargetId.HasValue != pendingGenericRuntimeDeployed.HasValue)
-        {
-            throw new ArgumentException(
-                "A pending generic runtime target and its deployment state must be supplied together.",
-                nameof(pendingGenericRuntimeTargetId));
-        }
-
-        var targets = dbContext.AppDeploymentTargets.AsNoTracking()
-            .Where(target => target.WebApp.DeletionClaimId == null);
-        if (pendingGenericRuntimeTargetId is not { } targetId)
-        {
-            return targets.Where(target => target.GenericRuntimeDeployed);
-        }
-
-        var deployed = pendingGenericRuntimeDeployed!.Value;
-        return targets.Where(target => target.Id == targetId
-            ? deployed
-            : target.GenericRuntimeDeployed);
+        var pending = PendingTargets.ToArray();
+        var deployed = pending.Where(target => target.Value).Select(target => target.Key).ToList();
+        var removed = pending.Where(target => !target.Value).Select(target => target.Key).ToList();
+        return dbContext.AppDeploymentTargets.AsNoTracking()
+            .Where(target => target.WebApp.DeletionClaimId == null)
+            .Where(target => deployed.Contains(target.Id)
+                || (target.GenericRuntimeDeployed && !removed.Contains(target.Id)));
     }
 
     private async Task<List<RouteTarget>> LoadSelfHostedRoutesAsync(
