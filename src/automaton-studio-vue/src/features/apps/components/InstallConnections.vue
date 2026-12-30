@@ -66,7 +66,7 @@ defineExpose({ ready, picked, connect })
 <template>
   <section class="connect" data-testid="install-connections">
     <h2>{{ needs.length === 1 ? 'It needs another app' : 'It needs other apps' }}</h2>
-    <div v-for="need in needs" :key="need.name" class="need">
+    <div v-for="need in needs" :key="need.name" class="needed-app">
       <p v-if="need.state === 'loading'" class="hint">Looking for {{ need.wanted }}…</p>
       <p v-else-if="need.state === 'failed'" class="hint" role="alert">The apps it could use could not be loaded. You can choose one after installing, on the Connections tab.</p>
       <p v-else-if="need.options.length === 0" class="hint" data-testid="install-connection-none">
@@ -105,8 +105,8 @@ defineExpose({ ready, picked, connect })
 <style scoped>
 .connect { display: flex; flex-direction: column; flex: none; gap: 12px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--paper); box-sizing: border-box; }
 h2 { margin: 0; font-family: var(--display); font-size: 16px; }
-.need { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
-.need + .need { padding-top: 12px; border-top: 1px solid var(--line); }
+.needed-app { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.needed-app + .needed-app { padding-top: 12px; border-top: 1px solid var(--line); }
 p { margin: 0; overflow-wrap: anywhere; }
 .hint { font-size: 12px; color: var(--ink-soft); }
 .check { display: flex; align-items: flex-start; gap: 8px; }
