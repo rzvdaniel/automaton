@@ -96,7 +96,6 @@ public class BackendRouteConfigService
         }
     }
 
-    /// <summary>The deploy has ended: from now on the saved state decides about the app's route.</summary>
     public void ForgetPending(Guid deploymentTargetId) => PendingTargets.TryRemove(deploymentTargetId, out _);
 
     // Two APIs can share the files during an update. The later one reads the database after the earlier one has written.

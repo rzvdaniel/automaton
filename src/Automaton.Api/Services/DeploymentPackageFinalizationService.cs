@@ -103,7 +103,6 @@ public sealed class DeploymentPackageFinalizationService(
         await dataContext.SaveChangesAsync(cancellationToken);
     }
 
-    /// <summary>Writes the routes from the saved state, once the deploy of this target has succeeded or failed.</summary>
     public Task RestoreRoutesAsync(Guid deploymentTargetId)
     {
         ForgetPendingRoute(deploymentTargetId);

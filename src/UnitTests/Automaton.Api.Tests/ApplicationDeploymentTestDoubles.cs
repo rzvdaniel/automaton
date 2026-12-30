@@ -340,7 +340,6 @@ internal sealed class RewrittenRouteConfigService(
     }
 }
 
-/// <summary>The deploy fails after the route is written, as when publishing a static site fails.</summary>
 internal sealed class FailAfterRouteWriteConfigService(
     ApplicationDbContext db, IOptions<PublishedAppsConfig> options, IWebHostEnvironment environment)
     : BackendRouteConfigService(db, options, environment, NullLogger<BackendRouteConfigService>.Instance)
