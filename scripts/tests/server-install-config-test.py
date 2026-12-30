@@ -494,6 +494,16 @@ class InstallationConfigurationTests(unittest.TestCase):
         self.assertFalse(self.root.exists())
 
 
+    def test_only_a_container_of_the_api_gets_the_tunnels_during_an_update(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'dynamic').mkdir()
+            for target in ('', 'api', 'evil', 'automaton-server-api-2:1/x'):
+                with self.assertRaises(ValueError):
+                    module.route_tunnels_to_next_api(root, 'automaton-server', target)
+            module.route_tunnels_to_next_api(root, 'automaton-server', 'automaton-server-api-2')
+            self.assertIn('"http://automaton-server-api-2:8080"', (root / 'dynamic/next-api.yml').read_text())
+
     def test_point_service_changes_only_this_servers_studio(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

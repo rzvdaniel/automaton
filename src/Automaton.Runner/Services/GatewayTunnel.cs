@@ -19,6 +19,7 @@ public sealed class GatewayTunnel(GatewayTunnelFile file, GatewayRouteLoader rou
             Http2ConnectionWindowBytes = 32 * 1024 * 1024
         }), gatewaySecret: RunnerGatewayAccess.Secret);
         GatewayTunnelSettings? used = null;
+        tunnel.OpenNext = async (leaving, token) => used is { } current && await tunnel.OpenOnceAsync(Dial(current, leaving), token);
         using var timer = new PeriodicTimer(Interval);
         try
         {
@@ -41,10 +42,15 @@ public sealed class GatewayTunnel(GatewayTunnelFile file, GatewayRouteLoader rou
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
     }
 
-    private static TunnelDial Dial(GatewayTunnelSettings settings) => new(RunnerTunnel.BuildAddress(settings.Server, GatewayTunnelProtocol.Route), new Dictionary<string, string>
+    private static TunnelDial Dial(GatewayTunnelSettings settings, string? leaving = null)
     {
-        [GatewayTunnelProtocol.RunnerIdHeader] = settings.RunnerId.ToString("D"),
-        [GatewayTunnelProtocol.GatewayIdHeader] = GatewayId,
-        [GatewayTunnelProtocol.KeyHeader] = settings.Key
-    });
+        var headers = new Dictionary<string, string>
+        {
+            [GatewayTunnelProtocol.RunnerIdHeader] = settings.RunnerId.ToString("D"),
+            [GatewayTunnelProtocol.GatewayIdHeader] = GatewayId,
+            [GatewayTunnelProtocol.KeyHeader] = settings.Key
+        };
+        if (leaving is not null) headers[GatewayTunnelProtocol.LeavingApiHeader] = leaving;
+        return new(RunnerTunnel.BuildAddress(settings.Server, GatewayTunnelProtocol.Route), headers);
+    }
 }

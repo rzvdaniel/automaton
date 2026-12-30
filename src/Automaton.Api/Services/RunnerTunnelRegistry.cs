@@ -16,6 +16,10 @@ public sealed class RunnerTunnelRegistry
     private readonly ConcurrentDictionary<Guid, List<Connection>> connections = new();
     private readonly ConcurrentDictionary<Guid, string?> gateways = new();
 
+    internal string ApiId { get; } = Guid.NewGuid().ToString("N");
+
+    public IReadOnlyList<Guid> Machines => [.. connections.Keys];
+
     public bool IsConnected(Guid runnerId) => ConnectionCount(runnerId) > 0;
 
     public int ConnectionCount(Guid runnerId) => Count(runnerId, connection => connection.GatewayId is null);
@@ -68,12 +72,32 @@ public sealed class RunnerTunnelRegistry
                 ?? TryAcquire(runnerId)
                 ?? TryAcquire(runnerId, connection => connection.GatewayId is not null);
 
+    internal TunnelLease? TryAcquireGateway(Guid runnerId)
+        => gateways.GetValueOrDefault(runnerId) is { } current ? TryAcquire(runnerId, connection => connection.GatewayId == current) : null;
+
+    internal async Task CloseWhenIdleAsync(Guid runnerId, TimeSpan limit)
+    {
+        if (!connections.TryGetValue(runnerId, out var list)) return;
+        Connection[] closing;
+        lock (list)
+        {
+            closing = [.. list];
+            foreach (var connection in closing) connection.Leaving = true;
+        }
+        var end = DateTime.UtcNow + limit;
+        await Task.WhenAll(closing.Select(async connection =>
+        {
+            while (Volatile.Read(ref connection.InFlight) > 0 && DateTime.UtcNow < end) await Task.Delay(100);
+            connection.Stream.Dispose();
+        }));
+    }
+
     private TunnelLease? TryAcquire(Guid runnerId, Func<Connection, bool> usable)
     {
         if (!connections.TryGetValue(runnerId, out var list)) return null;
         lock (list)
         {
-            var best = list.Where(connection => usable(connection) && !connection.Stream.Closed.IsCompleted)
+            var best = list.Where(connection => usable(connection) && !connection.Leaving && !connection.Stream.Closed.IsCompleted)
                 .OrderBy(connection => connection.InFlight).FirstOrDefault();
             if (best is null) return null;
             Interlocked.Increment(ref best.InFlight);
@@ -109,6 +133,7 @@ public sealed class RunnerTunnelRegistry
     {
         private int used;
         public int InFlight;
+        public bool Leaving;
         public string? GatewayId { get; }
         public TunnelConnectionStream Stream { get; }
         public HttpMessageInvoker Invoker { get; }

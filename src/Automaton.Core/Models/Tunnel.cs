@@ -26,6 +26,7 @@ public static class TunnelDestinations
     public const string RuntimeGateway = "runtime-gateway";
     public const string StaticSite = "static-site";
     public const string AppFiles = "app-files";
+    public const string NextApi = "next-api";
 }
 
 /// <summary>

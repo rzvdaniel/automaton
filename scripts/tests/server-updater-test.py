@@ -72,6 +72,10 @@ if args[0]=='inspect':
     elif any('RestartCount' in arg for arg in args): print('running 1 starting' if os.environ.get('FAKE_API_FAIL')=='1' else 'running 0 healthy')
     elif any('IPAddress' in arg for arg in args): print('192.0.2.7 ')
     else: print('true')
+elif args[0]=='exec':
+    answer={'': 'ready', '/open': '1 of 1 machines opened' if os.path.exists(os.path.dirname(os.environ['FAKE_EDGE'])+'/next-api.yml') else 'no route', '/release': ''}[args[-1]]
+    if os.environ.get('FAKE_TUNNELS')=='silent' and args[-1]: sys.exit(1)
+    print('HTTP/1.1 %s\\r\\nServer: fake\\r\\n\\r\\n%s' % ('200 OK' if os.environ.get('FAKE_TUNNELS') else '404 Not Found', answer), end='')
 elif args[0]=='rm':
     for state, service in (('.two-studios','studio'),('.stopped-studio','studio'),('.two-apis','api')):
         if ('container-'+service+'-new' in args or 'container-'+service in args) and os.path.exists(os.environ['FAKE_STATE']+state): os.remove(os.environ['FAKE_STATE']+state)
@@ -514,6 +518,19 @@ grep -Eq '^[a-z_][a-z0-9_-]* ALL=\\(root\\) NOPASSWD: /usr/local/bin/automaton-d
         (self.config / 'dynamic/managed-runtime-routes.yml').write_text('path: "/runtime-tunnel/apps/1"\n')
         result, calls = self.next_to_the_old_api()
         self.assert_replaced_as_before(result, calls, 'an app is reached through the API')
+
+    def test_gateways_of_other_machines_open_their_tunnel_to_the_new_api_before_visitors_move(self):
+        for tunnels, message in (('open', '1 of 1 machines opened'), ('silent', 'the old API did not answer')):
+            (self.install / 'version').write_text('server-v0.1.1\n')
+            (self.install / 'release.env').write_text(manifest('1', store=False, age=False))
+            (self.config / 'dynamic/managed-runtime-routes.yml').write_text('path: "/runtime-tunnel/apps/1"\n')
+            result, calls = self.next_to_the_old_api({'FAKE_TUNNELS': tunnels})
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn(message, result.stdout)
+            steps = [self.position(calls, 'up', 'api=2'), self.position(calls, 'exec', 'container-api', '/open'),
+                     self.position(calls, 'exec', 'container-api', '/release'), self.position(calls, 'kill', 'USR1')]
+            self.assertEqual(steps, sorted(steps))
+            self.assertFalse((self.config / 'dynamic/next-api.yml').exists())
 
     def test_the_api_is_replaced_as_before_when_traefik_cannot_be_pointed_at_one(self):
         result, calls = self.next_to_the_old_api(edge='http:\n  routers: {}\n')

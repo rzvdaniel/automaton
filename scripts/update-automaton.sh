@@ -390,6 +390,7 @@ keep_one() {
     docker rm -f "${extra[@]}" >/dev/null
     point_service "$service" "$service"
 }
+rm -f "$config_dir/dynamic/next-api.yml"
 keep_one studio
 keep_one api
 old_store_container=$("${old_compose[@]}" ps -q store 2>/dev/null || true)
@@ -579,11 +580,26 @@ why_replace_the_api() {
     elif $allow_downgrade || [[ -z "${current_version:-}" ]]; then echo 'this is not an upgrade of a known version'
     elif dpkg --compare-versions "${current_version#server-v}" lt "$from"; then echo "the release can only run next to $from or newer"
     elif (( ${#changed_data_services[@]} )); then echo "${changed_data_services[*]} changes too"
-    elif grep -qs /runtime-tunnel/ "$config_dir/dynamic/managed-runtime-routes.yml"; then echo 'an app is reached through the API'
+    elif reached_through_api && [[ "$(ask_api "$api_container" GET '')" != ready ]]; then echo 'an app is reached through the API, and the installed version cannot move its tunnel'
     elif [[ "$(python3 "$bundle/configure.py" --config-dir "$config_dir" --project "$compose_project" --point-service api api)" == *skipped* ]]; then echo 'the API address is not in the Traefik files'
     elif ! can_run_twice api; then echo 'the API has a fixed container name or port'
     elif (( ${available:-0} < 600 )); then echo "only ${available:-0} MB of memory is free, 600 MB is needed"
     fi
+}
+reached_through_api() { grep -qs /runtime-tunnel/ "$config_dir/dynamic/managed-runtime-routes.yml"; }
+ask_api() {
+    timeout 40 docker exec "$1" bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf "%s /internal/update/tunnels%s HTTP/1.0\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n" "$1" "$2" >&3 && cat <&3' ask "$2" "$3" < /dev/null 2>/dev/null \
+        | awk '{ sub(/\r$/, "") } NR == 1 { ok = $2 == 200 } body && ok { print } $0 == "" { body = 1 }' || true
+}
+open_tunnels_to_new_api() {
+    local answer
+    reached_through_api || return 0
+    if python3 "$bundle/configure.py" --config-dir "$config_dir" --project "$compose_project" --next-api "$(container_name "$new_api")"; then
+        sleep "$traefik_reload_seconds"
+        answer=$(ask_api "$old_api" POST /open)
+        echo "Apps on other machines: ${answer:-the old API did not answer}."
+    fi
+    return 0
 }
 can_run_twice() {
     python3 - "$working/new-compose.json" "$1" <<'PY'
@@ -608,13 +624,16 @@ roll_api() {
     sleep "$traefik_reload_seconds"
     "${new_compose[@]}" up -d --no-deps --no-recreate --scale api=2 api || return 1
     new_api=$("${new_compose[@]}" ps -aq api | own_containers api | grep -vxF "$old_api") && wait_for_new_api \
-        && point_service api "$(container_name "$new_api")" || return 1
+        && open_tunnels_to_new_api && point_service api "$(container_name "$new_api")" || return 1
+    rm -f "$config_dir/dynamic/next-api.yml"
     sleep "$traefik_reload_seconds"
+    ! reached_through_api || ask_api "$old_api" POST /release
     public_checks_pass
 }
 drop_new_api() {
     docker start "$old_api" >/dev/null || true
     point_service api "$(container_name "$old_api")" || true
+    rm -f "$config_dir/dynamic/next-api.yml"
     sleep "$traefik_reload_seconds"
     new_api=$("${new_compose[@]}" ps -aq api | own_containers api | grep -vxF "$old_api" || true)
     if [[ -n "$new_api" ]]; then

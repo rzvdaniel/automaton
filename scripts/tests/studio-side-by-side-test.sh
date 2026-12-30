@@ -18,8 +18,8 @@ services:
     restart: unless-stopped
   traefik:
     image: traefik:v3
-    command: ['--providers.file.directory=/dynamic', '--entrypoints.web.address=:80']
-    ports: ['127.0.0.1:18098:80']
+    command: ['--providers.file.directory=/dynamic', '--entrypoints.web.address=:80', '--entrypoints.websecure.address=:443']
+    ports: ['127.0.0.1:18098:80', '127.0.0.1:18099:443']
     volumes: ['./config/dynamic:/dynamic:ro']
 Y
 cat > "$config_dir/dynamic/installation.yml" <<'Y'
@@ -33,7 +33,7 @@ new_compose=(docker compose --project-directory "$work" -f "$work/compose.yaml")
 trap '"${new_compose[@]}" down -v >/dev/null 2>&1; rm -rf "$work"' EXIT
 traefik_reload_seconds=5
 compose_project=studio-side-by-side-test
-source <(grep -E '^(point_service|container_name)\(\)' "$repo/scripts/update-automaton.sh"; for name in own_containers roll_studio roll_api drop_new_api wait_for_new_api; do sed -n "/^$name() {/,/^}/p" "$repo/scripts/update-automaton.sh"; done)
+source <(grep -E '^(point_service|container_name|reached_through_api)\(\)' "$repo/scripts/update-automaton.sh"; for name in own_containers roll_studio roll_api drop_new_api wait_for_new_api open_tunnels_to_new_api; do sed -n "/^$name() {/,/^}/p" "$repo/scripts/update-automaton.sh"; done)
 "${new_compose[@]}" up -d --wait
 curl -fsS --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:18098/ >/dev/null
 site=studio.test service=studio backup=$work
@@ -67,4 +67,14 @@ PAGE=next START="exec nginx -g 'daemon off;'" check 'API healthy' 0 old next
 PAGE=broken START='exit 1' check 'API broken' 1 next
 refuse=true
 PAGE=refused START="exec nginx -g 'daemon off;'" check 'API refused after the switch' 1 next refused
+refuse=false
+echo 'path: /runtime-tunnel/' > "$config_dir/dynamic/managed-runtime-routes.yml"
+tunnel() { curl -ksS -m 5 "$@" https://127.0.0.1:18099/api/gateway-tunnel/connect; }
+ask_api() {
+    [[ "$3" == /open ]] || return 0
+    [[ "$(tunnel -H 'X-Automaton-Leaving-Api: old')" == tunnel && "$(tunnel)" != tunnel ]] && touch "$work/reached"
+}
+PAGE=moved START='mkdir -p /srv/api/gateway-tunnel; printf tunnel > /srv/api/gateway-tunnel/connect; echo "server { listen 8080; root /srv; }" > /etc/nginx/conf.d/next.conf; exec nginx -g "daemon off;"' \
+    check 'tunnels before visitors' 0 next moved
+[[ -e "$work/reached" && ! -e "$config_dir/dynamic/next-api.yml" ]] || { echo 'FAIL: the new API was not reached before the switch'; exit 1; }
 echo 'OK studio-side-by-side'

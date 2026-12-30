@@ -23,6 +23,7 @@ public static class GatewayTunnelEndpoint
         var key = headers[GatewayTunnelProtocol.KeyHeader].ToString();
         var (valid, current) = await CheckAsync(scopes, runnerId, key, context.RequestAborted);
         if (!valid) return Results.Unauthorized();
+        if (headers[GatewayTunnelProtocol.LeavingApiHeader] == registry.ApiId) return Results.Conflict("This is the API that is being replaced.");
         registry.StartWithGateway(runnerId, current);
 
         using var socket = await context.WebSockets.AcceptWebSocketAsync();

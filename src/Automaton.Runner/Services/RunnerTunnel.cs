@@ -31,6 +31,7 @@ public sealed class RunnerTunnel(
     private readonly TunnelForwarderConfig config = options.Value;
     private readonly RunnerTunnelListener listener = new();
     private readonly SemaphoreSlim gate = new(1, 1);
+    private readonly CancellationTokenSource disposed = new();
     private WebApplication? app;
     private RunnerTunnelRequestHandler? handler;
     private CancellationTokenSource? dialing;
@@ -47,6 +48,8 @@ public sealed class RunnerTunnel(
 
     /// <summary>Called when the tunnel stayed closed even after dialing again; the Runner should connect to the API again.</summary>
     internal Action Stalled { get; set; } = () => { };
+
+    internal Func<string, CancellationToken, Task<bool>>? OpenNext { get; set; }
 
     internal TimeSpan StallRedialAfter { get; set; } = TimeSpan.FromSeconds(15);
     internal TimeSpan StallReconnectAfter { get; set; } = TimeSpan.FromSeconds(40);
@@ -165,7 +168,8 @@ public sealed class RunnerTunnel(
             built.Services.GetRequiredService<Yarp.ReverseProxy.Forwarder.IHttpForwarder>(), config, staticSitePublisher, appFiles, gatewaySecret)
         {
             TryBeginRequest = () => TryBeginRequest(),
-            CompleteRequest = () => CompleteRequest()
+            CompleteRequest = () => CompleteRequest(),
+            OpenNext = OpenNext
         };
         built.UseWebSockets();
         built.Run(handler.HandleAsync);
@@ -182,6 +186,61 @@ public sealed class RunnerTunnel(
         return uri.Uri;
     }
 
+    internal async Task<bool> OpenOnceAsync(TunnelDial dial, CancellationToken cancellationToken)
+    {
+        var opened = await Task.WhenAll(Enumerable.Range(0, Math.Max(1, config.TunnelConnections)).Select(async index =>
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                try
+                {
+                    _ = ServeOnceAsync(await ConnectAsync(dial, cancellationToken));
+                    return true;
+                }
+                catch (Exception ex) when (ex is WebSocketException or OperationCanceledException)
+                {
+                    Logger.Debug(ex, "Tunnel connection {Index} does not reach the new API yet", index);
+                    await Task.WhenAny(Task.Delay(500, cancellationToken));
+                }
+            }
+            return false;
+        }));
+        return Array.TrueForAll(opened, open => open);
+    }
+
+    private async Task ServeOnceAsync(ClientWebSocket socket)
+    {
+        using (socket)
+        {
+            try { await ServeAsync(socket, disposed.Token); }
+            catch (Exception ex) { Logger.Debug(ex, "A tunnel connection to the new API ended"); }
+        }
+    }
+
+    private static async Task<ClientWebSocket> ConnectAsync(TunnelDial dial, CancellationToken cancellationToken)
+    {
+        var socket = new ClientWebSocket();
+        try
+        {
+            foreach (var (name, value) in dial.Headers) socket.Options.SetRequestHeader(name, value);
+            socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
+            await socket.ConnectAsync(dial.Address, cancellationToken);
+            return socket;
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
+    }
+
+    private async Task ServeAsync(ClientWebSocket socket, CancellationToken cancellationToken)
+    {
+        await using var stream = new TunnelConnectionStream(WebSocketStream.Create(socket, WebSocketMessageType.Binary, ownsWebSocket: false));
+        await AcceptConnectionAsync(stream, cancellationToken);
+        await Task.WhenAny(stream.Closed, Task.Delay(Timeout.Infinite, cancellationToken));
+    }
+
     private async Task DialLoopAsync(int index, TunnelDial dial, CancellationToken cancellationToken)
     {
         var failures = 0;
@@ -189,19 +248,13 @@ public sealed class RunnerTunnel(
         {
             try
             {
-                using var socket = new ClientWebSocket();
-                foreach (var (name, value) in dial.Headers) socket.Options.SetRequestHeader(name, value);
-                socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
-                await socket.ConnectAsync(dial.Address, cancellationToken);
+                using var socket = await ConnectAsync(dial, cancellationToken);
                 failures = 0;
                 Interlocked.Increment(ref openConnections);
                 try
                 {
-                    var stream = new TunnelConnectionStream(WebSocketStream.Create(socket, WebSocketMessageType.Binary, ownsWebSocket: false));
                     Logger.Debug("Tunnel connection {Index} open", index);
-                    await AcceptConnectionAsync(stream, cancellationToken);
-                    await Task.WhenAny(stream.Closed, Task.Delay(Timeout.Infinite, cancellationToken));
-                    await stream.DisposeAsync();
+                    await ServeAsync(socket, cancellationToken);
                 }
                 finally { Interlocked.Decrement(ref openConnections); }
                 Logger.Debug("Tunnel connection {Index} ended", index);
@@ -223,6 +276,7 @@ public sealed class RunnerTunnel(
     public async ValueTask DisposeAsync()
     {
         await StopAsync();
+        await disposed.CancelAsync();
         if (app is not null) await app.DisposeAsync();
     }
 }
