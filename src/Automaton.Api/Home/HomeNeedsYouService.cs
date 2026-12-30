@@ -41,6 +41,7 @@ public class HomeNeedsYouService(
             cards.Add(new(HomeCardKeys.NoBackup, HomeCardKeys.NoBackup, "info", "Back up this server",
                 "No recent successful backup was found.", "Open backups", "/admin/backups", true));
         if (RestoreCheckCard(await RestoreCheck.ReadAsync(configuration, token)) is { } restoreCheck) cards.Add(restoreCheck);
+        cards.AddRange(await RestoredConnections.CardsAsync(db, configuration, token));
         cards.AddRange(await CatalogCardsAsync(userId, token));
         return cards;
     }

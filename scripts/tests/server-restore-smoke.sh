@@ -102,4 +102,6 @@ echo 'Checking the data is back...'
 curl -fsS "$(api_address)/api/install/status" | python3 -c 'import json,sys; assert json.load(sys.stdin)["installationComplete"]'
 login >/dev/null
 [[ "$(installation_marker_count)" == 1 ]]
+python3 -c 'import json,sys; status = json.load(open(sys.argv[1])); assert status["backup"] == sys.argv[2] and status["restoredAt"].endswith("Z")' \
+    "$CONFIG_DIR/status/restored.json" "$backup"
 echo 'Backup and restore round trip passed.'
