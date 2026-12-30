@@ -262,6 +262,7 @@ jobs:
             (cd previous-release && sha256sum -c automaton-server.tar.gz.sha256)
             tar -xzf previous-release/automaton-server.tar.gz -C previous-release automaton-server/release.env
             tar -xzf previous-release/automaton-server.tar.gz -C previous-release automaton-server/infrastructure-lines.env 2>/dev/null || true
+            tar -xzf previous-release/automaton-server.tar.gz -C previous-release automaton-server/data-services-patched 2>/dev/null || true
             tar -xzf previous-release/automaton-server.tar.gz -C previous-release automaton-server/stop-first.txt automaton-server/side-by-side-from 2>/dev/null || true
           fi
           python3 scripts/ci/side-by-side-from.py --version "$VERSION" --list docker/install/stop-first.txt --previous previous-release/automaton-server > automaton-server/side-by-side-from
@@ -282,8 +283,13 @@ jobs:
                 --previous-env previous-release/automaton-server/release.env \
                 --previous-lines previous-release/automaton-server/infrastructure-lines.env \
                 --allow-young "${INFRASTRUCTURE_ALLOW_YOUNG:-}" \
+                --previous-data-patch previous-release/automaton-server/data-services-patched \
+                --data-patch-out automaton-server/data-services-patched --waiting-out waiting-images.md \
                 --env-out infrastructure.env --notes-out automaton-server/infrastructure-changes.md
               cat infrastructure.env
+              if [[ -s waiting-images.md ]]; then
+                { echo '#### Newer images that wait'; cat waiting-images.md; } | tee -a "$GITHUB_STEP_SUMMARY" >&2
+              fi
               grep -q '^POSTGRES_IMAGE=' infrastructure.env || resolve POSTGRES_IMAGE postgres:16
               grep -q '^RESPONDER_IMAGE=' infrastructure.env || resolve RESPONDER_IMAGE python:3-alpine
             else
