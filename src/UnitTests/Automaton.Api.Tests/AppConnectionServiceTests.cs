@@ -413,6 +413,42 @@ public sealed class AppConnectionServiceTests
     }
 
     [Test]
+    public async Task ARestoreListsTheApprovalsThatCameBack()
+    {
+        await ConnectAsync();
+        var status = Directory.CreateTempSubdirectory();
+        try
+        {
+            Assert.That(await RestoredAsync(status.FullName, null), Is.Empty);
+            Assert.That(await RestoredAsync(status.FullName, DateTimeOffset.UtcNow.AddHours(-1)), Is.Empty, "approved after the restore");
+
+            var at = DateTimeOffset.UtcNow.AddMinutes(1);
+            var card = (await RestoredAsync(status.FullName, at)).Single();
+            Assert.That((card.Title, card.ActionPath, card.Dismissible), Is.EqualTo(("Restored: Log Stats can use Logs", $"/apps/{_logs}?view=connections", true)));
+            Assert.That(HomeCardKeys.CanDismiss(card.Key), Is.True);
+            Assert.That((await RestoredAsync(status.FullName, at.AddMinutes(5))).Single().Key, Is.Not.EqualTo(card.Key), "a dismissal covers one restore");
+
+            _db.AppConnections.Single().DecidedAtUtc = at.UtcDateTime.AddHours(-2);
+            await _db.SaveChangesAsync();
+            await RestoredAsync(status.FullName, at.AddHours(-1));
+            var shown = (await ViewAsync()).Fingerprint;
+            await As(_keeper).DecideAsync(_stats, "LOGS", false, shown, default);
+            Assert.That(await RestoredAsync(status.FullName, at.AddHours(-1)), Has.Count.EqualTo(1), "a rejection that keeps the approval does not hide it");
+
+            await As(_keeper).RemoveAsync(_stats, "LOGS", default);
+            Assert.That(await RestoredAsync(status.FullName, at), Is.Empty);
+        }
+        finally { status.Delete(true); }
+    }
+
+    private async Task<List<HomeCard>> RestoredAsync(string directory, DateTimeOffset? at)
+    {
+        if (at is { } time) await File.WriteAllTextAsync(Path.Combine(directory, "restored.json"), $$"""{"backup": "automaton-20261230T211419Z", "restoredAt": "{{time.UtcDateTime:yyyy-MM-ddTHH:mm:ssZ}}"}""");
+        return await RestoredConnections.CardsAsync(_db, new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Installation:StatusDirectory"] = directory }).Build(), default);
+    }
+
+    [Test]
     public async Task TheMcpServerShowsConnectionsToThePeopleWhoManageTheApp()
     {
         await As(_asker).ChooseAsync(_stats, "LOGS", _logs, default);
