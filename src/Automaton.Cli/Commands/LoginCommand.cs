@@ -235,7 +235,7 @@ public static class LoginCommand
         string server, CliAuthorizationResponse authorization, bool forceDevice, bool asJson, bool permissionsAdmin = false)
     {
         if (asJson) return;
-        AnsiConsole.MarkupLine($"[grey]Using server:[/] {server}");
+        AnsiConsole.MarkupLine($"[grey]Using server:[/] {Markup.Escape(server)}");
         AnsiConsole.MarkupLine(permissionsAdmin
             ? "A system administrator must approve an [bold]admin key for app permissions[/] in Studio (it can only approve or reject app permissions):"
             : "Authorize Automaton CLI in your browser:");

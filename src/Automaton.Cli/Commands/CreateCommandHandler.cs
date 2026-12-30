@@ -62,7 +62,7 @@ internal static class CreateCommandHandler
             return;
         }
 
-        AnsiConsole.MarkupLine($"[green]✓[/] Created app [bold]{result.Name}[/]");
+        AnsiConsole.MarkupLine($"[green]✓[/] Created app [bold]{Markup.Escape(result.Name ?? "")}[/]");
         AnsiConsole.MarkupLine($"[grey]App ID:[/] {result.AppId}");
         AnsiConsole.MarkupLine("[grey]automaton.json written.[/]");
         Environment.ExitCode = 0;

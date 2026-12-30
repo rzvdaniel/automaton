@@ -266,7 +266,7 @@ public static class DeployCommand
             AnsiConsole.MarkupLine("[yellow]Next steps:[/]");
             foreach (var nextStep in result.NextSteps)
             {
-                AnsiConsole.MarkupLine($" - {nextStep}");
+                AnsiConsole.MarkupLine($" - {Markup.Escape(nextStep)}");
             }
         }
 
@@ -442,7 +442,7 @@ public static class DeployCommand
     private static void WriteRichHeading(
         string appName, string appId, string? profileName, DeploymentTargetInfo target, string? server)
     {
-        AnsiConsole.MarkupLine($"[bold]Deploying[/] [cyan]{appName}[/] ({appId})");
+        AnsiConsole.MarkupLine($"[bold]Deploying[/] [cyan]{Markup.Escape(appName)}[/] ({appId})");
         if (ShowProfile(profileName)) AnsiConsole.MarkupLine($"[bold]Local profile:[/] {Markup.Escape(profileName!)}");
         AnsiConsole.MarkupLine($"[bold]Deployment target:[/] {Markup.Escape(TargetLabel(target))}");
         if (!string.IsNullOrWhiteSpace(server))

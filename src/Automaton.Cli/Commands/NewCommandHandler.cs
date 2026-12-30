@@ -32,7 +32,7 @@ internal static class NewCommandHandler
         return name;
     }
 
-    private static void WriteResult(NewAppResult result, string directory, bool asJson)
+    internal static void WriteResult(NewAppResult result, string directory, bool asJson)
     {
         if (asJson)
         {
@@ -95,14 +95,14 @@ internal static class NewCommandHandler
         var remoteFailure = result.Checks.Last(check =>
             check.Name == CommandDiagnosticCheckNames.CreateApp && !check.Success);
         AnsiConsole.MarkupLine("[yellow]Local scaffold created successfully.[/]");
-        AnsiConsole.MarkupLine($"[red]Remote app creation failed:[/] {remoteFailure.Message}");
+        AnsiConsole.MarkupLine($"[red]Remote app creation failed:[/] {Markup.Escape(remoteFailure.Message)}");
         AnsiConsole.MarkupLine("[grey]Your project is still usable locally.[/]");
         AnsiConsole.WriteLine();
     }
 
     private static void WriteSuccess(NewAppResult result, string directory)
     {
-        AnsiConsole.MarkupLine($"[green]✓[/] Created app [bold]{result.Name}[/]");
+        AnsiConsole.MarkupLine($"[green]✓[/] Created app [bold]{Markup.Escape(result.Name ?? "")}[/]");
         AnsiConsole.MarkupLine($"[grey]App ID:[/] {result.AppId}");
         AnsiConsole.MarkupLine($"[grey]Local project:[/] {Markup.Escape(directory)}");
         AnsiConsole.MarkupLine("[grey]automaton.json written. Build or edit the app locally, then run 'automaton deploy'.[/]");
