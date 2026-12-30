@@ -89,7 +89,7 @@ describe('InstallAppView', () => {
       await install(grown)
       expect(appConnectionsService.choose).toHaveBeenCalled()
       expect(appConnectionsService.decide).not.toHaveBeenCalled()
-      expect(toastAdd).toHaveBeenCalledWith(expect.objectContaining({ summary: 'A connection waits for approval' }))
+      expect(toastAdd).toHaveBeenCalledWith(expect.objectContaining({ summary: 'Not connected yet: VictoriaLogs' }))
 
       vi.mocked(appConnectionsService.get).mockResolvedValue(view(['GET /select/*']))
       const unticked = await open([option])
@@ -102,6 +102,37 @@ describe('InstallAppView', () => {
       await install(others)
       expect(appConnectionsService.choose).toHaveBeenCalled()
       expect(appConnectionsService.decide).not.toHaveBeenCalled()
+    })
+
+    it('cannot be installed before it shows which app it would use', async () => {
+      let answer!: (options: object[]) => void
+      vi.mocked(appsService.getInstallSource).mockResolvedValue({ id: 'src-1', name: 'Log Stats', application: { connections: [{ name: 'LOGS', app: 'victorialogs', offer: 'search' }] } })
+      vi.mocked(appConnectionsService.options).mockReturnValue(new Promise((resolve) => { answer = resolve as never }))
+      const wrapper = mount(InstallAppView, { global: { plugins: [PrimeVue], stubs: { RouterLink: true } } })
+      await flushPromises()
+      const button = () => wrapper.findAll('button').find((b) => b.text().startsWith('Install'))!
+      expect(button().attributes('disabled')).toBeDefined()
+      answer([option])
+      await flushPromises()
+      expect(button().attributes('disabled')).toBeUndefined()
+    })
+
+    it('approves what was ticked at the click, and still deploys when connecting fails', async () => {
+      const wrapper = await open([option])
+      await wrapper.get('#approve-connection-LOGS').setValue(false)
+      let created!: () => void
+      vi.mocked(appsService.install).mockReturnValue(new Promise((resolve) => { created = () => resolve({ id: 'new-9' } as never) }))
+      await wrapper.findAll('button').find((b) => b.text().startsWith('Install'))!.trigger('click')
+      await wrapper.get('#approve-connection-LOGS').setValue(true)
+      created()
+      await flushPromises()
+      expect(appConnectionsService.choose).toHaveBeenCalled()
+      expect(appConnectionsService.decide).not.toHaveBeenCalled()
+
+      const failing = await open([option])
+      vi.mocked(appConnectionsService.choose).mockRejectedValue(new Error('gone'))
+      await install(failing)
+      expect(toastAdd).toHaveBeenCalledWith(expect.objectContaining({ summary: 'Not connected yet: VictoriaLogs' }))
     })
 
     it('installs without the other app, and chooses none when two could fit', async () => {

@@ -57,6 +57,7 @@ const isAdministrator = computed(() => authStore.user?.roles?.includes('SysAdmin
 const readmeHtml = computed(() => (source.value?.readme?.trim() ? renderMarkdown(source.value.readme) : ''))
 const permissions = computed(() => manifest.value.permissions ?? [])
 const neededApps = ref<InstanceType<typeof InstallConnections> | null>(null)
+const connectionsReady = computed(() => !manifest.value.connections?.length || (neededApps.value?.ready ?? false))
 const missingRequired = computed(() => [
   ...(manifest.value.settings ?? []).filter((item) => item.required && !settings[item.name]?.trim()).map((item) => item.name),
   ...(manifest.value.secrets ?? []).filter((item) => !item.from && !item.optional && !secrets[item.name]).map((item) => item.name),
@@ -210,6 +211,7 @@ async function install() {
     ...Object.entries(settings).filter(([key, value]) => value.trim() && value !== defaultOf(key)),
     ...Object.entries(secrets).filter(([, value]) => value),
   ]
+  const picks = neededApps.value?.picked() ?? []
   installing.value = true
   let appId: string | null = null
   let stage = ''
@@ -223,9 +225,9 @@ async function install() {
     if (isAdministrator.value && approvePermissions.value)
       for (const permission of permissions.value) await adminAppsService.setPermission(app.id, permission, true)
     stage = 'Connecting it to the other app'
-    const changed = (await neededApps.value?.connect(app.id)) ?? []
-    if (changed.length > 0)
-      toast.add({ severity: 'warn', summary: 'A connection waits for approval', detail: `${changed.join(', ')} changed what it offers. Review it on the Connections tab.` })
+    const open = (await neededApps.value?.connect(app.id, picks)) ?? []
+    if (open.length > 0)
+      toast.add({ severity: 'warn', summary: `Not connected yet: ${open.join(', ')}`, detail: 'It changed, or could not be reached. Look at the Connections tab.' })
     stage = 'Creating the schedules'
     await createSchedules(app.id)
     stage = 'Starting the first deploy'
@@ -268,7 +270,7 @@ const scheduleSummary = (item: { cron?: string | null; timeZone?: string | null;
             <Button
               :label="installing ? 'Installing…' : 'Install ' + source.name"
               :loading="installing"
-              :disabled="installing || !name.trim() || !runnerId || missingRequired.length > 0"
+              :disabled="installing || !name.trim() || !runnerId || missingRequired.length > 0 || !connectionsReady"
               @click="install"
             />
           </div>

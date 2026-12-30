@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive } from 'vue'
+import { computed, onMounted, reactive } from 'vue'
 import Checkbox from 'primevue/checkbox'
 import Select from 'primevue/select'
 import { appConnectionsService, type AppConnection, type ConnectionOption } from '../services/app-connections.service'
@@ -27,22 +27,34 @@ const isAsShown = (view: AppConnection, option: ConnectionOption) =>
   && (view.summary ?? '') === (option.summary ?? '') && (view.cannot ?? '') === (option.cannot ?? '')
   && JSON.stringify(view.approvalAllows) === JSON.stringify(option.rules)
 
-/** Asks for the chosen apps and approves the ticked ones; returns the names of apps whose approval still waits because their offer changed. */
-async function connect(appId: string): Promise<string[]> {
-  const changed: string[] = []
-  for (const need of needs) {
-    const option = chosenOf(need)
-    if (!option) continue
-    await appConnectionsService.choose({ app: { id: appId }, name: need.name }, option.id)
-    if (!need.approve || !option.canApprove) continue
-    const view = (await appConnectionsService.get(appId)).canUse.find((item) => item.name === need.name)
-    if (view && isAsShown(view, option)) await appConnectionsService.decide(view, true)
-    else changed.push(option.name)
+export interface PickedConnection { name: string; option: ConnectionOption; approve: boolean }
+
+const ready = computed(() => needs.every((need) => need.state !== 'loading'))
+
+/** The choices as the person sees them now; taken when they press Install, before anything is created. */
+const picked = (): PickedConnection[] => needs.flatMap((need) => {
+  const option = chosenOf(need)
+  return option ? [{ name: need.name, option, approve: need.approve && option.canApprove }] : []
+})
+
+/** Asks for each picked app and approves the ticked ones; returns the names of the apps for which that did not work. */
+async function connect(appId: string, picks: PickedConnection[]): Promise<string[]> {
+  const open: string[] = []
+  for (const { name, option, approve } of picks) {
+    try {
+      await appConnectionsService.choose({ app: { id: appId }, name }, option.id)
+      if (!approve) continue
+      const view = (await appConnectionsService.get(appId)).canUse.find((item) => item.name === name)
+      if (view && isAsShown(view, option)) await appConnectionsService.decide(view, true)
+      else open.push(option.name)
+    } catch {
+      open.push(option.name)
+    }
   }
-  return changed
+  return open
 }
 
-defineExpose({ connect })
+defineExpose({ ready, picked, connect })
 </script>
 
 <template>
