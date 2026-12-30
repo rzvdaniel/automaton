@@ -121,6 +121,7 @@ public sealed class ApplicationDeploymentService
 
             if (result.Success)
             {
+                pendingRouteApplied = true;
                 await packageFinalizationService.FinalizeAsync(
                     appId,
                     target.Id,
@@ -130,7 +131,6 @@ public sealed class ApplicationDeploymentService
                     packageApplication,
                     cancellationToken,
                     deploymentOperationId);
-                pendingRouteApplied = true;
 
                 await deploymentTargetStateService.MarkCompletedAsync(
                     appId,
@@ -142,7 +142,7 @@ public sealed class ApplicationDeploymentService
                     deploymentOperationId: deploymentOperationId,
                     executionAttemptId: executionAttemptId);
                 targetStateFinalized = true;
-                // Routes that were rewritten before this app was marked as deployed do not contain it (#2814).
+                // Another API can have rewritten the routes before this app was marked as deployed (#2814).
                 await TryRefreshRoutesAsync(appId, target.Id);
                 pausedNote = await pauseService.KeepPausedAfterDeployAsync(
                     appId, target.Id, runner.Id, ownerId, CancellationToken.None);
@@ -180,6 +180,10 @@ public sealed class ApplicationDeploymentService
                 pendingRouteApplied,
                 deploymentException);
             throw;
+        }
+        finally
+        {
+            packageFinalizationService.ForgetPendingRoute(target.Id);
         }
     }
 
@@ -253,7 +257,7 @@ public sealed class ApplicationDeploymentService
     {
         try
         {
-            await packageFinalizationService.RestoreRoutesAsync();
+            await packageFinalizationService.RestoreRoutesAsync(deploymentTargetId);
         }
         catch (Exception compensationException)
         {

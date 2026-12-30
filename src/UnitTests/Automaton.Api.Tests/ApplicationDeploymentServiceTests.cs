@@ -92,6 +92,30 @@ public sealed class ApplicationDeploymentServiceTests
     }
 
     [Test]
+    public async Task AFailedFirstDeployLeavesNoRouteBehind()
+    {
+        await using var fixture = await DeploymentFixture.CreateAsync(failAfterRouteWrite: true);
+
+        await DeploymentPackageTestScenarios.FailFinalizationAsync(fixture);
+
+        Assert.That(File.Exists(fixture.RouteFilePath), Is.False);
+    }
+
+    [Test]
+    public async Task AFinishedDeployNoLongerDecidesTheRoute()
+    {
+        await using var fixture = await DeploymentFixture.CreateAsync();
+        await DeploymentPackageTestScenarios.DeployRuntimeAsync(fixture);
+        Assert.That(File.Exists(fixture.RouteFilePath), Is.True);
+
+        (await fixture.Db.AppDeploymentTargets.SingleAsync(item => item.Id == fixture.Target.Id)).GenericRuntimeDeployed = false;
+        await fixture.Db.SaveChangesAsync();
+        await BackendRouteConfigTestFixture.CreateService(fixture.Db, Path.GetDirectoryName(fixture.RouteFilePath)!).RefreshAsync();
+
+        Assert.That(File.Exists(fixture.RouteFilePath), Is.False);
+    }
+
+    [Test]
     public async Task AcceptingPackage_PersistsOperationBeforeReturning()
     {
         await using var fixture = await DeploymentFixture.CreateAsync();
@@ -227,7 +251,8 @@ public sealed class ApplicationDeploymentServiceTests
             DeployAppPackageResult? runnerResult = null,
             TimeSpan? runnerInvocationDelay = null,
             string? runnerApiCompatibilityVersion = null,
-            bool routesRewrittenDuringDeploy = false)
+            bool routesRewrittenDuringDeploy = false,
+            bool failAfterRouteWrite = false)
             => DeploymentFixtureFactory.CreateAsync(new DeploymentFixtureSettings(
                 initialGenericMarker,
                 routeRootAsFile,
@@ -236,7 +261,8 @@ public sealed class ApplicationDeploymentServiceTests
                 runnerResult,
                 runnerInvocationDelay,
                 runnerApiCompatibilityVersion,
-                routesRewrittenDuringDeploy));
+                routesRewrittenDuringDeploy,
+                failAfterRouteWrite));
         public IFormFile CreatePackage(bool hasRuntime, IReadOnlyDictionary<string, string>? sourceFiles = null)
             => DeploymentPackageArchiveFactory.Create(AppId, packagePath, hasRuntime, sourceFiles);
 

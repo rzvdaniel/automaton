@@ -112,7 +112,8 @@ internal sealed record DeploymentFixtureSettings(
     DeployAppPackageResult? RunnerResult,
     TimeSpan? RunnerInvocationDelay,
     string? RunnerApiCompatibilityVersion,
-    bool RoutesRewrittenDuringDeploy = false);
+    bool RoutesRewrittenDuringDeploy = false,
+    bool FailAfterRouteWrite = false);
 
 internal sealed record DeploymentFixtureWorkspace(string RootPath, string PackagePath, string RouteRoot);
 
@@ -315,6 +316,8 @@ internal static class DeploymentFixtureRouteServiceFactory
         var routeOptions = Options.Create(new PublishedAppsConfig { TraefikDynamicConfigRoot = workspace.RouteRoot });
         if (settings.RouteThenStateConflict)
             return new RouteThenStateConflictConfigService(db, routeOptions, environment, targetId);
+        if (settings.FailAfterRouteWrite)
+            return new FailAfterRouteWriteConfigService(db, routeOptions, environment);
         if (settings.RoutesRewrittenDuringDeploy)
             return new RewrittenRouteConfigService(db, routeOptions, environment);
         if (settings.RouteStateConflict)
@@ -334,6 +337,19 @@ internal sealed class RewrittenRouteConfigService(
     {
         await base.RefreshAsync(cancellationToken, pendingGenericRuntimeTargetId, pendingGenericRuntimeDeployed);
         if (pendingGenericRuntimeTargetId is not null) await base.RefreshAsync(cancellationToken);
+    }
+}
+
+/// <summary>The deploy fails after the route is written, as when publishing a static site fails.</summary>
+internal sealed class FailAfterRouteWriteConfigService(
+    ApplicationDbContext db, IOptions<PublishedAppsConfig> options, IWebHostEnvironment environment)
+    : BackendRouteConfigService(db, options, environment, NullLogger<BackendRouteConfigService>.Instance)
+{
+    public override async Task RefreshAsync(
+        CancellationToken cancellationToken = default, Guid? pendingGenericRuntimeTargetId = null, bool? pendingGenericRuntimeDeployed = null)
+    {
+        await base.RefreshAsync(cancellationToken, pendingGenericRuntimeTargetId, pendingGenericRuntimeDeployed);
+        if (pendingGenericRuntimeTargetId is not null) throw new IOException("publishing failed");
     }
 }
 

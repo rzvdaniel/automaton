@@ -103,7 +103,14 @@ public sealed class DeploymentPackageFinalizationService(
         await dataContext.SaveChangesAsync(cancellationToken);
     }
 
-    public Task RestoreRoutesAsync() => backendRouteConfigService.RefreshAsync(CancellationToken.None);
+    /// <summary>Writes the routes from the saved state, once the deploy of this target has succeeded or failed.</summary>
+    public Task RestoreRoutesAsync(Guid deploymentTargetId)
+    {
+        ForgetPendingRoute(deploymentTargetId);
+        return backendRouteConfigService.RefreshAsync(CancellationToken.None);
+    }
+
+    public void ForgetPendingRoute(Guid deploymentTargetId) => backendRouteConfigService.ForgetPending(deploymentTargetId);
 
     internal async Task<Guid> ResolveSourceOwnerIdAsync(Guid appId, Guid actingUserId, CancellationToken cancellationToken)
     {

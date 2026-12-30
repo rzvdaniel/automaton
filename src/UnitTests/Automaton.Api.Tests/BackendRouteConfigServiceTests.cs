@@ -17,6 +17,36 @@ namespace Automaton.Api.Tests;
 [TestFixture]
 public class BackendRouteConfigServiceTests
 {
+    [Test]
+    public async Task AnotherDeployKeepsTheRouteOfAnAppThatIsStillBeingDeployed()
+    {
+        var rootPath = CreateTempDirectory();
+        await using var dbContext = CreateDbContext();
+        var runnerId = Guid.NewGuid();
+        AddMachineRunner(dbContext, runnerId);
+        var first = AppDeploymentTarget.CreateDefault(Guid.NewGuid(), runnerId);
+        var second = AppDeploymentTarget.CreateDefault(Guid.NewGuid(), runnerId);
+        AddApp(dbContext, first.WebAppId, first);
+        AddApp(dbContext, second.WebAppId, second);
+        await dbContext.SaveChangesAsync();
+        Task<string> Routes() => File.ReadAllTextAsync(Path.Combine(rootPath, "managed-runtime-routes.yml"));
+
+        await CreateService(dbContext, rootPath).RefreshAsync(default, first.Id, true);
+        await CreateService(dbContext, rootPath).RefreshAsync(default, second.Id, true);
+        var duringBoth = await Routes();
+        second.GenericRuntimeDeployed = true;
+        await dbContext.SaveChangesAsync();
+        await CreateService(dbContext, rootPath).RefreshAsync();
+        var afterSecond = await Routes();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(duringBoth, Does.Contain(first.WebAppId.ToString("D")), "the second deploy dropped the first app");
+            Assert.That(duringBoth, Does.Contain(second.WebAppId.ToString("D")));
+            Assert.That(afterSecond, Does.Contain(first.WebAppId.ToString("D")), "the end of the second deploy dropped the first app");
+        });
+    }
+
     [TestCase(null)]
     [TestCase("letsencrypt")]
     public async Task RefreshAsync_WritesAuthorizedRoute_ForMachineTarget(string? certificateResolver)
