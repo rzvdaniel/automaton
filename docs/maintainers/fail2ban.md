@@ -14,7 +14,7 @@ First ban lasts 1 hour; `bantime.increment` multiplies repeat bans by 4 up to 1 
 ## Why ordinary users behind a shared address are safe
 
 - `automaton-scanner` counts only 404 answers: junk paths (`.env`, `wp-login`, `phpmyadmin`, `cgi-bin`, `/etc/passwd` and the like) on any host, and 404 bursts on the `studio`, `api` and `store` hosts outside `/api/`, `/hubs/`, `/assets/` and `/.well-known/`. Ordinary browsing, published-app deep links, Studio live connections and uploads never match, and a broken deployment's mass 404s on one asset or API route are excluded by path. 20 such failures in 60 seconds needs a real scanner burst (the ZAP baseline trips it in seconds). The install check exempts its own runner instead of loosening this limit.
-- `automaton-signin` counts only failed sign-ins (401 on `POST /api/Account/LoginUser`) and rejected API keys (401, or 429 once the address used up its failures, marked with the `X-Automaton-Auth-Failure` response header). Successful logins and ordinary API calls never count. 10 failures in 10 minutes stops guessing early; if many users behind one NAT, office or VPN address get banned, add that address to `ignoreip`.
+- `automaton-signin` counts only failed sign-ins (401 on `POST /api/Account/LoginUser`) and rejected API keys (401, or 429 once the address used up its failures, marked with the `X-Automaton-Auth-Failure` response header). Successful logins, ordinary API calls and the answers of apps never count. 10 failures in 10 minutes stops guessing early; if many users behind one NAT, office or VPN address get banned, add that address to `ignoreip`.
 
 ## Never banning an address
 

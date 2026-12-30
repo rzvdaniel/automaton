@@ -100,6 +100,27 @@ public sealed class RunnerRuntimeGatewayServiceTests(bool byRouteFile)
     }
 
     [Test]
+    public async Task AnAppCannotReportARejectedApiKey()
+    {
+        var (appId, targetId) = (Guid.NewGuid(), Guid.NewGuid());
+        var handler = new CapturingHandler();
+        handler.ResponseFactory = _ =>
+        {
+            var answer = new HttpResponseMessage(HttpStatusCode.Unauthorized) { Content = new StringContent("no") };
+            answer.Headers.Add("X-Automaton-Auth-Failure", "api-key");
+            answer.Headers.Add("X-Own", "kept");
+            return Task.FromResult(answer);
+        };
+        await using var gateway = await StartGatewayAsync(appId, targetId, handler);
+        using var client = NewClient();
+        using var response = await client.GetAsync(gateway.GetUri("/"));
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        Assert.That(response.Headers.Contains("X-Own"), Is.True);
+        Assert.That(response.Headers.Contains("X-Automaton-Auth-Failure"), Is.False);
+    }
+
+    [Test]
     public async Task GatewayReachesAnAppOnItsOwnNetworkByContainerNameAndPort()
     {
         var appId = Guid.NewGuid();
