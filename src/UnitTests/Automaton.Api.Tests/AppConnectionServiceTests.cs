@@ -430,6 +430,7 @@ public sealed class AppConnectionServiceTests
             .AddInMemoryCollection(new Dictionary<string, string?> { ["Installation:StatusDirectory"] = directory }).Build(), default);
     }
 
+    [Test]
     public async Task TheMcpServerShowsConnectionsToThePeopleWhoManageTheApp()
     {
         await As(_asker).ChooseAsync(_stats, "LOGS", _logs, default);
