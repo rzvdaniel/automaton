@@ -23,7 +23,6 @@ public sealed record AppConnectionParty(Guid Id, string Name, string Owner, stri
 
 public sealed record AppConnectionChoice(Guid Id, string Name, bool Suggested);
 
-/// <summary>An app that could be used, shown before the asking app is installed.</summary>
 public sealed record AppConnectionOption(Guid Id, string Name, string Owner, string? Source, bool Suggested, string? Summary, string? Cannot,
     IReadOnlyList<string> Rules, bool NeedsAdministrator, bool CanApprove, bool Yours);
 
@@ -243,7 +242,6 @@ public sealed class AppConnectionService(
         => (await OfferingAsync(appId, declared.Offer, token)).Select(item => new AppConnectionChoice(item.Id, Shown(item.Name), IsNamed(item, declared.App)))
             .OrderByDescending(choice => choice.Suggested).ToArray();
 
-    /// <summary>The apps with this offer that the person can open.</summary>
     private async Task<List<WebApp>> OfferingAsync(Guid exceptAppId, string offerName, CancellationToken token)
     {
         var found = new List<WebApp>();

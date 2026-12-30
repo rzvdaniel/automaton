@@ -39,13 +39,11 @@ export interface PickedConnection { name: string; option: ConnectionOption; appr
 
 const ready = computed(() => needs.every((need) => need.state !== 'loading'))
 
-/** The choices as the person sees them now; taken when they press Install, before anything is created. */
 const picked = (): PickedConnection[] => needs.flatMap((need) => {
   const option = chosenOf(need)
   return option ? [{ name: need.name, option, approve: need.approve && option.canApprove }] : []
 })
 
-/** Asks for each picked app and approves the ticked ones; returns the names of the apps for which that did not work. */
 async function connect(appId: string, picks: PickedConnection[]): Promise<string[]> {
   const open: string[] = []
   for (const { name, option, approve } of picks) {

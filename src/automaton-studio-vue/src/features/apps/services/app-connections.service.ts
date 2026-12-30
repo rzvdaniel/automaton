@@ -44,7 +44,6 @@ export interface AppConnections {
   usedBy: AppConnection[]
 }
 
-/** An app that could be used, as shown before the asking app is installed. */
 export interface ConnectionOption {
   id: string
   name: string
