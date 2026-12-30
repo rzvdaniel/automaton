@@ -36,7 +36,11 @@ internal sealed partial class HostBackupService
     {
         Directory.CreateDirectory(WorkFolder);
         var temporary = WorkFile(work.AppId) + ".tmp";
-        File.WriteAllText(temporary, JsonSerializer.Serialize(work));
+        using (var stream = File.Create(temporary))
+        {
+            JsonSerializer.Serialize(stream, work);
+            stream.Flush(flushToDisk: true);
+        }
         File.Move(temporary, WorkFile(work.AppId), overwrite: true);
     }
 
@@ -55,8 +59,9 @@ internal sealed partial class HostBackupService
         catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException) { return null; }
         catch (JsonException exception)
         {
+            // What it said is lost, so the data counts as incomplete.
             logger?.LogWarning(exception, "The backup note of app {AppId} cannot be read.", appId);
-            return null;
+            return new(appId, Stopped: true, [], CutOff: true);
         }
     }
 
@@ -69,7 +74,34 @@ internal sealed partial class HostBackupService
     };
 
     private static string CutOffMessage(OpenWork work)
-        => $"The restore of this app was cut off, so its data may be incomplete. Restore it again. The data from before is in the safety backup {work.Safety}.";
+        => $"The restore of this app was cut off, so its data may be incomplete. Restore it again." + (work.Safety is null ? "" : $" The data from before is in the safety backup {work.Safety}.");
+
+    /// <summary>Its owner started the app after a cut-off restore, so its data counts as good.</summary>
+    internal void AppServes(Guid appId)
+    {
+        if (Recall(appId) is { CutOff: true, Writer: null }) Forget(appId);
+    }
+
+    private List<OpenWork> OpenNotes()
+        => !Directory.Exists(WorkFolder) ? [] : [.. Directory.GetFiles(WorkFolder, "*.json")
+            .Select(file => Guid.TryParse(Path.GetFileNameWithoutExtension(file), out var id) ? Recall(id) : null).OfType<OpenWork>()];
+
+    /// <summary>Tries again what recovery could not finish. Does nothing while a backup or restore runs: its notes are in use.</summary>
+    internal async Task RetryOpenAsync(CancellationToken token)
+    {
+        if (!OpenNotes().Any(IsOpen) || !await alone.WaitAsync(0, token)) return;
+        try
+        {
+            foreach (var work in OpenNotes().Where(IsOpen))
+            {
+                try { await SettleAsync(work.AppId, token); }
+                catch (InvalidOperationException exception) { logger?.LogWarning("App {AppId}: {Reason}", work.AppId, exception.Message); }
+            }
+        }
+        finally { alone.Release(); }
+    }
+
+    private static bool IsOpen(OpenWork work) => work.Writer is not null || !work.CutOff;
 
     /// <summary>
     /// Runs before the Runner starts its apps. The returned task ends when the restores that outlived the last Runner have ended;
@@ -84,11 +116,10 @@ internal sealed partial class HostBackupService
         {
             await EndLeftoversAsync(token);
             Directory.CreateDirectory(WorkFolder);
-            foreach (var file in Directory.GetFiles(WorkFolder, "*.json"))
+            foreach (var work in OpenNotes())
             {
-                if (!Guid.TryParse(Path.GetFileNameWithoutExtension(file), out var appId) || Recall(appId) is not { } work) continue;
                 if (work.Writer is not null) writing.Add(work);
-                else if (work.CutOff) logger?.LogWarning("App {AppId} stays stopped. {Reason}", appId, CutOffMessage(work));
+                else if (work.CutOff) logger?.LogWarning("App {AppId} stays stopped. {Reason}", work.AppId, CutOffMessage(work));
                 else await ResumeAsync(work, token);
             }
         }
@@ -125,9 +156,7 @@ internal sealed partial class HostBackupService
         var none = new Dictionary<string, string>();
         var left = await run(["ps", "--format", "{{.Names}}", "--filter", $"name=^{NamePrefix}{Instance}-"], none, token);
         if (left.ExitCode != 0) return false;
-        var writers = Directory.Exists(WorkFolder)
-            ? Directory.GetFiles(WorkFolder, "*.json").Select(file => Guid.TryParse(Path.GetFileNameWithoutExtension(file), out var id) ? Recall(id)?.Writer : null).ToHashSet()
-            : [];
+        var writers = OpenNotes().Select(work => work.Writer).ToHashSet();
         var ended = true;
         foreach (var name in left.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(name => !writers.Contains(name)))
             ended &= (await run(["stop", name], none, token)).ExitCode == 0;
@@ -141,7 +170,7 @@ internal sealed partial class HostBackupService
     private async Task ClearLocksAsync(string localRepository, string password, CancellationToken token)
     {
         var locks = Path.Combine(localRepository, "locks");
-        if (!Directory.Exists(locks) || !Directory.EnumerateFiles(locks).Any() || !await EndLeftoversAsync(token)) return;
+        if (!Directory.Exists(locks) || !Directory.EnumerateFiles(locks).Any() || OpenNotes().Any(work => work.Writer is not null) || !await EndLeftoversAsync(token)) return;
         var environment = new Dictionary<string, string> { ["RESTIC_PASSWORD"] = password };
         var unlock = await run(ResticArguments(localRepository, new(Guid.Empty, null, []), localRepository, environment,
             ["unlock", "--remove-all"], withSources: false, local: true), environment, token);
@@ -164,7 +193,9 @@ internal sealed partial class HostBackupService
     }
 
     private static bool NothingToResume(string error)
-        => error.Contains("is not paused", StringComparison.OrdinalIgnoreCase) || error.Contains("No such container", StringComparison.OrdinalIgnoreCase);
+        => error.Contains("is not paused", StringComparison.OrdinalIgnoreCase) || IsMissing(error);
+
+    private static bool IsMissing(string error) => error.Contains("No such container", StringComparison.OrdinalIgnoreCase);
 
     private async Task FinishRestoresAsync(List<OpenWork> restores, CancellationToken token)
     {
@@ -180,14 +211,16 @@ internal sealed partial class HostBackupService
     {
         var none = new Dictionary<string, string>();
         var status = await run(["container", "inspect", "--format", "{{.State.Status}}", work.Writer!], none, token);
-        var neverStarted = status.ExitCode == 0 ? status.Output.Trim() == "created" : status.Error.Contains("No such container", StringComparison.OrdinalIgnoreCase);
+        var neverStarted = status.ExitCode == 0 && status.Output.Trim() == "created";
+        // Someone removed it before its result was read, so the data counts as incomplete.
+        var missing = status.ExitCode != 0 && IsMissing(status.Error);
         var ended = status.ExitCode == 0 && !neverStarted ? await run(["wait", work.Writer!], none, token) : status;
-        if (ended.ExitCode != 0 && !neverStarted)
+        if (ended.ExitCode != 0 && !missing)
         {
             logger?.LogWarning("The restore of app {AppId} could not be followed: {Reason}", work.AppId, Tail(ended.Error));
             return;
         }
-        var cutOff = neverStarted ? work.CutOff : ended.Output.Trim() != "0";
+        var cutOff = neverStarted ? work.CutOff : missing || ended.Output.Trim() != "0";
         var writer = work.Writer!;
         work = work with { Writer = null, CutOff = cutOff };
         Remember(work);

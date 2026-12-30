@@ -6,6 +6,7 @@ namespace Automaton.Runner.Console.Services;
 internal sealed partial class HostBackupService
 {
     private const int SafetyKeep = 3;
+    private const int LastResticError = 12;
 
     public Task<HostRestoreResult> RestoreAsync(HostRestoreRequest request, CancellationToken token) => AloneAsync(() => RestoreAppAsync(request, token), token);
 
@@ -78,9 +79,10 @@ internal sealed partial class HostBackupService
             await StopForRestoreAsync(running, stopped, environment, token);
             // A second safety backup would hold the incomplete data, and could push out the good one.
             if (before is null) work = work with { Safety = await SafetyBackupAsync(app, localRepository, environment, token) };
-            var error = await ReplaceDataAsync(app, work, localRepository, environment);
-            if (error is null) work = work with { CutOff = false };
-            else throw new InvalidOperationException("The restore failed; the safety backup of the current data is kept: " + error);
+            var (ended, error) = await ReplaceDataAsync(app, work, localRepository, environment);
+            work = work with { CutOff = ended == RestoreEnd.CutOff || work.CutOff && ended == RestoreEnd.Failed };
+            if (ended == RestoreEnd.CutOff) throw new InvalidOperationException(CutOffMessage(work));
+            if (ended == RestoreEnd.Failed) throw new InvalidOperationException("The restore failed; the safety backup of the current data is kept: " + error);
         }
         catch (Exception exception) when (exception is InvalidOperationException or OperationCanceledException) { failure = exception; }
         if (!work.CutOff) await StartAfterRestoreAsync(app.AppId, stopped, environment, failure);
@@ -107,9 +109,9 @@ internal sealed partial class HostBackupService
 
     /// <summary>
     /// Once it overwrites the app's data it must finish: a cancel here would start the app on half-restored data. Its container
-    /// is kept until the result is known, so a new Runner can still read how it ended. Returns the error, or null.
+    /// is kept until the result is known, so a new Runner can still read how it ended.
     /// </summary>
-    private async Task<string?> ReplaceDataAsync(AppSources app, OpenWork work, string localRepository, IReadOnlyDictionary<string, string> environment)
+    private async Task<(RestoreEnd Ended, string Error)> ReplaceDataAsync(AppSources app, OpenWork work, string localRepository, IReadOnlyDictionary<string, string> environment)
     {
         var includes = Paths(app).SelectMany(path => new[] { "--include", path });
         var replace = ResticArguments(localRepository, app, localRepository, environment,
@@ -118,9 +120,26 @@ internal sealed partial class HostBackupService
         var writer = replace[replace.IndexOf("--name") + 1];
         Remember(work with { Writer = writer });
         var restore = await run(replace, environment, CancellationToken.None);
-        Remember(work with { CutOff = work.CutOff && restore.ExitCode != 0 });
+        var ended = restore.ExitCode == 0 ? RestoreEnd.Done : await HowItFailedAsync(writer, restore.ExitCode);
+        // Without an answer from Docker the note keeps the container's name: the result is read once Docker is back.
+        if (ended is null) return (RestoreEnd.CutOff, "");
+        Remember(work with { CutOff = ended == RestoreEnd.CutOff || work.CutOff && ended == RestoreEnd.Failed });
         await run(["rm", writer], environment, CancellationToken.None);
-        return restore.ExitCode == 0 ? null : Tail(restore.Error);
+        return (ended.Value, Tail(restore.Error));
+    }
+
+    private enum RestoreEnd { Done, Failed, CutOff }
+
+    /// <summary>restic's own error codes are small. Anything else means it was stopped from outside, such as a machine that shuts down.</summary>
+    private async Task<RestoreEnd?> HowItFailedAsync(string writer, int exitCode)
+    {
+        var state = await run(["container", "inspect", "--format", "{{.State.Status}} {{.State.ExitCode}}", writer], new Dictionary<string, string>(), CancellationToken.None);
+        if (state.ExitCode != 0) return IsMissing(state.Error) ? RestoreEnd.Failed : null;
+        var parts = state.Output.Trim().Split(' ');
+        if (parts[0] == "created") return RestoreEnd.Failed;
+        if (parts[0] is "running" or "paused") return null;
+        if (parts.Length == 2 && int.TryParse(parts[1], out var code)) exitCode = code;
+        return exitCode is > 0 and <= LastResticError ? RestoreEnd.Failed : exitCode == 0 ? RestoreEnd.Done : RestoreEnd.CutOff;
     }
 
     private async Task StartAfterRestoreAsync(Guid appId, IReadOnlyList<string> stopped, IReadOnlyDictionary<string, string> environment, Exception? failure)

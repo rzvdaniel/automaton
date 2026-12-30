@@ -1,5 +1,8 @@
 using Automaton.Core.Models;
 using Automaton.Runner.Console.Services;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
 
 namespace Automaton.Runner.Console.Tests;
@@ -158,17 +161,114 @@ public sealed class HostBackupInterruptedTests
         Assert.That(next.StartHold(App), Is.Null);
     }
 
+    /// <summary>A machine that shuts down stops the restore first, and the Runner may still see that.</summary>
+    [TestCase(130, null)]
+    [TestCase(143, "start")]
+    [TestCase(1, "container")]
+    public async Task ARestoreStoppedByAShutdownNeverStartsTheAppOnIncompleteData(int exit, string? refused)
+    {
+        docker.RestoreExit = exit;
+        docker.AfterRestore = refused;
+        Assert.ThrowsAsync<InvalidOperationException>(() => Service().RestoreAsync(Restore, default));
+        Assert.That(docker.App, Is.EqualTo("exited"));
+
+        docker.Refuses = null;
+        docker.WriterExit.TrySetResult("137");
+        var next = Service();
+        await await next.RecoverAsync(default, default);
+        Assert.That(docker.App, Is.EqualTo("exited"));
+        Assert.That(next.StartHold(App), Does.Contain("safe9999"));
+    }
+
+    [Test]
+    public async Task AnUnreadableNoteKeepsTheAppStopped()
+    {
+        KilledDuring("restore", service => service.RestoreAsync(Restore, default));
+        File.WriteAllText(OpenNotes.Single(), "");
+        var next = Service();
+        await await next.RecoverAsync(default, default);
+        Assert.That(docker.App, Is.EqualTo("exited"));
+        Assert.That(next.StartHold(App), Does.Contain("Restore it again"));
+    }
+
+    [Test]
+    public async Task ALockIsNeverRemovedWhileARestoreMayStillRunAndTheRestoreIsFollowedAgainLater()
+    {
+        KilledDuring("restore", service => service.RestoreAsync(Restore, default));
+        var locks = Directory.CreateDirectory(Path.Combine(root, "backups", "restic", "locks"));
+        File.WriteAllText(Path.Combine(locks.FullName, "live"), "x");
+        docker.Refuses = "wait";
+        var next = Service();
+        await await next.RecoverAsync(default, default);
+        await next.RunAsync(Backup, default);
+        Assert.That(docker.Calls, Does.Not.Contain("run unlock"));
+
+        docker.Refuses = null;
+        docker.WriterExit.SetResult("0");
+        await next.RetryOpenAsync(default);
+        Assert.That(docker.App, Is.EqualTo("running"));
+        Assert.That(OpenNotes, Is.Empty);
+    }
+
+    [Test]
+    public async Task AnAppItsOwnerPausedStaysPaused()
+    {
+        docker.App = "paused";
+        KilledDuring("pause", service => service.RunAsync(Backup, default));
+        var next = Service();
+        await await next.RecoverAsync(default, default);
+        await next.RetryOpenAsync(default);
+        Assert.That(docker.App, Is.EqualTo("paused"));
+    }
+
+    [Test]
+    public async Task AnAppItsOwnerDeployedAfterACutOffRestoreIsNoLongerHeld()
+    {
+        var next = await AfterACutOffRestore();
+        next.AppServes(App);
+        Assert.That(next.StartHold(App), Is.Null);
+    }
+
+    [Test]
+    public async Task TheHostedServiceConnectsTheHoldAndKeepsTryingToResume()
+    {
+        KilledDuring("backup", service => service.RunAsync(Backup, default));
+        docker.Refuses = "unpause";
+        var backups = Service();
+        var workspace = new RunnerWorkspaceService();
+        var runtime = new RunnerRuntimeContainerManager(workspace, new RunnerRuntimeRegistry(), null!, NullLogger<RunnerRuntimeContainerManager>.Instance);
+        using var hosted = new InterruptedBackupHostedService(backups, runtime, NullLogger<InterruptedBackupHostedService>.Instance) { RetryInterval = TimeSpan.FromMilliseconds(20) };
+        await hosted.StartAsync(default);
+        Assert.That(runtime.StartHold, Is.EqualTo((Func<Guid, string?>)backups.StartHold));
+        Assert.That(runtime.AppServes, Is.EqualTo((Action<Guid>)backups.AppServes));
+        Assert.That(docker.App, Is.EqualTo("paused"));
+
+        docker.Refuses = null;
+        Assert.That(() => docker.App, Is.EqualTo("running").After(5000, 20));
+        await hosted.StopAsync(default);
+    }
+
+    [Test]
+    public void RecoveryStartsBeforeTheApps()
+    {
+        var services = new ServiceCollection();
+        RunnerRuntimeServicesRegistration.Add(services);
+        var hosted = services.Where(item => item.ServiceType == typeof(IHostedService)).Select(item => item.ImplementationType).ToList();
+        Assert.That(hosted, Does.Contain(typeof(InterruptedBackupHostedService)));
+        Assert.That(hosted.IndexOf(typeof(InterruptedBackupHostedService)), Is.LessThan(hosted.IndexOf(typeof(RunnerRuntimeContainerHostedService))));
+    }
+
     [TestCase(true)]
     [TestCase(false)]
-    public async Task ARestoreContainerThatNeverRanLeftTheDataAsItWas(bool created)
+    public async Task ARestoreContainerThatNeverRanLeftTheDataAsItWasButAMissingOneMayNotHave(bool created)
     {
         KilledDuring("restore", service => service.RestoreAsync(Restore, default));
         docker.Writer = created ? "created" : null;
 
         await await Service().RecoverAsync(default, default);
 
-        Assert.That(docker.App, Is.EqualTo("running"));
-        Assert.That(OpenNotes, Is.Empty);
+        Assert.That(docker.App, Is.EqualTo(created ? "running" : "exited"));
+        Assert.That(OpenNotes, Has.Length.EqualTo(created ? 0 : 1));
     }
 
     private static HostBackupRequest Backup => new(Guid.NewGuid(), "pw", null, 7);
@@ -205,35 +305,61 @@ public sealed class HostBackupInterruptedTests
         public string? HangAt;
         public string? Refuses;
         public int RestoreExit;
+        public string? AfterRestore;
         public TaskCompletionSource<string> WriterExit = new();
         public List<string> Calls { get; } = [];
         public List<string> Left { get; } = [];
 
         public async Task<(int, string, string)> RunAsync(IReadOnlyList<string> args, IReadOnlyDictionary<string, string> env, CancellationToken token)
         {
-            var step = args[0] == "run" ? new[] { "snapshots", "restore", "backup", "unlock" }.FirstOrDefault(args.Contains) ?? "other" : "";
+            var step = args[0] == "run" ? new[] { "snapshots", "restore", "backup", "unlock" }.FirstOrDefault(args.Contains) ?? "other" : args[0] == "pause" ? "pause" : "";
             Calls.Add(args[0] switch { "run" => "run " + step, "ps" or "volume" => args[0], _ => $"{args[0]} {args[^1]}" });
             if (step == "restore") Writer = "running";
-            if (step != "" && step == HangAt) Left.Add(args[args.ToList().IndexOf("--name") + 1]);
+            if (args[0] == "run" && step == HangAt) Left.Add(args[args.ToList().IndexOf("--name") + 1]);
             if (step != "" && step == HangAt) await new TaskCompletionSource().Task;
+            if (step == "restore")
+            {
+                Writer = "exited";
+                if (AfterRestore is { } refuse) Refuses = refuse;
+            }
             if (args[0] == Refuses) return (1, "", "Cannot connect to the Docker daemon");
             return args[0] switch
             {
-                "ps" when args.Any(a => a.StartsWith("name=", StringComparison.Ordinal)) => Leftovers(args),
-                "ps" => (0, App == "exited" && !args.Contains("-aq") ? "" : "c1\n", ""),
-                "pause" => Move("running", "paused", "is not running"),
-                "unpause" => Move("paused", "running", "Container c1 is not paused"),
-                "stop" when args[1] == "c1" => Move(App, "exited", ""),
-                "stop" => Ended(args[1]),
-                "start" => Move(App, "running", ""),
-                "container" => Writer is null ? (1, "", "Error response from daemon: No such container: x") : (0, Writer + "\n", ""),
+                "run" => (step == "restore" ? RestoreExit : 0, Output(step), "boom"),
+                "ps" => List(args),
                 "wait" => (0, await WriterExit.Task + "\n", ""),
-                "run" when step == "snapshots" => (0, "[{\"short_id\":\"abc12345\"}]", ""),
-                "run" when step == "backup" => (0, "{\"message_type\":\"summary\",\"snapshot_id\":\"safe9999\",\"data_added\":1}\n", ""),
-                "run" when step == "restore" => (RestoreExit, "", "boom"),
-                _ => (0, "", "")
+                "container" => Inspect(args),
+                _ => Act(args)
             };
         }
+
+        private static string Output(string step) => step switch
+        {
+            "snapshots" => "[{\"short_id\":\"abc12345\"}]",
+            "backup" => "{\"message_type\":\"summary\",\"snapshot_id\":\"safe9999\",\"data_added\":1}\n",
+            _ => ""
+        };
+
+        private (int, string, string) List(IReadOnlyList<string> args)
+        {
+            if (args.Any(a => a.StartsWith("name=", StringComparison.Ordinal))) return Leftovers(args);
+            var hidden = args.Contains("status=running") ? App != "running" : App == "exited" && !args.Contains("-aq");
+            return (0, hidden ? "" : "c1\n", "");
+        }
+
+        private (int, string, string) Inspect(IReadOnlyList<string> args)
+            => Writer is null ? (1, "", "Error response from daemon: No such container: x")
+                : (0, args[3].Contains("ExitCode") ? $"{Writer} {RestoreExit}\n" : Writer + "\n", "");
+
+        private (int, string, string) Act(IReadOnlyList<string> args) => args[0] switch
+        {
+            "pause" => Move("running", "paused", "is not running"),
+            "unpause" => Move("paused", "running", "Container c1 is not paused"),
+            "stop" when args[1] == "c1" => Move(App, "exited", ""),
+            "stop" => Ended(args[1]),
+            "start" => Move(App, "running", ""),
+            _ => (0, "", "")
+        };
 
         private (int, string, string) Leftovers(IReadOnlyList<string> args)
         {

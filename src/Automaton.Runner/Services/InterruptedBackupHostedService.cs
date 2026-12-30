@@ -9,16 +9,38 @@ internal sealed class InterruptedBackupHostedService(HostBackupService backups, 
 {
     private readonly CancellationTokenSource stopping = new();
     private Task restores = Task.CompletedTask;
+    private Task retries = Task.CompletedTask;
+
+    internal TimeSpan RetryInterval { get; init; } = TimeSpan.FromMinutes(1);
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         runtime.StartHold = backups.StartHold;
+        runtime.AppServes = backups.AppServes;
         try { restores = await backups.RecoverAsync(cancellationToken, stopping.Token); }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             logger.LogWarning(exception, "Could not look for apps left paused by an interrupted backup.");
         }
         backups.HoldEnded += RetryNow;
+        retries = RetryUntilStoppedAsync();
+    }
+
+    private async Task RetryUntilStoppedAsync()
+    {
+        using var timer = new PeriodicTimer(RetryInterval);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(stopping.Token))
+            {
+                try { await backups.RetryOpenAsync(stopping.Token); }
+                catch (Exception exception) when (exception is not OperationCanceledException)
+                {
+                    logger.LogWarning(exception, "Could not resume an app after an interrupted backup.");
+                }
+            }
+        }
+        catch (OperationCanceledException) { }
     }
 
     private async void RetryNow()
@@ -31,7 +53,7 @@ internal sealed class InterruptedBackupHostedService(HostBackupService backups, 
     {
         backups.HoldEnded -= RetryNow;
         await stopping.CancelAsync();
-        await restores;
+        await Task.WhenAll(restores, retries);
     }
 
     public void Dispose() => stopping.Dispose();

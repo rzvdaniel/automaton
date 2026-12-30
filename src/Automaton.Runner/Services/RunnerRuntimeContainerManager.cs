@@ -263,6 +263,9 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
     /// <summary>Why an app must stay stopped for now (its data is being restored, or is incomplete), or null.</summary>
     internal Func<Guid, string?> StartHold { get; set; } = _ => null;
 
+    /// <summary>Called when an app runs, whoever started it.</summary>
+    internal Action<Guid> AppServes { get; set; } = _ => { };
+
     private void ThrowWhenHeld(Guid appId, Guid targetId)
     {
         if (StartHold(appId) is not { } reason) return;
@@ -1315,6 +1318,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         if (port is not > 0) return;
         lock (gate) active[new DeploymentRuntimeKey(appId, targetId)] = new ActiveContainer(appId, targetId, id, name ?? id, port.Value, composeCandidateId);
         registry.Register(appId, targetId, port.Value, host);
+        AppServes(appId);
     }
 
     private static string? NetworkHost(string? hostAddress)

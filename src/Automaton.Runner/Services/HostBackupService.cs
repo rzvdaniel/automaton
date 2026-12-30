@@ -86,7 +86,8 @@ internal sealed partial class HostBackupService(RunnerWorkspaceService workspace
         await SettleAsync(app.AppId, token);
         var containers = await ListContainersAsync(app.AppId, token);
         if (containers.Count == 0 && Recall(app.AppId) is { } cutOff) throw new InvalidOperationException("Not backed up. " + CutOffMessage(cutOff));
-        Remember(new(app.AppId, Stopped: false, containers));
+        // Only what runs now: a container its owner paused by hand must stay paused if the Runner ends here.
+        Remember(new(app.AppId, Stopped: false, await ListContainersAsync(app.AppId, token, state: "running")));
         var paused = new List<string>();
         Exception? failure = null;
         long added = 0;
@@ -239,9 +240,9 @@ internal sealed partial class HostBackupService(RunnerWorkspaceService workspace
         return folders.Keys.Union(volumes.Keys).Select(id => new AppSources(id, folders.GetValueOrDefault(id), volumes.GetValueOrDefault(id) ?? [])).ToList();
     }
 
-    private async Task<IReadOnlyList<string>> ListContainersAsync(Guid appId, CancellationToken token, bool all = false)
+    private async Task<IReadOnlyList<string>> ListContainersAsync(Guid appId, CancellationToken token, bool all = false, string? state = null)
     {
-        var listed = await run(["ps", all ? "-aq" : "-q", "--filter", $"label={AppLabel}={appId:D}"], new Dictionary<string, string>(), token);
+        var listed = await run(["ps", all ? "-aq" : "-q", "--filter", $"label={AppLabel}={appId:D}", .. state is null ? Array.Empty<string>() : ["--filter", "status=" + state]], new Dictionary<string, string>(), token);
         if (listed.ExitCode != 0) throw new InvalidOperationException("Could not list the app's containers to pause: " + Tail(listed.Error));
         return listed.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     }
