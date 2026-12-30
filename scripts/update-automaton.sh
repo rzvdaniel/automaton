@@ -734,7 +734,7 @@ traefik_version=$("${new_compose[@]}" exec -T traefik traefik version < /dev/nul
 if ! connections_output=$(python3 "$bundle/configure.py" --config-dir "$config_dir" --ensure-connections-route "$traefik_version"); then
     echo 'Warning: requests between apps could not be kept out of the access log. The rest of the update is complete.' >&2
 elif [[ "$connections_output" == *'RESULT=skipped'* ]]; then
-    echo "Warning: requests between apps appear in the access log, because Traefik ${traefik_version:-of an unknown version} is older than 3.3." >&2
+    echo "Warning: requests between apps appear in the access log, because Traefik ${traefik_version:-of an unknown version} is older than 3.4.1." >&2
 fi
 # store.<domain> now goes through the API (#1931): point its route there, then remove the retired store container.
 echo 'Pointing store.'"$domain"' at Front Keeper or its install hint.'

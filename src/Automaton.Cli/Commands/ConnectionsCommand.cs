@@ -54,7 +54,7 @@ internal static class ConnectionsCommand
             using var client = CatalogInstallCommand.Connect(config);
             await client.ChooseConnectionAppAsync(await ResolveAppAsync(client, reference), connection, otherId);
             if (asJson) CliJson.Write(new { success = true });
-            else Console.WriteLine($"Chosen. {connection} now waits for approval. The app restarts and receives {connection}_URL and {connection}_TOKEN.");
+            else Console.WriteLine($"Chosen. If this app was not chosen before, {connection} now waits for approval, and the app restarts and receives {connection}_URL and {connection}_TOKEN.");
         }), app, name, other, json);
         return command;
     }

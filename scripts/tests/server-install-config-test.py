@@ -302,8 +302,8 @@ class InstallationConfigurationTests(unittest.TestCase):
         router = json.loads(path.read_text())['http']['routers']['app-connections']
         self.assertEqual(router['rule'], 'Host(`api.example.com`) && PathPrefix(`/app-connections/`)')
         self.assertIs(router['observability']['accessLogs'], False)
-        self.assertEqual(module.ensure_connections_route(self.root, '3.3.0'), 'unchanged')
-        for unsafe in ('3.2.5', '2.11.0', 'v3.1.7', '', 'unknown'):
+        self.assertEqual(module.ensure_connections_route(self.root, '3.4.1'), 'unchanged')
+        for unsafe in ('3.4.0', '3.3.7', '3.2.5', '2.11.0', 'v3.1.7', '', 'unknown'):
             self.assertEqual(module.ensure_connections_route(self.root, unsafe), 'skipped')
             self.assertFalse(path.exists(), unsafe)
         settings = self.root / 'appsettings.Production.json'

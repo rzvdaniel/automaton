@@ -80,7 +80,11 @@ public sealed class AppConnectionService(
         if (AppConnectionEvaluator.OfferOf(provider, declared.Offer) is null) throw new InvalidOperationException($"{provider.Name} does not offer '{declared.Offer}'.");
 
         var row = await db.AppConnections.SingleOrDefaultAsync(row => row.AppId == appId && row.Name == name, token);
-        if (row?.ProviderAppId == providerAppId) return;
+        if (row?.ProviderAppId == providerAppId)
+        {
+            if (row.TokenHash is null) await RenewTokenAsync(appId, name, token);
+            return;
+        }
         if (row is not null) db.AppConnections.Remove(row);
         var chosen = new AppConnection
         {

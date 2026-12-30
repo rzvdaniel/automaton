@@ -276,10 +276,10 @@ def ensure_store(root):
 
 def ensure_connections_route(root, traefik_version=None):
     """Keep requests between apps out of the access log. Traefik before 3.3 refuses every dynamic file when one has
-    `observability`, so without a known newer version the file is removed. None: a new installation, with the release's own Traefik."""
+    `observability`, and before 3.4.1 `/app-connections/%2e%2e/` could hide other requests, so without a known newer version the file is removed. None: a new installation, with the release's own Traefik."""
     path = root / 'dynamic' / 'app-connections.yml'
-    found = re.match(r'v?(\d+)\.(\d+)', traefik_version or '')
-    if traefik_version is not None and (not found or (int(found[1]), int(found[2])) < (3, 3)):
+    found = re.match(r'v?(\d+)\.(\d+)\.(\d+)', traefik_version or '')
+    if traefik_version is not None and (not found or tuple(map(int, found.groups())) < (3, 4, 1)):
         path.unlink(missing_ok=True)
         return 'skipped'
     state = json.loads((root / 'installation.json').read_text())

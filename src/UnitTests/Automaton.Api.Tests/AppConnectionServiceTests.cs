@@ -227,6 +227,22 @@ public sealed class AppConnectionServiceTests
         Assert.That(_restarts.Apps, Has.Count.EqualTo(2));
     }
 
+    [Test]
+    public async Task ChoosingTheSameAppAgainOnlyGivesAMissingToken()
+    {
+        await As(_asker).ChooseAsync(_stats, "LOGS", _logs, default);
+        var row = await _db.AppConnections.SingleAsync();
+        var (id, hash) = (row.Id, row.TokenHash);
+        await As(_asker).ChooseAsync(_stats, "LOGS", _logs, default);
+        Assert.That((await _db.AppConnections.SingleAsync()).TokenHash, Is.EqualTo(hash));
+
+        (row.TokenHash, row.ProtectedToken) = (null, null);
+        await _db.SaveChangesAsync();
+        await As(_asker).ChooseAsync(_stats, "LOGS", _logs, default);
+        row = await _db.AppConnections.SingleAsync();
+        Assert.That((row.Id, row.TokenHash is null), Is.EqualTo((id, false)));
+    }
+
     private Task<AppConnectionGrant?> FindAsync(Guid id, string token) => new AppConnectionEvaluator(_db).FindAsync(id, AppConnectionToken.Hash(token), default);
 
     [Test]

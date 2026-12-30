@@ -527,6 +527,7 @@ internal static class ApiLoggerConfiguration
             .Destructure.UsingAttributes()
             .Destructure.JsonNetTypes()
             .Enrich.With<EventTypeEnricher>()
+            .Enrich.With<AppConnectionPathRemover>()
             .Enrich.With(services.GetRequiredService<RequestUserIdEnricher>())
             .MinimumLevel.Override("Microsoft.AspNetCore", LogEventLevel.Warning)
             .MinimumLevel.Override("Microsoft.EntityFrameworkCore", LogEventLevel.Warning)

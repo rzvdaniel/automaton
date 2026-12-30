@@ -66,9 +66,9 @@ public sealed class AppConnectionGateway(
             return;
         }
         var evaluator = new AppConnectionEvaluator(db);
-        var grant = await evaluator.FindAsync(asked.ConnectionId, tokenHash, context.RequestAborted);
+        var grant = await limits.CheckAsync(address,
+            () => evaluator.FindAsync(asked.ConnectionId, tokenHash, context.RequestAborted), context.RequestAborted);
         if (grant is null) limits.RecordWrong(address, tokenHash);
-        else limits.RecordAccepted(tokenHash);
         if (grant is not { Allowed.Count: > 0, Provider: { } provider })
         {
             await RefuseAsync(context, StatusCodes.Status403Forbidden, NotApproved);

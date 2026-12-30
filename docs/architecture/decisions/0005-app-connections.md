@@ -59,8 +59,8 @@ It then finds `LOGS_URL` and `LOGS_TOKEN` in its environment.
 - Only `GET`, `HEAD`, `POST`, `PUT`, `PATCH` and `DELETE`. No WebSockets in the first version.
 - Only a fixed list of request headers is sent on. All `X-Automaton-*`, `X-Forwarded-*`, `Forwarded`, `Cookie`, `Authorization` and method or address override headers are dropped. The host is the offering app's own address.
 - The token is accepted in a header only, and there is no CORS, so a browser cannot open an answer as a page on the API's address. Answers lose `Set-Cookie`, `X-Automaton-*`, `Clear-Site-Data`, `Service-Worker-Allowed`, HSTS and CORS headers, and get `nosniff`, `no-store` and a sandbox policy. A redirect is refused unless it stays inside the connection.
-- Not approved, removed, or the wrong token: always the same 403. A path that is not allowed: 403 that says so. The other app is paused or away: 503.
-- The token is checked before the general request limit, and an Automaton API key is never read from this address. Limits: 20 requests at once per calling app, a limit for the whole server, a time limit and the app's normal size limit per request, and a separate count for wrong tokens.
+- Not approved, removed, or the wrong token: always the same 403. A path that is not allowed: 403 that says so. The other app is paused or its machine is away: 503. It runs but does not answer: 502.
+- The token is checked before the general request limit, and an Automaton API key is never read from this address. Limits: 20 requests at once per calling app, a limit for the whole server, a time limit and the app's normal size limit per request, and a separate count for wrong tokens. Many wrong tokens from one address never refuse a right one, because apps on one machine share an address. Known limit: ten apps with 20 slow requests each fill the limit of the server (200) for up to 2 minutes.
 - An app cannot connect to itself.
 
 **Approving**
@@ -86,7 +86,7 @@ It then finds `LOGS_URL` and `LOGS_TOKEN` in its environment.
 **Records**
 
 - Requests, approvals, rejections and removals go to the audit log. Uses are counted per connection (last used).
-- The path and the query of these requests stay out of every log, the proxy's included. The proxy needs a route with `observability` for it. Traefik before 3.3 refuses all its route files when one has that option, so the installer and the updater write it, and the updater only after asking the running Traefik for its version.
+- The path and the query of these requests stay out of every log, the proxy's included. The proxy needs a route with `observability` for it. Traefik before 3.3 refuses all its route files when one has that option, and before 3.4.1 a path with encoded dots could use it to hide other requests from the log, so the installer and the updater write it, and the updater only after asking the running Traefik for its version.
 
 ## Steps
 

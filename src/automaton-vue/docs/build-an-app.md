@@ -183,8 +183,8 @@ curl "$LOGS_URL/select/logsql/query?query=error" -H "Authorization: Bearer $LOGS
 What to expect:
 
 - Paths may hold letters, digits and ``-._~!$&'()*+,=:@/``. A path with `%`, `;`, `\`, `//` or `..` is refused; put other text in the query or the body, which are not checked.
-- The other app sees the header `X-Automaton-App` with the ID of the asking app and can trust it. It never sees the token, a cookie or a person. Only common headers such as `Accept`, `Content-Type`, `Range` and `If-None-Match` are passed on.
-- 403: not approved, removed, a wrong token, or a path the offer does not allow (the message says so). 429: more than 20 requests at once, or many with a wrong token. 502: the other app redirects to somewhere outside the connection. 503: it is paused or away. 504: no complete answer within 2 minutes.
+- The other app sees the header `X-Automaton-App` with the ID of the asking app and can trust it once its Runner is updated to the same release. It never sees the token, a cookie or a person. Only common headers such as `Accept`, `Content-Type`, `Range` and `If-None-Match` are passed on.
+- 403: not approved, removed, a wrong token, or a path the offer does not allow (the message says so). 429: more than 20 requests at once, or many with a wrong token. 413 or a dropped connection: the body is larger than 30 MB. 502: the other app does not answer, or redirects to somewhere outside the connection. 503: it is paused or away. 504: no complete answer within 2 minutes.
 - There are no WebSockets, and a browser cannot use the address: call it from the app's server side.
 - Static sites and Compose apps receive no secrets, so they can offer something but not ask.
 

@@ -215,6 +215,7 @@ public sealed class AppConnectionEndToEndTests
         Assert.That(await AskAsync(null, $"?token={Token}&api_key={Token}"), Is.EqualTo(HttpStatusCode.Forbidden));
         for (var i = 0; i < 30; i++) await AskAsync("acn_old");
         Assert.That(await AskAsync("acn_old"), Is.EqualTo(HttpStatusCode.TooManyRequests));
+        for (var i = 0; i < 300; i++) await AskAsync($"acn_{i}");
         Assert.That(await AskAsync(Token), Is.EqualTo(HttpStatusCode.OK));
     }
 
