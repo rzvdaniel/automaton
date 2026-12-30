@@ -10,7 +10,7 @@ public sealed class AppConnectionPathRemover : ILogEventEnricher
     public void Enrich(LogEvent logEvent, ILogEventPropertyFactory propertyFactory)
     {
         if (logEvent.Properties.TryGetValue("RequestPath", out var value) && value is ScalarValue { Value: string path }
-            && path.StartsWith(AppConnectionGateway.PathPrefix.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+            && path.StartsWith('/') && AppConnectionGateway.Serves(path))
             logEvent.RemovePropertyIfPresent("RequestPath");
     }
 }

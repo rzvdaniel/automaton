@@ -47,6 +47,7 @@ public class DiagnosticLogRetentionTests
     [TestCase("/app-connections/id/secret-path", false)]
     [TestCase("/APP-connections/id/secret-path", false)]
     [TestCase("/api/apps/secret-path", true)]
+    [TestCase("/app-connectionsfoo/secret-path", true)]
     public void TheLogFileNamesThePathOfARequestExceptBetweenApps(string path, bool named)
     {
         var directory = Path.Combine(Path.GetTempPath(), $"automaton-log-paths-{Guid.NewGuid():N}");

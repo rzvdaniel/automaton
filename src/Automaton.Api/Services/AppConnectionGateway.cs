@@ -46,12 +46,6 @@ public sealed class AppConnectionGateway(
             await RefuseAsync(context, StatusCodes.Status404NotFound, "Not found.");
             return;
         }
-        using var place = limits.TryEnterServer();
-        if (place is null)
-        {
-            await RefuseBusyAsync(context, StatusCodes.Status503ServiceUnavailable, "The server handles too many requests between apps. Try again shortly.");
-            return;
-        }
         var asked = Read(context.Features.Get<IHttpRequestFeature>()?.RawTarget ?? string.Empty);
         if (asked is null || ReadToken(context.Request) is not { } token)
         {
@@ -72,6 +66,12 @@ public sealed class AppConnectionGateway(
         if (grant is not { Allowed.Count: > 0, Provider: { } provider })
         {
             await RefuseAsync(context, StatusCodes.Status403Forbidden, NotApproved);
+            return;
+        }
+        using var place = limits.TryEnterServer();
+        if (place is null)
+        {
+            await RefuseBusyAsync(context, StatusCodes.Status503ServiceUnavailable, "The server handles too many requests between apps. Try again shortly.");
             return;
         }
         await CarryAsync(context, asked, grant, provider, tokenHash, evaluator);

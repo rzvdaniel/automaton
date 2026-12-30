@@ -40,6 +40,7 @@ public sealed class AppConnectionEndToEndTests
     private HttpClient _client = null!;
     private TaskCompletionSource _appSawTheEnd = null!;
     private string? _previousPort;
+    private int _arrived;
 
     [SetUp]
     public async Task SetUp()
@@ -220,6 +221,45 @@ public sealed class AppConnectionEndToEndTests
     }
 
     [Test]
+    public async Task WaitingWrongTokensLeaveThePlacesToOthers()
+    {
+        var limits = _api.Services.GetRequiredService<AppConnectionLimits>();
+        for (var i = 0; i < 300; i++) limits.RecordWrong("127.0.0.1", $"wrong {i}");
+        var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var turns = Enumerable.Range(0, 8).Select(_ => limits.CheckAsync("127.0.0.1", () => release.Task, default)).ToList();
+        _arrived = 0;
+        var wrong = Enumerable.Range(0, 250).Select(async i =>
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, Path("/search/all"));
+            request.Headers.Authorization = new("Bearer", $"acn_flood{i}");
+            using var answer = await _client.SendAsync(request);
+            return answer.StatusCode;
+        }).ToList();
+        for (var i = 0; i < 400 && Volatile.Read(ref _arrived) < 250; i++) await Task.Delay(25);
+        await Task.Delay(200);
+
+        using var elsewhere = new HttpClient(new SocketsHttpHandler
+        {
+            ConnectCallback = async (context, token) =>
+            {
+                var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+                socket.Bind(new IPEndPoint(IPAddress.Parse("127.0.0.2"), 0));
+                await socket.ConnectAsync(context.DnsEndPoint.Host, context.DnsEndPoint.Port, token);
+                return new NetworkStream(socket, ownsSocket: true);
+            }
+        }) { BaseAddress = _client.BaseAddress };
+        elsewhere.DefaultRequestHeaders.Authorization = new("Bearer", Token);
+        try
+        {
+            using var answer = await elsewhere.GetAsync(Path("/search/all"));
+            Assert.That((Volatile.Read(ref _arrived), answer.StatusCode), Is.EqualTo((251, HttpStatusCode.OK)));
+        }
+        finally { release.SetResult(true); }
+        await Task.WhenAll(turns);
+        Assert.That(await Task.WhenAll(wrong), Is.All.EqualTo(HttpStatusCode.Forbidden));
+    }
+
+    [Test]
     public async Task APausedOrMissingAppIsAwayAndAPausedCallerIsRefused()
     {
         async Task<HttpStatusCode> WithAsync(Guid appId, Action<WebApp> change)
@@ -320,6 +360,11 @@ public sealed class AppConnectionEndToEndTests
         builder.Services.AddSingleton(new AppConnectionLimits(new MemoryCache(new MemoryCacheOptions())) { CheckAgainEvery = TimeSpan.FromMilliseconds(100) });
         builder.Services.Configure<PublishedAppsConfig>(options => (options.ApiBaseUrl, options.PublicBaseUrl) = ("http://127.0.0.1", "https://apps.test"));
         var api = builder.Build();
+        api.Use((context, next) =>
+        {
+            Interlocked.Increment(ref _arrived);
+            return next(context);
+        });
         api.UseWhen(context => AppConnectionGateway.Serves(context.Request.Path), branch => branch.Run(context =>
             context.RequestServices.GetRequiredService<AppConnectionGateway>().HandleAsync(context)));
         api.Map("/visit/{app:guid}", (HttpContext context, RuntimeTunnelRequestSender sender, Guid app)
