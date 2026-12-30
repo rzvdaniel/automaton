@@ -397,6 +397,8 @@ public sealed class AppConnectionServiceTests
         Assert.That(option.Rules, Is.EqualTo(new[] { "GET /search/*" }));
         Assert.That((await As(_keeper).OptionsAsync("other", "search", default)).Select(item => (item.Suggested, item.CanApprove)), Is.EqualTo(new[] { (false, true) }));
         Assert.That(await As(_asker).OptionsAsync("logs", "write", default), Is.Empty);
+        foreach (var (person, yours) in new[] { (_asker, false), (_keeper, true), (_admin, false) })
+            Assert.That((await As(person).OptionsAsync("logs", "search", default)).Single().Yours, Is.EqualTo(yours), "an administrator does not own every app");
 
         (await _db.WebApps.FindAsync(_logs))!.SensitiveOfferPaths = ["/search/*"];
         (await _db.WebApps.FindAsync(_logs))!.SharedWithServer = false;

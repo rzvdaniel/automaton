@@ -56,6 +56,8 @@ export interface ConnectionOption {
   rules: string[]
   needsAdministrator: boolean
   canApprove: boolean
+  /** The person manages it themselves; being an administrator is not enough. */
+  yours: boolean
 }
 
 const base = (appId: string, name: string) => `/api/apps/${appId}/connections/${encodeURIComponent(name)}`

@@ -25,7 +25,7 @@ public sealed record AppConnectionChoice(Guid Id, string Name, bool Suggested);
 
 /// <summary>An app that could be used, shown before the asking app is installed.</summary>
 public sealed record AppConnectionOption(Guid Id, string Name, string Owner, string? Source, bool Suggested, string? Summary, string? Cannot,
-    IReadOnlyList<string> Rules, bool NeedsAdministrator, bool CanApprove);
+    IReadOnlyList<string> Rules, bool NeedsAdministrator, bool CanApprove, bool Yours);
 
 public sealed record AppConnectionView(
     string Name, string Status, AppConnectionParty App, AppConnectionParty? Provider, string WantedApp, string Offer,
@@ -87,8 +87,9 @@ public sealed class AppConnectionService(
             var offer = AppConnectionEvaluator.OfferOf(app, offerName)!;
             var party = await PartyAsync(app, token);
             var needsAdministrator = await evaluator.NeedsAdministratorAsync(app, offer, token);
+            var yours = await authorization.CanUpdateAppAsync(app.Id, token);
             options.Add(new(app.Id, party.Name, party.Owner, party.Source, IsNamed(app, wantedApp), offer.Summary, offer.Cannot, ApplicationConnections.Rules(offer),
-                needsAdministrator, administrator || !needsAdministrator && await authorization.CanUpdateAppAsync(app.Id, token)));
+                needsAdministrator, administrator || !needsAdministrator && yours, yours));
         }
         return options.OrderByDescending(option => option.Suggested).ToArray();
     }

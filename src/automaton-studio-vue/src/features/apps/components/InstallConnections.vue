@@ -4,17 +4,23 @@ import Checkbox from 'primevue/checkbox'
 import Select from 'primevue/select'
 import { appConnectionsService, type AppConnection, type ConnectionOption } from '../services/app-connections.service'
 
-const props = defineProps<{ connections: Array<{ name: string; app: string; offer: string }>; disabled: boolean }>()
+const props = defineProps<{ connections: Array<{ name: string; app: string; offer: string }>; opensToInternet: boolean; disabled: boolean }>()
 
 interface Need { name: string; wanted: string; state: 'loading' | 'failed' | 'ready'; options: ConnectionOption[]; chosen: string | null; approve: boolean }
-const needs = reactive<Need[]>(props.connections.map((item) => ({ name: item.name, wanted: item.app, state: 'loading', options: [], chosen: null, approve: true })))
+const needs = reactive<Need[]>(props.connections.map((item) => ({ name: item.name, wanted: item.app, state: 'loading', options: [], chosen: null, approve: false })))
 const chosenOf = (need: Need) => need.options.find((option) => option.id === need.chosen)
+
+function choose(need: Need, id: string | null) {
+  need.chosen = id
+  need.approve = chosenOf(need)?.yours ?? false
+}
 
 onMounted(() => Promise.all(needs.map(async (need, index) => {
   try {
     need.options = await appConnectionsService.options(need.wanted, props.connections[index]!.offer)
     const suggested = need.options.filter((option) => option.suggested)
-    need.chosen = suggested.length === 1 ? suggested[0]!.id : null
+    // Anyone can give an app this name, so only the person's own app is chosen and ticked in advance.
+    if (suggested.length === 1 && suggested[0]!.yours) choose(need, suggested[0]!.id)
     need.state = 'ready'
   } catch {
     need.state = 'failed'
@@ -23,7 +29,9 @@ onMounted(() => Promise.all(needs.map(async (need, index) => {
 
 /** The offer may have changed since the page showed it; only what was shown is approved. */
 const isAsShown = (view: AppConnection, option: ConnectionOption) =>
-  view.provider?.id === option.id && view.needsAdministrator === option.needsAdministrator
+  view.provider?.id === option.id && view.provider.name === option.name && view.provider.owner === option.owner
+  && (view.provider.source ?? '') === (option.source ?? '') && view.app.audience === (props.opensToInternet ? 'internet' : 'me')
+  && view.needsAdministrator === option.needsAdministrator
   && (view.summary ?? '') === (option.summary ?? '') && (view.cannot ?? '') === (option.cannot ?? '')
   && JSON.stringify(view.approvalAllows) === JSON.stringify(option.rules)
 
@@ -68,8 +76,9 @@ defineExpose({ ready, picked, connect })
       </p>
       <template v-else>
         <Select
-          v-model="need.chosen" :options="need.options" option-label="name" option-value="id" show-clear :placeholder="`Choose the app for ${need.wanted}, or do it later`"
+          :model-value="need.chosen" :options="need.options" option-label="name" option-value="id" show-clear :placeholder="`Choose the app for ${need.wanted}, or do it later`"
           :aria-label="`The app ${need.name} is for`" :disabled="disabled" data-testid="install-connection-choice"
+          @update:model-value="(id: string | null) => choose(need, id)"
         >
           <template #option="{ option }">{{ option.name }}<small class="hint">&nbsp;{{ option.owner ? `of ${option.owner}` : '' }}{{ option.suggested ? ' · fits the request' : '' }}</small></template>
         </Select>
@@ -78,9 +87,10 @@ defineExpose({ ready, picked, connect })
           <p v-if="chosenOf(need)!.cannot"><strong>It cannot:</strong> {{ chosenOf(need)!.cannot }}</p>
           <p class="hint">
             {{ chosenOf(need)!.summary ? `In the words of ${chosenOf(need)!.name}. ` : '' }}Automaton allows only:
-            <template v-for="(rule, index) in chosenOf(need)!.rules" :key="rule">{{ index ? ', ' : '' }}<code>{{ rule }}</code></template>
+            <template v-for="(rule, index) in chosenOf(need)!.rules" :key="rule">{{ index ? ', ' : '' }}<code>{{ rule }}</code></template>.
+            Only the address is checked, not what follows a “?” or what is sent along.
           </p>
-          <p class="hint">{{ chosenOf(need)!.owner ? `Owner: ${chosenOf(need)!.owner}. ` : '' }}Source: {{ chosenOf(need)!.source ?? 'uploaded, not from a catalog' }}.</p>
+          <p class="hint">{{ chosenOf(need)!.owner ? `Owner: ${chosenOf(need)!.owner}. ` : '' }}Source: {{ chosenOf(need)!.source ?? 'uploaded, not from a catalog' }}.<template v-if="!chosenOf(need)!.yours"> You do not manage this app: check that it is the one you mean.</template></p>
           <div v-if="chosenOf(need)!.canApprove" class="check">
             <Checkbox v-model="need.approve" :input-id="`approve-connection-${need.name}`" binary :disabled="disabled" />
             <label :for="`approve-connection-${need.name}`">Approve this connection<small class="hint">Without it, the app installs and the request waits.</small></label>

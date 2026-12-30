@@ -301,7 +301,7 @@ const scheduleSummary = (item: { cron?: string | null; timeZone?: string | null;
             </div>
           </section>
 
-          <InstallConnections v-if="manifest.connections?.length" ref="neededApps" :connections="manifest.connections" :disabled="installing" />
+          <InstallConnections v-if="manifest.connections?.length" ref="neededApps" :connections="manifest.connections" :opens-to-internet="!!manifest.openPaths?.length" :disabled="installing" />
 
           <section v-if="settingItems.length || secretItems.length || hasAccess" class="card install-list-card">
             <div class="tools">
