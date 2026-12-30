@@ -87,15 +87,16 @@ public sealed class RunnerRuntimeMoveTests
     }
 
     [Test]
-    public async Task AComposeAppWithDataIsNotMovedAndTheNoticeSaysToDeployIt()
+    public async Task AComposeAppWithDataMovesAndNeverRunsTwice()
     {
         await DeployComposeAsync(keepsData: true);
+        var violations = runtime.LockViolations;
 
-        Assert.That(await MoveAsync(), Is.False);
+        Assert.That(await MoveAsync(), Is.True);
 
-        Assert.That(runtime.ComposeStarts, Has.Count.EqualTo(1));
-        Assert.That(Report().Failed, Is.False);
-        Assert.That(Report().Notice, Does.Contain("Deploy the app to move it"));
+        Assert.That(runtime.LockViolations, Is.EqualTo(violations));
+        Assert.That(runtime.ComposeStarts, Is.EqualTo(new[] { "web:latest cache:latest", RunningImages }));
+        Assert.That(registry.TryGet(appId, targetId, out var registration) && registration.Host == OwnNetworkHost);
     }
 
     [Test]
@@ -199,10 +200,10 @@ public sealed class RunnerRuntimeMoveTests
 
     [Test]
     public async Task AnAppMovesAndRestartsAfterTheRunnerStoppedWhileReplacingIt(
-        [Values("running", "stopped", "compose")] string app, [Values("deploy", "restart", "move")] string interrupted)
+        [Values("running", "stopped", "compose", "compose with data")] string app, [Values("deploy", "restart", "move")] string interrupted)
     {
-        var compose = app == "compose";
-        if (compose) await DeployComposeAsync();
+        var compose = app.StartsWith("compose");
+        if (compose) await DeployComposeAsync(keepsData: app == "compose with data");
         var workspace = new RunnerWorkspaceService();
         var state = new RunnerRuntimeMetadataStore(workspace).GetPath(appId, targetId);
         var running = (await ReadStateAsync(state)).ContainerId!;
@@ -226,7 +227,7 @@ public sealed class RunnerRuntimeMoveTests
         await File.WriteAllTextAsync(state, stateWhenTheRunnerStopped);
         Assert.That((await ReadStateAsync(state)).State, Is.EqualTo(RuntimeReadinessState.Starting));
         runtime.HostAddress = "127.0.0.1";
-        if (app == "stopped") await runtime.StopAsync(new(appId, targetId), running);
+        if (app is "stopped" or "compose with data") await runtime.StopAsync(new(appId, targetId), running);
 
         registry = new RunnerRuntimeRegistry();
         manager = new RunnerRuntimeContainerManager(workspace, registry, runtime, NullLogger<RunnerRuntimeContainerManager>.Instance);
