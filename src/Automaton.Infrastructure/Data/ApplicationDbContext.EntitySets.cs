@@ -56,6 +56,7 @@ public partial class ApplicationDbContext
     public virtual DbSet<AppShare> AppShares { get; set; }
     public virtual DbSet<AppCustomDomain> AppCustomDomains { get; set; }
     public virtual DbSet<AppDataGrant> AppDataGrants { get; set; }
+    public virtual DbSet<AppConnection> AppConnections { get; set; }
     public virtual DbSet<AppVersion> AppVersions { get; set; }
     public virtual DbSet<AppModuleExecution> AppModuleExecutions { get; set; }
     public virtual DbSet<ActionSchedule> ActionSchedules { get; set; }

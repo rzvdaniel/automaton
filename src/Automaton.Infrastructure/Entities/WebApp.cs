@@ -22,6 +22,9 @@ public class WebApp
         ApplicationContractSerialization.Serialize(ApplicationContractDefaults.Create());
     
     /// <summary>The app is paused: its runtime is stopped, its schedules are off and its address answers "paused". Data, secrets and settings are kept.</summary>
+    /// <summary>Paths this app ever offered as sensitive, so leaving out the mark or renaming the offer changes nothing.</summary>
+    public List<string> SensitiveOfferPaths { get; set; } = [];
+
     public bool IsPaused { get; set; }
     public DateTime? PausedAt { get; set; }
     /// <summary>Why the app was paused, as the person who paused it wrote it; cleared on resume. Shown to people who can open the app in Studio, never on the public paused page.</summary>

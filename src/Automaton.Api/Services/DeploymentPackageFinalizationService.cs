@@ -84,18 +84,15 @@ public sealed class DeploymentPackageFinalizationService(
         // A stored contract that no longer reads stays untouched; the deployment finalizes a new one.
         catch (InvalidOperationException) { return; }
         catch (System.Text.Json.JsonException) { return; }
-        var declarations = packageApplication.Secrets ?? [];
+        if (DeclaresTheSame(stored, packageApplication)) return;
         var permissions = packageApplication.Permissions ?? [];
-        var settings = packageApplication.Settings ?? [];
-        var schedules = packageApplication.Schedules ?? [];
-        if (System.Text.Json.JsonSerializer.Serialize(stored.Secrets) == System.Text.Json.JsonSerializer.Serialize(declarations)
-            && System.Text.Json.JsonSerializer.Serialize(stored.Permissions) == System.Text.Json.JsonSerializer.Serialize(permissions)
-            && System.Text.Json.JsonSerializer.Serialize(stored.Settings) == System.Text.Json.JsonSerializer.Serialize(settings)
-            && System.Text.Json.JsonSerializer.Serialize(stored.Schedules) == System.Text.Json.JsonSerializer.Serialize(schedules)) return;
-        stored.Secrets = declarations;
+        stored.Secrets = packageApplication.Secrets ?? [];
         stored.Permissions = permissions;
-        stored.Settings = settings;
-        stored.Schedules = schedules;
+        stored.Settings = packageApplication.Settings ?? [];
+        stored.Schedules = packageApplication.Schedules ?? [];
+        stored.Offers = packageApplication.Offers ?? [];
+        stored.Connections = packageApplication.Connections ?? [];
+        await AppConnectionDeclarations.ApplyAsync(dataContext, app, packageApplication, cancellationToken);
         var removedApprovals = await dataContext.AppPermissionApprovals
             .Where(approval => approval.AppId == appId && !permissions.Contains(approval.Permission))
             .ToListAsync(cancellationToken);
@@ -109,6 +106,16 @@ public sealed class DeploymentPackageFinalizationService(
         }
         app.ApplicationContractJson = ApplicationContractSerialization.Serialize(stored);
         await dataContext.SaveChangesAsync(cancellationToken);
+    }
+
+    private static bool DeclaresTheSame(ApplicationContract stored, ApplicationContract package)
+    {
+        static string Text(ApplicationContract contract) => System.Text.Json.JsonSerializer.Serialize(new object[]
+        {
+            contract.Secrets ?? [], contract.Permissions ?? [], contract.Settings ?? [], contract.Schedules ?? [],
+            contract.Offers ?? [], contract.Connections ?? []
+        });
+        return Text(stored) == Text(package);
     }
 
     public Task RestoreRoutesAsync(Guid deploymentTargetId)

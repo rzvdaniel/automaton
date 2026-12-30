@@ -509,6 +509,33 @@ public class AutomatonApiClient : IDisposable
         return await ReadJsonAsync(resp, ct);
     }
 
+    public Task<JsonElement> GetWaitingConnectionsAsync() => GetJsonAsync("api/admin/app-connections");
+
+    public Task<JsonElement> GetConnectionsAsync(string appId) => GetJsonAsync($"api/apps/{Uri.EscapeDataString(appId)}/connections");
+
+    public Task ChooseConnectionAppAsync(string appId, string name, string otherAppId)
+        => SendConnectionAsync(HttpMethod.Put, appId, name, "/app", new { appId = otherAppId });
+
+    public Task DecideConnectionAsync(string appId, string name, bool approved, string fingerprint)
+        => SendConnectionAsync(HttpMethod.Put, appId, name, "/decision", new { approved, fingerprint });
+
+    public Task RemoveConnectionAsync(string appId, string name) => SendConnectionAsync(HttpMethod.Delete, appId, name, "", null);
+
+    private async Task<JsonElement> GetJsonAsync(string path)
+    {
+        using var resp = await _http.GetAsync(path);
+        await EnsureSuccessAsync(resp);
+        return await ReadJsonAsync(resp, CancellationToken.None);
+    }
+
+    private async Task SendConnectionAsync(HttpMethod method, string appId, string name, string action, object? body)
+    {
+        using var request = new HttpRequestMessage(method, $"api/apps/{Uri.EscapeDataString(appId)}/connections/{Uri.EscapeDataString(name)}{action}");
+        if (body is not null) request.Content = new StringContent(JsonSerializer.Serialize(body, JsonOptions), Encoding.UTF8, "application/json");
+        using var resp = await _http.SendAsync(request);
+        await EnsureSuccessAsync(resp);
+    }
+
     /// <summary>Approves or rejects one app permission as an administrator.</summary>
     public async Task<JsonElement> SetAppPermissionApprovalAsync(string appId, string permission, bool approved, CancellationToken ct = default)
     {

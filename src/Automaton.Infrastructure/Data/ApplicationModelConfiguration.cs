@@ -16,6 +16,7 @@ internal static class ApplicationModelConfiguration
         ConfigureAppShare(modelBuilder);
         ConfigureAppCustomDomain(modelBuilder);
         ConfigureAppDataGrant(modelBuilder);
+        ConfigureAppConnection(modelBuilder);
         ConfigureWebAppStar(modelBuilder);
         ConfigureUserHome(modelBuilder);
         ConfigureWebAppScreenshot(modelBuilder);
@@ -93,6 +94,18 @@ internal static class ApplicationModelConfiguration
             // A grant goes away with either app.
             entity.HasOne<WebApp>().WithMany().HasForeignKey(e => e.SourceAppId).OnDelete(DeleteBehavior.Cascade);
             entity.HasOne<WebApp>().WithMany().HasForeignKey(e => e.GranteeAppId).OnDelete(DeleteBehavior.Cascade);
+        });
+    }
+
+    private static void ConfigureAppConnection(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<WebApp>().Property(app => app.SensitiveOfferPaths).HasDefaultValueSql("'{}'");
+        modelBuilder.Entity<AppConnection>(entity =>
+        {
+            entity.HasIndex(e => new { e.AppId, e.Name }).IsUnique();
+            entity.HasIndex(e => e.ProviderAppId);
+            entity.HasOne<WebApp>().WithMany().HasForeignKey(e => e.AppId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<WebApp>().WithMany().HasForeignKey(e => e.ProviderAppId).OnDelete(DeleteBehavior.Cascade);
         });
     }
 

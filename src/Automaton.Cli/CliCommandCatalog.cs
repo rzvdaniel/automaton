@@ -33,6 +33,7 @@ internal static class CliCommandCatalog
         root.AddCommand(SecretsCommand.Build(config));
         root.AddCommand(ProjectCommand.Build(config));
         root.AddCommand(PermissionsCommand.Build(config));
+        root.AddCommand(ConnectionsCommand.Build(config));
         root.AddCommand(InitCommand.Build(config));
         root.AddCommand(LinkCommand.Build(config));
         root.AddCommand(DeployCommand.Build(config));

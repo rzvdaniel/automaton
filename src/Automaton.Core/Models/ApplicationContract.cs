@@ -37,6 +37,10 @@ public sealed class ApplicationContract
     /// <summary>Platform capabilities the app requests for administrator approval.</summary>
     public List<string> Permissions { get; set; } = [];
 
+    public List<ApplicationOfferDeclaration> Offers { get; set; } = [];
+
+    public List<ApplicationConnectionDeclaration> Connections { get; set; } = [];
+
     /// <summary>
     /// Paths of the app's private address that answer without Automaton sign-in, for webhooks and callbacks:
     /// <c>/callback</c> (exactly that path) or <c>/hooks/*</c> (that folder and everything below it).
@@ -391,6 +395,7 @@ public static class ApplicationContractValidator
         ValidatePublicAccess(contract.PublicAccess, errors);
         ValidateSettings(contract.Settings, contract.Secrets, errors);
         ValidateSchedules(contract.Schedules, errors);
+        ApplicationConnections.Validate(contract, errors);
         ValidateDescriptors(contract, errors);
 
         return errors;

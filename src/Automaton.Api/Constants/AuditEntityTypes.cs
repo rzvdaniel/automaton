@@ -22,6 +22,7 @@ public static class AuditEntityTypes
     public const string ProjectSecretVault = "ProjectSecretVault";
     public const string UserSecretVault = "UserSecretVault";
     public const string AppPermission = "AppPermission";
+    public const string AppConnection = "AppConnection";
     public const string ServerInstallation = "ServerInstallation";
     public const string RetentionSettings = "RetentionSettings";
     public const string CatalogSource = "CatalogSource";
