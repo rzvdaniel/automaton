@@ -31,7 +31,7 @@ public sealed class CliDiagnosticsWriterTests
         {
             var headingWritten = false;
             DeployCommand.WriteDeployHeading("My [/x] app", "id", null, new DeploymentTargetInfo("1", "Live", "live", true, "ready", null, null), null, false, false, ref headingWritten);
-        }), Does.Contain("Deploying My [/x] app"));
+        }), Does.Contain("My [/x] app (id)"));
 
     [Test]
     public void NewShowsNamesAndServerMessagesWithSquareBrackets()
