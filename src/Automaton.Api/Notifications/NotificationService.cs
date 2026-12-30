@@ -69,7 +69,7 @@ public class NotificationService(
             }
             result.AddRange(await RunnersOfflineAsync(token));
             result.AddRange(await CertificatesAsync(token));
-            result.AddRange(await ApprovedFromCliAsync(token));
+            result.AddRange(await ApprovedFromCliAsync(userId, token));
             if (await BackupFailedAsync(token) is { } backup) result.Add(backup);
             if (RestoreCheckFailed(await RestoreCheck.ReadAsync(configuration, token)) is { } restore) result.Add(restore);
         }
@@ -88,7 +88,7 @@ public class NotificationService(
     private async Task<IEnumerable<(NotificationItem, string)>> ConnectionsAsync(CancellationToken token)
     {
         if (connections is null) return [];
-        var waiting = await connections.WaitingAsync(token);
+        var waiting = (await connections.WaitingAsync(token)).Where(HomeNeedsYouService.CanBeActedOn).ToList();
         if (waiting.Count == 0) return [];
         var cards = HomeNeedsYouService.ConnectionCards(waiting).ToList();
         return [Make(NotificationKinds.AppConnections, NotificationSeverity.Warning,
@@ -98,12 +98,15 @@ public class NotificationService(
             waiting.Select(view => $"{view.App.Id}:{view.Name}:{view.Fingerprint}").ToList(), cards.Count, cards.Select(card => card.Title).ToList())];
     }
 
-    private async Task<IEnumerable<(NotificationItem, string)>> ApprovedFromCliAsync(CancellationToken token)
+    private async Task<IEnumerable<(NotificationItem, string)>> ApprovedFromCliAsync(Guid userId, CancellationToken token)
     {
         var since = DateTime.UtcNow.AddDays(-CliApprovalsShownDays);
+        var seen = await db.UserNotificationAcks.Where(ack => ack.UserId == userId && ack.Key == NotificationKinds.AppConnectionsFromCli)
+            .Select(ack => (DateTime?)ack.AcknowledgedAtUtc).FirstOrDefaultAsync(token);
+        if (seen > since) since = seen.Value;
         var found = await db.AuditEvents.AsNoTracking()
             .Where(item => item.EventType == AuditEventTypes.AppConnectionApproved && item.CreatedAtUtc > since
-                && item.Message.Contains(AuditEventService.ViaCliKey) && db.WebApps.Any(app => app.Id == item.EntityId))
+                && item.Message.Contains(AuditEventService.ViaCliKey) && item.Message.EndsWith(")") && db.WebApps.Any(app => app.Id == item.EntityId))
             .OrderByDescending(item => item.CreatedAtUtc).Select(item => new { item.Id, item.EntityId, item.Message }).ToListAsync(token);
         if (found.Count == 0) return [];
         var texts = found.Select(item => item.Message[..item.Message.LastIndexOf(AuditEventService.ViaCliKey, StringComparison.Ordinal)]).ToList();

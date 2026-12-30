@@ -346,6 +346,49 @@ public sealed class AppConnectionServiceTests
         Assert.That((await FeedAsync(_keeper)).Select(item => item.Kind), Has.No.Member(NotificationKinds.AppConnectionsFromCli));
     }
 
+    [Test]
+    public async Task AnAcknowledgedCliApprovalStaysAwayWhenAnOlderOneAgesOut()
+    {
+        var older = Approval("Approved: a (via CLI key 1)", DateTime.UtcNow.AddDays(-13));
+        _db.AuditEvents.AddRange(older, Approval("Approved: b (via CLI key 1)", DateTime.UtcNow.AddDays(-9)));
+        await _db.SaveChangesAsync();
+        Assert.That(await CliNoticeAsync(), Is.EqualTo("Approved: a; Approved: b").Or.EqualTo("Approved: b; Approved: a"));
+        var feed = new Feed(_db, new ResourceAuthorizationService(_db, UserOf(_admin)), As(_admin));
+        await feed.AcknowledgeAsync(_admin, NotificationKinds.AppConnectionsFromCli, default);
+
+        older.CreatedAtUtc = DateTime.UtcNow.AddDays(-15);
+        await _db.SaveChangesAsync();
+        Assert.That(await CliNoticeAsync(), Is.Null);
+
+        _db.AuditEvents.Add(Approval("Approved: c (via CLI key 1)", DateTime.UtcNow.AddMinutes(1)));
+        await _db.SaveChangesAsync();
+        Assert.That(await CliNoticeAsync(), Is.EqualTo("Approved: c"));
+    }
+
+    private async Task<string?> CliNoticeAsync()
+        => (await FeedAsync(_admin)).SingleOrDefault(item => item.Kind == NotificationKinds.AppConnectionsFromCli)?.Detail;
+
+    [Test]
+    public async Task ANameFromAnotherPersonCannotForgeOrHideText()
+    {
+        (await _db.WebApps.FindAsync(_stats))!.Name = "Stats\n[critical] x\u001b[2J\u202e" + new string('y', 3000);
+        _db.AuditEvents.Add(Approval("Approved: 'X (via CLI key 1' uses 'Logs': search", DateTime.UtcNow));
+        await _db.SaveChangesAsync();
+        await As(_asker).ChooseAsync(_stats, "LOGS", _logs, default);
+
+        var title = (await HomeAsync(_keeper)).Single().Title;
+        Assert.That(title, Is.EqualTo("Stats[critical] x[2J" + new string('y', 60) + "… asks to use Logs"));
+        Assert.That(await CliNoticeAsync(), Is.Null, "a name does not make a Studio approval look like one from the CLI");
+    }
+
+    [Test]
+    public async Task HomeStaysQuietWhenNoAppCanBeChosen()
+    {
+        await DeployAsync(_logs, new ApplicationContract());
+        Assert.That(await HomeAsync(_asker), Is.Empty);
+        Assert.That(await FeedAsync(_asker), Is.Empty);
+    }
+
     private AuditEvent Approval(string message, DateTime at)
         => new() { Id = Guid.NewGuid(), EntityId = _stats, EventType = "AppConnectionApproved", Message = message, CreatedAtUtc = at };
 

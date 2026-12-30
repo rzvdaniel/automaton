@@ -56,6 +56,29 @@ describe('AppConnectionsTab', () => {
     expect(service.decide).toHaveBeenCalledWith(expect.anything(), false)
   })
 
+  it('offers to remove a connection that asks for more, and to approve a rejected one', async () => {
+    const more = approved({ waiting: ['GET /live'] })
+    const wrapper = mountTab('logs', [], [more])
+    expect(wrapper.get('[data-testid="connection-request"]').text()).toContain('now asks for more')
+    await wrapper.get('[data-testid="connection-open"]').trigger('click')
+    await wrapper.get('[data-testid="review-remove"]').trigger('click')
+    expect(service.remove).toHaveBeenCalledWith(more)
+
+    const rejected = connection({ status: 'rejected', waiting: [], declined: ['GET /search/*'] })
+    const second = mountTab('logs', [], [rejected])
+    await second.get('[data-testid="connection-open"]').trigger('click')
+    expect(second.find('[data-testid="connection-renew"]').exists()).toBe(false)
+    await second.get('[data-testid="connection-approve"]').trigger('click')
+    expect(service.decide).toHaveBeenCalledWith(rejected, true)
+  })
+
+  it('lets the asking side renew the token', async () => {
+    const wrapper = mountTab('stats', [approved()], [])
+    await wrapper.get('[data-testid="connection-open"]').trigger('click')
+    await wrapper.get('[data-testid="connection-renew"]').trigger('click')
+    expect(service.renewToken).toHaveBeenCalled()
+  })
+
   it('lists waiting ones first, shows five, then all', async () => {
     const many = Array.from({ length: 6 }, (_, i) => approved({ app: party(`a${i}`, `App ${i}`) }))
     const wrapper = mountTab('logs', [], [...many, connection()])

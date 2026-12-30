@@ -160,7 +160,7 @@ Run `automaton <command> --help` for a command's options.
 | `automaton runners` | List runners available on your Automaton account |
 | `automaton apps` | List apps in your personal workspace |
 | `automaton installation-status` | Show server version, resource counts and last backup |
-| `automaton notifications [--json]` | List your notifications: server update, expiring certificate, offline Runner, failed backup, permission requests, failing apps. `acknowledge <key>` hides one |
+| `automaton notifications [--json]` | List your notifications: server update, expiring certificate, offline Runner, failed backup, permission requests, connections between apps that wait for you or were approved from the CLI, failing apps. `acknowledge <key>` hides one |
 | `automaton server` | Update the Automaton server you are logged in to |
 | `automaton set-runner <runner>` | Assign or clear the Runner for the Live environment (`--cleanup-runtime` removes the runtime from the old machine; `--abandon-offline-runtime`, administrators only, moves off a lost Runner without cleaning it) |
 | `automaton config` | View or update global CLI settings |

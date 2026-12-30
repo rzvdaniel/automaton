@@ -128,20 +128,20 @@ public class HomeNeedsYouService(
     }
 
     /// <summary>One card per connection between apps that waits for this person to choose the app or to decide.</summary>
-    public static IEnumerable<HomeCard> ConnectionCards(IEnumerable<AppConnectionView> waiting) => waiting.Select(view =>
+    public static IEnumerable<HomeCard> ConnectionCards(IEnumerable<AppConnectionView> waiting) => waiting.Where(CanBeActedOn).Select(view =>
     {
         var key = $"{HomeCardKeys.AppConnection}:{view.App.Id}:{view.Name}";
         if (view.Provider is not { } provider)
             return new HomeCard(key, HomeCardKeys.AppConnection, "warn", $"{view.App.Name} needs another app",
-                view.Choices.Count > 0 ? $"Choose the app it may ask to use. It looks for {view.WantedApp}."
-                    : $"It looks for {view.WantedApp}, and no app you can open offers what it needs.",
-                view.Choices.Count > 0 ? "Choose app" : "Open app", ConnectionsPath(view.App.Id), false, view.App.Id);
+                $"Choose the app it may ask to use. It looks for {view.WantedApp}.", "Choose app", ConnectionsPath(view.App.Id), false, view.App.Id);
         return view.Allowed.Count > 0
             ? new(key, HomeCardKeys.AppConnection, "warn", $"{view.App.Name} asks for more from {provider.Name}",
                 "What was approved before goes on; the new part waits.", "Review", ConnectionsPath(provider.Id), false, provider.Id)
             : new(key, HomeCardKeys.AppConnection, "warn", $"{view.App.Name} asks to use {provider.Name}", view.Summary ?? view.Offer,
                 "Review", ConnectionsPath(provider.Id), false, provider.Id);
     });
+
+    internal static bool CanBeActedOn(AppConnectionView view) => view.Provider is not null || view.Choices.Count > 0;
 
     internal static string ConnectionsPath(Guid appId) => $"/apps/{appId}?view=connections";
 

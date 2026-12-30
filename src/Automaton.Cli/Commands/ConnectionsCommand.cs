@@ -1,7 +1,7 @@
 using System.CommandLine;
-using System.Globalization;
 using System.Text.Json;
 using Automaton.Cli.Services;
+using Automaton.Core.Models;
 
 namespace Automaton.Cli.Commands;
 
@@ -116,11 +116,8 @@ internal static class ConnectionsCommand
         Add("last used (UTC)", Text("lastUsedAtUtc"));
         foreach (var choice in view.GetProperty("choices").EnumerateArray())
             Add("choice", $"{CatalogInstallCommand.Text(choice, "id")}  {CatalogInstallCommand.Text(choice, "name")}");
-        return string.Join(Environment.NewLine, lines.Select(line => string.Concat(line.Where(c => !IsInvisible(c)))));
+        return string.Join(Environment.NewLine, lines.Select(line => PlainText.Clean(line)));
     }
-
-    private static bool IsInvisible(char c)
-        => char.GetUnicodeCategory(c) is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator;
 
     private static string Party(JsonElement app)
     {

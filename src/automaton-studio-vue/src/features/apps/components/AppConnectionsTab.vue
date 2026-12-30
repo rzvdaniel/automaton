@@ -38,6 +38,7 @@ function lastUse(item: AppConnection) {
   if (item.allowed.length === 0) return ''
   return item.lastUsedAtUtc ? `Used ${formatWhen(item.lastUsedAtUtc)}` : 'Not used yet'
 }
+const title = (item: AppConnection) => item.waiting.length > 0 ? `Let ${item.app.name} use ${item.provider?.name}?` : `${item.app.name} and ${item.provider?.name}`
 function decision(item: AppConnection) {
   if (!item.decidedAtUtc) return ''
   return `Last decided ${formatWhen(item.decidedAtUtc)}${item.decidedBy ? ` by ${item.decidedBy}` : ''}`
@@ -149,7 +150,7 @@ function askRenew(item: AppConnection) {
     </template>
 
     <Dialog
-      :visible="opened !== null" modal :header="opened ? `Let ${opened.app.name} use ${opened.provider?.name}?` : ''" :style="{ width: 'min(34rem, 94vw)' }"
+      :visible="opened !== null" modal :header="opened ? title(opened) : ''" :style="{ width: 'min(34rem, 94vw)' }"
       @update:visible="(visible: boolean) => { if (!visible) opened = null }"
     >
       <div v-if="opened" class="review" data-testid="connection-review">
@@ -179,10 +180,13 @@ function askRenew(item: AppConnection) {
         <p v-if="opened.waiting.length > 0 && !opened.canApprove" class="hint" data-testid="connection-who">
           {{ opened.needsAdministrator ? 'Only a system administrator can approve it.' : `The people who manage ${opened.provider?.name} decide.` }}
         </p>
-        <p v-else-if="opened.waiting.length > 0" class="hint">You can remove this at any time.</p>
+        <p v-else-if="opened.waiting.length > 0" class="hint">
+          You can remove this at any time.<template v-if="opened.needsAdministrator"> Only a system administrator can approve it.</template>
+        </p>
       </div>
       <template #footer>
         <Button v-if="opened && isAsking(opened)" label="New token" severity="secondary" text :disabled="busy" data-testid="connection-renew" @click="askRenew(opened)" />
+        <Button v-if="opened && opened.waiting.length > 0 && opened.allowed.length > 0" label="Remove" severity="danger" text :disabled="busy" title="Also ends what was approved before" data-testid="review-remove" @click="askRemove(opened)" />
         <Button :label="opened?.canApprove && opened.waiting.length > 0 ? 'Not now' : 'Close'" severity="secondary" text @click="opened = null" />
         <Button v-if="opened?.canApprove && (opened.waiting.length > 0 || opened.declined.length > 0)" label="Approve" :loading="busy" data-testid="connection-approve" @click="decide(opened, true)" />
       </template>
