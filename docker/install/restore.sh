@@ -235,6 +235,18 @@ echo 'Restoring the database...'
 "${compose[@]}" exec -T postgres psql -U automaton -d postgres -v ON_ERROR_STOP=1 \
     -c 'DROP DATABASE IF EXISTS automaton WITH (FORCE)' -c 'CREATE DATABASE automaton' < /dev/null
 "${compose[@]}" exec -T postgres pg_restore -U automaton -d automaton --exit-on-error --no-owner < "$backup/database.dump"
+# Studio Home lists the connections between apps that came back, because removed ones can return.
+python3 - "${config_dir:-/etc/automaton}/status/restored.json" "$name" <<'PY' || echo 'Warning: the restore could not be recorded, so Home will not list the restored connections between apps. Check them on the apps.' >&2
+import json, os, sys, tempfile
+from datetime import datetime, timezone
+target, backup = sys.argv[1:]
+os.makedirs(os.path.dirname(target), mode=0o755, exist_ok=True)
+fd, temporary = tempfile.mkstemp(dir=os.path.dirname(target))
+with os.fdopen(fd, 'w') as stream:
+    json.dump({'backup': backup, 'restoredAt': datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')}, stream)
+os.chmod(temporary, 0o644)
+os.replace(temporary, target)
+PY
 
 echo 'Restoring Data Protection keys...'
 restore_keys() {

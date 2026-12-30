@@ -26,6 +26,8 @@ public static class HomeCardKeys
     public const string RestoreCheck = "restore-check";
     public const string PermissionRequests = "permission-requests";
     public const string AppConnection = "app-connection";
+    public const string RestoredConnection = "restored-connection";
+    public const string RestoredConnectionPrefix = "restored-connection:";
     public const string ServerUpdate = "server-update";
     public const string RunnerUpdate = "runner-update";
     public const string GatewayUpdate = "gateway-update";
@@ -42,5 +44,6 @@ public static class HomeCardKeys
     /// <summary>Only optional cards can be dismissed; the others go away when their task is done.</summary>
     public static readonly IReadOnlySet<string> Dismissible = new HashSet<string>(StringComparer.Ordinal) { NoSmtp, NoBackup, InstalledForYou };
 
-    public static bool CanDismiss(string key) => Dismissible.Contains(key) || key.StartsWith(RecommendedPrefix, StringComparison.Ordinal) && key.Length is > 12 and <= 100;
+    public static bool CanDismiss(string key) => Dismissible.Contains(key) || key.Length <= 100
+        && new[] { RecommendedPrefix, RestoredConnectionPrefix }.Any(prefix => key.Length > prefix.Length && key.StartsWith(prefix, StringComparison.Ordinal));
 }
