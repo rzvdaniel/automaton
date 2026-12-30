@@ -60,7 +60,7 @@ It then finds `LOGS_URL` and `LOGS_TOKEN` in its environment.
 - Only a fixed list of request headers is sent on. All `X-Automaton-*`, `X-Forwarded-*`, `Forwarded`, `Cookie`, `Authorization` and method or address override headers are dropped. The host is the offering app's own address.
 - The token is accepted in a header only, and there is no CORS, so a browser cannot open an answer as a page on the API's address. Answers lose `Set-Cookie`, `X-Automaton-*`, `Clear-Site-Data`, `Service-Worker-Allowed`, HSTS and CORS headers, and get `nosniff`, `no-store` and a sandbox policy. A redirect is refused unless it stays inside the connection.
 - Not approved, removed, or the wrong token: always the same 403. A path that is not allowed: 403 that says so. The other app is paused or away: 503.
-- The token is checked before the general request limit, and an Automaton API key is never read from this address. Limits: 20 requests at once per calling app, a limit for the whole server, a time limit per request, and a separate count for wrong tokens.
+- The token is checked before the general request limit, and an Automaton API key is never read from this address. Limits: 20 requests at once per calling app, a limit for the whole server, a time limit and the app's normal size limit per request, and a separate count for wrong tokens.
 - An app cannot connect to itself.
 
 **Approving**
@@ -68,8 +68,8 @@ It then finds `LOGS_URL` and `LOGS_TOKEN` in its environment.
 - Approving, choosing and removing need a person signed in to Studio, or a key made for approvals. An ordinary developer key, an app's key, a Runner key and the MCP server cannot do it, so a pipeline cannot deploy a request and approve it. One person who manages both apps may approve.
 - The approval carries a fingerprint of the two apps, the methods, the paths and the texts that were shown. It is refused if any of them changed meanwhile.
 - `summary` and `cannot` are claims of the offering app. They are shown as short plain text next to the real methods and paths, the asking app's address, owner and source, who can open it, and other connections it has.
-- The administrator rule is checked on every change, not only when approving. The connection waits for a system administrator when the offering app gets an Automaton permission, when the offer becomes `sensitive`, or when the offering app has a sensitive connection itself. Removing the `sensitive` mark needs an administrator too.
-- Making the asking app public while it has a sensitive connection needs a new approval.
+- The administrator rule is checked on every change, not only when approving. The connection waits for a system administrator when the offering app gets an Automaton permission, when the offer becomes `sensitive`, or when the offering app has a sensitive connection itself. Removing the `sensitive` mark needs an administrator too, and an offer whose paths overlap one that is or was sensitive counts as sensitive until an administrator decides.
+- When the asking app becomes public, or is shared with everyone on the server, its sensitive connections stop until they are approved again.
 - An approval from the CLI is marked as such in the audit log and on Home.
 - A rejected request stays visible and can still be approved. It does not notify again until the app asks for something else.
 
@@ -92,8 +92,8 @@ It then finds `LOGS_URL` and `LOGS_TOKEN` in its environment.
 
 | Step | Result |
 |---|---|
-| 1. The two parts of `automaton.json`, the data, choosing and approving through the API and CLI, and the audit log | Apps can ask and people can decide; nothing is reachable yet |
-| 2. The address on the API with all rules for requests, and the removal of `X-Automaton-App` everywhere else | An approved app can use the other one |
+| 1. The two parts of `automaton.json`, the data, choosing and approving through the API and CLI, and the audit log | Apps can ask and people can decide; nothing is reachable yet. The CLI uses the key for app permissions, so until step 3 only a system administrator can approve |
+| 2. The address on the API with all rules for requests, the removal of `X-Automaton-App` everywhere else, and the proxy's log without these paths, also on installed servers | An approved app can use the other one |
 | 3. Studio: the Connections tab, Home and the notification, as in the mock | Everything can be done in Studio |
 | 4. The install page, the warning when an app is removed, and the MCP server's read-only view | The rest of the mock |
 | 5. VictoriaLogs offers "search", and one app of the catalog uses it | The first real use, checked on the test server |
