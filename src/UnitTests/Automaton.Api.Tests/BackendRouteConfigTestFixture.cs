@@ -6,6 +6,7 @@ using Automaton.Api.Services;
 using Automaton.Core.Models;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -44,7 +45,7 @@ internal static class BackendRouteConfigTestFixture
         });
     }
 
-    internal static BackendRouteConfigService CreateService(ApplicationDbContext dbContext, string rootPath, string? certificateResolver = null, RunnerGatewayRegistry? gateways = null)
+    internal static BackendRouteConfigService CreateService(ApplicationDbContext dbContext, string rootPath, string? certificateResolver = null, RunnerGatewayRegistry? gateways = null, IConfiguration? configuration = null)
     {
         return new BackendRouteConfigService(
             dbContext,
@@ -57,7 +58,8 @@ internal static class BackendRouteConfigTestFixture
             }),
             new StubWebHostEnvironment(),
             NullLogger<BackendRouteConfigService>.Instance,
-            gateways);
+            gateways,
+            configuration);
     }
 
     internal static string GenericRuntimeContractJson() =>

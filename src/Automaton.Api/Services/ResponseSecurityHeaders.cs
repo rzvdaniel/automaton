@@ -1,3 +1,4 @@
+using Automaton.Core.Models;
 using Microsoft.AspNetCore.Http;
 
 namespace Automaton.Api.Services;
@@ -25,9 +26,6 @@ public static class ResponseSecurityHeaders
         }
 
         // An app's page: only Studio (the configured origins) and the app itself may frame it.
-        var ancestors = new List<string> { "'self'" };
-        ancestors.AddRange(frameAncestorOrigins.Where(origin => Uri.TryCreate(origin, UriKind.Absolute, out var uri)
-            && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp) && origin != "*"));
-        headers.ContentSecurityPolicy = "frame-ancestors " + string.Join(' ', ancestors);
+        headers.ContentSecurityPolicy = "frame-ancestors " + AppPageHeaders.FrameAncestors(frameAncestorOrigins);
     }
 }

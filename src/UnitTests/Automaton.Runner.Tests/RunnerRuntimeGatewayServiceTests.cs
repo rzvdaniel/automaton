@@ -53,6 +53,52 @@ public sealed class RunnerRuntimeGatewayServiceTests(bool byRouteFile)
         });
     }
 
+    [Test, NonParallelizable]
+    public async Task AnAppPageGetsTheHeadersItLacksAndKeepsItsOwn()
+    {
+        const string ancestors = "'self' https://studio.example.com";
+        var (appId, targetId) = (Guid.NewGuid(), Guid.NewGuid());
+        var handler = new CapturingHandler();
+        var previous = Environment.GetEnvironmentVariable(RunnerGatewayAccess.SecretEnvironmentVariable);
+        Environment.SetEnvironmentVariable(RunnerGatewayAccess.SecretEnvironmentVariable, GatewaySecret);
+        try
+        {
+            await using var gateway = await StartGatewayAsync(appId, targetId, handler);
+            async Task<string> HeadersAsync(bool fromProxy, string path = "/")
+            {
+                using var client = new HttpClient();
+                client.DefaultRequestHeaders.Add(RunnerGatewayAccess.SecretHeader, GatewaySecret);
+                if (fromProxy) client.DefaultRequestHeaders.Add("X-Automaton-Frame-Ancestors", ancestors);
+                using var response = await client.GetAsync(path == "/" ? gateway.GetUri(path) : gateway.GetRoot(path));
+                return string.Join('|', new[] { "Content-Security-Policy", "X-Frame-Options", "X-Content-Type-Options", "Strict-Transport-Security" }
+                    .Select(name => response.Headers.TryGetValues(name, out var values) ? string.Join(',', values) : "-"));
+            }
+
+            Assert.That(await HeadersAsync(fromProxy: true), Is.EqualTo($"frame-ancestors {ancestors}|-|nosniff|max-age=2592000"));
+            Assert.That(handler.Request!.Headers.Contains("X-Automaton-Frame-Ancestors"), Is.False, "the app never sees it");
+            Assert.That(await HeadersAsync(fromProxy: true, $"/sites/{Guid.NewGuid():D}/"), Is.EqualTo($"frame-ancestors {ancestors}|-|nosniff|max-age=2592000"), "a site");
+            Assert.That(await HeadersAsync(fromProxy: false), Is.EqualTo("-|-|-|-"), "the API adds them itself");
+
+            handler.ResponseFactory = _ => Task.FromResult(Own(("X-Frame-Options", "DENY"), ("Strict-Transport-Security", "max-age=5")));
+            Assert.That(await HeadersAsync(fromProxy: true), Is.EqualTo("-|DENY|nosniff|max-age=5"));
+            handler.ResponseFactory = _ => Task.FromResult(Own(("Content-Security-Policy", "frame-ancestors *")));
+            Assert.That(await HeadersAsync(fromProxy: true), Is.EqualTo("frame-ancestors *|-|nosniff|max-age=2592000"));
+            handler.ResponseFactory = _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotModified));
+            Assert.That(await HeadersAsync(fromProxy: true), Is.EqualTo("-|-|-|-"), "the browser keeps the headers of the page it has");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(RunnerGatewayAccess.SecretEnvironmentVariable, previous);
+        }
+
+        static HttpResponseMessage Own(params (string Name, string Value)[] headers)
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("page") };
+            foreach (var (name, value) in headers) response.Headers.Add(name, value);
+            return response;
+        }
+    }
+
     [Test]
     public async Task GatewayReachesAnAppOnItsOwnNetworkByContainerNameAndPort()
     {
