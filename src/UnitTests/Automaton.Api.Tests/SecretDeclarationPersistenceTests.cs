@@ -42,6 +42,28 @@ public sealed class SecretDeclarationPersistenceTests
     }
 
     [Test]
+    public async Task AStaticSiteThatBecomesARunningAppMayAskForAConnection()
+    {
+        var db = AppAuthorizationTestData.CreateDbContext();
+        var appId = Guid.NewGuid();
+        AppAuthorizationTestData.SeedApp(db, appId, Guid.NewGuid(), "app");
+        var app = await db.WebApps.SingleAsync(item => item.Id == appId);
+        var command = new ApplicationCommandSpec { Executable = "sh" };
+        app.ApplicationContractJson = ApplicationContractSerialization.Serialize(new() { Build = { Command = command, OutputDirectory = "dist" } });
+        await db.SaveChangesAsync();
+
+        await new DeploymentPackageFinalizationService(db, null!, null!, null!).PersistSecretDeclarationsAsync(appId, new ApplicationContract
+        {
+            Runtime = { Command = command },
+            Permissions = ["backups:read"],
+            Connections = [new() { Name = "LOGS", App = "logs", Offer = "search" }]
+        }, CancellationToken.None);
+
+        var stored = ApplicationContractSerialization.Deserialize((await db.WebApps.SingleAsync(item => item.Id == appId)).ApplicationContractJson);
+        Assert.That((stored.IsStaticSite, stored.Permissions.Count, stored.Connections.Count), Is.EqualTo((true, 1, 0)));
+    }
+
+    [Test]
     public async Task LeavesAnUnreadableStoredContractUntouched()
     {
         var db = AppAuthorizationTestData.CreateDbContext();

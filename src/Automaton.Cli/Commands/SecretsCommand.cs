@@ -174,8 +174,7 @@ public static class SecretsCommand
     private static (AutomatonApiClient Client, string AppId, IReadOnlyList<ApplicationSecretDeclaration> Declarations) Connect(ConfigService config)
     {
         var directory = Directory.GetCurrentDirectory();
-        var project = config.TryLoadProjectConfig(directory)
-            ?? throw new InvalidOperationException("automaton.json was not found.");
+        var project = config.LoadProjectConfig(directory);
         var resolved = config.ResolveContext(project, directory, null);
         if (string.IsNullOrWhiteSpace(resolved.AppId))
             throw new InvalidOperationException("The project is not linked to an Automaton app.");

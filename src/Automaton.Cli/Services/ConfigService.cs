@@ -61,8 +61,12 @@ public class ConfigService
 
     // ── Project config ────────────────────────────────────────────────────────
 
-    public AutomatonConfig? TryLoadProjectConfig(string directory)
+    public AutomatonConfig? TryLoadProjectConfig(string directory) => TryLoadProjectConfig(directory, out _);
+
+    /// <param name="problem">Why a file that exists could not be used.</param>
+    public AutomatonConfig? TryLoadProjectConfig(string directory, out string? problem)
     {
+        problem = null;
         var projectRoot = FindNearestProjectRoot(directory) ?? directory;
         var path = Path.Combine(projectRoot, ProjectConfigFileName);
         if (!File.Exists(path)) return null;
@@ -78,8 +82,9 @@ public class ConfigService
             ApplicationContractValidator.EnsureValid(config.Application);
             return config;
         }
-        catch
+        catch (Exception exception)
         {
+            problem = exception.Message;
             return null;
         }
     }
@@ -102,14 +107,14 @@ public class ConfigService
 
     public AutomatonConfig LoadProjectConfig(string directory)
     {
-        var config = TryLoadProjectConfig(directory);
+        var config = TryLoadProjectConfig(directory, out var problem);
         if (config == null)
         {
             var projectRoot = FindNearestProjectRoot(directory);
             if (projectRoot is not null)
             {
                 throw new InvalidOperationException(
-                    $"'{Path.Combine(projectRoot, ProjectConfigFileName)}' is invalid or unreadable. Fix the local application contract and retry.");
+                    $"'{Path.Combine(projectRoot, ProjectConfigFileName)}' is invalid or unreadable. {problem}");
             }
 
             throw new InvalidOperationException(

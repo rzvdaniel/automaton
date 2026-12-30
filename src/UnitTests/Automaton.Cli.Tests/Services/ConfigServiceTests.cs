@@ -147,6 +147,19 @@ public class ConfigServiceTests
     }
 
     [Test]
+    public void LoadProjectConfig_SaysWhatIsWrongInTheFile()
+    {
+        var projectRoot = CreateTempDirectory();
+        File.WriteAllText(Path.Combine(projectRoot, "automaton.json"), """
+        { "name": "App", "application": { "runtime": { "command": { "executable": "node" } }, "connections": [{ "name": "logs", "app": "logs", "offer": "search" }] } }
+        """);
+
+        var error = Assert.Throws<InvalidOperationException>(() => new ConfigService().LoadProjectConfig(projectRoot));
+
+        Assert.That(error!.Message, Does.Contain("automaton.json' is invalid").And.Contain("connections[].name must be capital letters"));
+    }
+
+    [Test]
     public void ApplicationContractValidator_RejectsWorkspaceEscapesButAllowsArbitraryExecutables()
     {
         var contract = new ApplicationContract

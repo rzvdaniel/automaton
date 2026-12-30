@@ -286,8 +286,7 @@ public sealed class DeploymentTargetService(ConfigService config)
         string directory,
         string? environmentName)
     {
-        var project = config.TryLoadProjectConfig(directory)
-            ?? throw new InvalidOperationException("automaton.json was not found.");
+        var project = config.LoadProjectConfig(directory);
         var resolved = config.ResolveContext(project, directory, environmentName);
         if (string.IsNullOrWhiteSpace(resolved.AppId))
         {
