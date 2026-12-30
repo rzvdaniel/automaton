@@ -4,9 +4,11 @@ import { useConfirm } from 'primevue/useconfirm'
 import { useToast } from 'primevue/usetoast'
 import { useAppsStore } from '../stores/apps.store'
 import { useAuthStore } from '@/features/auth/stores/auth.store'
+import { connectionWarning } from './connection-warning'
 import type { App } from '../types/apps.types'
 
 const deleting = ref(false)
+let asking = false
 
 const isAdmin = () => (useAuthStore().user?.roles ?? []).some((role) => role === 'Admin' || role === 'SysAdmin')
 
@@ -16,11 +18,16 @@ export function useDeleteApp(app: () => App) {
   const toast = useToast()
   const confirm = useConfirm()
   const appsStore = useAppsStore()
-  function askDelete() {
+  async function askDelete() {
+    if (asking) return
+    asking = true
     const current = app()
+    const warning = await connectionWarning(current.id)
+    asking = false
+    if (app()?.id !== current.id) return
     confirm.require({
       header: 'Delete this app?',
-      message: `Delete "${current.name}" and all of its data? This cannot be undone.`,
+      message: `Delete "${current.name}" and all of its data? This cannot be undone.${warning}`,
       icon: 'pi pi-exclamation-triangle',
       acceptClass: 'p-button-danger',
       acceptLabel: 'Delete',
