@@ -95,7 +95,7 @@ It then finds `LOGS_URL` and `LOGS_TOKEN` in its environment.
 | 1. The two parts of `automaton.json`, the data, choosing and approving through the API and CLI, and the audit log | Apps can ask and people can decide; nothing is reachable yet. The CLI uses the key for app permissions, so until step 3 only a system administrator can approve |
 | 2. The address on the API with all rules for requests, the removal of `X-Automaton-App` everywhere else, and the proxy's log without these paths, also on installed servers | An approved app can use the other one |
 | 3. Studio: the Connections tab, Home and the notification, as in the mock | Everything can be done in Studio |
-| 4. The install page, the warning when an app is removed, and the MCP server's read-only view | The rest of the mock |
+| 4. The install page, the warning when an app is removed, the list of connections after a restore, and the MCP server's read-only view | The rest of the mock |
 | 5. VictoriaLogs offers "search", and one app of the catalog uses it | The first real use, checked on the test server |
 
 ## Not solved here

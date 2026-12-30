@@ -65,7 +65,9 @@ function toggleCollapseAll() {
 
 const isAdmin = computed(() => auth.user?.roles?.includes('SysAdmin') === true)
 const showTwoFactorCard = computed(() => twoFactor.shown.value && !isAdmin.value)
-const empty = computed(() => store.pinned.length === 0 && store.needsYou.length === 0 && !showTwoFactorCard.value && store.notifications.length === 0 && !setupGuide.shown.value)
+// Each waiting connection already has its own card under Needs you.
+const feed = computed(() => store.notifications.filter((item) => item.kind !== 'app-connections'))
+const empty = computed(() => store.pinned.length === 0 && store.needsYou.length === 0 && !showTwoFactorCard.value && feed.value.length === 0 && !setupGuide.shown.value)
 
 const permissions = usePermissionRequests()
 const visibleRequests = computed(() => permissions.requests.value.slice(0, 3))
@@ -413,11 +415,11 @@ onBeforeUnmount(() => {
     <template v-else>
       <SetupGuidePanel v-if="isAdmin" />
 
-      <section v-if="store.notifications.length > 0" aria-labelledby="notifications-title" data-testid="notifications">
+      <section v-if="feed.length > 0" aria-labelledby="notifications-title" data-testid="notifications">
         <h2 id="notifications-title" class="home-section">Notifications</h2>
         <div class="home-cards">
           <article
-            v-for="item in store.notifications"
+            v-for="item in feed"
             :key="item.key"
             class="need"
             :class="`need--${item.severity}`"

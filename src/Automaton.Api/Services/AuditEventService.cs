@@ -49,12 +49,14 @@ public class AuditEventService : IAuditEventService
         _logger = (logger ?? Serilog.Log.Logger).ForContext<AuditEventService>();
     }
 
+    internal const string ViaCliKey = " (via CLI key ";
+
     /// <summary>Names the admin-scoped CLI key when one made the change, so the audit log never shows it as a Studio action.</summary>
     private string ViaKeySuffix()
     {
         var user = _httpContextAccessor.HttpContext?.User;
         return user?.FindFirst("api_key_scope")?.Value == nameof(Automaton.Core.Enums.ApiKeyScope.PermissionsAdmin)
-            ? $" (via CLI key {user.FindFirst("api_key_id")?.Value})"
+            ? $"{ViaCliKey}{user.FindFirst("api_key_id")?.Value})"
             : string.Empty;
     }
 

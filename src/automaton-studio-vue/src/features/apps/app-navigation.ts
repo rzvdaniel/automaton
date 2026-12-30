@@ -1,6 +1,6 @@
 import type { LocationQuery, LocationQueryRaw } from 'vue-router'
 
-export const APP_VIEW_KEYS = ['overview', 'activity', 'actions', 'docs', 'source', 'secrets', 'domain', 'store', 'backups', 'files', 'settings', 'admin'] as const
+export const APP_VIEW_KEYS = ['overview', 'activity', 'actions', 'docs', 'source', 'secrets', 'connections', 'domain', 'store', 'backups', 'files', 'settings', 'admin'] as const
 
 export type AppViewKey = (typeof APP_VIEW_KEYS)[number]
 
@@ -20,6 +20,7 @@ const LABELS: Record<AppViewKey, string> = {
   docs: 'Docs',
   source: 'Source',
   secrets: 'Secrets',
+  connections: 'Connections',
   domain: 'Domain',
   store: 'Store listing',
   backups: 'Backups',
@@ -42,23 +43,29 @@ export interface AppTabOptions {
   canViewData?: boolean
   /** System administrators open the files of every app; administrators only moderate. */
   canOpenFiles?: boolean
+  /** Managers and system administrators see which apps this one uses and is used by. */
+  canSeeConnections?: boolean
+  /** Connections this person can choose or approve here; badge on the Connections tab. */
+  waitingConnections?: number
   /** Permission requests waiting on this app; badge on the Admin tab. */
   waitingPermissions?: number
 }
 
 /** The tabs of the app page, in order; each shows only when it applies to this app and person. */
-export function appTabs({ hasActions = false, hasSecrets = false, canManage = false, isPublishable = false, isAdmin = false, canRestore = false, canViewData = false, canOpenFiles = false, waitingPermissions = 0 }: AppTabOptions = {}): ReadonlyArray<AppTab> {
+export function appTabs({ hasActions = false, hasSecrets = false, canManage = false, isPublishable = false, isAdmin = false, canRestore = false, canViewData = false, canOpenFiles = false, waitingPermissions = 0, canSeeConnections = false, waitingConnections = 0 }: AppTabOptions = {}): ReadonlyArray<AppTab> {
   const keys: AppViewKey[] = ['overview', 'activity']
   if (hasActions) keys.push('actions')
   if (canRestore) keys.push('backups')
   if (canViewData) keys.push('files')
   if (canManage) keys.push('settings')
   if (canManage && hasSecrets) keys.push('secrets')
+  if (canSeeConnections) keys.push('connections')
   if (canManage && isPublishable) keys.push('domain')
   if (canManage || canOpenFiles) keys.push('source', 'docs')
   if (canManage && isPublishable) keys.push('store')
   if (isAdmin) keys.push('admin')
-  return keys.map((key) => key === 'admin' && waitingPermissions > 0 ? { key, label: LABELS[key], badge: waitingPermissions } : { key, label: LABELS[key] })
+  const badges: Partial<Record<AppViewKey, number>> = { admin: waitingPermissions, connections: waitingConnections }
+  return keys.map((key) => badges[key] ? { key, label: LABELS[key], badge: badges[key] } : { key, label: LABELS[key] })
 }
 
 /** Earlier `?view=` values and the tab each one now lives in. */

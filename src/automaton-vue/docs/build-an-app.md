@@ -172,9 +172,11 @@ The app that needs it asks for it:
 "connections": [{ "name": "LOGS", "app": "victorialogs", "offer": "search" }]
 ```
 
-1. Deploy. `automaton connections list` shows the request and the apps to choose from.
-2. `automaton connections choose <app> LOGS <other-app-id>` chooses the exact app. The asking app restarts and receives `LOGS_URL` and `LOGS_TOKEN`; before that the two variables are missing, so check for them.
-3. `automaton connections approve <app> LOGS --code <code>` approves what the list showed. It works at once, without a restart. For now these commands need a system administrator.
+1. Deploy. The app's **Connections** tab in Studio shows the request and the apps to choose from.
+2. Whoever manages the asking app chooses the exact app there. The asking app restarts and receives `LOGS_URL` and `LOGS_TOKEN`; before that the two variables are missing, so check for them.
+3. Whoever manages the other app sees the request on **Home** and approves it on that app's **Connections** tab; a `sensitive` offer needs a system administrator. It works at once, without a restart.
+
+A system administrator can do the same from the CLI after `automaton login --permissions-admin`: `automaton connections list --pending`, then `choose <app> LOGS <other-app-id>` and `approve <app> LOGS --code <code>` with the code the list showed.
 
 ```bash
 curl "$LOGS_URL/select/logsql/query?query=error" -H "Authorization: Bearer $LOGS_TOKEN"
@@ -188,7 +190,7 @@ What to expect:
 - There are no WebSockets, and a browser cannot use the address: call it from the app's server side.
 - Static sites and Compose apps receive no secrets, so they can offer something but not ask.
 
-`automaton connections remove` stops a connection at once and ends its running requests within seconds; `renew-token` replaces the token. When an update of the other app offers more paths, the old ones go on and the new ones wait for approval.
+**Remove** (or `automaton connections remove`) stops a connection at once and ends its running requests within seconds; **New token** under Details (or `renew-token`) replaces the token. When an update of the other app offers more paths, the old ones go on and the new ones wait for approval.
 
 ## Give the app its own docs
 

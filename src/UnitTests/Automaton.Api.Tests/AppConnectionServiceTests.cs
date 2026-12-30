@@ -2,6 +2,9 @@ using System.Security.Claims;
 using Automaton.Api.Data;
 using Automaton.Api.Entities;
 using Automaton.Api.Enums;
+using Automaton.Api.Home;
+using Automaton.Api.Notifications;
+using Automaton.Api.ServerHealth;
 using Automaton.Api.Services;
 using Automaton.Api.Services.Interfaces;
 using Automaton.Api.Config;
@@ -10,6 +13,7 @@ using Microsoft.Extensions.Options;
 using Automaton.Core.Models;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 
 using static Automaton.Api.Tests.BackendRouteConfigTestFixture;
 
@@ -284,6 +288,131 @@ public sealed class AppConnectionServiceTests
         Assert.That((view.Provider!.Id, view.Allowed.Count), Is.EqualTo((other, 0)));
     }
 
+    [Test]
+    public async Task EachPersonIsToldOnlyWhatTheyCanDecide()
+    {
+        await As(_asker).ChooseAsync(_stats, "LOGS", _logs, default);
+        Assert.That(await CanDecideAsync(_asker, _stats), Is.EqualTo((false, false)), "the asking side only waits");
+        Assert.That(await CanDecideAsync(_keeper, _logs), Is.EqualTo((true, true)));
+
+        (await _db.WebApps.FindAsync(_logs))!.SensitiveOfferPaths = ["/search/*"];
+        await _db.SaveChangesAsync();
+        Assert.That(await CanDecideAsync(_keeper, _logs), Is.EqualTo((false, true)), "a sensitive offer can be rejected, not approved");
+        Assert.That(await CanDecideAsync(_admin, _logs), Is.EqualTo((true, true)));
+    }
+
+    private async Task<(bool Approve, bool Reject)> CanDecideAsync(Guid person, Guid app)
+    {
+        var state = await As(person).GetAsync(app, default);
+        var view = state.CanUse.Concat(state.UsedBy).Single();
+        return (view.CanApprove, view.CanReject);
+    }
+
+    [Test]
+    public async Task HomeAndTheFeedShowARequestToThePersonWhoCanActOnIt()
+    {
+        Assert.That((await HomeAsync(_asker)).Single().ActionPath, Is.EqualTo($"/apps/{_stats}?view=connections"), "choose the app first");
+        Assert.That(await HomeAsync(_keeper), Is.Empty);
+
+        await As(_asker).ChooseAsync(_stats, "LOGS", _logs, default);
+        Assert.That(await HomeAsync(_asker), Is.Empty);
+        var card = (await HomeAsync(_keeper)).Single();
+        Assert.That((card.Title, card.ActionPath), Is.EqualTo(("Log Stats asks to use Logs", $"/apps/{_logs}?view=connections")));
+        Assert.That((await FeedAsync(_keeper)).Single().Title, Is.EqualTo(card.Title));
+        Assert.That(await FeedAsync(_asker), Is.Empty);
+
+        var shown = (await ViewAsync()).Fingerprint;
+        await As(_keeper).DecideAsync(_stats, "LOGS", false, shown, default);
+        Assert.That(await HomeAsync(_keeper), Is.Empty, "a rejected request does not ask again");
+
+        await DeployAsync(_logs, Offers(Rule("GET", "/search/*"), Rule("GET", "/live")));
+        Assert.That(await HomeAsync(_keeper), Has.Count.EqualTo(1), "until the app asks for something else");
+        await ApproveAsync(_keeper);
+        await DeployAsync(_logs, Offers(Rule("GET", "/search/*"), Rule("GET", "/live"), Rule("GET", "/more")));
+        Assert.That((await HomeAsync(_keeper)).Single().Title, Is.EqualTo("Log Stats asks for more from Logs"));
+    }
+
+    [Test]
+    public async Task AnApprovalFromTheCliIsShownToAdministrators()
+    {
+        _db.AuditEvents.AddRange(
+            Approval("Approved: 'Log Stats' uses 'Logs': search (via CLI key 1)", DateTime.UtcNow),
+            Approval("Approved: 'Log Stats' uses 'Logs': search", DateTime.UtcNow),
+            Approval("Approved: 'Log Stats' uses 'Logs': old (via CLI key 1)", DateTime.UtcNow.AddDays(-30)));
+        await _db.SaveChangesAsync();
+
+        var shown = (await FeedAsync(_admin)).Single(item => item.Kind == NotificationKinds.AppConnectionsFromCli);
+        Assert.That((shown.Detail, shown.Acknowledgeable), Is.EqualTo(("Approved: 'Log Stats' uses 'Logs': search", true)));
+        Assert.That((await FeedAsync(_keeper)).Select(item => item.Kind), Has.No.Member(NotificationKinds.AppConnectionsFromCli));
+    }
+
+    [Test]
+    public async Task AnAcknowledgedCliApprovalStaysAwayWhenAnOlderOneAgesOut()
+    {
+        var older = Approval("Approved: a (via CLI key 1)", DateTime.UtcNow.AddDays(-13));
+        _db.AuditEvents.AddRange(older, Approval("Approved: b (via CLI key 1)", DateTime.UtcNow.AddDays(-9)));
+        await _db.SaveChangesAsync();
+        Assert.That(await CliNoticeAsync(), Is.EqualTo("Approved: a; Approved: b").Or.EqualTo("Approved: b; Approved: a"));
+        var feed = new Feed(_db, new ResourceAuthorizationService(_db, UserOf(_admin)), As(_admin));
+        await feed.AcknowledgeAsync(_admin, NotificationKinds.AppConnectionsFromCli, default);
+
+        older.CreatedAtUtc = DateTime.UtcNow.AddDays(-15);
+        await _db.SaveChangesAsync();
+        Assert.That(await CliNoticeAsync(), Is.Null);
+
+        _db.AuditEvents.Add(Approval("Approved: c (via CLI key 1)", DateTime.UtcNow.AddMinutes(1)));
+        await _db.SaveChangesAsync();
+        Assert.That(await CliNoticeAsync(), Is.EqualTo("Approved: c"));
+    }
+
+    private async Task<string?> CliNoticeAsync()
+        => (await FeedAsync(_admin)).SingleOrDefault(item => item.Kind == NotificationKinds.AppConnectionsFromCli)?.Detail;
+
+    [Test]
+    public async Task ANameFromAnotherPersonCannotForgeOrHideText()
+    {
+        (await _db.WebApps.FindAsync(_stats))!.Name = "Stats\n[critical] x\u001b[2J\u202e" + new string('y', 3000);
+        _db.AuditEvents.Add(Approval("Approved: 'X (via CLI key 1' uses 'Logs': search", DateTime.UtcNow));
+        await _db.SaveChangesAsync();
+        await As(_asker).ChooseAsync(_stats, "LOGS", _logs, default);
+
+        var title = (await HomeAsync(_keeper)).Single().Title;
+        Assert.That(title, Is.EqualTo("Stats[critical] x[2J" + new string('y', 60) + "… asks to use Logs"));
+        Assert.That(await CliNoticeAsync(), Is.Null, "a name does not make a Studio approval look like one from the CLI");
+    }
+
+    [Test]
+    public async Task HomeStaysQuietWhenNoAppCanBeChosen()
+    {
+        await DeployAsync(_logs, new ApplicationContract());
+        Assert.That(await HomeAsync(_asker), Is.Empty);
+        Assert.That(await FeedAsync(_asker), Is.Empty);
+    }
+
+    private AuditEvent Approval(string message, DateTime at)
+        => new() { Id = Guid.NewGuid(), EntityId = _stats, EventType = "AppConnectionApproved", Message = message, CreatedAtUtc = at };
+
+    private async Task<List<HomeCard>> HomeAsync(Guid person)
+        => (await new HomeService(_db, new ResourceAuthorizationService(_db, UserOf(person)), new NoServerCards(), As(person)).GetAsync(person, default))
+            .NeedsYou.Where(card => card.Kind == HomeCardKeys.AppConnection).ToList();
+
+    private async Task<IReadOnlyList<NotificationItem>> FeedAsync(Guid person)
+        => (await new Feed(_db, new ResourceAuthorizationService(_db, UserOf(person)), As(person)).ListAsync(person, default))
+            .Where(item => item.Kind.StartsWith(NotificationKinds.AppConnections, StringComparison.Ordinal)).ToList();
+
+    private sealed class NoServerCards() : HomeNeedsYouService(null!, null!, null!, null!, null!, null!, null!)
+    {
+        public override Task<List<HomeCard>> ServerCardsAsync(Guid userId, CancellationToken token) => Task.FromResult(new List<HomeCard>());
+        public override Task<List<HomeCard>> ReadinessCardsAsync(CancellationToken token) => Task.FromResult(new List<HomeCard>());
+    }
+
+    private sealed class Feed(ApplicationDbContext db, ResourceAuthorizationService authorization, AppConnectionService connections)
+        : NotificationService(db, authorization, new NoServerCards(), null!, new ConfigurationBuilder().Build(), connections)
+    {
+        protected override Task<IReadOnlyList<CertificateInfo>> ReadCertificatesAsync(CancellationToken token)
+            => Task.FromResult<IReadOnlyList<CertificateInfo>>([]);
+    }
+
     private async Task ConnectAsync()
     {
         await As(_asker).ChooseAsync(_stats, "LOGS", _logs, default);
@@ -303,12 +432,14 @@ public sealed class AppConnectionServiceTests
 
     private AppConnectionService As(Guid person)
     {
-        var user = new UserContextService(new HttpContextAccessor
-        {
-            HttpContext = new DefaultHttpContext { User = new(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, person.ToString())], "Test")) }
-        });
+        var user = UserOf(person);
         return new(_db, new ResourceAuthorizationService(_db, user), user, new AppAuthorizationNoOpAuditEventService(), _protector, _restarts);
     }
+
+    private static UserContextService UserOf(Guid person) => new(new HttpContextAccessor
+    {
+        HttpContext = new DefaultHttpContext { User = new(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, person.ToString())], "Test")) }
+    });
 
     private async Task<Dictionary<string, string>> EnvironmentAsync()
         => await new AppSecretService(_db, new SecretStore(_db, _protector), _protector, null!,

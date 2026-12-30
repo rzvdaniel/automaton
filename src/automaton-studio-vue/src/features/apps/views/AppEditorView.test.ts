@@ -67,6 +67,10 @@ vi.mock('../services/apps.service', () => ({
   },
 }))
 
+vi.mock('../services/app-connections.service', () => ({
+  appConnectionsService: { get: vi.fn().mockResolvedValue({ canUse: [], usedBy: [] }) },
+}))
+
 vi.mock('../services/action-schedules.service', () => ({
   actionSchedulesService: {
     listActions: vi.fn().mockResolvedValue([]),

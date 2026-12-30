@@ -2,6 +2,7 @@ using System.CommandLine;
 using System.CommandLine.Invocation;
 using System.Text.Json;
 using Automaton.Cli.Services;
+using Automaton.Core.Models;
 
 namespace Automaton.Cli.Commands;
 
@@ -55,7 +56,7 @@ internal static class NotificationsCommand
     {
         if (list.GetArrayLength() == 0) return "No notifications.";
         return string.Join(Environment.NewLine, list.EnumerateArray().Select(item =>
-            $"[{item.GetProperty("severity").GetString()}] {item.GetProperty("title").GetString()} ({item.GetProperty("key").GetString()})"
-            + Environment.NewLine + "    " + item.GetProperty("detail").GetString()));
+            $"[{item.GetProperty("severity").GetString()}] {PlainText.Clean(item.GetProperty("title").GetString())} ({item.GetProperty("key").GetString()})"
+            + Environment.NewLine + "    " + PlainText.Clean(item.GetProperty("detail").GetString())));
     }
 }

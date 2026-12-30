@@ -10,7 +10,8 @@ namespace Automaton.Api.Home;
 public sealed class HomeService(
     ApplicationDbContext db,
     ResourceAuthorizationService authorization,
-    HomeNeedsYouService needsYou)
+    HomeNeedsYouService needsYou,
+    AppConnectionService? connections = null)
 {
     private readonly AppListingService apps = new(db, authorization);
 
@@ -48,6 +49,7 @@ public sealed class HomeService(
             needsYouCards.AddRange(await needsYou.ServerCardsAsync(userId, token));
             needsYouCards.AddRange(await needsYou.ReadinessCardsAsync(token));
         }
+        if (connections is not null) needsYouCards.AddRange(HomeNeedsYouService.ConnectionCards(await connections.WaitingAsync(token)));
         needsYouCards.AddRange(HomeNeedsYouService.AppCards(listed));
         needsYouCards.AddRange(HomeNeedsYouService.NoticeCards(listed));
         var dismissed = await db.UserHomeDismissals.AsNoTracking().Where(item => item.UserId == userId)

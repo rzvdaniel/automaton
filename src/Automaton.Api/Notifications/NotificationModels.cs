@@ -20,6 +20,9 @@ public static class NotificationKinds
 {
     public const string ServerUpdate = "server-update";
     public const string PermissionRequests = "permission-requests";
+    /// <summary>Studio Home leaves it out of the feed: each waiting connection has its own Needs-you card there.</summary>
+    public const string AppConnections = "app-connections";
+    public const string AppConnectionsFromCli = "app-connections-cli";
     public const string AppFailed = "app-failed";
     public const string RunnerOffline = "runner-offline";
     public const string CertificateExpiring = "certificate-expiring";

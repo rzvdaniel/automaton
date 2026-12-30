@@ -17,6 +17,13 @@ public class NotificationsCommandTests
     }
 
     [Test]
+    public void Format_KeepsLineBreaksAndTerminalCodesOut()
+    {
+        using var doc = JsonDocument.Parse("""[{"key":"k","severity":"warning","title":"a\n[critical] b","detail":"c\u001b[2J\u202e"}]""");
+        Assert.That(NotificationsCommand.Format(doc.RootElement), Is.EqualTo("[warning] a[critical] b (k)" + Environment.NewLine + "    c[2J"));
+    }
+
+    [Test]
     public void Format_SaysWhenThereIsNothing()
     {
         using var doc = JsonDocument.Parse("[]");
