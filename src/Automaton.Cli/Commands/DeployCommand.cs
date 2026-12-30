@@ -266,7 +266,7 @@ public static class DeployCommand
             AnsiConsole.MarkupLine("[yellow]Next steps:[/]");
             foreach (var nextStep in result.NextSteps)
             {
-                AnsiConsole.MarkupLine($" - {nextStep}");
+                AnsiConsole.MarkupLine($" - {Markup.Escape(nextStep)}");
             }
         }
 

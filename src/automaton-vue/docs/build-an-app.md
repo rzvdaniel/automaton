@@ -91,6 +91,7 @@ No server process: a build writes files into a folder. `automaton new "My Site" 
   "name": "My Site",
   "application": {
     "build": {
+      "image": "alpine:3.22",
       "command": { "executable": "sh", "arguments": ["-c", "mkdir -p dist && cp index.html health.txt dist/"] },
       "outputDirectory": "dist"
     },
@@ -164,7 +165,7 @@ Apps cannot reach each other directly. An app that wants to be used says in `aut
 }]
 ```
 
-`/x/*` allows everything below `/x/`; without `*` it is exactly that path. Mark an offer `sensitive` when only a system administrator may approve it.
+`/x/*` allows everything below `/x/`; without `*` it is exactly that path. Mark an offer `sensitive` when only a system administrator may approve it. This is remembered: removing the mark later does not lower the rule for those paths.
 
 The app that needs it asks for it:
 
@@ -173,7 +174,7 @@ The app that needs it asks for it:
 ```
 
 1. Deploy. The app's **Connections** tab in Studio shows the request and the apps to choose from.
-2. Whoever manages the asking app chooses the exact app there. The asking app restarts and receives `LOGS_URL` and `LOGS_TOKEN`; before that the two variables are missing, so check for them.
+2. Whoever manages the asking app chooses the exact app there, from the apps they can open that have this offer. The asking app restarts and receives `LOGS_URL` and `LOGS_TOKEN`; before that the two variables are missing, so check for them.
 3. Whoever manages the other app sees the request on **Home** and approves it on that app's **Connections** tab; a `sensitive` offer needs a system administrator. It works at once, without a restart.
 
 A system administrator can do the same from the CLI after `automaton login --permissions-admin`: `automaton connections list --pending`, then `choose <app> LOGS <other-app-id>` and `approve <app> LOGS --code <code>` with the code the list showed.
