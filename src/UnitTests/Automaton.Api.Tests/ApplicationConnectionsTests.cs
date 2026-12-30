@@ -40,6 +40,10 @@ public sealed class ApplicationConnectionsTests
         Assert.That(Errors(new() { Connections = [Asks("LOGS")], Settings = [new() { Name = "LOGS_URL" }] }), Is.Not.Empty);
     }
 
+    [Test]
+    public void AnAppThatCannotReceiveATokenCannotAsk()
+        => Assert.That(Errors(new() { Connections = [Asks("LOGS")], Compose = new() }), Has.Some.Contains("a Compose app receives no secrets"));
+
     [TestCase("/search/*", "/search", true)]
     [TestCase("/search/*", "/Search/all", true)]
     [TestCase("/search/a", "/search/*", true)]

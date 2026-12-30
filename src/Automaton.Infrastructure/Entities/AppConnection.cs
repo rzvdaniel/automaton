@@ -21,6 +21,11 @@ public sealed class AppConnection
     [MaxLength(20)]
     public string? ApprovedAudience { get; set; }
 
+    [MaxLength(64)]
+    public string? TokenHash { get; set; }
+    public string? ProtectedToken { get; set; }
+    public DateTime? LastUsedAtUtc { get; set; }
+
     public Guid ChosenByUserId { get; set; }
     public Guid? DecidedByUserId { get; set; }
     public DateTime CreatedAtUtc { get; set; }

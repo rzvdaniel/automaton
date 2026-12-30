@@ -13,6 +13,7 @@ public static class AuditEventTypes
     public const string AppConnectionApproved = "AppConnectionApproved";
     public const string AppConnectionRejected = "AppConnectionRejected";
     public const string AppConnectionRemoved = "AppConnectionRemoved";
+    public const string AppConnectionTokenRenewed = "AppConnectionTokenRenewed";
     public const string AppDataGrantAdded = "AppDataGrantAdded";
     public const string AppRestartedForSecrets = "AppRestartedForSecrets";
     public const string AppDataGrantRemoved = "AppDataGrantRemoved";

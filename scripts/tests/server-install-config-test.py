@@ -296,6 +296,25 @@ class InstallationConfigurationTests(unittest.TestCase):
             self.assertEqual(module.ensure_access_log(self.root), 'skipped')
             self.assertEqual(traefik_path.read_text(), unsafe)
 
+    def test_requests_between_apps_leave_the_log_only_when_traefik_can(self):
+        module.configure(self.root, 'example.com', 'owner@example.com')
+        path = self.root / 'dynamic/app-connections.yml'
+        router = json.loads(path.read_text())['http']['routers']['app-connections']
+        self.assertEqual(router['rule'], 'Host(`api.example.com`) && PathPrefix(`/app-connections/`)')
+        self.assertIs(router['observability']['accessLogs'], False)
+        self.assertEqual(module.ensure_connections_route(self.root, '3.4.1'), 'unchanged')
+        for unsafe in ('3.4.0', '3.3.7', '3.2.5', '2.11.0', 'v3.1.7', '', 'unknown'):
+            self.assertEqual(module.ensure_connections_route(self.root, unsafe), 'skipped')
+            self.assertFalse(path.exists(), unsafe)
+        settings = self.root / 'appsettings.Production.json'
+        values = json.loads(settings.read_text())
+        values['PublishedApps']['ApiBaseUrl'] = 'https://api.other.example.com'
+        settings.write_text(json.dumps(values))
+        for new in ('3.8.3', 'v3.10.0', '4.0.1'):
+            path.unlink(missing_ok=True)
+            self.assertEqual(module.ensure_connections_route(self.root, new), 'changed')
+        self.assertIn('Host(`api.other.example.com`)', path.read_text())
+
     def test_ensure_custom_domain_resolver_skips_hand_written_traefik_and_http_mode(self):
         module.configure(self.root, 'example.com', 'owner@example.com', 'cloudflare')
         (self.root / 'traefik.yml').write_text('entryPoints: {}\n')

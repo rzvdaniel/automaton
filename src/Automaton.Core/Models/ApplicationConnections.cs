@@ -56,6 +56,17 @@ public static class ApplicationConnections
         => offer.Allow.SelectMany(rule => rule.Methods.Select(method => $"{method} {rule.Path}"))
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
 
+    public static bool Allows(IEnumerable<string> rules, string method, string path)
+        => rules.Any(rule => rule.StartsWith(method + " ", StringComparison.Ordinal) && Matches(rule[(method.Length + 1)..], path));
+
+    private static bool Matches(string pattern, string path)
+        => pattern.EndsWith("/*", StringComparison.Ordinal) ? path.StartsWith(pattern[..^1], StringComparison.Ordinal) : path == pattern;
+
+    public static bool IsPlainPath(string path)
+        => path.StartsWith('/') && !path.Contains("//", StringComparison.Ordinal)
+            && path.All(c => char.IsAsciiLetterOrDigit(c) || "-._~!$&'()*+,=:@/".Contains(c))
+            && !path.Split('/').Any(segment => segment is "." or "..");
+
     public static bool PathsOverlap(string first, string second) => Covers(first, second) || Covers(second, first);
 
     private static bool Covers(string pattern, string other)
@@ -111,6 +122,7 @@ public static class ApplicationConnections
         if (connections.Count == 0) return;
         if (connections.Count > MaxEntries) errors.Add($"connections can declare at most {MaxEntries} entries");
         if (contract.IsStaticSite) errors.Add("connections need an app that runs; a static site cannot keep a token");
+        if (contract.Compose is not null) errors.Add("connections need an app with a runtime.command; a Compose app receives no secrets, so no token either");
         var taken = VariablesOf(contract);
         foreach (var connection in connections)
         {

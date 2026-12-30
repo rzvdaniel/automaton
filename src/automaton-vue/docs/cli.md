@@ -145,7 +145,7 @@ Run `automaton <command> --help` for a command's options.
 | `automaton secrets` | Check and fill the secrets this app declares in automaton.json (application.secrets) |
 | `automaton project` | Create projects, list yours and add the current app to one |
 | `automaton permissions` | Show the platform permissions this app requests and whether an administrator approved them |
-| `automaton connections` | Show and decide which apps may use which other apps; the connection itself works from a later version |
+| `automaton connections` | Show and decide [which apps may use which other apps](./build-an-app#use-another-app): `list`, `choose`, `approve`, `reject`, `remove`, `renew-token` |
 | `automaton init` | Create a new Automaton app or link an existing one to this directory |
 | `automaton link <app-id-or-slug>` | Link this directory to an existing Automaton app |
 | `automaton deploy <target>` | Build, upload, and deploy the app to Automaton |

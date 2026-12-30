@@ -527,9 +527,11 @@ internal static class ApiLoggerConfiguration
             .Destructure.UsingAttributes()
             .Destructure.JsonNetTypes()
             .Enrich.With<EventTypeEnricher>()
+            .Enrich.With<AppConnectionPathRemover>()
             .Enrich.With(services.GetRequiredService<RequestUserIdEnricher>())
             .MinimumLevel.Override("Microsoft.AspNetCore", LogEventLevel.Warning)
-            .MinimumLevel.Override("Microsoft.EntityFrameworkCore", LogEventLevel.Warning);
+            .MinimumLevel.Override("Microsoft.EntityFrameworkCore", LogEventLevel.Warning)
+            .MinimumLevel.Override("Yarp.ReverseProxy.Forwarder", LogEventLevel.Warning);
     }
 }
 
@@ -614,6 +616,8 @@ internal static class ApiAppCatalogRegistration
         services.AddScoped<CustomDomainService>();
         services.AddScoped<AppDataGrantService>();
         services.AddScoped<AppConnectionService>();
+        services.AddScoped<AppConnectionGateway>();
+        services.AddSingleton<AppConnectionLimits>();
         services.AddScoped<AppFilesService>();
         services.AddSingleton<IAppVolumeRelay, TunnelAppVolumeRelay>();
         services.AddScoped<IAppRuntimeCommandQueue, RunnerExecutionAppCommandQueue>();

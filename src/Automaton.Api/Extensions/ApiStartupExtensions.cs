@@ -24,6 +24,7 @@ internal static class ApiApplicationPipelineExtensions
     internal static void UseAutomatonApiPipeline(this WebApplication app, string[]? corsOrigins, bool logSuccessfulRequests)
     {
         app.UseForwardedHeaders();
+        app.UseAppConnections();
         app.UseRouting();
         app.Use((context, next) =>
         {
@@ -67,6 +68,11 @@ internal static class ApiApplicationPipelineExtensions
         }));
         app.MapAutomatonApiEndpoints();
     }
+
+    // First in line: these requests stay out of the request log, sign-in, API keys, CORS and the general request limit.
+    internal static void UseAppConnections(this IApplicationBuilder app)
+        => app.UseWhen(context => AppConnectionGateway.Serves(context.Request.Path), branch => branch.Run(context =>
+            context.RequestServices.GetRequiredService<AppConnectionGateway>().HandleAsync(context)));
 
     /// <summary>Every route the API serves. ApiRouteAuthorizationTests maps this same method and checks each route's sign-in rule.</summary>
     internal static void MapAutomatonApiEndpoints(this IEndpointRouteBuilder app)

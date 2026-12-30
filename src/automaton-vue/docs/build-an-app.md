@@ -150,6 +150,46 @@ curl -X POST "$AUTOMATON_API_URL/api/notify/email" \
 
 For actions that need an administrator (`server:cleanup`, `backups:run`, `backups:restore`, `server:restart`, `server:update-os`, `security:manage`), the app receives `X-Automaton-Viewer-Role` (to hide controls) and a short-lived `X-Automaton-Viewer-Token` on each request, and forwards the token on its calls. The API answers 403 unless the viewer is a system administrator. The proxy removes both headers from client requests, so you can trust them when present. Check the viewer token with the API before an action that needs a role; never rely on the role header alone, because it only tells the app what to show.
 
+## Use another app
+
+Apps cannot reach each other directly. An app that wants to be used says in `automaton.json` (under `application`) what others may do, as methods and paths:
+
+```json
+"offers": [{
+  "name": "search",
+  "summary": "Search and read all logs",
+  "cannot": "Write or delete logs, or change settings",
+  "sensitive": true,
+  "allow": [{ "methods": ["GET", "POST"], "path": "/select/logsql/*" }]
+}]
+```
+
+`/x/*` allows everything below `/x/`; without `*` it is exactly that path. Mark an offer `sensitive` when only a system administrator may approve it.
+
+The app that needs it asks for it:
+
+```json
+"connections": [{ "name": "LOGS", "app": "victorialogs", "offer": "search" }]
+```
+
+1. Deploy. `automaton connections list` shows the request and the apps to choose from.
+2. `automaton connections choose <app> LOGS <other-app-id>` chooses the exact app. The asking app restarts and receives `LOGS_URL` and `LOGS_TOKEN`; before that the two variables are missing, so check for them.
+3. `automaton connections approve <app> LOGS --code <code>` approves what the list showed. It works at once, without a restart. For now these commands need a system administrator.
+
+```bash
+curl "$LOGS_URL/select/logsql/query?query=error" -H "Authorization: Bearer $LOGS_TOKEN"
+```
+
+What to expect:
+
+- Paths may hold letters, digits and ``-._~!$&'()*+,=:@/``. A path with `%`, `;`, `\`, `//` or `..` is refused; put other text in the query or the body, which are not checked.
+- The other app sees the header `X-Automaton-App` with the ID of the asking app and can trust it once its Runner is updated to the same release. It never sees the token, a cookie or a person. Only common headers such as `Accept`, `Content-Type`, `Range` and `If-None-Match` are passed on.
+- 403: not approved, removed, a wrong token, or a path the offer does not allow (the message says so). 429: more than 20 requests at once, or many with a wrong token. 413 or a dropped connection: the body is larger than 30 MB. 502: the other app does not answer, or redirects to somewhere outside the connection. 503: it is paused or away. 504: no complete answer within 2 minutes.
+- There are no WebSockets, and a browser cannot use the address: call it from the app's server side.
+- Static sites and Compose apps receive no secrets, so they can offer something but not ask.
+
+`automaton connections remove` stops a connection at once and ends its running requests within seconds; `renew-token` replaces the token. When an update of the other app offers more paths, the old ones go on and the new ones wait for approval.
+
 ## Give the app its own docs
 
 Put a `docs/` folder next to `automaton.json` with `docs/README.md` as the entry page (the Docs tab opens a `README.md` in the app folder first, if there is one). Other `.md` pages link with relative links, and images (png, jpg, svg, webp, up to 5 MB) show with `![Alt](plans.png)`. `automaton deploy` uploads it with the source, so each version shows its own docs in the app's **Docs** tab and through `automaton docs <app>`. The catalog's install page shows the same README before someone installs. Update it in the same change as the app.
@@ -203,7 +243,7 @@ All fields sit under `application` unless noted. `appId`, `name`, `summary` (one
 | `homeCard` | `{ "intervalSeconds": 900 }` (300 to 86400): how often the `home-card` Action refreshes the app's card on Studio Home. |
 | `openPaths` | Paths that answer without Automaton sign-in (see below). |
 | `publicAccess` | Hint `{ "level": "required" or "recommended", "reason": "..." }` shown before install when outside callers must reach the app. It changes nothing by itself. |
-| `settings`, `secrets`, `permissions` | Described above. |
+| `settings`, `secrets`, `permissions`, `offers`, `connections` | Described above. |
 
 The format is an open spec with JSON Schemas for `automaton.json` and `catalog.json`: [automaton.monster/spec](https://automaton.monster/spec). To start from a Docker Compose file, run `automaton import-compose compose.yaml --out my-app`: it writes `automaton.json` and a `compose.yaml` reduced to what Automaton runs (a published image per service, one routed HTTP port, named volumes), lists what it dropped, and refuses `build:`, host mounts and `$` interpolation. A Compose app that keeps data in volumes is away for a moment during a deploy: the old version stops before the new one starts, so two copies never write to the same data. If the new version fails, the old one starts again.
 

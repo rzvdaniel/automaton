@@ -247,9 +247,11 @@ public sealed class AppSecretService(
             delivered.Add(new(AppPermissionApproval.CredentialVariable, "permission", null, credential.Permission));
         }
         await ApplySettingsAsync(appId, contract, values, delivered, token);
+        await AddConnectionTokensAsync(appId, contract, values, delivered, token);
         // Lets an app keep per-install data apart (for example a storage prefix); AUTOMATON_ names cannot be declared.
         values["AUTOMATON_APP_ID"] = appId.ToString();
-        var plain = (contract.Settings ?? []).Select(setting => setting.Name).Append("AUTOMATON_APP_ID").ToList();
+        var plain = (contract.Settings ?? []).Select(setting => setting.Name).Append("AUTOMATON_APP_ID")
+            .Concat((contract.Connections ?? []).Select(connection => ApplicationConnections.UrlVariable(connection.Name))).ToList();
         // The server's public API base URL, so apps that call the API need not guess it.
         if (publishedApps?.Value.ApiBaseUrl is { Length: > 0 } apiUrl)
         {
@@ -259,6 +261,22 @@ public sealed class AppSecretService(
         var wanted = (contract.Secrets ?? []).Where(declaration => !values.ContainsKey(declaration.Name)).ToList();
         if (wanted.Count > 0) await AddVaultSecretsAsync(vaults, wanted, values, delivered, token);
         return (values, delivered, plain);
+    }
+
+    private async Task AddConnectionTokensAsync(Guid appId, ApplicationContract contract, Dictionary<string, string> values,
+        List<SecretDelivery> delivered, CancellationToken token)
+    {
+        var declared = (contract.Connections ?? []).Select(connection => connection.Name).ToList();
+        if (declared.Count == 0 || publishedApps?.Value.ApiBaseUrl is not { Length: > 0 } apiUrl) return;
+        foreach (var row in await db.AppConnections.AsNoTracking()
+            .Where(row => row.AppId == appId && declared.Contains(row.Name) && row.ProtectedToken != null).ToListAsync(token))
+        {
+            var variable = ApplicationConnections.TokenVariable(row.Name);
+            values[ApplicationConnections.UrlVariable(row.Name)] = $"{apiUrl.TrimEnd('/')}{AppConnectionGateway.PathPrefix}{row.Id:D}";
+            values[variable] = protector.Unprotect(row.ProtectedToken!);
+            delivered.RemoveAll(entry => entry.Name == variable);
+            delivered.Add(new(variable, "connection", null));
+        }
     }
 
     /// <summary>

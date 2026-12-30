@@ -107,6 +107,7 @@ public class BackendRouteConfigServiceTests
             Assert.That(content, Does.Contain("authResponseHeaders:"));
             Assert.That(content, Does.Contain("- X-Automaton-Viewer-Token"));
             Assert.That(content, Does.Contain("X-Automaton-Viewer-Role: \"\""));
+            Assert.That(content.Split("X-Automaton-App: \"\""), Has.Length.EqualTo(content.Split("X-Automaton-Viewer-Role: \"\"").Length), "removed wherever viewer headers are");
             Assert.That(content, Does.Contain($"X-App-Id: \"{appId}\""));
             Assert.That(content, Does.Contain("X-App-Id: \"\""));
             Assert.That(content, Does.Contain("X-Automaton-Runtime-Auth: \"\""));

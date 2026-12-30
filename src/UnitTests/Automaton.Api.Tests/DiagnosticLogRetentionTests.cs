@@ -44,6 +44,35 @@ public class DiagnosticLogRetentionTests
         }
     }
 
+    [TestCase("/app-connections/id/secret-path", false)]
+    [TestCase("/APP-connections/id/secret-path", false)]
+    [TestCase("/api/apps/secret-path", true)]
+    [TestCase("/app-connectionsfoo/secret-path", true)]
+    public void TheLogFileNamesThePathOfARequestExceptBetweenApps(string path, bool named)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"automaton-log-paths-{Guid.NewGuid():N}");
+        using var services = new ServiceCollection().AddSingleton(new RequestUserIdEnricher(new HttpContextAccessor())).BuildServiceProvider();
+        try
+        {
+            var configuration = ApiLoggerConfiguration.Create(new LoggerConfiguration(), services);
+            ApiLoggerSinks.Configure(configuration, false, directory, 3, 1024 * 1024);
+            using (var provider = new Serilog.Extensions.Logging.SerilogLoggerProvider(configuration.CreateLogger(), dispose: true))
+            {
+                var logger = provider.CreateLogger("test");
+                using (logger.BeginScope(new Dictionary<string, object> { ["RequestPath"] = path, ["RequestId"] = "request-7" }))
+                    logger.Log(Microsoft.Extensions.Logging.LogLevel.Warning, default, "the app is away", null, (text, _) => text);
+            }
+
+            var text = File.ReadAllText(Directory.GetFiles(directory).Single());
+            Assert.That(text, Does.Contain("the app is away").And.Contain("request-7"));
+            Assert.That(text.Contains("secret-path"), Is.EqualTo(named));
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
     [Test]
     public void DiagnosticLogsRollAtSizeAndRetainRecentFiles()
     {
