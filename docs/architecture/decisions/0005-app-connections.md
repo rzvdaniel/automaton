@@ -44,32 +44,56 @@ It then finds `LOGS_URL` and `LOGS_TOKEN` in its environment.
 | Question | Decision | Reason | Rejected |
 |---|---|---|---|
 | Way | An address on the API: `/app-connections/<connection>/<path>`. | The API checks exactly the path it sends on, it works across machines, and removing works at once. | Opening the network between two apps: no limits on paths, and only on one machine. The other app's own address: the check there does not see the path. |
-| Token | One per connection, created when the app is first deployed, worthless until approved. | Approving needs no restart of the app. | A key per app: removing one connection would touch the others. |
-| Who chooses the other app | The person who manages the asking app, when more than one copy is installed. | A name in a file proves nothing: another app can use the same name. | Connecting to the first app with that name. |
+| Token | One per connection, created when the asking app is deployed, worthless until approved. | Approving needs no restart of the app. | A key per app: removing one connection would touch the others. |
+| Who chooses the other app | `app` is only a hint, matched with the catalog name. A person who manages the asking app always confirms the exact app, also when there is only one; the connection stores its ID. Until then the request says "Choose the app", or "Not installed". | A name in a file proves nothing: another app can use the same name. | Connecting to the first app with that name. |
 | Who approves | The person who manages the offering app. An offer marked `sensitive`, and every offer of an app that holds an Automaton permission, needs a system administrator. | They answer for the data. An app must not lend its Automaton rights to others. | Only administrators: nobody else could connect their own two apps. |
-| What the other app sees | The header `X-Automaton-App` with the ID of the calling app. Never the token, a cookie or a person. | It can log or limit the caller. | Passing on the visitor: the app acts for itself. |
+| What the other app sees | The header `X-Automaton-App` with the ID of the calling app. Never the token, a cookie or a person. Every other way into an app removes this header. | It can log or limit the caller, and nobody else can pretend to be one. | Passing on the visitor: the app acts for itself. |
 | An app asks for more | The old approval goes on for what it covered. The new part waits. | An update must not widen access or break the app. | Stopping the connection until it is approved. |
-| The other app widens its offer | The approval keeps the paths it was given for. The new ones wait. | The approver saw the old text and paths. | Following the offer. |
+| The offer changes | A request must fit the approval, the current offer and what the asking app declares now. New paths wait for approval, withdrawn ones stop at once. A renamed offer is a new one. | The approver saw the old text and paths, and the offering app may take back what it gave. | Following the offer. |
 
 ## Rules
 
-- Paths are checked as received. A path with a dot segment, a backslash, a double slash or an encoded `/`, `\`, `.` or `%` is refused. `/x/*` means the folder and all below it; without `*` it means exactly that path.
+**Requests**
+
+- The API reads the path as it was sent and sends on exactly the text it checked. Only plain ASCII characters are allowed; `%`, `;`, `\`, a double slash and dot segments are refused. Capital letters count. `/x/*` means the folder and all below it; without `*` it means exactly that path. The query and the body are not checked, and the approval says so.
 - Only `GET`, `HEAD`, `POST`, `PUT`, `PATCH` and `DELETE`. No WebSockets in the first version.
+- Only a fixed list of request headers is sent on. All `X-Automaton-*`, `X-Forwarded-*`, `Forwarded`, `Cookie`, `Authorization` and method or address override headers are dropped. The host is the offering app's own address.
+- The token is accepted in a header only, and there is no CORS, so a browser cannot open an answer as a page on the API's address. Answers lose `Set-Cookie`, `X-Automaton-*`, `Clear-Site-Data`, `Service-Worker-Allowed`, HSTS and CORS headers, and get `nosniff`, `no-store` and a sandbox policy. A redirect is refused unless it stays inside the connection.
 - Not approved, removed, or the wrong token: always the same 403. A path that is not allowed: 403 that says so. The other app is paused or away: 503.
-- The API stores the token's hash, and a protected copy to give to the app, like app permissions. Removing a connection deletes both; a new approval creates a new token at the next deploy.
-- An app's key, a Runner key and the MCP server cannot approve, choose or remove. An approval from the CLI is marked as such in the audit log and on Home.
-- Both apps must be active, and the approver must still manage the offering app when they approve. A later change of owner does not end the connection; the new owner sees it.
-- Requests, approvals, rejections and removals go to the audit log. Uses are counted per connection (last used), without paths or content.
-- Limits per connection: 20 requests at once and the app's normal size limit, so one app cannot use up the API.
+- The token is checked before the general request limit, and an Automaton API key is never read from this address. Limits: 20 requests at once per calling app, a limit for the whole server, a time limit per request, and a separate count for wrong tokens.
+- An app cannot connect to itself.
+
+**Approving**
+
+- Approving, choosing and removing need a person signed in to Studio, or a key made for approvals. An ordinary developer key, an app's key, a Runner key and the MCP server cannot do it, so a pipeline cannot deploy a request and approve it. One person who manages both apps may approve.
+- The approval carries a fingerprint of the two apps, the methods, the paths and the texts that were shown. It is refused if any of them changed meanwhile.
+- `summary` and `cannot` are claims of the offering app. They are shown as short plain text next to the real methods and paths, the asking app's address, owner and source, who can open it, and other connections it has.
+- The administrator rule is checked on every change, not only when approving. The connection waits for a system administrator when the offering app gets an Automaton permission, when the offer becomes `sensitive`, or when the offering app has a sensitive connection itself. Removing the `sensitive` mark needs an administrator too.
+- Making the asking app public while it has a sensitive connection needs a new approval.
+- An approval from the CLI is marked as such in the audit log and on Home.
 - A rejected request stays visible and can still be approved. It does not notify again until the app asks for something else.
-- People who can open the asking app may see data of the other app through it. The approval text says so.
+
+**Life of a connection**
+
+- It belongs to the two app IDs. A copy, an import or a new install starts without connections. Deleting either app deletes them. Choosing another app ends the approval and the token.
+- It stops when the asking app no longer declares it, and when either app is not active.
+- Moving the asking app to another owner or project needs a new approval. When the offering app moves, the connection stays and the new owner sees it.
+- Removing works at once, also while two API versions run side by side: no answer about it is cached, and running requests are ended.
+- The API stores the token's hash, and a protected copy to give to the app, like app permissions. Removing deletes both. A new approval creates a new token and restarts the asking app, as for app permissions. The token can be renewed and is masked like a secret.
+- `<name>_URL` and `<name>_TOKEN` cannot clash with a secret, a setting or a name that starts with `AUTOMATON`.
+- After a server is restored from a backup, Home lists the restored connections, because removed ones can come back.
+
+**Records**
+
+- Requests, approvals, rejections and removals go to the audit log. Uses are counted per connection (last used).
+- The path and the query of these requests stay out of every log, the proxy's included.
 
 ## Steps
 
 | Step | Result |
 |---|---|
-| 1. The two parts of `automaton.json`, the data, approving through the API and CLI, and the audit log | Apps can ask and people can decide; nothing is reachable yet |
-| 2. The address on the API, with the path check | An approved app can use the other one |
+| 1. The two parts of `automaton.json`, the data, choosing and approving through the API and CLI, and the audit log | Apps can ask and people can decide; nothing is reachable yet |
+| 2. The address on the API with all rules for requests, and the removal of `X-Automaton-App` everywhere else | An approved app can use the other one |
 | 3. Studio: the Connections tab, Home and the notification, as in the mock | Everything can be done in Studio |
 | 4. The install page, the warning when an app is removed, and the MCP server's read-only view | The rest of the mock |
 | 5. VictoriaLogs offers "search", and one app of the catalog uses it | The first real use, checked on the test server |
@@ -82,9 +106,10 @@ It then finds `LOGS_URL` and `LOGS_TOKEN` in its environment.
 
 ## Tests
 
-- In CI: refused before approval, allowed after, refused at once after removal; each path trick from the rules is refused; another connection's token is refused; a person who does not manage the offering app cannot approve; an app's key cannot approve.
-- In CI: an update that asks for more keeps the old rights only, and so does an offer that grows.
-- On the test server: the same with two apps on two machines.
+- In CI, requests: refused before approval, allowed after, refused at once after removal; path tricks through the whole chain; forged headers, also at the app's normal address; headers and redirects in answers; another connection's token.
+- In CI, approving: a person who does not manage the offering app, an app's key, a Runner key and a developer key are refused; an outdated fingerprint is refused; the MCP server lists connections and has no tool that changes them.
+- In CI, changes: an update that asks for more, an offer that grows or shrinks, a permission granted later, a copied app, a deleted and reinstalled app.
+- On the test server: the CLI script and the Playwright check of the issue, with two apps on two machines.
 
 ## Owner's decisions
 
