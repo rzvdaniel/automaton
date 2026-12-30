@@ -1584,6 +1584,17 @@ echo "The hello app at $first_app_url did not answer 200 after Runner upgrade" >
 REMOTE
     probe_stop
     summary "- Runner upgrade: passed"
+    step "The public app sends the security headers"
+    for attempt in $(seq 1 24); do
+        curl -s -m 10 -o /dev/null -D "$work/app-headers" "$first_app_url" || true
+        missing=''
+        for header in strict-transport-security x-content-type-options content-security-policy; do
+            grep -qi "^$header:" "$work/app-headers" || missing+=" $header"
+        done
+        [[ -n "$missing" ]] || break
+        sleep 5
+    done
+    [[ -z "$missing" ]] || fail "The public app answers without:$missing"
     step "Deploy the public app again and measure how long it is away"
     probe_start "app deploy"
     remote 'export PATH="$HOME/.local/bin:$PATH"; cd /root/hello && automaton deploy --non-interactive' || { probe_stop; fail 'Redeploy of the hello app failed'; }

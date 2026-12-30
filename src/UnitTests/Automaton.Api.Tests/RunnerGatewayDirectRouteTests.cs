@@ -4,6 +4,7 @@ using Automaton.Api.Constants;
 using Automaton.Api.Entities;
 using Automaton.Api.Services;
 using Automaton.Core.Models;
+using Microsoft.Extensions.Configuration;
 using static Automaton.Api.Tests.BackendRouteConfigTestFixture;
 
 namespace Automaton.Api.Tests;
@@ -70,7 +71,9 @@ public class RunnerGatewayDirectRouteTests
 
         var registry = new RunnerGatewayRegistry((_, _) => Task.FromResult(GatewayAnswer.Apps));
         await registry.ReportAsync(directRunner, "http://172.18.0.1:23456", Secret, default);
-        await CreateService(db, root, gateways: registry).RefreshAsync();
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(
+            [new("Cors:AllowedOrigins:0", "https://studio.example.com"), new("Cors:AllowedOrigins:1", "bad\"\n origin")]).Build();
+        await CreateService(db, root, gateways: registry, configuration: configuration).RefreshAsync();
         var content = await File.ReadAllTextAsync(Path.Combine(root, "managed-runtime-routes.yml"));
 
         var directTarget = db.AppDeploymentTargets.Single(t => t.WebAppId == directApp);
@@ -81,6 +84,7 @@ public class RunnerGatewayDirectRouteTests
             Assert.That(content, Does.Contain($"    {gateway}:"));
             Assert.That(content, Does.Contain("- url: \"http://172.18.0.1:23456\""));
             Assert.That(content, Does.Contain($"{RunnerGatewayRegistry.SecretHeader}: \"{Secret}\""));
+            Assert.That(content, Does.Contain("X-Automaton-Frame-Ancestors: \"'self' https://studio.example.com\""));
             Assert.That(content, Does.Contain($"replacement: \"/apps/{directApp}/targets/{directTarget.Id}/$1\""));
             Assert.That(content, Does.Not.Contain($"/runtime-tunnel/apps/{directApp}/"));
             Assert.That(content, Does.Contain($"/runtime-tunnel/apps/{pausedApp}/"));

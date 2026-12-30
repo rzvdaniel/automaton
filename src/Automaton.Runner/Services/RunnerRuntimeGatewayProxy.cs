@@ -317,7 +317,8 @@ internal sealed class RunnerRuntimeGatewayProxy(
     }
 
     private static bool IsGatewayHeader(string name)
-        => name.Equals(RunnerGatewayAccess.SecretHeader, StringComparison.OrdinalIgnoreCase) || name.Equals(ForwardedHeader, StringComparison.OrdinalIgnoreCase);
+        => name.Equals(RunnerGatewayAccess.SecretHeader, StringComparison.OrdinalIgnoreCase) || name.Equals(ForwardedHeader, StringComparison.OrdinalIgnoreCase)
+            || name.Equals(AppPageHeaders.FrameAncestorsHeader, StringComparison.OrdinalIgnoreCase);
 
     private static bool IsRuntimeCookie(string cookie)
     {

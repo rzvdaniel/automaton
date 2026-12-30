@@ -23,6 +23,7 @@ public class BackendRouteConfigService
     private readonly IWebHostEnvironment environment;
     private readonly ILogger<BackendRouteConfigService> logger;
     private readonly RunnerGatewayRegistry? gateways;
+    private readonly string frameAncestors;
 
     private sealed record RouteTarget(
         Guid AppId,
@@ -45,8 +46,10 @@ public class BackendRouteConfigService
         IOptions<PublishedAppsConfig> publishedAppsConfig,
         IWebHostEnvironment environment,
         ILogger<BackendRouteConfigService> logger,
-        RunnerGatewayRegistry? gateways = null)
+        RunnerGatewayRegistry? gateways = null,
+        IConfiguration? configuration = null)
     {
+        frameAncestors = AppPageHeaders.FrameAncestors(configuration?.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? []);
         this.gateways = gateways;
         this.dbContext = dbContext;
         this.publishedAppsConfig = publishedAppsConfig.Value;
@@ -478,6 +481,7 @@ public class BackendRouteConfigService
             builder.AppendLine("      headers:");
             builder.AppendLine("        customRequestHeaders:");
             builder.AppendLine($"          {RunnerGatewayRegistry.SecretHeader}: {System.Text.Json.JsonSerializer.Serialize(route.Gateway!.Secret)}");
+            builder.AppendLine($"          {AppPageHeaders.FrameAncestorsHeader}: \"{frameAncestors}\"");
         }
     }
 

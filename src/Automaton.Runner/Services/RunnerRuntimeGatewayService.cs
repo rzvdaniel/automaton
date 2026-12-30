@@ -1,3 +1,4 @@
+using Automaton.Core.Models;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -72,6 +73,7 @@ public sealed class RunnerRuntimeGatewayService : IHostedService
                 return;
             }
 
+            FillPageHeaders(context);
             await ProxyRuntimePathAsync(context);
         }));
         app.Map("/sites", branch => branch.Run(ProxySiteAsync));
@@ -85,10 +87,25 @@ public sealed class RunnerRuntimeGatewayService : IHostedService
     private bool IsAllowed(HttpContext context)
         => routes is null ? RunnerGatewayAccess.IsAllowed(context) : RunnerGatewayAccess.HasSecret(context, RunnerGatewayAccess.Secret);
 
+    private static void FillPageHeaders(HttpContext context)
+    {
+        var ancestors = context.Request.Headers[AppPageHeaders.FrameAncestorsHeader].ToString();
+        if (ancestors.Length == 0 || !RunnerGatewayAccess.HasSecret(context, RunnerGatewayAccess.Secret)) return;
+        context.Response.OnStarting(() =>
+        {
+            var headers = context.Response.Headers;
+            headers.TryAdd("X-Content-Type-Options", "nosniff");
+            headers.TryAdd("Strict-Transport-Security", "max-age=2592000");
+            if (!headers.ContainsKey("X-Frame-Options")) headers.TryAdd("Content-Security-Policy", "frame-ancestors " + ancestors);
+            return Task.CompletedTask;
+        });
+    }
+
     private async Task ProxySiteAsync(HttpContext context)
     {
         var path = (context.Request.Path.Value ?? string.Empty).TrimStart('/');
         var end = path.IndexOf('/');
+        FillPageHeaders(context);
         if (!RunnerGatewayAccess.HasSecret(context, RunnerGatewayAccess.Secret)) context.Response.StatusCode = StatusCodes.Status403Forbidden;
         else if (!Guid.TryParseExact(end < 0 ? path : path[..end], "D", out var appId)) context.Response.StatusCode = StatusCodes.Status404NotFound;
         else await proxy.ProxySiteAsync(context, appId, end < 0 ? string.Empty : path[end..].TrimStart('/'));

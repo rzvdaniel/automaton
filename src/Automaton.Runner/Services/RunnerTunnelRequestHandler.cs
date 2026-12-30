@@ -178,6 +178,7 @@ internal sealed class RunnerTunnelRequestHandler
             foreach (var header in TunnelHeaders.All)
                 proxyRequest.Headers.Remove(header);
             proxyRequest.Headers.Remove(RunnerGatewayAccess.SecretHeader);
+            proxyRequest.Headers.Remove(AppPageHeaders.FrameAncestorsHeader);
             if (gatewaySecret is not null) proxyRequest.Headers.TryAddWithoutValidation(RunnerGatewayAccess.SecretHeader, gatewaySecret);
         }
     }
