@@ -132,6 +132,9 @@ public sealed class ApiKeyAuthenticationHandlerTests
     [TestCase("/api/admin/apps/{0}/permissions/runner:maintain")]
     [TestCase("/api/admin/apps/{0}/runner-permissions")]
     [TestCase("/api/admin/app-permissions/pending")]
+    [TestCase("/api/admin/app-connections")]
+    [TestCase("/api/apps/{0}/connections")]
+    [TestCase("/api/apps/{0}/connections/LOGS/decision")]
     public async Task PermissionsAdminKey_AuthenticatesOnTheApprovalPathsWithOnlyTheSysAdminRole(string path)
     {
         await using var setup = await AuthenticationSetup.CreateAsync("SysAdmin", ApiKeyScope.PermissionsAdmin);
@@ -144,6 +147,8 @@ public sealed class ApiKeyAuthenticationHandlerTests
     }
 
     [TestCase("/api/apps")]
+    [TestCase("/api/apps/{0}")]
+    [TestCase("/api/apps/{0}/connections/LOGS/other")]
     [TestCase("/api/admin/users")]
     [TestCase("/api/admin/backups")]
     [TestCase("/api/admin/apps/{0}")]

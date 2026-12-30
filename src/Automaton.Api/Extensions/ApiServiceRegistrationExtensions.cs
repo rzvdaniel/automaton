@@ -285,6 +285,11 @@ internal static class ApiAuthorizationRegistration
                 .RequireRole(UserRole.SystemAdministrator)
                 .RequireAssertion(context => PermissionsAdminKey.IsAllowed(context.User)));
 
+            options.AddPolicy(AppConnectionDecision.PolicyName, policy => policy
+                .AddAuthenticationSchemes(ApiKeyAuthenticationSchemeOptions.DefaultScheme, JwtBearerDefaults.AuthenticationScheme, "Identity.Application")
+                .RequireAuthenticatedUser()
+                .RequireAssertion(context => AppConnectionDecision.IsAllowed(context.User)));
+
             options.AddPolicy(CatalogSourcesAccess.PolicyName, policy =>
                 policy.AddAuthenticationSchemes(ApiKeyAuthenticationSchemeOptions.DefaultScheme, JwtBearerDefaults.AuthenticationScheme, "Identity.Application")
                     .RequireAuthenticatedUser()
@@ -608,6 +613,7 @@ internal static class ApiAppCatalogRegistration
         services.AddSingleton<ICustomDomainLiveProbe, HttpsCustomDomainLiveProbe>();
         services.AddScoped<CustomDomainService>();
         services.AddScoped<AppDataGrantService>();
+        services.AddScoped<AppConnectionService>();
         services.AddScoped<AppFilesService>();
         services.AddSingleton<IAppVolumeRelay, TunnelAppVolumeRelay>();
         services.AddScoped<IAppRuntimeCommandQueue, RunnerExecutionAppCommandQueue>();

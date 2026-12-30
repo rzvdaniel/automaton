@@ -41,6 +41,26 @@ public sealed class PermissionsAdminKeyAccessTests
     public async Task Policy_DecidesByRoleAndKeyScope(string? scope, string role, bool allowed)
         => Assert.That(await PolicyAllowsAsync(PermissionsAdminKey.PolicyName, Principal(scope, role)), Is.EqualTo(allowed));
 
+    [TestCase(null, "User", true, TestName = "a person decides on a connection")]
+    [TestCase("PermissionsAdmin", "SysAdmin", true, TestName = "a permissions-admin key decides on a connection")]
+    [TestCase("PermissionsAdmin", "User", false, TestName = "a permissions-admin key without the role does not")]
+    [TestCase("Developer", "SysAdmin", false, TestName = "a developer key does not decide on a connection")]
+    [TestCase("FullAccess", "SysAdmin", false, TestName = "a full-access key does not decide on a connection")]
+    [TestCase("Runner", "SysAdmin", false, TestName = "a Runner key does not decide on a connection")]
+    public async Task OnlyAPersonOrTheApprovalKeyDecidesOnAConnection(string? scope, string role, bool allowed)
+        => Assert.That(await PolicyAllowsAsync(AppConnectionDecision.PolicyName, Principal(scope, role)), Is.EqualTo(allowed));
+
+    [Test]
+    public void EveryChangeOfAConnectionUsesThatPolicy()
+    {
+        var changes = typeof(AppConnectionsController).GetMethods()
+            .Where(method => method.GetCustomAttributes(typeof(Microsoft.AspNetCore.Mvc.Routing.HttpMethodAttribute), true)
+                .Cast<Microsoft.AspNetCore.Mvc.Routing.HttpMethodAttribute>().Any(attribute => !attribute.HttpMethods.Contains("GET"))).ToList();
+        Assert.That(changes, Has.Count.EqualTo(3));
+        Assert.That(changes.SelectMany(method => method.GetCustomAttributes(typeof(AuthorizeAttribute), true).Cast<AuthorizeAttribute>()).Select(attribute => attribute.Policy),
+            Is.All.EqualTo(AppConnectionDecision.PolicyName));
+    }
+
     [TestCase("PermissionsAdmin", true, 403, TestName = "CLI key approving root access is refused")]
     [TestCase("PermissionsAdmin", false, 404, TestName = "CLI key rejecting root access still reaches the service")]
     [TestCase(null, true, 404, TestName = "Studio session approving root access reaches the service")]

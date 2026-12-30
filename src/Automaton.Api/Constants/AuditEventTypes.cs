@@ -9,6 +9,10 @@ public static class AuditEventTypes
     public const string AppPermissionApproved = "AppPermissionApproved";
     public const string AppPermissionRejected = "AppPermissionRejected";
     public const string AppPermissionRevoked = "AppPermissionRevoked";
+    public const string AppConnectionRequested = "AppConnectionRequested";
+    public const string AppConnectionApproved = "AppConnectionApproved";
+    public const string AppConnectionRejected = "AppConnectionRejected";
+    public const string AppConnectionRemoved = "AppConnectionRemoved";
     public const string AppDataGrantAdded = "AppDataGrantAdded";
     public const string AppRestartedForSecrets = "AppRestartedForSecrets";
     public const string AppDataGrantRemoved = "AppDataGrantRemoved";

@@ -51,6 +51,7 @@ internal static class DeployPackageContractService
             throw new InvalidOperationException($"App {appId} not found.");
         }
 
+        await AppConnectionDeclarations.ApplyAsync(dbContext, app, application, cancellationToken);
         app.ApplicationContractJson = ApplicationContractSerialization.Serialize(application);
         await dbContext.SaveChangesAsync(cancellationToken);
     }
