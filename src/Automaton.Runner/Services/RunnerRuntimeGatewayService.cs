@@ -93,6 +93,7 @@ public sealed class RunnerRuntimeGatewayService : IHostedService
         if (ancestors.Length == 0 || !RunnerGatewayAccess.HasSecret(context, RunnerGatewayAccess.Secret)) return;
         context.Response.OnStarting(() =>
         {
+            if (context.Response.StatusCode == StatusCodes.Status304NotModified) return Task.CompletedTask;
             var headers = context.Response.Headers;
             headers.TryAdd("X-Content-Type-Options", "nosniff");
             headers.TryAdd("Strict-Transport-Security", "max-age=2592000");

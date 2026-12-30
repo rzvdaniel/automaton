@@ -83,6 +83,8 @@ public sealed class RunnerRuntimeGatewayServiceTests(bool byRouteFile)
             Assert.That(await HeadersAsync(fromProxy: true), Is.EqualTo("-|DENY|nosniff|max-age=5"));
             handler.ResponseFactory = _ => Task.FromResult(Own(("Content-Security-Policy", "frame-ancestors *")));
             Assert.That(await HeadersAsync(fromProxy: true), Is.EqualTo("frame-ancestors *|-|nosniff|max-age=2592000"));
+            handler.ResponseFactory = _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotModified));
+            Assert.That(await HeadersAsync(fromProxy: true), Is.EqualTo("-|-|-|-"), "the browser keeps the headers of the page it has");
         }
         finally
         {
