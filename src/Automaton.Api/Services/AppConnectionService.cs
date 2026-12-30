@@ -133,21 +133,26 @@ public sealed class AppConnectionService(
             throw new UnauthorizedAccessException("Only a system administrator can approve this.");
         if (fingerprint != state.Fingerprint) throw new AppConnectionChangedException();
 
+        Apply(row, state, state.Offer.Name, approved, user.GetUserId());
+        await SaveAsync(token);
+        await RecordAsync(approved ? AuditActions.Approved : AuditActions.Rejected,
+            approved ? AuditEventTypes.AppConnectionApproved : AuditEventTypes.AppConnectionRejected,
+            $"{(approved ? "Approved" : "Rejected")}: '{Shown(app.Name)}' uses '{Shown(provider.Name)}': {state.Offer.Name}", app, provider, state.Offer.Name,
+            approved ? row.ApprovedRules : row.DeclinedRules);
+    }
+
+    private static void Apply(AppConnection row, AppConnectionEvaluation state, string offer, bool approved, Guid person)
+    {
         if (approved)
         {
             (row.ApprovedRules, row.DeclinedRules) = ([.. state.ApprovalAllows], [.. state.Rules.Except(state.ApprovalAllows)]);
             (row.ApprovedAsSensitive, row.ApprovedOwner, row.ApprovedAudience) = (state.NeedsAdministrator, state.Owner, state.Audience);
         }
         else (row.ApprovedRules, row.DeclinedRules) = ([.. state.Allowed], [.. state.Rules.Except(state.Allowed)]);
-        row.Offer = state.Offer.Name;
+        row.Offer = offer;
         // Rejecting only the new part leaves the earlier approval, and when and by whom it was given, as it was.
-        if (approved || row.ApprovedRules.Count == 0) (row.DecidedByUserId, row.DecidedAtUtc) = (user.GetUserId(), DateTime.UtcNow);
+        if (approved || row.ApprovedRules.Count == 0) (row.DecidedByUserId, row.DecidedAtUtc) = (person, DateTime.UtcNow);
         row.Revision = Guid.NewGuid();
-        await SaveAsync(token);
-        await RecordAsync(approved ? AuditActions.Approved : AuditActions.Rejected,
-            approved ? AuditEventTypes.AppConnectionApproved : AuditEventTypes.AppConnectionRejected,
-            $"{(approved ? "Approved" : "Rejected")}: '{Shown(app.Name)}' uses '{Shown(provider.Name)}': {state.Offer.Name}", app, provider, state.Offer.Name,
-            approved ? row.ApprovedRules : row.DeclinedRules);
     }
 
     public async Task RemoveAsync(Guid appId, string name, CancellationToken token)

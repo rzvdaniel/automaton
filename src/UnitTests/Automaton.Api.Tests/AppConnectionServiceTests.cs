@@ -413,7 +413,8 @@ public sealed class AppConnectionServiceTests
             _db.AppConnections.Single().DecidedAtUtc = at.UtcDateTime.AddHours(-2);
             await _db.SaveChangesAsync();
             await RestoredAsync(status.FullName, at.AddHours(-1));
-            await As(_keeper).DecideAsync(_stats, "LOGS", false, (await ViewAsync()).Fingerprint, default);
+            var shown = (await ViewAsync()).Fingerprint;
+            await As(_keeper).DecideAsync(_stats, "LOGS", false, shown, default);
             Assert.That(await RestoredAsync(status.FullName, at.AddHours(-1)), Has.Count.EqualTo(1), "a rejection that keeps the approval does not hide it");
 
             await As(_keeper).RemoveAsync(_stats, "LOGS", default);
