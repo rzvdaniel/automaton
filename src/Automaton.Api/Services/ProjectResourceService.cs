@@ -313,7 +313,7 @@ public class ProjectResourceService
                 ActorUserId = UserId,
                 Metadata = new { ProjectId = projectId, ResourceId = runnerId, ResourceType = "Runner" }
             },
-            cancellationToken);
+            CancellationToken.None);
         return true;
     }
 

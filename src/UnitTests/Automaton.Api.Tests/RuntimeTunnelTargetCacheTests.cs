@@ -45,6 +45,20 @@ public sealed class RuntimeTunnelTargetCacheTests
         Assert.That(await cache.GetOrLoadAsync(App, Target, Load), Is.EqualTo("v2"));
     }
 
+    [TestCase(true, 1)]
+    [TestCase(false, 2)]
+    public async Task Only_a_lookup_that_found_something_is_remembered(bool found, int expectedLoads)
+    {
+        var cache = new RuntimeTunnelTargetCache();
+        var loads = 0;
+        Task<string> Load() => Task.FromResult("v" + ++loads);
+
+        await cache.GetOrLoadAsync(App, Target, Load, _ => found);
+        await cache.GetOrLoadAsync(App, Target, Load, _ => found);
+
+        Assert.That(loads, Is.EqualTo(expectedLoads));
+    }
+
     [Test]
     public async Task A_failed_lookup_is_not_remembered()
     {

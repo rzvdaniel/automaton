@@ -247,6 +247,11 @@ public class RuntimeTunnelPolicyTests
 
         Assert.That(early.Failure?.StatusCode, Is.EqualTo(StatusCodes.Status404NotFound));
         Assert.That(after.Failure, Is.Null);
+
+        target.GenericRuntimeDeployed = false;
+        await dbContext.SaveChangesAsync();
+        var remembered = await service.ResolveAsync(appId, target.Id, request, string.Empty, CancellationToken.None);
+        Assert.That(remembered.Failure, Is.Null);
     }
 
     [Test]
