@@ -60,7 +60,7 @@ public static class ValidateCommand
                 }
                 else
                 {
-                    AnsiConsole.MarkupLine($"[red]Error:[/] {ex.Message}");
+                    AnsiConsole.MarkupLine($"[red]Error:[/] {Markup.Escape(ex.Message)}");
                 }
                 Environment.ExitCode = 1;
             }

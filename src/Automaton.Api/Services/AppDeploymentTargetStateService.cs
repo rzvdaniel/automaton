@@ -210,7 +210,6 @@ public sealed class AppDeploymentTargetStateService(ApplicationDbContext dataCon
         await dataContext.SaveChangesAsync(cancellationToken);
     }
 
-    /// <summary>After a failed save, so the next one does not repeat it.</summary>
     public void ForgetUnsavedChanges() => dataContext.ChangeTracker.Clear();
 
     public async Task MarkCompletedAsync(

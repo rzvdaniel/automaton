@@ -114,7 +114,6 @@ public sealed class DeploymentPackageFinalizationService(
         await dataContext.SaveChangesAsync(cancellationToken);
     }
 
-
     private static bool DeclaresTheSame(ApplicationContract stored, ApplicationContract package)
     {
         static string Text(ApplicationContract contract) => System.Text.Json.JsonSerializer.Serialize(new object[]
