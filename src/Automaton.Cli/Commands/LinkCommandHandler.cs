@@ -47,7 +47,7 @@ internal static class LinkCommandHandler
             Environment.ExitCode = 1;
             return;
         }
-        AnsiConsole.MarkupLine($"[green]✓[/] Linked app [bold]{result.Name}[/] ({result.AppId})");
+        AnsiConsole.MarkupLine($"[green]✓[/] Linked app [bold]{Markup.Escape(result.Name ?? "")}[/] ({result.AppId})");
         AnsiConsole.MarkupLine("[grey]Existing local source was not modified. Run 'automaton deploy' to deploy it.[/]");
         Environment.ExitCode = 0;
     }

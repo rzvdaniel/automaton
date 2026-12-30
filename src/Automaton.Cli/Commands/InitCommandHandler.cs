@@ -42,7 +42,7 @@ internal static class InitCommandHandler
             Environment.ExitCode = 1;
             return;
         }
-        AnsiConsole.MarkupLine($"[green]✓[/] Linked app [bold]{result.Name}[/] ({result.AppId})");
+        AnsiConsole.MarkupLine($"[green]✓[/] Linked app [bold]{Markup.Escape(result.Name ?? "")}[/] ({result.AppId})");
         AnsiConsole.MarkupLine("[grey]Existing local source was not modified. Run 'automaton deploy' to deploy it.[/]");
         Environment.ExitCode = 0;
     }
@@ -64,7 +64,7 @@ internal static class InitCommandHandler
             Environment.ExitCode = 1;
             return;
         }
-        AnsiConsole.MarkupLine($"[green]✓[/] Created app [bold]{result.Name}[/]");
+        AnsiConsole.MarkupLine($"[green]✓[/] Created app [bold]{Markup.Escape(result.Name ?? "")}[/]");
         AnsiConsole.MarkupLine($"[grey]App ID:[/] {result.AppId}");
         AnsiConsole.MarkupLine("[grey]automaton.json written.[/]");
         Environment.ExitCode = 0;

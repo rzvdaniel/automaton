@@ -93,7 +93,7 @@ public static class PublishCommand
         {
             AnsiConsole.MarkupLine(result.CertificatePending ? "[yellow bold]Published, but the HTTPS certificate request failed.[/]" : "[green bold]Publish complete.[/]");
             AnsiConsole.WriteLine();
-            AnsiConsole.MarkupLine($"[bold]Public app:[/] {result.Url}");
+            AnsiConsole.MarkupLine($"[bold]Public app:[/] {Markup.Escape(result.Url ?? "")}");
             if (result.CertificatePending) AnsiConsole.WriteLine(result.NextSteps[0] + ".");
         }
     }

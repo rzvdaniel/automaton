@@ -26,6 +26,14 @@ public sealed class CliDiagnosticsWriterTests
             Does.Contain("Fix connections[].name [/x]"));
 
     [Test]
+    public void DeployNamesAnAppWithSquareBrackets()
+        => Assert.That(Written(() =>
+        {
+            var headingWritten = false;
+            DeployCommand.WriteDeployHeading("My [/x] app", "id", null, new DeploymentTargetInfo("1", "Live", "live", true, "ready", null, null), null, false, false, ref headingWritten);
+        }), Does.Contain("Deploying My [/x] app"));
+
+    [Test]
     public void NewShowsNamesAndServerMessagesWithSquareBrackets()
     {
         var created = Written(() => NewCommandHandler.WriteResult(new NewAppResult { Success = true, Name = "My [/x] app" }, "dir", false));
