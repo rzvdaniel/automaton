@@ -59,12 +59,13 @@ class ResolveTests(unittest.TestCase):
         self.assertIn('traefik', notes)
         self.assertIn('postgres 16.6 (published 2026-12-01) waits for a release from 2026-12-29', waiting)
         self.assertIn('rabbitmq 4.0.1-management', waiting)
+        self.assertIn('remove it once the release with the fix is no longer a pre-release', waiting)
         postgres, rabbitmq, notes, waiting, patched = self.data_images()
         self.assertEqual((postgres, rabbitmq, waiting, patched), ('2', '3', '', NOW))
         self.assertIn('RabbitMQ restarts', notes)
 
     def test_a_security_fix_of_a_data_service_does_not_wait_and_brings_the_other_one(self):
-        postgres, rabbitmq, _, waiting, patched = self.data_images(patched=NOW, extra=('--allow-young', 'POSTGRES'))
+        postgres, rabbitmq, _, waiting, patched = self.data_images(patched=NOW, extra=('--allow-young', 'TRAEFIK, POSTGRES'))
         self.assertEqual((postgres, rabbitmq, waiting, patched), ('2', '3', '', NOW))
 
     def test_an_override_without_a_newer_image_does_not_end_the_wait(self):

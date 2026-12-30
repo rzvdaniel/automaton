@@ -70,7 +70,7 @@ def resolve(lines, previous, previous_lines, tags_for, now, allow_young, data_pa
         for key in data:
             tag = newer.pop(key)[1]
             waiting.append(f'- {SERVICES[key][0]} {tag["name"]} (published {tag["last_updated"][:10]}) waits for a release from {next_patch:%Y-%m-%d}. '
-                           f'For a security fix, add {key} to the repository variable INFRASTRUCTURE_ALLOW_YOUNG.')
+                           f'For a security fix, add {key} to the repository variable INFRASTRUCTURE_ALLOW_YOUNG, and remove it once the release with the fix is no longer a pre-release.')
     images.update({f'{key}_IMAGE': new for key, (new, _, _) in newer.items()})
     return images, [note for _, _, note in newer.values()], waiting, now if data and taken else data_patched
 
@@ -104,7 +104,7 @@ def main():
     except FileNotFoundError:
         data_patched = now
     images, notes, waiting, data_patched = resolve(read_env(args.lines), read_env(args.previous_env), previous_lines, tags_for, now,
-                            {key for key in args.allow_young.split(',') if key}, data_patched)
+                            {key.strip() for key in args.allow_young.split(',') if key.strip()}, data_patched)
     with open(args.env_out, 'w') as out:
         out.writelines(f'{name}={value}\n' for name, value in images.items())
     for path, lines in ((args.notes_out, notes), (args.waiting_out, waiting), (args.data_patch_out, [data_patched.isoformat(timespec='seconds')])):
