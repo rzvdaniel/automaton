@@ -8,6 +8,7 @@ import { connectionWarning } from './connection-warning'
 import type { App } from '../types/apps.types'
 
 const deleting = ref(false)
+let asking = false
 
 const isAdmin = () => (useAuthStore().user?.roles ?? []).some((role) => role === 'Admin' || role === 'SysAdmin')
 
@@ -18,8 +19,12 @@ export function useDeleteApp(app: () => App) {
   const confirm = useConfirm()
   const appsStore = useAppsStore()
   async function askDelete() {
+    if (asking) return
+    asking = true
     const current = app()
     const warning = await connectionWarning(current.id)
+    asking = false
+    if (app()?.id !== current.id) return
     confirm.require({
       header: 'Delete this app?',
       message: `Delete "${current.name}" and all of its data? This cannot be undone.${warning}`,

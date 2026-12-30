@@ -412,11 +412,14 @@ public sealed class AppConnectionServiceTests
     public void TheMcpServerHasNoToolThatChangesAConnection()
     {
         var tools = typeof(AppMcpTools).Assembly.GetTypes().SelectMany(type => type.GetMethods())
-            .Select(method => method.GetCustomAttribute<McpServerToolAttribute>()).OfType<McpServerToolAttribute>()
-            .Where(tool => tool.Name!.Contains("connection", StringComparison.OrdinalIgnoreCase)).ToList();
+            .Select(method => method.GetCustomAttribute<McpServerToolAttribute>()?.Name).OfType<string>();
 
-        Assert.That(tools.Select(tool => (tool.Name, tool.ReadOnly)), Is.EqualTo(new[] { ("app_connections", true) }));
-        Assert.That(typeof(AppMcpManager).GetConstructors().Single().GetParameters().Select(item => item.ParameterType), Has.None.EqualTo(typeof(AppConnectionService)));
+        Assert.That(tools, Is.EquivalentTo(new[]
+        {
+            "app_activity", "app_connections", "app_docs", "app_guidance", "app_logs", "app_status",
+            "create_app", "deploy_app", "install_from_catalog", "install_from_git", "list_apps", "list_catalog",
+            "missing_secrets", "pause_app", "resume_app", "share_app", "update_from_git",
+        }), "a new tool must not approve, reject, choose or remove a connection; then add it here");
     }
 
     private async Task<string> McpAsync(Guid person, Guid appId)

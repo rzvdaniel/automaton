@@ -13,8 +13,9 @@ import AppActivity from '../components/AppActivity.vue'
 import { appConnectionsService, type AppConnections } from '../services/app-connections.service'
 import { connectionWarning } from '../utils/connection-warning'
 
+const asked = vi.hoisted(() => ({ message: '' }))
 vi.mock('primevue/useconfirm', () => ({
-  useConfirm: () => ({ require: (options: { accept?: () => void }) => options.accept?.() }),
+  useConfirm: () => ({ require: (options: { message?: string; accept?: () => void }) => { asked.message = options.message ?? ''; options.accept?.() } }),
 }))
 
 const routeQuery = vi.hoisted((): Record<string, string> => ({}))
@@ -196,10 +197,12 @@ describe('AppEditorView shows deploying and deleting as they happen (#2400)', ()
     let rejectDelete: (error: Error) => void = () => undefined
     ;(appsService as unknown as { delete: unknown }).delete = vi.fn(() => new Promise((_, reject) => { rejectDelete = reject }))
     const wrapper = await mountView()
+    vi.mocked(appConnectionsService.get).mockResolvedValueOnce({ canUse: [], usedBy: [{ app: { id: 'a', name: 'Log Stats' }, allowed: ['GET /x'] }] } as unknown as AppConnections)
     await wrapper.get('[data-testid="more-actions"]').trigger('click')
     ;(document.body.querySelector('[data-testid="more-deleteapp"]') as HTMLElement).click()
     await flushPromises()
     await flushPromises()
+    expect(asked.message).toContain('Log Stats uses this app and may stop working.')
     expect(wrapper.get('[data-testid="app-health"]').text()).toBe('deleting…')
     expect(wrapper.get('[data-testid="more-actions"]').attributes('disabled')).toBeDefined()
     expect(wrapper.get('[data-testid="open-app"]').attributes('disabled')).toBeDefined()
