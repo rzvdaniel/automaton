@@ -8,6 +8,7 @@ import InputText from 'primevue/inputtext'
 import InfoButton from '../components/InfoButton.vue'
 import InfoPopover from '../components/InfoPopover.vue'
 import AppFilterBar from '../components/AppFilterBar.vue'
+import InstallConnections from '../components/InstallConnections.vue'
 import { useToast } from 'primevue/usetoast'
 import Select from 'primevue/select'
 import { appsService } from '../services/apps.service'
@@ -55,6 +56,8 @@ const manifest = computed<InstallManifest>(() => source.value?.application ?? {}
 const isAdministrator = computed(() => authStore.user?.roles?.includes('SysAdmin') ?? false)
 const readmeHtml = computed(() => (source.value?.readme?.trim() ? renderMarkdown(source.value.readme) : ''))
 const permissions = computed(() => manifest.value.permissions ?? [])
+const neededApps = ref<InstanceType<typeof InstallConnections> | null>(null)
+const connectionsReady = computed(() => !manifest.value.connections?.length || (neededApps.value?.ready ?? false))
 const missingRequired = computed(() => [
   ...(manifest.value.settings ?? []).filter((item) => item.required && !settings[item.name]?.trim()).map((item) => item.name),
   ...(manifest.value.secrets ?? []).filter((item) => !item.from && !item.optional && !secrets[item.name]).map((item) => item.name),
@@ -208,6 +211,7 @@ async function install() {
     ...Object.entries(settings).filter(([key, value]) => value.trim() && value !== defaultOf(key)),
     ...Object.entries(secrets).filter(([, value]) => value),
   ]
+  const picks = neededApps.value?.picked() ?? []
   installing.value = true
   let appId: string | null = null
   let stage = ''
@@ -220,6 +224,10 @@ async function install() {
     stage = 'Approving the requested permissions'
     if (isAdministrator.value && approvePermissions.value)
       for (const permission of permissions.value) await adminAppsService.setPermission(app.id, permission, true)
+    stage = 'Connecting it to the other app'
+    const open = (await neededApps.value?.connect(app.id, picks)) ?? []
+    if (open.length > 0)
+      toast.add({ severity: 'warn', summary: `Not connected yet: ${open.join(', ')}`, detail: 'It changed, or could not be reached. Look at the Connections tab.' })
     stage = 'Creating the schedules'
     await createSchedules(app.id)
     stage = 'Starting the first deploy'
@@ -242,7 +250,7 @@ const scheduleSummary = (item: { cron?: string | null; timeZone?: string | null;
 </script>
 
 <template>
-  <div class="install-app">
+  <div class="install-app" :class="{ 'install-app--scrolls': manifest.connections?.length }">
     <div v-if="loadError" class="install-note" role="alert">{{ loadError }}</div>
     <div v-else-if="!source" class="text-color-secondary">Loading…</div>
 
@@ -262,7 +270,7 @@ const scheduleSummary = (item: { cron?: string | null; timeZone?: string | null;
             <Button
               :label="installing ? 'Installing…' : 'Install ' + source.name"
               :loading="installing"
-              :disabled="installing || !name.trim() || !runnerId || missingRequired.length > 0"
+              :disabled="installing || !name.trim() || !runnerId || missingRequired.length > 0 || !connectionsReady"
               @click="install"
             />
           </div>
@@ -292,6 +300,8 @@ const scheduleSummary = (item: { cron?: string | null; timeZone?: string | null;
               </div>
             </div>
           </section>
+
+          <InstallConnections v-if="manifest.connections?.length" ref="neededApps" :connections="manifest.connections" :opens-to-internet="!!manifest.openPaths?.length" :disabled="installing" />
 
           <section v-if="settingItems.length || secretItems.length || hasAccess" class="card install-list-card">
             <div class="tools">
@@ -468,6 +478,9 @@ h2 { margin: 0; font-family: var(--display); font-size: 16px; }
 .prose :deep(.table-scroll) { overflow-x: auto; max-width: 100%; margin: 12px 0; }
 .prose :deep(table) { border-collapse: collapse; font-size: 14px; }
 .prose :deep(th), .prose :deep(td) { border: 1px solid var(--line); padding: 6px 10px; vertical-align: top; }
+.install-app--scrolls { height: auto; }
+.install-app--scrolls .install-list-card { padding-bottom: 12px; }
+.install-app--scrolls .list { overflow: visible; }
 
 @media (max-width: 900px) {
   .install-app { height: auto; }

@@ -173,7 +173,7 @@ The app that needs it asks for it:
 "connections": [{ "name": "LOGS", "app": "victorialogs", "offer": "search" }]
 ```
 
-1. Deploy. The app's **Connections** tab in Studio shows the request and the apps to choose from.
+1. Deploy. The app's **Connections** tab in Studio shows the request and the apps to choose from. Installing from a catalog, you choose and approve on the install page, if you may decide for the other app.
 2. Whoever manages the asking app chooses the exact app there, from the apps they can open that have this offer. The asking app restarts and receives `LOGS_URL` and `LOGS_TOKEN`; before that the two variables are missing, so check for them.
 3. Whoever manages the other app sees the request on **Home** and approves it on that app's **Connections** tab; a `sensitive` offer needs a system administrator. It works at once, without a restart.
 

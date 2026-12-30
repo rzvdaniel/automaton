@@ -23,6 +23,9 @@ public sealed record AppConnectionParty(Guid Id, string Name, string Owner, stri
 
 public sealed record AppConnectionChoice(Guid Id, string Name, bool Suggested);
 
+public sealed record AppConnectionOption(Guid Id, string Name, string Owner, string? Source, bool Suggested, string? Summary, string? Cannot,
+    IReadOnlyList<string> Rules, bool NeedsAdministrator, bool CanApprove, bool Yours);
+
 public sealed record AppConnectionView(
     string Name, string Status, AppConnectionParty App, AppConnectionParty? Provider, string WantedApp, string Offer,
     string? Summary, string? Cannot, IReadOnlyList<string> Allowed, IReadOnlyList<string> Waiting, IReadOnlyList<string> Declined,
@@ -72,6 +75,22 @@ public sealed class AppConnectionService(
                     found.Add(view);
         }
         return found;
+    }
+
+    public async Task<IReadOnlyList<AppConnectionOption>> OptionsAsync(string wantedApp, string offerName, CancellationToken token)
+    {
+        var administrator = await IsAdministratorAsync(token);
+        var options = new List<AppConnectionOption>();
+        foreach (var app in await OfferingAsync(Guid.Empty, offerName, token))
+        {
+            var offer = AppConnectionEvaluator.OfferOf(app, offerName)!;
+            var party = await PartyAsync(app, token);
+            var needsAdministrator = await evaluator.NeedsAdministratorAsync(app, offer, token);
+            var yours = await authorization.CanUpdateAppAsync(app.Id, token);
+            options.Add(new(app.Id, party.Name, party.Owner, party.Source, IsNamed(app, wantedApp), offer.Summary, offer.Cannot, ApplicationConnections.Rules(offer),
+                needsAdministrator, administrator || !needsAdministrator && yours, yours));
+        }
+        return options.OrderByDescending(option => option.Suggested).ToArray();
     }
 
     public async Task ChooseAsync(Guid appId, string name, Guid providerAppId, CancellationToken token)
@@ -220,13 +239,17 @@ public sealed class AppConnectionService(
             .Where(item => item.ApprovedRules.Count > 0).Select(item => Shown(item.Name)).Distinct().Order().ToArray();
 
     private async Task<IReadOnlyList<AppConnectionChoice>> ChoicesAsync(Guid appId, ApplicationConnectionDeclaration declared, CancellationToken token)
+        => (await OfferingAsync(appId, declared.Offer, token)).Select(item => new AppConnectionChoice(item.Id, Shown(item.Name), IsNamed(item, declared.App)))
+            .OrderByDescending(choice => choice.Suggested).ToArray();
+
+    private async Task<List<WebApp>> OfferingAsync(Guid exceptAppId, string offerName, CancellationToken token)
     {
-        var choices = new List<AppConnectionChoice>();
-        foreach (var item in await db.WebApps.AsNoTracking().Where(item => item.Id != appId && item.DeletionClaimId == null
+        var found = new List<WebApp>();
+        foreach (var item in await db.WebApps.AsNoTracking().Where(item => item.Id != exceptAppId && item.DeletionClaimId == null
             && item.ApplicationContractJson.Contains("\"offers\":") && !item.ApplicationContractJson.Contains("\"offers\": []")).OrderBy(item => item.Name).ToListAsync(token))
-            if (AppConnectionEvaluator.OfferOf(item, declared.Offer) is not null && await authorization.CanUseAppRuntimeAsync(item.Id, user.GetUserId(), token))
-                choices.Add(new(item.Id, Shown(item.Name), IsNamed(item, declared.App)));
-        return choices.OrderByDescending(choice => choice.Suggested).ToArray();
+            if (AppConnectionEvaluator.OfferOf(item, offerName) is not null && await authorization.CanUseAppRuntimeAsync(item.Id, user.GetUserId(), token))
+                found.Add(item);
+        return found;
     }
 
     private static bool IsNamed(WebApp app, string wanted)

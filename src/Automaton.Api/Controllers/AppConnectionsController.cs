@@ -38,6 +38,11 @@ public sealed class AppConnectionsController(AppConnectionService connections) :
     public Task<IActionResult> Remove(Guid appId, string name, CancellationToken token)
         => RunAsync(null, () => connections.RemoveAsync(appId, name, token), token);
 
+    [HttpGet("/api/app-connections/options")]
+    [Authorize(Policy = AppConnectionDecision.PolicyName)]
+    public async Task<IActionResult> Options([FromQuery] string app, [FromQuery] string offer, CancellationToken token)
+        => Ok(await connections.OptionsAsync(app, offer, token));
+
     [HttpGet("/api/admin/app-connections")]
     [Authorize(Policy = PermissionsAdminKey.PolicyName)]
     public async Task<IActionResult> Waiting(CancellationToken token) => Ok(new { items = await connections.WaitingAsync(token) });

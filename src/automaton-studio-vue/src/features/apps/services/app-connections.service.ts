@@ -44,13 +44,31 @@ export interface AppConnections {
   usedBy: AppConnection[]
 }
 
+export interface ConnectionOption {
+  id: string
+  name: string
+  owner: string
+  source?: string | null
+  suggested: boolean
+  summary?: string | null
+  cannot?: string | null
+  rules: string[]
+  needsAdministrator: boolean
+  canApprove: boolean
+  /** The person manages it themselves; being an administrator is not enough. */
+  yours: boolean
+}
+
 const base = (appId: string, name: string) => `/api/apps/${appId}/connections/${encodeURIComponent(name)}`
 
 export const appConnectionsService = {
   async get(appId: string, timeout?: number): Promise<AppConnections> {
     return (await apiClient.get(`/api/apps/${appId}/connections`, { timeout })).data
   },
-  async choose(connection: AppConnection, appId: string): Promise<void> {
+  async options(app: string, offer: string): Promise<ConnectionOption[]> {
+    return (await apiClient.get('/api/app-connections/options', { params: { app, offer } })).data
+  },
+  async choose(connection: { app: { id: string }; name: string }, appId: string): Promise<void> {
     await apiClient.put(`${base(connection.app.id, connection.name)}/app`, { appId })
   },
   async decide(connection: AppConnection, approved: boolean): Promise<void> {

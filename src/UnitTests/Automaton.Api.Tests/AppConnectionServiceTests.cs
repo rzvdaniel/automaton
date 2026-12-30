@@ -93,6 +93,24 @@ public sealed class AppConnectionServiceTests
     }
 
     [Test]
+    public async Task TheInstallPageShowsWhatMayBeUsedAndWhoCanApprove()
+    {
+        var option = (await As(_asker).OptionsAsync("logs", "search", default)).Single();
+        Assert.That((option.Id, option.Suggested, option.CanApprove, option.NeedsAdministrator), Is.EqualTo((_logs, true, false, false)));
+        Assert.That(option.Rules, Is.EqualTo(new[] { "GET /search/*" }));
+        Assert.That((await As(_keeper).OptionsAsync("other", "search", default)).Select(item => (item.Suggested, item.CanApprove)), Is.EqualTo(new[] { (false, true) }));
+        Assert.That(await As(_asker).OptionsAsync("logs", "write", default), Is.Empty);
+        foreach (var (person, yours) in new[] { (_asker, false), (_keeper, true), (_admin, false) })
+            Assert.That((await As(person).OptionsAsync("logs", "search", default)).Single().Yours, Is.EqualTo(yours), "an administrator does not own every app");
+
+        (await _db.WebApps.FindAsync(_logs))!.SensitiveOfferPaths = ["/search/*"];
+        (await _db.WebApps.FindAsync(_logs))!.SharedWithServer = false;
+        await _db.SaveChangesAsync();
+        Assert.That(await As(_asker).OptionsAsync("logs", "search", default), Is.Empty, "an app the person cannot open is not shown");
+        Assert.That((await As(_keeper).OptionsAsync("logs", "search", default)).Select(item => (item.NeedsAdministrator, item.CanApprove)), Is.EqualTo(new[] { (true, false) }));
+    }
+
+    [Test]
     public async Task AnApprovalCoversOnlyWhatWasShown()
     {
         await As(_asker).ChooseAsync(_stats, "LOGS", _logs, default);
