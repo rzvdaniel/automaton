@@ -1462,7 +1462,7 @@ REMOTE
     for attempt in $(seq 1 24); do
         code=$(curl -s -m 10 -o "$work/private-app-body" -w '%{http_code}' -H @- "$private_app_url" <<< "Cookie: $(cat "$work/private-app-cookie")" || true)
         [[ "$code" == 200 ]] && break
-        if [[ "$attempt $code" == '10 404' ]]; then # a deploy can lose the app's route; the next one brings it back (#2814)
+        if [[ "$attempt $code" == '10 404' ]] && dpkg --compare-versions "$first" le 0.2.288; then # there a deploy can lose the app's route; the next one brings it back (#2814)
             summary '- private app: it had no address after its deploy (#2814), so it was deployed again'
             remote 'export PATH="$HOME/.local/bin:$PATH"; cd /root/private-app && automaton deploy --non-interactive' || fail 'Private app: the second deploy failed'
         fi

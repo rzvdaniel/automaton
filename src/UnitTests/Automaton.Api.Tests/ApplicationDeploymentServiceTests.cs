@@ -80,6 +80,18 @@ public sealed class ApplicationDeploymentServiceTests
     }
 
     [Test]
+    public async Task ADeployedAppHasItsRouteWhenTheRoutesAreRewrittenDuringItsDeploy()
+    {
+        await using var fixture = await DeploymentFixture.CreateAsync(routesRewrittenDuringDeploy: true);
+
+        var deployed = await DeploymentPackageTestScenarios.DeployRuntimeAsync(fixture);
+
+        Assert.That(deployed.Succeeded, Is.True);
+        Assert.That(File.Exists(fixture.RouteFilePath), Is.True, "the app lost its route");
+        Assert.That(await File.ReadAllTextAsync(fixture.RouteFilePath), Does.Contain(fixture.AppId.ToString("D")));
+    }
+
+    [Test]
     public async Task AcceptingPackage_PersistsOperationBeforeReturning()
     {
         await using var fixture = await DeploymentFixture.CreateAsync();
@@ -214,7 +226,8 @@ public sealed class ApplicationDeploymentServiceTests
             bool routeThenStateConflict = false,
             DeployAppPackageResult? runnerResult = null,
             TimeSpan? runnerInvocationDelay = null,
-            string? runnerApiCompatibilityVersion = null)
+            string? runnerApiCompatibilityVersion = null,
+            bool routesRewrittenDuringDeploy = false)
             => DeploymentFixtureFactory.CreateAsync(new DeploymentFixtureSettings(
                 initialGenericMarker,
                 routeRootAsFile,
@@ -222,7 +235,8 @@ public sealed class ApplicationDeploymentServiceTests
                 routeThenStateConflict,
                 runnerResult,
                 runnerInvocationDelay,
-                runnerApiCompatibilityVersion));
+                runnerApiCompatibilityVersion,
+                routesRewrittenDuringDeploy));
         public IFormFile CreatePackage(bool hasRuntime, IReadOnlyDictionary<string, string>? sourceFiles = null)
             => DeploymentPackageArchiveFactory.Create(AppId, packagePath, hasRuntime, sourceFiles);
 
