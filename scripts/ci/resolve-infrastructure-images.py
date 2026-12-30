@@ -13,6 +13,8 @@ SERVICES = {
     'RESPONDER': ('python', lambda line: rf'{re.escape(line)}\.(\d+)-alpine', 'The certificate responder restarts.'),
 }
 SETTLING_DAYS = 7
+DATA_SERVICES = ('POSTGRES', 'RABBITMQ')
+DATA_PATCH_DAYS = 30
 
 
 def read_env(path):
@@ -45,8 +47,8 @@ def choose(tags, pattern, now, allow_young):
     return best[1] if best else None
 
 
-def resolve(lines, previous, previous_lines, tags_for, now, allow_young):
-    images, notes = {}, []
+def resolve(lines, previous, previous_lines, tags_for, now, allow_young, data_patched):
+    images, newer = {}, {}
     for key, (repository, pattern_for, restart) in SERVICES.items():
         name = f'{key}_IMAGE'
         old = previous.get(name)
@@ -57,10 +59,20 @@ def resolve(lines, previous, previous_lines, tags_for, now, allow_young):
             continue
         tag = choose(tags_for(repository, lines[key]), pattern_for(lines[key]), now, key in allow_young)
         new = f'{repository}@{tag["digest"]}' if tag else old
-        images[name] = new
+        images[name] = old
         if new != old:
-            notes.append(f'- {repository} {tag["name"]}: {restart}')
-    return images, notes
+            newer[key] = (new, tag, f'- {repository} {tag["name"]}: {restart}')
+    next_patch = data_patched + datetime.timedelta(days=DATA_PATCH_DAYS)
+    data = [key for key in DATA_SERVICES if key in newer]
+    taken = now >= next_patch or any(key in allow_young for key in data)
+    waiting = []
+    if data and not taken:
+        for key in data:
+            tag = newer.pop(key)[1]
+            waiting.append(f'- {SERVICES[key][0]} {tag["name"]} (published {tag["last_updated"][:10]}) waits for a release from {next_patch:%Y-%m-%d}. '
+                           f'For a security fix, add {key} to the repository variable INFRASTRUCTURE_ALLOW_YOUNG.')
+    images.update({f'{key}_IMAGE': new for key, (new, _, _) in newer.items()})
+    return images, [note for _, _, note in newer.values()], waiting, now if data and taken else data_patched
 
 
 def main():
@@ -70,6 +82,9 @@ def main():
     parser.add_argument('--previous-lines')
     parser.add_argument('--env-out', required=True)
     parser.add_argument('--notes-out', required=True)
+    parser.add_argument('--previous-data-patch', required=True, help='date of the last PostgreSQL or RabbitMQ patch; without the file the period starts now')
+    parser.add_argument('--data-patch-out', required=True)
+    parser.add_argument('--waiting-out', required=True)
     parser.add_argument('--tags-fixture', help='JSON {repository: [tags]} instead of the registry (tests)')
     parser.add_argument('--now', default=None)
     parser.add_argument('--allow-young', default='', help='comma separated keys, e.g. TRAEFIK, for a security fix')
@@ -83,12 +98,18 @@ def main():
             previous_lines = read_env(args.previous_lines)
         except FileNotFoundError:
             pass
-    images, notes = resolve(read_env(args.lines), read_env(args.previous_env), previous_lines, tags_for, now,
-                            {key for key in args.allow_young.split(',') if key})
+    try:
+        with open(args.previous_data_patch) as handle:
+            data_patched = parse_time(handle.read().strip())
+    except FileNotFoundError:
+        data_patched = now
+    images, notes, waiting, data_patched = resolve(read_env(args.lines), read_env(args.previous_env), previous_lines, tags_for, now,
+                            {key for key in args.allow_young.split(',') if key}, data_patched)
     with open(args.env_out, 'w') as out:
         out.writelines(f'{name}={value}\n' for name, value in images.items())
-    with open(args.notes_out, 'w') as out:
-        out.write('\n'.join(notes) + ('\n' if notes else ''))
+    for path, lines in ((args.notes_out, notes), (args.waiting_out, waiting), (args.data_patch_out, [data_patched.isoformat(timespec='seconds')])):
+        with open(path, 'w') as out:
+            out.writelines(line + '\n' for line in lines)
     return 0
 
 
