@@ -59,6 +59,8 @@ internal sealed class RunnerTunnelRequestHandler
     /// <summary>Called when a request that <see cref="TryBeginRequest"/> accepted has ended.</summary>
     public Action CompleteRequest { get; set; } = () => { };
 
+    public Func<string, CancellationToken, Task<bool>>? OpenNext { get; set; }
+
     public async Task HandleAsync(HttpContext context)
     {
         if (!TryBeginRequest())
@@ -72,6 +74,9 @@ internal sealed class RunnerTunnelRequestHandler
         {
             if (appFiles is not null && context.Request.Headers[TunnelHeaders.Destination] == TunnelDestinations.AppFiles)
                 await appFiles.HandleAsync(context);
+            else if (OpenNext is { } open && context.Request.Headers[TunnelHeaders.Destination] == TunnelDestinations.NextApi)
+                context.Response.StatusCode = await open(context.Request.Headers[GatewayTunnelProtocol.LeavingApiHeader].ToString(), context.RequestAborted)
+                    ? StatusCodes.Status204NoContent : StatusCodes.Status503ServiceUnavailable;
             else await ForwardAsync(context);
         }
         finally { CompleteRequest(); }

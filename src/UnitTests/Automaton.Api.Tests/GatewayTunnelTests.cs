@@ -38,12 +38,19 @@ public sealed class GatewayTunnelTests
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddDbContext<ApplicationDbContext>(options => options.UseInMemoryDatabase(database));
-        builder.Services.AddSingleton(registry);
+        builder.Services.AddSingleton(registry).AddSingleton<TunnelHandOver>();
         builder.Services.AddScoped<GatewayTunnelKeyService>();
         builder.Services.AddAuthorization();
         api = builder.Build();
+        api.Use((context, next) =>
+        {
+            if (context.Request.Headers.ContainsKey("From-Outside")) context.Connection.LocalIpAddress = System.Net.IPAddress.Parse("172.18.0.5");
+            return next(context);
+        });
+        api.UseRouting();
         api.UseWebSockets();
         api.MapGatewayTunnel();
+        api.MapTunnelHandOver();
         await api.StartAsync();
     }
 
@@ -103,6 +110,30 @@ public sealed class GatewayTunnelTests
         await UntilAsync(() => registry.GatewayCarriesApps(runner));
         using var lease = registry.TryAcquireForApps(runner);
         Assert.That(lease, Is.Not.Null);
+    }
+
+    [Test]
+    public async Task TheApiThatIsBeingReplacedRefusesTheTunnelMeantForTheNewOne()
+    {
+        var key = await ReportAsync(runner, Gateway);
+        Assert.That(async () => await ConnectAsync(runner, key, registry.ApiId), Throws.TypeOf<WebSocketException>().With.Message.Contains("409"));
+        using var socket = await ConnectAsync(runner, key, "another");
+        await UntilAsync(() => registry.GatewayCarriesApps(runner));
+    }
+
+    [Test]
+    public async Task OnlyTheServerItselfCanMoveTunnels()
+    {
+        using var client = new HttpClient { BaseAddress = new Uri(api.Urls.First()) };
+        Assert.That(await client.GetStringAsync(TunnelHandOverEndpoint.Route), Is.EqualTo("ready"));
+        using var opened = await client.PostAsync(TunnelHandOverEndpoint.Route + "/open", null);
+        Assert.That(await opened.Content.ReadAsStringAsync(), Does.StartWith("0 of 0 "));
+        client.DefaultRequestHeaders.Add("From-Outside", "yes");
+        foreach (var (method, path) in new[] { (HttpMethod.Get, ""), (HttpMethod.Post, "/open"), (HttpMethod.Post, "/release") })
+        {
+            using var refused = await client.SendAsync(new HttpRequestMessage(method, TunnelHandOverEndpoint.Route + path));
+            Assert.That(refused.StatusCode, Is.EqualTo(System.Net.HttpStatusCode.NotFound), path);
+        }
     }
 
     [Test]
@@ -178,12 +209,13 @@ public sealed class GatewayTunnelTests
         return await scope.ServiceProvider.GetRequiredService<GatewayTunnelKeyService>().ReportAsync(machine, gatewayId, keyHash, default);
     }
 
-    private async Task<ClientWebSocket> ConnectAsync(Guid machine, string? key)
+    private async Task<ClientWebSocket> ConnectAsync(Guid machine, string? key, string? leaving = null)
     {
         var socket = new ClientWebSocket();
         socket.Options.SetRequestHeader(GatewayTunnelProtocol.RunnerIdHeader, machine.ToString());
         socket.Options.SetRequestHeader(GatewayTunnelProtocol.GatewayIdHeader, Gateway);
         if (!string.IsNullOrEmpty(key)) socket.Options.SetRequestHeader(GatewayTunnelProtocol.KeyHeader, key);
+        if (leaving is not null) socket.Options.SetRequestHeader(GatewayTunnelProtocol.LeavingApiHeader, leaving);
         await socket.ConnectAsync(new Uri(api.Urls.First().Replace("http:", "ws:") + GatewayTunnelProtocol.Route), default);
         return socket;
     }

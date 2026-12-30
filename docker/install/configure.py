@@ -240,6 +240,21 @@ def point_service(root, project, service, target):
     return 'changed' if changed else 'unchanged' if found else 'skipped'
 
 
+def route_tunnels_to_next_api(root, project, target):
+    """Let gateways of other machines reach the new API while visitors still go to the old one."""
+    if not re.fullmatch(rf'{re.escape(project)}-api-[0-9]+', target):
+        raise ValueError(f'{target!r} is not a container of api.')
+    content = json.dumps({'http': {
+        'routers': {'next-api': {'entryPoints': ['websecure'], 'service': 'next-api', 'tls': {}, 'priority': 10000,
+                                 'rule': 'Path(`/api/gateway-tunnel/connect`) && HeaderRegexp(`X-Automaton-Leaving-Api`, `.`)'}},
+        'services': {'next-api': {'loadBalancer': {'servers': [{'url': f'http://{target}:8080'}]}}},
+    }})
+    path = root / 'dynamic' / 'next-api.yml'
+    with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as stream:
+        stream.write(content)
+    os.replace(stream.name, path)
+
+
 def ensure_store(root):
     """Route store.<domain> to the API's Front Keeper redirect; idempotent and safe for existing installations."""
     state = json.loads((root / 'installation.json').read_text())
@@ -654,6 +669,7 @@ if __name__ == '__main__':
                         help='Route Studio pages whose path starts with "api" to Studio on an existing installation.')
     parser.add_argument('--point-service', nargs=2, metavar=('SERVICE', 'TARGET'),
                         help='Send Traefik requests for a Compose service to one container or service name.')
+    parser.add_argument('--next-api', metavar='CONTAINER', help='Let gateways of other machines open their tunnel to this new API container.')
     parser.add_argument('--project', default='automaton-server', help='Compose project of the containers for --point-service.')
     parser.add_argument('--ensure-custom-domain-resolver', action='store_true',
                         help='Add the HTTP-01 resolver for custom domains to an existing Cloudflare-mode installation.')
@@ -695,6 +711,8 @@ if __name__ == '__main__':
                 print('New Runners will use the Runner image from this release.')
             else:
                 print('Keeping the custom Runner image configured in HostedRunners.DockerImage.')
+        elif args.next_api:
+            route_tunnels_to_next_api(args.config_dir, args.project, args.next_api)
         elif args.point_service:
             print('RESULT=' + point_service(args.config_dir, args.project, *args.point_service))
         elif args.ensure_custom_domain_resolver:

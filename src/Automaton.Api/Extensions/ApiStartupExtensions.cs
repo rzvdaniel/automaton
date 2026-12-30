@@ -83,6 +83,7 @@ internal static class ApiApplicationPipelineExtensions
         app.MapHub<AutomatonHub>("/api/workflow/hub");
         app.MapRunnerTunnel();
         app.MapGatewayTunnel();
+        app.MapTunnelHandOver();
         app.MapApiNotFound();
         app.MapDotfileNotFound();
         app.MapFallbackToPage("/_Host");
