@@ -319,7 +319,12 @@ internal sealed class RunnerRuntimeGatewayProxy(
 
     private static bool IsGatewayHeader(string name)
         => name.Equals(RunnerGatewayAccess.SecretHeader, StringComparison.OrdinalIgnoreCase) || name.Equals(ForwardedHeader, StringComparison.OrdinalIgnoreCase)
-            || name.Equals(AppPageHeaders.FrameAncestorsHeader, StringComparison.OrdinalIgnoreCase);
+            || name.Equals(AppPageHeaders.FrameAncestorsHeader, StringComparison.OrdinalIgnoreCase)
+            || IsOtherSpellingOfAnAutomatonHeader(name);
+
+    // Many app frameworks read `_` and `-` in a header name as the same, and the proxy removes only the names with `-`.
+    private static bool IsOtherSpellingOfAnAutomatonHeader(string name)
+        => name.Contains('_') && name.Replace('_', '-').StartsWith("X-Automaton-", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsRuntimeCookie(string cookie)
     {

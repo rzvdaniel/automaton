@@ -101,7 +101,7 @@ public sealed class RuntimeTunnelRequestSender(
     internal static void ApplyTunnelHeaders(
         System.Net.Http.Headers.HttpRequestHeaders headers, Guid appId, Guid deploymentTargetId, bool staticSite, string host, string scheme)
     {
-        foreach (var name in TunnelHeaders.All.Concat(["X-Forwarded-Host", "X-Forwarded-Proto", "X-Forwarded-For", "Forwarded"]))
+        foreach (var name in TunnelHeaders.All.Concat([AppPageHeaders.CallingAppHeader, "X-Forwarded-Host", "X-Forwarded-Proto", "X-Forwarded-For", "Forwarded"]))
             headers.Remove(name);
         headers.TryAddWithoutValidation(TunnelHeaders.Destination, staticSite ? TunnelDestinations.StaticSite : TunnelDestinations.RuntimeGateway);
         headers.TryAddWithoutValidation(TunnelHeaders.AppId, appId.ToString("D"));

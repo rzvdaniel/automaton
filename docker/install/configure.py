@@ -274,6 +274,32 @@ def ensure_store(root):
     (root / 'store-runtime-config.js').unlink(missing_ok=True)  # Only the retired store container read it.
 
 
+def ensure_connections_route(root, traefik_version=None):
+    """Keep requests between apps out of the access log. Traefik before 3.3 refuses every dynamic file when one has
+    `observability`, so without a known newer version the file is removed. None: a new installation, with the release's own Traefik."""
+    path = root / 'dynamic' / 'app-connections.yml'
+    found = re.match(r'v?(\d+)\.(\d+)', traefik_version or '')
+    if traefik_version is not None and (not found or (int(found[1]), int(found[2])) < (3, 3)):
+        path.unlink(missing_ok=True)
+        return 'skipped'
+    state = json.loads((root / 'installation.json').read_text())
+    try:
+        settings = json.loads((root / 'appsettings.Production.json').read_text())
+        host = re.fullmatch(r'https?://([A-Za-z0-9.-]+)(?::\d+)?/?', settings['PublishedApps']['ApiBaseUrl'])[1]
+    except (OSError, ValueError, KeyError, TypeError):
+        host = f"api.{state['domain']}"
+    content = json.dumps({'http': {
+        'routers': {'app-connections': {
+            'entryPoints': ['websecure'], 'rule': f'Host(`{host}`) && PathPrefix(`/app-connections/`)', 'service': 'app-connections',
+            'tls': tls_block(host_resolver(state.get('tls_mode'))), 'priority': 5000, 'observability': {'accessLogs': False}}},
+        'services': {'app-connections': {'loadBalancer': {'servers': [{'url': 'http://api:8080'}]}}},
+    }})
+    if path.exists() and path.read_text() == content:
+        return 'unchanged'
+    replace_text(path, content)
+    return 'changed'
+
+
 def ensure_custom_domain_resolver(root):
     """Give a Cloudflare-mode installation the HTTP-01 'letsencrypt' resolver that custom domains need.
     Returns 'changed', 'unchanged', or 'skipped' (traefik.yml was adopted or hand-edited; nothing is touched)."""
@@ -656,6 +682,7 @@ def configure(root, domain, email, tls_mode="http", runner_image="ghcr.io/rzvdan
     ensure_security_headers(root)
     ensure_store(root)
     ensure_studio_paths(root)
+    ensure_connections_route(root)
 
 
 if __name__ == '__main__':
@@ -667,6 +694,8 @@ if __name__ == '__main__':
                         help='Add the app store to an existing installation without changing credentials.')
     parser.add_argument('--ensure-studio-paths', action='store_true',
                         help='Route Studio pages whose path starts with "api" to Studio on an existing installation.')
+    parser.add_argument('--ensure-connections-route', metavar='TRAEFIK_VERSION',
+                        help='Keep requests between apps out of the Traefik access log, if this Traefik version can.')
     parser.add_argument('--point-service', nargs=2, metavar=('SERVICE', 'TARGET'),
                         help='Send Traefik requests for a Compose service to one container or service name.')
     parser.add_argument('--next-api', metavar='CONTAINER', help='Let gateways of other machines open their tunnel to this new API container.')
@@ -713,6 +742,8 @@ if __name__ == '__main__':
                 print('Keeping the custom Runner image configured in HostedRunners.DockerImage.')
         elif args.next_api:
             route_tunnels_to_next_api(args.config_dir, args.project, args.next_api)
+        elif args.ensure_connections_route is not None:
+            print('RESULT=' + ensure_connections_route(args.config_dir, args.ensure_connections_route))
         elif args.point_service:
             print('RESULT=' + point_service(args.config_dir, args.project, *args.point_service))
         elif args.ensure_custom_domain_resolver:

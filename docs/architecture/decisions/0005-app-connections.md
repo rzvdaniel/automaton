@@ -44,9 +44,9 @@ It then finds `LOGS_URL` and `LOGS_TOKEN` in its environment.
 | Question | Decision | Reason | Rejected |
 |---|---|---|---|
 | Way | An address on the API: `/app-connections/<connection>/<path>`. | The API checks exactly the path it sends on, it works across machines, and removing works at once. | Opening the network between two apps: no limits on paths, and only on one machine. The other app's own address: the check there does not see the path. |
-| Token | One per connection, created when the asking app is deployed, worthless until approved. | Approving needs no restart of the app. | A key per app: removing one connection would touch the others. |
+| Token | One per connection, created when the other app is chosen, which restarts the asking app; worthless until approved. | Approving needs no restart of the app. | A key per app: removing one connection would touch the others. |
 | Who chooses the other app | `app` is only a hint, matched with the catalog name. A person who manages the asking app always confirms the exact app, also when there is only one; the connection stores its ID. Until then the request says "Choose the app", or "Not installed". | A name in a file proves nothing: another app can use the same name. | Connecting to the first app with that name. |
-| Who approves | The person who manages the offering app. An offer marked `sensitive`, and every offer of an app that holds an Automaton permission, needs a system administrator. | They answer for the data. An app must not lend its Automaton rights to others. | Only administrators: nobody else could connect their own two apps. |
+| Who approves | The person who manages the offering app. An offer marked `sensitive`, and every offer of an app that holds an Automaton permission, needs a system administrator. An app that holds a data grant counts the same. | They answer for the data. An app must not lend its Automaton rights to others. | Only administrators: nobody else could connect their own two apps. |
 | What the other app sees | The header `X-Automaton-App` with the ID of the calling app. Never the token, a cookie or a person. Every other way into an app removes this header. | It can log or limit the caller, and nobody else can pretend to be one. | Passing on the visitor: the app acts for itself. |
 | An app asks for more | The old approval goes on for what it covered. The new part waits. | An update must not widen access or break the app. | Stopping the connection until it is approved. |
 | The offer changes | A request must fit the approval, the current offer and what the asking app declares now. New paths wait for approval, withdrawn ones stop at once. A renamed offer is a new one. | The approver saw the old text and paths, and the offering app may take back what it gave. | Following the offer. |
@@ -69,7 +69,7 @@ It then finds `LOGS_URL` and `LOGS_TOKEN` in its environment.
 - The approval carries a fingerprint of the two apps, the methods, the paths and the texts that were shown. It is refused if any of them changed meanwhile.
 - `summary` and `cannot` are claims of the offering app. They are shown as short plain text next to the real methods and paths, the asking app's address, owner and source, who can open it, and other connections it has.
 - The administrator rule is checked on every change, not only when approving. The connection waits for a system administrator when the offering app gets an Automaton permission, when the offer becomes `sensitive`, or when the offering app has a sensitive connection itself. Removing the `sensitive` mark needs an administrator too, and an offer whose paths overlap one that is or was sensitive counts as sensitive until an administrator decides.
-- When the asking app becomes public, or is shared with everyone on the server, its sensitive connections stop until they are approved again.
+- When the asking app becomes public, gets `openPaths` (anyone on the internet can call those), or is shared with everyone on the server, its sensitive connections stop until they are approved again.
 - An approval from the CLI is marked as such in the audit log and on Home.
 - A rejected request stays visible and can still be approved. It does not notify again until the app asks for something else.
 
@@ -78,15 +78,15 @@ It then finds `LOGS_URL` and `LOGS_TOKEN` in its environment.
 - It belongs to the two app IDs. A copy, an import or a new install starts without connections. Deleting either app deletes them. Choosing another app ends the approval and the token.
 - It stops when the asking app no longer declares it, and when either app is not active.
 - Moving the asking app to another owner or project needs a new approval. When the offering app moves, the connection stays and the new owner sees it.
-- Removing works at once, also while two API versions run side by side: no answer about it is cached, and running requests are ended.
-- The API stores the token's hash, and a protected copy to give to the app, like app permissions. Removing deletes both. A new approval creates a new token and restarts the asking app, as for app permissions. The token can be renewed and is masked like a secret.
+- Removing works at once, also while two API versions run side by side: no answer about it is cached, and running requests are ended within 5 seconds.
+- The API stores the token's hash, and a protected copy to give to the app, like app permissions. Removing deletes both. Choosing an app again creates a new token and restarts the asking app, as for app permissions. The token can be renewed and is masked like a secret.
 - `<name>_URL` and `<name>_TOKEN` cannot clash with a secret, a setting or a name that starts with `AUTOMATON`.
 - After a server is restored from a backup, Home lists the restored connections, because removed ones can come back.
 
 **Records**
 
 - Requests, approvals, rejections and removals go to the audit log. Uses are counted per connection (last used).
-- The path and the query of these requests stay out of every log, the proxy's included.
+- The path and the query of these requests stay out of every log, the proxy's included. The proxy needs a route with `observability` for it. Traefik before 3.3 refuses all its route files when one has that option, so the installer and the updater write it, and the updater only after asking the running Traefik for its version.
 
 ## Steps
 
@@ -102,6 +102,7 @@ It then finds `LOGS_URL` and `LOGS_TOKEN` in its environment.
 
 - An app that is public can still be used by anyone, without a connection.
 - Addresses outside Automaton: #2693.
+- An asking app that runs on Compose or is a static site: they receive no secrets, so no token.
 - Live connections (WebSockets), and a map of all connections.
 
 ## Tests

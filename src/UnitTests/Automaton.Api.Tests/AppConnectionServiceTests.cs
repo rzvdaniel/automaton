@@ -3,6 +3,10 @@ using Automaton.Api.Data;
 using Automaton.Api.Entities;
 using Automaton.Api.Enums;
 using Automaton.Api.Services;
+using Automaton.Api.Services.Interfaces;
+using Automaton.Api.Config;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.Options;
 using Automaton.Core.Models;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
@@ -15,6 +19,8 @@ namespace Automaton.Api.Tests;
 public sealed class AppConnectionServiceTests
 {
     private readonly Guid _stats = Guid.NewGuid(), _logs = Guid.NewGuid(), _asker = Guid.NewGuid(), _keeper = Guid.NewGuid(), _admin = Guid.NewGuid(), _runner = Guid.NewGuid();
+    private readonly ISecretProtector _protector = new DataProtectionSecretProtector(new EphemeralDataProtectionProvider());
+    private readonly Restarts _restarts = new();
     private ApplicationDbContext _db = null!;
 
     [SetUp]
@@ -201,6 +207,54 @@ public sealed class AppConnectionServiceTests
     }
 
     [Test]
+    public async Task TheAskingAppGetsAnAddressAndATokenThatWorksOnlyWhileApproved()
+    {
+        Assert.That(await EnvironmentAsync(), Does.Not.ContainKey("LOGS_TOKEN"));
+        _restarts.Apps.Clear();
+        await As(_asker).ChooseAsync(_stats, "LOGS", _logs, default);
+        var (before, id) = (await EnvironmentAsync(), (await _db.AppConnections.SingleAsync()).Id);
+        Assert.That(before["LOGS_URL"], Is.EqualTo($"https://api.test/app-connections/{id:D}"));
+        Assert.That((await FindAsync(id, before["LOGS_TOKEN"]))!.Allowed, Is.Empty);
+
+        await ApproveAsync(_keeper);
+        Assert.That((await FindAsync(id, before["LOGS_TOKEN"]))!.Allowed, Is.EqualTo(new[] { "GET /search/*" }));
+        Assert.That(_restarts.Apps, Is.EqualTo(new[] { _stats }), "approving needs no restart");
+
+        Assert.ThrowsAsync<UnauthorizedAccessException>(() => As(_keeper).RenewTokenAsync(_stats, "LOGS", default));
+        await As(_asker).RenewTokenAsync(_stats, "LOGS", default);
+        Assert.That(await FindAsync(id, before["LOGS_TOKEN"]), Is.Null);
+        Assert.That((await FindAsync(id, (await EnvironmentAsync())["LOGS_TOKEN"]))!.Allowed, Has.Count.EqualTo(1));
+        Assert.That(_restarts.Apps, Has.Count.EqualTo(2));
+    }
+
+    private Task<AppConnectionGrant?> FindAsync(Guid id, string token) => new AppConnectionEvaluator(_db).FindAsync(id, AppConnectionToken.Hash(token), default);
+
+    [Test]
+    public async Task AnAppWithOpenPathsCountsAsOpenToTheInternet()
+    {
+        (await _db.WebApps.FindAsync(_logs))!.SensitiveOfferPaths = ["/search/*"];
+        await _db.SaveChangesAsync();
+        await As(_asker).ChooseAsync(_stats, "LOGS", _logs, default);
+        await ApproveAsync(_admin);
+        var contract = Asks();
+        contract.OpenPaths = ["/hooks/*"];
+        (await _db.WebApps.FindAsync(_stats))!.ApplicationContractJson = Json(contract);
+        await _db.SaveChangesAsync();
+
+        var view = await ViewAsync();
+        Assert.That((view.Status, view.App.Audience), Is.EqualTo((AppConnectionStatuses.Waiting, AppSharingAudiences.Internet)));
+    }
+
+    [Test]
+    public async Task AnAppThatReadsTheDataOfAnotherCannotPassItOnWithoutAnAdministrator()
+    {
+        await ConnectAsync();
+        _db.AppDataGrants.Add(new AppDataGrant { Id = Guid.NewGuid(), SourceAppId = Guid.NewGuid(), GranteeAppId = _logs, Volume = "data" });
+        await _db.SaveChangesAsync();
+        Assert.That((await ViewAsync()).Status, Is.EqualTo(AppConnectionStatuses.Waiting));
+    }
+
+    [Test]
     public async Task ChoosingAnotherAppEndsTheApproval()
     {
         await ConnectAsync();
@@ -237,7 +291,22 @@ public sealed class AppConnectionServiceTests
         {
             HttpContext = new DefaultHttpContext { User = new(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, person.ToString())], "Test")) }
         });
-        return new(_db, new ResourceAuthorizationService(_db, user), user, new AppAuthorizationNoOpAuditEventService());
+        return new(_db, new ResourceAuthorizationService(_db, user), user, new AppAuthorizationNoOpAuditEventService(), _protector, _restarts);
+    }
+
+    private async Task<Dictionary<string, string>> EnvironmentAsync()
+        => await new AppSecretService(_db, new SecretStore(_db, _protector), _protector, null!,
+            publishedApps: Options.Create(new PublishedAppsConfig { ApiBaseUrl = "https://api.test/" })).ResolveForExecutionAsync(_stats, default);
+
+    private sealed class Restarts : IAppRuntimeRestarter
+    {
+        public List<Guid> Apps { get; } = [];
+
+        public Task<int> RestartRunningAsync(Guid appId, CancellationToken token, bool wait = false)
+        {
+            Apps.Add(appId);
+            return Task.FromResult(1);
+        }
     }
 
     private static string Json(ApplicationContract contract) => ApplicationContractSerialization.Serialize(contract);

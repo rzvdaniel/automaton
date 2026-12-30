@@ -280,7 +280,7 @@ public sealed class RunnerTunnelEndToEndTests
     }
 
     /// <summary>Two connected in-memory byte streams, like the two ends of the tunnel WebSocket.</summary>
-    private sealed class DuplexPair
+    internal sealed class DuplexPair
     {
         public static (Stream First, Stream Second) Create()
         {

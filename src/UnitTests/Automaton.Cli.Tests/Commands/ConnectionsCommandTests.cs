@@ -13,7 +13,7 @@ public sealed class ConnectionsCommandTests
         var view = JsonDocument.Parse("""
             { "name": "LOGS", "status": "waiting", "wantedApp": "logs", "offer": "search", "summary": "Search", "cannot": null,
               "app": { "id": "1", "name": "Log Stats", "owner": "Ana", "source": "acme/apps/log-stats", "audience": "me" },
-              "provider": { "id": "2", "name": "Logs\u001b", "owner": "Ben", "source": null, "audience": "server" },
+              "provider": { "id": "2", "name": "Logs\u001b\u202e", "owner": "Ben", "source": null, "audience": "server" },
               "allowed": [], "waiting": ["GET /search/*", "DELETE /data/*"], "approvalAllows": ["GET /search/*"], "fingerprint": "0123456789ABCDEF", "needsAdministrator": true, "alsoUses": ["Mail"], "choices": [] }
             """).RootElement;
 
@@ -25,7 +25,7 @@ public sealed class ConnectionsCommandTests
         Assert.That(text, Does.Contain("the asking app also uses: Mail"));
         Assert.That(text, Does.Not.Contain("says it cannot"));
         Assert.That(text, Does.Contain("approving allows: GET /search/*").And.Contain("code: 0123456789AB"));
-        Assert.That(text.Contains('\u001b'), Is.False);
+        Assert.That(text.Contains('\u001b') || text.Contains('\u202e'), Is.False);
     }
 
     [TestCase("0123456789ab", true)]

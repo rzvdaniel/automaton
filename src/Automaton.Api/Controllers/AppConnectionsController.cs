@@ -28,6 +28,11 @@ public sealed class AppConnectionsController(AppConnectionService connections) :
     public Task<IActionResult> Decide(Guid appId, string name, [FromBody] DecideConnectionRequest request, CancellationToken token)
         => RunAsync(null, () => connections.DecideAsync(appId, name, request.Approved, request.Fingerprint, token), token);
 
+    [HttpPost("{name}/token")]
+    [Authorize(Policy = AppConnectionDecision.PolicyName)]
+    public Task<IActionResult> RenewToken(Guid appId, string name, CancellationToken token)
+        => RunAsync(null, () => connections.RenewTokenAsync(appId, name, token), token);
+
     [HttpDelete("{name}")]
     [Authorize(Policy = AppConnectionDecision.PolicyName)]
     public Task<IActionResult> Remove(Guid appId, string name, CancellationToken token)

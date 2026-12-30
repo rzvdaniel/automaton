@@ -687,6 +687,9 @@ namespace Automaton.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("text[]");
 
+                    b.Property<DateTime?>("LastUsedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(60)
@@ -696,12 +699,19 @@ namespace Automaton.Infrastructure.Migrations
                         .HasMaxLength(60)
                         .HasColumnType("citext");
 
+                    b.Property<string>("ProtectedToken")
+                        .HasColumnType("text");
+
                     b.Property<Guid>("ProviderAppId")
                         .HasColumnType("uuid");
 
                     b.Property<Guid>("Revision")
                         .IsConcurrencyToken()
                         .HasColumnType("uuid");
+
+                    b.Property<string>("TokenHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("citext");
 
                     b.HasKey("Id");
 

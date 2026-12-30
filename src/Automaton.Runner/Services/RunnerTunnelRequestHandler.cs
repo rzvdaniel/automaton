@@ -100,15 +100,18 @@ internal sealed class RunnerTunnelRequestHandler
             return;
         }
 
-        Logger.Debug("Forwarding through {Destination}: {Method} {Uri}", route.Destination, context.Request.Method, route.Uri.AbsolutePath);
+        Logger.Debug("Forwarding through {Destination}: {Method} {Uri}", route.Destination, context.Request.Method, PathForLog(context, route));
         var error = await forwarder.SendAsync(
             context, route.Uri.GetLeftPart(UriPartial.Authority) + "/", invoker, requestConfig, new RouteTransformer(route.Uri, gatewaySecret));
         if (error != ForwarderError.None && !context.Response.HasStarted)
         {
             if (route.Destination == TunnelDestinations.StaticSite) staticSitePublisher?.ForgetEndpoint();
-            Logger.Warning("Tunnel forward failed: {Error} for {Method} {Path}", error, context.Request.Method, route.Uri.AbsolutePath);
+            Logger.Warning("Tunnel forward failed: {Error} for {Method} {Path}", error, context.Request.Method, PathForLog(context, route));
         }
     }
+
+    private static string PathForLog(HttpContext context, Route route)
+        => context.Request.Headers.ContainsKey(AppPageHeaders.CallingAppHeader) ? "(app connection)" : route.Uri.AbsolutePath;
 
     private static Task RefuseAsync(HttpContext context, int statusCode, string message)
     {

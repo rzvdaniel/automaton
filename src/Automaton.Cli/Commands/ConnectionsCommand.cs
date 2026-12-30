@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.Globalization;
 using System.Text.Json;
 using Automaton.Cli.Services;
 
@@ -18,7 +19,9 @@ internal static class ConnectionsCommand
             BuildDecision(config, "reject", "Refuse what waits; what was approved before stays (system administrator)",
                 (client, appId, name, view) => client.DecideConnectionAsync(appId, name, false, CatalogInstallCommand.Text(view, "fingerprint"))),
             BuildDecision(config, "remove", "Remove the connection; it stops at once (system administrator)",
-                (client, appId, name, _) => client.RemoveConnectionAsync(appId, name))
+                (client, appId, name, _) => client.RemoveConnectionAsync(appId, name)),
+            BuildDecision(config, "renew-token", "Give the app a new token for a connection and restart it; the old token stops at once (system administrator)",
+                (client, appId, name, _) => client.RenewConnectionTokenAsync(appId, name))
         };
 
     private static Command BuildList(ConfigService config)
@@ -51,7 +54,7 @@ internal static class ConnectionsCommand
             using var client = CatalogInstallCommand.Connect(config);
             await client.ChooseConnectionAppAsync(await ResolveAppAsync(client, reference), connection, otherId);
             if (asJson) CliJson.Write(new { success = true });
-            else Console.WriteLine($"Chosen. {connection} now waits for approval. Connections work from a later version of Automaton.");
+            else Console.WriteLine($"Chosen. {connection} now waits for approval. The app restarts and receives {connection}_URL and {connection}_TOKEN.");
         }), app, name, other, json);
         return command;
     }
@@ -61,7 +64,7 @@ internal static class ConnectionsCommand
         var app = new Argument<string>("app", AppHelp);
         var name = new Argument<string>("connection", "The name of the connection, such as LOGS");
         var json = new Option<bool>("--json", "Print the result as JSON");
-        var code = new Option<string>("--code", "The code `connections list` printed, so you decide on exactly what you read") { IsRequired = verb != "remove" };
+        var code = new Option<string>("--code", "The code `connections list` printed, so you decide on exactly what you read") { IsRequired = verb is "approve" or "reject" };
         var command = new Command(verb, description) { app, name, json };
         if (code.IsRequired) command.AddOption(code);
         command.SetHandler((string reference, string connection, bool asJson, string? shown) => CatalogInstallCommand.RunAsync(asJson, async () =>
@@ -110,10 +113,14 @@ internal static class ConnectionsCommand
         Add("approving allows", string.Join(", ", CatalogInstallCommand.Strings(view, "approvalAllows")));
         Add("code", Code(view));
         Add("the asking app also uses", string.Join(", ", CatalogInstallCommand.Strings(view, "alsoUses")));
+        Add("last used (UTC)", Text("lastUsedAtUtc"));
         foreach (var choice in view.GetProperty("choices").EnumerateArray())
             Add("choice", $"{CatalogInstallCommand.Text(choice, "id")}  {CatalogInstallCommand.Text(choice, "name")}");
-        return string.Join(Environment.NewLine, lines.Select(line => string.Concat(line.Where(c => !char.IsControl(c)))));
+        return string.Join(Environment.NewLine, lines.Select(line => string.Concat(line.Where(c => !IsInvisible(c)))));
     }
+
+    private static bool IsInvisible(char c)
+        => char.GetUnicodeCategory(c) is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator;
 
     private static string Party(JsonElement app)
     {

@@ -430,6 +430,7 @@ public class BackendRouteConfigService
         builder.AppendLine("        customRequestHeaders:");
         builder.AppendLine("          X-Automaton-Viewer-Role: \"\"");
         builder.AppendLine("          X-Automaton-Viewer-Token: \"\"");
+        builder.AppendLine($"          {AppPageHeaders.CallingAppHeader}: \"\"");
         // The private address always asks for sign-in; the public address only when the app requires it.
         foreach (var route in routes)
         {
@@ -519,6 +520,7 @@ public class BackendRouteConfigService
         builder.AppendLine($"          X-Automaton-Runtime-Auth: \"{publishedAppsConfig.RuntimeProxyAuthKey}\"");
         builder.AppendLine("          X-Automaton-Viewer-Role: \"\"");
         builder.AppendLine("          X-Automaton-Viewer-Token: \"\"");
+        builder.AppendLine($"          {AppPageHeaders.CallingAppHeader}: \"\"");
         builder.AppendLine($"    {key}-auth:");
         builder.AppendLine("      forwardAuth:");
         builder.AppendLine($"        address: \"{publishedAppsConfig.ApiBaseUrl.TrimEnd('/')}/internal/runtime/auth\"");

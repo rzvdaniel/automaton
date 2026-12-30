@@ -4,6 +4,7 @@ using Automaton.Api.Controllers;
 using Automaton.Api.Controllers.Admin;
 using Automaton.Api.Extensions;
 using Automaton.Core.Enums;
+using Automaton.Api.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -56,9 +57,17 @@ public sealed class PermissionsAdminKeyAccessTests
         var changes = typeof(AppConnectionsController).GetMethods()
             .Where(method => method.GetCustomAttributes(typeof(Microsoft.AspNetCore.Mvc.Routing.HttpMethodAttribute), true)
                 .Cast<Microsoft.AspNetCore.Mvc.Routing.HttpMethodAttribute>().Any(attribute => !attribute.HttpMethods.Contains("GET"))).ToList();
-        Assert.That(changes, Has.Count.EqualTo(3));
+        Assert.That(changes, Has.Count.EqualTo(4));
         Assert.That(changes.SelectMany(method => method.GetCustomAttributes(typeof(AuthorizeAttribute), true).Cast<AuthorizeAttribute>()).Select(attribute => attribute.Policy),
             Is.All.EqualTo(AppConnectionDecision.PolicyName));
+    }
+
+    [Test]
+    public async Task AnAppsOwnTokenDoesNotSeeConnections()
+    {
+        var app = new ClaimsPrincipal(new ClaimsIdentity([new Claim(PrivateAppAuthConstants.ScopeClaim, "any")], "test"));
+        var controller = new AppConnectionsController(null!) { ControllerContext = new() { HttpContext = new DefaultHttpContext { User = app } } };
+        Assert.That(await controller.Get(Guid.NewGuid(), default), Is.InstanceOf<ForbidResult>());
     }
 
     [TestCase("PermissionsAdmin", true, 403, TestName = "CLI key approving root access is refused")]

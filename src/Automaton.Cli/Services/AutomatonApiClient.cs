@@ -519,6 +519,8 @@ public class AutomatonApiClient : IDisposable
     public Task DecideConnectionAsync(string appId, string name, bool approved, string fingerprint)
         => SendConnectionAsync(HttpMethod.Put, appId, name, "/decision", new { approved, fingerprint });
 
+    public Task RenewConnectionTokenAsync(string appId, string name) => SendConnectionAsync(HttpMethod.Post, appId, name, "/token", null);
+
     public Task RemoveConnectionAsync(string appId, string name) => SendConnectionAsync(HttpMethod.Delete, appId, name, "", null);
 
     private async Task<JsonElement> GetJsonAsync(string path)
