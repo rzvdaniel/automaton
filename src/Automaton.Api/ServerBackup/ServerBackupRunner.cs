@@ -20,7 +20,7 @@ public static class BackupOutcomes
 public sealed class ServerBackupRunner(ApplicationDbContext db, BackupStorageSettings settings, IRunnerActionCommands runner,
     IBackupObjectStore store, IConfiguration configuration, ILogger<ServerBackupRunner> logger, ActiveApiService? activeApi = null)
 {
-        private static readonly TimeSpan RunLimit = TimeSpan.FromHours(2);
+        private static readonly TimeSpan RunLimit = TimeSpan.FromHours(2), AskLimit = TimeSpan.FromSeconds(30);
     internal static readonly SemaphoreSlim OneAtATime = new(1, 1);
 
     internal static async Task<string?> StartOneAsync(ActiveApiService? api, CancellationToken token)
@@ -38,13 +38,28 @@ public sealed class ServerBackupRunner(ApplicationDbContext db, BackupStorageSet
         try
         {
             var storage = await settings.GetAccessAsync(token);
+            var refusal = storage is { } known ? await RefusalAsync(known.Access, token) : null;
             foreach (var machine in await OnlineMachinesAsync(now, token))
-                await BackupMachineAsync(machine.Id, machine.Name, storage, token);
+                await BackupMachineAsync(machine.Id, machine.Name, storage, refusal, token);
             if (storage is { } configured)
                 await SendServerArchiveAsync(configured.Access, configured.Keep, await settings.ServerFolderAsync(token) + "/", token);
             return true;
         }
         finally { OneAtATime.Release(); }
+    }
+
+    /// <summary>restic keeps trying a refused key for about 15 minutes per app, so the server asks the storage once first.</summary>
+    private async Task<string?> RefusalAsync(BackupStorageAccess storage, CancellationToken token)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(AskLimit);
+        try
+        {
+            await store.ListAsync(storage, await settings.ServerFolderAsync(token) + "/", limit.Token);
+            return null;
+        }
+        catch (BackupStorageRefusedException exception) { return exception.Message; }
+        catch (Exception exception) when (exception is not OperationCanceledException || !token.IsCancellationRequested) { return null; }
     }
 
     private async Task<List<(Guid Id, string Name)>> OnlineMachinesAsync(DateTime now, CancellationToken token)
@@ -54,23 +69,30 @@ public sealed class ServerBackupRunner(ApplicationDbContext db, BackupStorageSet
             .Where(item => RunnerPresenceEvaluator.IsOnline(item.ConnectionId, item.LastHeartbeatAtUtc, now))
             .Select(item => (item.Id, item.Name)).ToList();
 
-    private async Task BackupMachineAsync(Guid id, string name, (BackupStorageAccess Access, int Keep)? initialStorage, CancellationToken token)
+    private sealed record StorageForRunner((BackupStorageAccess Access, int Keep)? Allowed, BackupStorageAccess? Sent, string? Refusal, string Where);
+
+    private async Task<StorageForRunner> StorageForAsync(Guid id, (BackupStorageAccess Access, int Keep)? storage, string? refusal, CancellationToken token)
     {
-        var storage = initialStorage;
+        if (storage is not { } configured) return new(null, null, null, "this machine only");
+        if (!await settings.MayReceiveStorageAsync(id, token))
+            return new(null, null, null, "this machine only; the storage access is sent only to Runners a system administrator owns or allowed");
+        return refusal is null ? new(storage, configured.Access, null, "this machine and the storage") : new(storage, null, refusal, "this machine only");
+    }
+
+    private async Task BackupMachineAsync(Guid id, string name, (BackupStorageAccess Access, int Keep)? initialStorage, string? refusal, CancellationToken token)
+    {
         var started = DateTime.UtcNow;
         var password = await settings.PasswordForAsync(id, token);
-        var trusted = storage is not null && await settings.MayReceiveStorageAsync(id, token);
-        if (!trusted) storage = null;
-        var where = trusted ? "this machine and the storage"
-            : initialStorage is null ? "this machine only" : "this machine only; the storage access is sent only to Runners a system administrator owns or allowed";
+        var (storage, sent, refused, where) = await StorageForAsync(id, initialStorage, refusal, token);
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         limit.CancelAfter(RunLimit);
         RunnerBackupResult result;
         try
         {
             var done = await runner.SendScrubbedAsync<HostBackupResult>(id, "host-backup",
-                new HostBackupRequest(id, password, storage?.Access, storage?.Keep ?? BackupStorageSettings.DefaultKeep), limit.Token);
+                new HostBackupRequest(id, password, sent, storage?.Keep ?? BackupStorageSettings.DefaultKeep), limit.Token);
             var errors = done.Errors.Select(error => Scrub(error, storage, password)).ToList();
+            if (refused is not null) errors.Insert(0, $"The apps were copied on this machine only, not off-site. {refused} Check the storage key on the Storage tab.");
             result = new(id, name, started, DateTime.UtcNow, errors.Count == 0 ? BackupOutcomes.Succeeded : BackupOutcomes.Failed,
                 where, done.Apps, done.BytesAdded, done.Seconds, errors,
                 ReachedStorage(errors, storage));

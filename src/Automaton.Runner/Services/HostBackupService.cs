@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Automaton.Core.Models;
+using Microsoft.Extensions.Logging;
 
 namespace Automaton.Runner.Console.Services;
 
@@ -10,7 +11,7 @@ namespace Automaton.Runner.Console.Services;
 /// after the app resumes. restic runs as a short-lived pinned container that mounts only the app's data (read-only) and the local
 /// repository; storage access and the repository password reach it through its environment only, never an argument or a file.
 /// </summary>
-internal sealed partial class HostBackupService(RunnerWorkspaceService workspace, HostBackupService.DockerRunner? docker = null, Func<string, long>? freeSpace = null, Func<string, string>? hostPath = null)
+internal sealed partial class HostBackupService(RunnerWorkspaceService workspace, HostBackupService.DockerRunner? docker = null, Func<string, long>? freeSpace = null, Func<string, string>? hostPath = null, ILogger<HostBackupService>? logger = null)
 {
     internal delegate Task<(int ExitCode, string Output, string Error)> DockerRunner(
         IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string> environment, CancellationToken token);
@@ -24,7 +25,8 @@ internal sealed partial class HostBackupService(RunnerWorkspaceService workspace
     private const string AppLabel = "com.automaton.app-id";
     private const string VolumeLabel = "com.automaton.resource=compose-app-volume";
 
-    private readonly DockerRunner run = docker ?? RunDockerAsync;
+    private readonly DockerRunner run = StoppingOnCancel(docker ?? RunDockerAsync, logger);
+    private readonly SemaphoreSlim alone = new(1, 1);
     private readonly Func<string, string> mapPath = hostPath ?? DockerContainerRuntime.MapHostPath;
     private readonly Func<string, long> free = freeSpace ?? FreeBytes;
     private readonly bool resolveWorkspaceVolume = hostPath is null;
@@ -33,7 +35,17 @@ internal sealed partial class HostBackupService(RunnerWorkspaceService workspace
 
     internal sealed record AppSources(Guid AppId, string? DataFolder, IReadOnlyList<string> Volumes);
 
-    public async Task<HostBackupResult> RunAsync(HostBackupRequest request, CancellationToken token)
+    public Task<HostBackupResult> RunAsync(HostBackupRequest request, CancellationToken token) => AloneAsync(() => BackUpAsync(request, token), token);
+
+    /// <summary>A restore finishes also after its caller has gone, so the next command must wait for it.</summary>
+    private async Task<T> AloneAsync<T>(Func<Task<T>> work, CancellationToken token)
+    {
+        await alone.WaitAsync(token);
+        try { return await work(); }
+        finally { alone.Release(); }
+    }
+
+    private async Task<HostBackupResult> BackUpAsync(HostBackupRequest request, CancellationToken token)
     {
         if (string.IsNullOrWhiteSpace(request.RepositoryPassword)) throw new InvalidDataException("The repository password is empty.");
         if (request.Keep is < 1 or > 365) throw new InvalidDataException("Keep between 1 and 365 backups.");
@@ -72,19 +84,20 @@ internal sealed partial class HostBackupService(RunnerWorkspaceService workspace
         var local = environment.Where(pair => pair.Key == "RESTIC_PASSWORD").ToDictionary();
         var containers = await ListContainersAsync(app.AppId, token);
         var paused = new List<string>();
-        InvalidOperationException? failure = null;
+        Exception? failure = null;
         long added = 0;
         try
         {
             foreach (var id in containers)
             {
-                var pause = await run(["pause", id], local, token);
+                var pause = await run(["pause", id], local, CancellationToken.None);
                 if (pause.ExitCode != 0) throw new InvalidOperationException("Could not pause the app for its backup: " + Tail(pause.Error));
                 paused.Add(id);
+                token.ThrowIfCancellationRequested();
             }
             added = await BackUpLocalAsync(app, localRepository, local, token);
         }
-        catch (InvalidOperationException exception) { failure = exception; }
+        catch (Exception exception) when (exception is InvalidOperationException or OperationCanceledException) { failure = exception; }
         var notResumed = new List<string>();
         foreach (var id in paused)
         {
@@ -274,4 +287,18 @@ internal sealed partial class HostBackupService(RunnerWorkspaceService workspace
         }
         return (child.ExitCode, await output, await error);
     }
+
+    /// <summary>Ending <c>docker run</c> leaves its container running, so a cancelled command must stop the container by name.
+    /// A normal stop lets restic remove its lock from the repository.</summary>
+    private static DockerRunner StoppingOnCancel(DockerRunner docker, ILogger? logger) => async (arguments, environment, token) =>
+    {
+        try { return await docker(arguments, environment, token); }
+        catch (OperationCanceledException) when (arguments is ["run", ..])
+        {
+            var name = arguments[arguments.ToList().IndexOf("--name") + 1];
+            var stop = await docker(["stop", name], new Dictionary<string, string>(), CancellationToken.None);
+            if (stop.ExitCode != 0) logger?.LogWarning("The cancelled backup container {Container} could not be stopped: {Reason}", name, Tail(stop.Error));
+            throw;
+        }
+    };
 }

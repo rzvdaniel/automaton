@@ -96,6 +96,82 @@ public sealed class HostBackupServiceTests
         Assert.That(calls, Does.Contain("unpause"));
     }
 
+    [Test]
+    public void ACancelledBackupStillResumesTheApp()
+    {
+        using var cancel = new CancellationTokenSource();
+        var calls = new List<(string Kind, bool Cancelled)>();
+        var copy = "";
+        var service = new HostBackupService(new(), (args, env, token) =>
+        {
+            calls.Add((args[0] == "stop" ? "stop " + args[1] : args[0], token.IsCancellationRequested));
+            if (args[0] == "run" && args.Contains("backup")) { copy = args[args.ToList().IndexOf("--name") + 1]; cancel.Cancel(); token.ThrowIfCancellationRequested(); }
+            return Task.FromResult(Reply(args));
+        }, _ => long.MaxValue, p => p);
+        Assert.CatchAsync<OperationCanceledException>(() => service.RunAsync(new(Guid.NewGuid(), "pw", null, 7), cancel.Token));
+        Assert.That(calls.TakeLast(2), Is.EqualTo(new[] { ("stop " + copy, false), ("unpause", false) }));
+    }
+
+    [Test]
+    public void ACancelDuringThePauseItselfStillResumesTheApp()
+    {
+        using var cancel = new CancellationTokenSource();
+        var calls = new List<string>();
+        var service = new HostBackupService(new(), (args, env, token) =>
+        {
+            calls.Add(args[0]);
+            if (args[0] == "pause") { cancel.Cancel(); token.ThrowIfCancellationRequested(); }
+            return Task.FromResult(Reply(args));
+        }, _ => long.MaxValue, p => p);
+        Assert.CatchAsync<OperationCanceledException>(() => service.RunAsync(new(Guid.NewGuid(), "pw", null, 7), cancel.Token));
+        Assert.That(calls.Last(), Is.EqualTo("unpause"));
+        Assert.That(calls, Does.Not.Contain("run"));
+    }
+
+    [TestCase("backup")]
+    [TestCase("restore")]
+    public void ACancelledRestoreStartsTheAppAgainAndNeverStopsHalfwayThroughTheData(string cancelAt)
+    {
+        using var cancel = new CancellationTokenSource();
+        var calls = new List<IReadOnlyList<string>>();
+        var service = new HostBackupService(new(), (args, env, token) =>
+        {
+            calls.Add(args);
+            if (args[0] == "run" && args.Contains(cancelAt)) { cancel.Cancel(); token.ThrowIfCancellationRequested(); }
+            if (args[0] == "run" && args.Contains("snapshots")) return Task.FromResult((0, "[{\"short_id\":\"abc12345\"}]", ""));
+            return Task.FromResult(Reply(args));
+        }, _ => long.MaxValue, p => p);
+        AsyncTestDelegate restore = () => service.RestoreAsync(new(Guid.NewGuid(), App, "pw", null, Guid.NewGuid(), "pw"), cancel.Token);
+        if (cancelAt == "backup") Assert.CatchAsync<OperationCanceledException>(restore); else Assert.DoesNotThrowAsync(restore);
+        Assert.That(calls.Last()[0], Is.EqualTo("start"));
+        Assert.That(calls.Any(c => c[0] == "run" && c.Contains("restore")), Is.EqualTo(cancelAt == "restore"));
+    }
+
+    [Test]
+    public async Task ABackupWaitsForACancelledRestoreThatIsStillReplacingData()
+    {
+        using var cancel = new CancellationTokenSource();
+        var writing = new TaskCompletionSource();
+        var finish = new TaskCompletionSource();
+        var calls = new List<string>();
+        var service = new HostBackupService(new(), async (args, env, _) =>
+        {
+            lock (calls) calls.Add(args[0] == "run" && args.Contains("restore") ? "restore" : args[0]);
+            if (args[0] == "run" && args.Contains("snapshots")) return (0, "[{\"short_id\":\"abc12345\"}]", "");
+            if (args[0] == "run" && args.Contains("restore")) { writing.SetResult(); await finish.Task; }
+            return Reply(args);
+        }, _ => long.MaxValue, p => p);
+        var restore = service.RestoreAsync(new(Guid.NewGuid(), App, "pw", null, Guid.NewGuid(), "pw"), cancel.Token);
+        await writing.Task;
+        await cancel.CancelAsync();
+        var backup = service.RunAsync(new(Guid.NewGuid(), "pw", null, 7), default);
+        Assert.That(backup.IsCompleted, Is.False);
+        Assert.That(calls, Does.Not.Contain("pause"));
+        finish.SetResult();
+        await Task.WhenAll(restore, backup);
+        Assert.That(calls.IndexOf("start"), Is.LessThan(calls.IndexOf("pause")));
+    }
+
     private static string Mounts(IReadOnlyList<string> call) => string.Join(' ', call.Zip(call.Skip(1), (a, b) => a == "-v" ? b : "").Where(m => m != ""));
 
     [Test]

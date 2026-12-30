@@ -23,10 +23,14 @@ public sealed class BackupOffsiteWatch(ApplicationDbContext db, BackupStorageSet
         var copies = results.Runners.Where(run => run.OffSite && run.Outcome == BackupOutcomes.Succeeded).Select(run => run.FinishedAtUtc).ToList();
         if (results.Server is { OffSite: true, Outcome: BackupOutcomes.Succeeded } server) copies.Add(server.FinishedAtUtc);
         var observations = new List<BackupAlertObservation>();
-        if (copies.Count > 0)
+        // A failed run replaces the result of a good one, so the last good copy is remembered on its own.
+        if (await settings.LastCopyOrStorageSavedAsync(token) is { } last)
         {
+            var copied = last.Copied || copies.Count > 0;
+            copies.Add(last.AtUtc);
+            if (!last.Copied && await VerifiedAtAsync(token) is { } verified) copies.Add(verified);
             var age = time.GetUtcNow().UtcDateTime - copies.Max();
-            observations.Add(new(StaleEvent, "Off-site copy", age > StaleAfter, $"no new off-site copy for {(int)age.TotalHours} hours", "Off-site copies are current again"));
+            observations.Add(new(StaleEvent, "Off-site copy", age > StaleAfter ? true : copied ? false : null, $"no new off-site copy for {(int)age.TotalHours} hours", "Off-site copies are current again"));
         }
         if (await VerifyAsync(storage.Access, results.Server, token) is { } verify) observations.Add(verify);
         return observations;
