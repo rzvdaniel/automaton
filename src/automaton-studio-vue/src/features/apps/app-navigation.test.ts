@@ -21,6 +21,7 @@ describe('app page navigation', () => {
     expect(labels({ isAdmin: true })).toEqual(['Overview', 'Activity', 'Admin'])
     expect(labels({ canRestore: true, canManage: true })).toEqual(['Overview', 'Activity', 'Backups', 'Settings', 'Source', 'Docs'])
     expect(labels({ canViewData: true, canManage: true })).toEqual(['Overview', 'Activity', 'Files', 'Settings', 'Source', 'Docs'])
+    expect(labels({ canManage: true, hasSecrets: true, canSeeConnections: true })).toEqual(['Overview', 'Activity', 'Settings', 'Secrets', 'Connections', 'Source', 'Docs'])
     expect(labels({ isAdmin: true, canOpenFiles: true })).toEqual(['Overview', 'Activity', 'Source', 'Docs', 'Admin'])
   })
 
@@ -29,6 +30,12 @@ describe('app page navigation', () => {
     expect(admin(2)?.badge).toBe(2)
     expect(admin(0)?.badge).toBeUndefined()
     expect(appTabs({ canManage: true, waitingPermissions: 1 }).some((tab) => tab.badge)).toBe(false)
+  })
+
+  it('badges the Connections tab with what this person can act on', () => {
+    const tab = (waitingConnections: number) => appTabs({ canSeeConnections: true, waitingConnections }).find((item) => item.key === 'connections')
+    expect(tab(2)?.badge).toBe(2)
+    expect(tab(0)?.badge).toBeUndefined()
   })
 
   it('keeps every earlier ?view= link working', () => {

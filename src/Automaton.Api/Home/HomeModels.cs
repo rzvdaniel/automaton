@@ -25,6 +25,7 @@ public static class HomeCardKeys
     public const string NoBackup = "no-backup";
     public const string RestoreCheck = "restore-check";
     public const string PermissionRequests = "permission-requests";
+    public const string AppConnection = "app-connection";
     public const string ServerUpdate = "server-update";
     public const string RunnerUpdate = "runner-update";
     public const string GatewayUpdate = "gateway-update";

@@ -1,3 +1,4 @@
+using Automaton.Api.Constants;
 using Automaton.Api.Data;
 using Automaton.Api.Entities;
 using Automaton.Api.Home;
@@ -16,10 +17,12 @@ public class NotificationService(
     ResourceAuthorizationService authorization,
     HomeNeedsYouService needsYou,
     ServerHealthService serverHealth,
-    IConfiguration configuration)
+    IConfiguration configuration,
+    AppConnectionService? connections = null)
 {
     public const int CertificateWarningDays = 14;
     public const int CertificateCriticalDays = 3;
+    private const int CliApprovalsShownDays = 14;
 
     public async Task<IReadOnlyList<NotificationItem>> ListAsync(Guid userId, CancellationToken token)
     {
@@ -66,9 +69,11 @@ public class NotificationService(
             }
             result.AddRange(await RunnersOfflineAsync(token));
             result.AddRange(await CertificatesAsync(token));
+            result.AddRange(await ApprovedFromCliAsync(token));
             if (await BackupFailedAsync(token) is { } backup) result.Add(backup);
             if (RestoreCheckFailed(await RestoreCheck.ReadAsync(configuration, token)) is { } restore) result.Add(restore);
         }
+        result.AddRange(await ConnectionsAsync(token));
         var apps = await new AppListingService(db, authorization).ListAsync(null, token);
         var failing = HomeNeedsYouService.AppCards(apps).ToList();
         if (failing.Count > 0)
@@ -78,6 +83,35 @@ public class NotificationService(
                 "Open app" + (failing.Count == 1 ? "" : "s"), failing.Count == 1 ? failing[0].ActionPath : "/apps",
                 failing.Select(card => card.AppId?.ToString() ?? card.Key).ToList(), failing.Count));
         return result;
+    }
+
+    private async Task<IEnumerable<(NotificationItem, string)>> ConnectionsAsync(CancellationToken token)
+    {
+        if (connections is null) return [];
+        var waiting = await connections.WaitingAsync(token);
+        if (waiting.Count == 0) return [];
+        var cards = HomeNeedsYouService.ConnectionCards(waiting).ToList();
+        return [Make(NotificationKinds.AppConnections, NotificationSeverity.Warning,
+            cards.Count == 1 ? cards[0].Title : $"{cards.Count} connections between apps wait for you",
+            cards.Count == 1 ? cards[0].Detail : string.Join(", ", cards.Select(card => card.Title)),
+            cards.Count == 1 ? cards[0].ActionLabel : "Open Home", cards.Count == 1 ? cards[0].ActionPath : "/home",
+            waiting.Select(view => $"{view.App.Id}:{view.Name}:{view.Fingerprint}").ToList(), cards.Count, cards.Select(card => card.Title).ToList())];
+    }
+
+    private async Task<IEnumerable<(NotificationItem, string)>> ApprovedFromCliAsync(CancellationToken token)
+    {
+        var since = DateTime.UtcNow.AddDays(-CliApprovalsShownDays);
+        var found = await db.AuditEvents.AsNoTracking()
+            .Where(item => item.EventType == AuditEventTypes.AppConnectionApproved && item.CreatedAtUtc > since
+                && item.Message.Contains(AuditEventService.ViaCliKey) && db.WebApps.Any(app => app.Id == item.EntityId))
+            .OrderByDescending(item => item.CreatedAtUtc).Select(item => new { item.Id, item.EntityId, item.Message }).ToListAsync(token);
+        if (found.Count == 0) return [];
+        var texts = found.Select(item => item.Message[..item.Message.LastIndexOf(AuditEventService.ViaCliKey, StringComparison.Ordinal)]).ToList();
+        return [Make(NotificationKinds.AppConnectionsFromCli, NotificationSeverity.Info,
+            found.Count == 1 ? "A connection was approved from the CLI" : $"{found.Count} connections were approved from the CLI",
+            string.Join("; ", texts), found.Count == 1 ? "Open app" : "Open apps",
+            found.Count == 1 ? HomeNeedsYouService.ConnectionsPath(found[0].EntityId!.Value) : "/apps",
+            found.Select(item => item.Id.ToString()).ToList(), found.Count, texts)];
     }
 
     private async Task<IEnumerable<(NotificationItem, string)>> RunnersOfflineAsync(CancellationToken token)

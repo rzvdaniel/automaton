@@ -66,6 +66,16 @@ describe('HomeView', () => {
     expect(wrapper.find('[data-testid="needs-you"]').exists()).toBe(false)
   })
 
+  it('shows a waiting connection once, under Needs you', async () => {
+    notifications.list.mockResolvedValue([{ key: 'app-connections', kind: 'app-connections', severity: 'warning', title: 'Log Stats asks to use Logs', detail: '', actionLabel: 'Review', actionPath: '/x', count: 1, subjects: [], acknowledgeable: true }])
+    service.get.mockResolvedValue({ needsYou: [{ ...card('app-connection', false), title: 'Log Stats asks to use Logs', actionLabel: 'Review', actionPath: '/apps/logs?view=connections' }], pinned: [] })
+    const wrapper = mountHome()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="notifications"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="need-app-connection"] button').trigger('click')
+    expect(push).toHaveBeenCalledWith('/apps/logs?view=connections')
+  })
+
   it('shows the setup panel to a system administrator instead of the two-factor card, and nothing to a member', async () => {
     twoFactor.twoFactorEnabled.mockResolvedValue(false)
     guideService.get.mockResolvedValue({

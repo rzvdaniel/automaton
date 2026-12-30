@@ -27,7 +27,8 @@ public sealed record AppConnectionView(
     string Name, string Status, AppConnectionParty App, AppConnectionParty? Provider, string WantedApp, string Offer,
     string? Summary, string? Cannot, IReadOnlyList<string> Allowed, IReadOnlyList<string> Waiting, IReadOnlyList<string> Declined,
     IReadOnlyList<string> ApprovalAllows, bool NeedsAdministrator,
-    IReadOnlyList<string> AlsoUses, IReadOnlyList<AppConnectionChoice> Choices, string? Fingerprint, DateTime? DecidedAtUtc, DateTime? LastUsedAtUtc = null);
+    IReadOnlyList<string> AlsoUses, IReadOnlyList<AppConnectionChoice> Choices, string? Fingerprint, DateTime? DecidedAtUtc, DateTime? LastUsedAtUtc = null,
+    string? DecidedBy = null, bool CanApprove = false, bool CanReject = false);
 
 public sealed record AppConnectionsState(IReadOnlyList<AppConnectionView> CanUse, IReadOnlyList<AppConnectionView> UsedBy);
 
@@ -62,8 +63,7 @@ public sealed class AppConnectionService(
             var managesAsking = administrator || await authorization.CanUpdateAppAsync(app.Id, token);
             foreach (var view in await CanUseAsync(app, token))
                 if (view.Status == AppConnectionStatuses.ChooseApp ? managesAsking
-                    : view.Waiting.Count > 0 && (administrator
-                        || !view.NeedsAdministrator && await authorization.CanUpdateAppAsync(view.Provider!.Id, token)))
+                    : view.Waiting.Count > 0 && view.CanApprove)
                     found.Add(view);
         }
         return found;
@@ -169,7 +169,7 @@ public sealed class AppConnectionService(
             views.Add(provider is null
                 ? new(declared.Name, AppConnectionStatuses.ChooseApp, self, null, declared.App, declared.Offer, null, null, [], [], [], [], false,
                     used, await ChoicesAsync(app.Id, declared, token), null, null)
-                : View(declared, row!, self, await PartyAsync(provider, token), await evaluator.EvaluateAsync(app, declared, row!, provider, token), used));
+                : await ViewAsync(declared, row!, self, await PartyAsync(provider, token), await evaluator.EvaluateAsync(app, declared, row!, provider, token), used, token));
         }
         return views;
     }
@@ -179,13 +179,17 @@ public sealed class AppConnectionService(
         var app = await db.WebApps.AsNoTracking().SingleOrDefaultAsync(item => item.Id == row.AppId && item.DeletionClaimId == null, token);
         if (app is null || AppConnectionEvaluator.Contract(app).Connections?.FirstOrDefault(item => item.Name == row.Name) is not { } declared) return null;
         var provider = await LoadAsync(row.ProviderAppId, token);
-        return View(declared, row, await PartyAsync(app, token), await PartyAsync(provider, token),
-            await evaluator.EvaluateAsync(app, declared, row, provider, token), await UsedNamesAsync(app.Id, token));
+        return await ViewAsync(declared, row, await PartyAsync(app, token), await PartyAsync(provider, token),
+            await evaluator.EvaluateAsync(app, declared, row, provider, token), await UsedNamesAsync(app.Id, token), token);
     }
 
-    private static AppConnectionView View(ApplicationConnectionDeclaration declared, AppConnection row, AppConnectionParty app,
-        AppConnectionParty provider, AppConnectionEvaluation state, IReadOnlyList<string> used)
+    private async Task<AppConnectionView> ViewAsync(ApplicationConnectionDeclaration declared, AppConnection row, AppConnectionParty app,
+        AppConnectionParty provider, AppConnectionEvaluation state, IReadOnlyList<string> used, CancellationToken token)
     {
+        var administrator = await IsAdministratorAsync(token);
+        var decides = state.Offer is not null && (administrator || await authorization.CanUpdateAppAsync(provider.Id, token));
+        var decidedBy = row.DecidedByUserId is { } person ? await db.Users.Where(item => item.Id == person)
+            .Select(item => string.IsNullOrEmpty(item.DisplayName) ? item.Name : item.DisplayName).FirstOrDefaultAsync(token) : null;
         var status = state switch
         {
             { Offer: null } => AppConnectionStatuses.OfferMissing,
@@ -194,7 +198,8 @@ public sealed class AppConnectionService(
             _ => AppConnectionStatuses.Rejected
         };
         return new(declared.Name, status, app, provider, declared.App, declared.Offer, state.Offer?.Summary, state.Offer?.Cannot, state.Allowed,
-            state.Waiting, state.Declined, state.ApprovalAllows, state.NeedsAdministrator, used.Where(name => name != provider.Name).ToArray(), [], state.Fingerprint, row.DecidedAtUtc, row.LastUsedAtUtc);
+            state.Waiting, state.Declined, state.ApprovalAllows, state.NeedsAdministrator, used.Where(name => name != provider.Name).ToArray(), [], state.Fingerprint, row.DecidedAtUtc, row.LastUsedAtUtc,
+            decidedBy, decides && (administrator || !state.NeedsAdministrator), decides);
     }
 
     private async Task<IReadOnlyList<string>> UsedNamesAsync(Guid appId, CancellationToken token)
@@ -220,7 +225,7 @@ public sealed class AppConnectionService(
     {
         var project = await db.Projects.Where(item => item.Id == app.ProjectId).Select(item => item.Name).FirstOrDefaultAsync(token);
         var owner = project ?? await db.WebAppUsers.Where(link => link.WebAppId == app.Id)
-            .Join(db.Users, link => link.UserId, person => person.Id, (_, person) => person.DisplayName).OrderBy(name => name).FirstOrDefaultAsync(token);
+            .Join(db.Users, link => link.UserId, person => person.Id, (_, person) => string.IsNullOrEmpty(person.DisplayName) ? person.Name : person.DisplayName).OrderBy(name => name).FirstOrDefaultAsync(token);
         var source = app.InstalledFromRepo is null ? null : $"{app.InstalledFromRepo}/{app.InstalledFromFolder}".TrimEnd('/');
         return new(app.Id, app.Name, owner ?? string.Empty, source, app.PublicUrl, await evaluator.AudienceAsync(app, token),
             app.AccessStatus == AppAccessStatuses.Active && !app.IsPaused);

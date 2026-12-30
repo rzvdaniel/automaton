@@ -13,6 +13,7 @@ import AppSourceTab from '../components/AppSourceTab.vue'
 import AppDocsTab from '../components/AppDocsTab.vue'
 import AppAdminTab from '@/features/admin/components/AppAdminTab.vue'
 import AppDomainTab from '../components/AppDomainTab.vue'
+import AppConnectionsTab from '../components/AppConnectionsTab.vue'
 import AppSecrets from '../components/AppSecrets.vue'
 import AppStoreListing from '../components/AppStoreListing.vue'
 import AppMark from '../components/AppMark.vue'
@@ -31,6 +32,8 @@ import {
 } from '../app-navigation'
 import { actionSchedulesService, type ActionModule, type ActionSchedule } from '../services/action-schedules.service'
 import { appsService, type AppActionExecution } from '../services/apps.service'
+import { appConnectionsService, type AppConnections } from '../services/app-connections.service'
+import { waitingForMe } from '../utils/app-connections'
 import { useAppEditorStore } from '../stores/app-editor.store'
 import type { AppDeploymentTarget, AppSharing } from '../types/apps.types'
 import { getLiveTarget } from '../utils/deployment-target-actions'
@@ -124,6 +127,22 @@ watch(() => [app.value?.id, canManage.value] as const, async ([id, manages]) => 
   if (!id || manages || !isAdministrator) return
   grantedFiles.value = await appsService.filesAvailable(id)
 })
+const connections = ref<AppConnections | null>(null)
+const connectionsFailed = ref(false)
+const canSeeConnections = computed(() => canManage.value || canApprove)
+async function loadConnections() {
+  const id = app.value?.id
+  if (!id || !canSeeConnections.value) return
+  try {
+    const state = await appConnectionsService.get(id)
+    if (id !== app.value?.id) return
+    connections.value = state
+    connectionsFailed.value = false
+  } catch {
+    connectionsFailed.value = id === app.value?.id
+  }
+}
+watch(() => app.value?.id, () => { connections.value = null; connectionsFailed.value = false; void loadConnections() })
 const hasSecrets = computed(() => (app.value?.application?.secrets?.length ?? 0) > 0 || savedSecretCount.value > 0)
 const tabs = computed(() => appTabs({
   hasActions: actions.value.length > 0,
@@ -135,6 +154,8 @@ const tabs = computed(() => appTabs({
   canViewData: canViewData.value,
   canOpenFiles: canApprove,
   waitingPermissions: waitingPermissions.value.length,
+  canSeeConnections: canSeeConnections.value,
+  waitingConnections: connections.value ? waitingForMe(connections.value) : 0,
 }))
 /** The tab shown: a link to a tab this app or person does not have shows Overview. */
 const shownView = computed<AppViewKey>(() => tabs.value.some((tab) => tab.key === activeView.value) ? activeView.value : 'overview')
@@ -227,7 +248,10 @@ watch(liveDeploying, (active) => {
 })
 const lastRun = computed(() => [...executions.value].sort((a, b) => b.createdAtUtc.localeCompare(a.createdAtUtc))[0] ?? null)
 // Approving in the Admin tab changes what waits, so Overview and the pill read it again when it is shown.
-watch(shownView, (view) => { if (view === 'overview') void loadApprovalWaits() })
+watch(shownView, (view) => {
+  if (view === 'overview') void loadApprovalWaits()
+  if (view === 'connections') void loadConnections()
+})
 const health = computed(() => getAppHealth(editorStore.applicationState, lastRun.value))
 
 /** The public address, once the app is published. */
@@ -474,7 +498,7 @@ async function handleSharingChanged() {
             :class="{ on: activeView === tab.key }"
             :aria-selected="activeView === tab.key"
             @click="handleNavigation(tab.key)"
-          >{{ tab.label }}<span v-if="tab.badge" class="tab-badge" :aria-label="`${tab.badge} waiting for approval`" data-testid="admin-tab-badge">{{ tab.badge }}</span></button>
+          >{{ tab.label }}<span v-if="tab.badge" class="tab-badge" :aria-label="`${tab.badge} waiting for approval`" :data-testid="`${tab.key}-tab-badge`">{{ tab.badge }}</span></button>
         </div>
 
         <AppOverview
@@ -529,6 +553,7 @@ async function handleSharingChanged() {
           :declared="app.application?.secrets"
           :setting-names="(app.application?.settings ?? []).map((item) => item.name)"
         />
+        <AppConnectionsTab v-else-if="shownView === 'connections'" :app-id="app.id" :state="connections" :failed="connectionsFailed" @changed="loadConnections" />
         <AppDomainTab
           v-else-if="shownView === 'domain'"
           :app-id="app.id"
