@@ -31,6 +31,10 @@ public sealed class AppMcpTools(AppMcpReader reader)
     public Task<object> AppDocs([Description("The app id from list_apps")] Guid appId, CancellationToken token)
         => Run(() => reader.DocsAsync(appId, token));
 
+    [McpServerTool(Name = "app_connections", ReadOnly = true), Description("Which other apps one app you manage can use, which apps can use it, what each connection allows and which requests wait for a person. You cannot approve, reject or remove a connection: give the person the Studio link.")]
+    public Task<object> AppConnections([Description("The app id from list_apps")] Guid appId, CancellationToken token)
+        => Run(() => reader.ConnectionsAsync(appId, token));
+
     private static async Task<object> Run(Func<Task<object>> read)
     {
         try { return await read(); }
