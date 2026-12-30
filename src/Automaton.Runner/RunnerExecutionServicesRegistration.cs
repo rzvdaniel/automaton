@@ -1,5 +1,6 @@
 using Automaton.Runner.Console.Services;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Automaton.Runner.Console;
 
@@ -18,7 +19,7 @@ internal static class RunnerExecutionServicesRegistration
         });
         services.AddSingleton<HostCleanupService>(_ => new());
         services.AddSingleton<HostExecService>(_ => new());
-        services.AddSingleton<HostBackupService>(provider => new(provider.GetRequiredService<RunnerWorkspaceService>()));
+        services.AddSingleton<HostBackupService>(provider => new(provider.GetRequiredService<RunnerWorkspaceService>(), logger: provider.GetService<ILogger<HostBackupService>>()));
         services.AddSingleton<AppActionCommandExecutor>();
         services.AddSingleton<MachineActionDependencyPreparer>();
         services.AddSingleton<MachineActionExecutionHandler>();

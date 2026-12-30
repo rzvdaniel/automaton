@@ -150,6 +150,32 @@ public sealed class BackupAlertTests
     }
 
     [Test]
+    public async Task ACopyInTheOldBucketSaysNothingAboutANewOne()
+    {
+        await UseStorageAndServerCopyAsync(TimeSpan.FromHours(30));
+        await Storage().SaveAsync(new("https://s3.example.test", "new-bucket", "auto", "key", "secret", 14), default);
+        db.Settings.Single(item => item.Key == "Backup.Storage").UpdatedAt = clock.GetUtcNow().UtcDateTime;
+        await db.SaveChangesAsync();
+        Assert.That((await StaleAsync())!.Failed, Is.Null);
+        clock.Advance(TimeSpan.FromHours(27));
+        Assert.That((await StaleAsync())!.Failed, Is.True);
+    }
+
+    [Test]
+    public async Task ACopyFromARunnerIsRememberedWhenItsNextRunFails()
+    {
+        await UseStorageAndServerCopyAsync(TimeSpan.FromHours(40));
+        await FailEveryCopyAsync();
+        var access = (await Storage().GetAccessAsync(default))!.Value.Access;
+        var good = new RunnerBackupResult(Guid.NewGuid(), "r", clock.GetUtcNow().UtcDateTime, clock.GetUtcNow().UtcDateTime, BackupOutcomes.Succeeded, "", 1, 1, 1, [], BackupStorageSettings.DestinationOf(access));
+        await Storage().SaveResultAsync(good, default);
+        await Storage().SaveResultAsync(good with { Outcome = BackupOutcomes.Failed, Destination = null }, default);
+        Assert.That((await StaleAsync())!.Failed, Is.False);
+        clock.Advance(TimeSpan.FromHours(27));
+        Assert.That((await StaleAsync())!.Reason, Does.Contain("27 hours"));
+    }
+
+    [Test]
     public async Task OffsiteVerificationFailsWhenTheArchiveIsGoneAndRecordsTheTimeWhenItIsThere()
     {
         await UseStorageAndServerCopyAsync(TimeSpan.FromHours(1));

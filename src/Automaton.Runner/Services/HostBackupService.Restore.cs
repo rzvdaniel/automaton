@@ -7,7 +7,9 @@ internal sealed partial class HostBackupService
 {
     private const int SafetyKeep = 3;
 
-    public async Task<HostRestoreResult> RestoreAsync(HostRestoreRequest request, CancellationToken token)
+    public Task<HostRestoreResult> RestoreAsync(HostRestoreRequest request, CancellationToken token) => AloneAsync(() => RestoreAppAsync(request, token), token);
+
+    private async Task<HostRestoreResult> RestoreAppAsync(HostRestoreRequest request, CancellationToken token)
     {
         if (string.IsNullOrWhiteSpace(request.RepositoryPassword) || string.IsNullOrWhiteSpace(request.SourcePassword))
             throw new InvalidDataException("The repository password is empty.");

@@ -8,7 +8,9 @@ internal sealed partial class HostBackupService
 {
     private const string AppTagPrefix = "app-";
 
-    public async Task<HostDrillResult> DrillAsync(HostDrillRequest request, CancellationToken token)
+    public Task<HostDrillResult> DrillAsync(HostDrillRequest request, CancellationToken token) => AloneAsync(() => TestRestoreAsync(request, token), token);
+
+    private async Task<HostDrillResult> TestRestoreAsync(HostDrillRequest request, CancellationToken token)
     {
         if (string.IsNullOrWhiteSpace(request.RepositoryPassword)) throw new InvalidDataException("The repository password is empty.");
         var started = Stopwatch.StartNew();

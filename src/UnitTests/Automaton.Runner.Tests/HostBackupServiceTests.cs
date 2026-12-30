@@ -101,14 +101,15 @@ public sealed class HostBackupServiceTests
     {
         using var cancel = new CancellationTokenSource();
         var calls = new List<(string Kind, bool Cancelled)>();
+        var copy = "";
         var service = new HostBackupService(new(), (args, env, token) =>
         {
-            calls.Add((args[0], token.IsCancellationRequested));
-            if (args[0] == "run" && args.Contains("backup")) { cancel.Cancel(); token.ThrowIfCancellationRequested(); }
+            calls.Add((args[0] == "stop" ? "stop " + args[1] : args[0], token.IsCancellationRequested));
+            if (args[0] == "run" && args.Contains("backup")) { copy = args[args.ToList().IndexOf("--name") + 1]; cancel.Cancel(); token.ThrowIfCancellationRequested(); }
             return Task.FromResult(Reply(args));
         }, _ => long.MaxValue, p => p);
         Assert.CatchAsync<OperationCanceledException>(() => service.RunAsync(new(Guid.NewGuid(), "pw", null, 7), cancel.Token));
-        Assert.That(calls.Last(), Is.EqualTo(("unpause", false)));
+        Assert.That(calls.TakeLast(2), Is.EqualTo(new[] { ("stop " + copy, false), ("unpause", false) }));
     }
 
     [Test]
@@ -147,10 +148,28 @@ public sealed class HostBackupServiceTests
     }
 
     [Test]
-    public void ACancelledCommandKnowsWhichContainerToStop()
+    public async Task ABackupWaitsForACancelledRestoreThatIsStillReplacingData()
     {
-        Assert.That(HostBackupService.ContainerName(["run", "--rm", "--name", "automaton-backup-1", "image"]), Is.EqualTo("automaton-backup-1"));
-        Assert.That(HostBackupService.ContainerName(["pause", "c1"]), Is.Null);
+        using var cancel = new CancellationTokenSource();
+        var writing = new TaskCompletionSource();
+        var finish = new TaskCompletionSource();
+        var calls = new List<string>();
+        var service = new HostBackupService(new(), async (args, env, _) =>
+        {
+            lock (calls) calls.Add(args[0] == "run" && args.Contains("restore") ? "restore" : args[0]);
+            if (args[0] == "run" && args.Contains("snapshots")) return (0, "[{\"short_id\":\"abc12345\"}]", "");
+            if (args[0] == "run" && args.Contains("restore")) { writing.SetResult(); await finish.Task; }
+            return Reply(args);
+        }, _ => long.MaxValue, p => p);
+        var restore = service.RestoreAsync(new(Guid.NewGuid(), App, "pw", null, Guid.NewGuid(), "pw"), cancel.Token);
+        await writing.Task;
+        await cancel.CancelAsync();
+        var backup = service.RunAsync(new(Guid.NewGuid(), "pw", null, 7), default);
+        Assert.That(backup.IsCompleted, Is.False);
+        Assert.That(calls, Does.Not.Contain("pause"));
+        finish.SetResult();
+        await Task.WhenAll(restore, backup);
+        Assert.That(calls.IndexOf("start"), Is.LessThan(calls.IndexOf("pause")));
     }
 
     private static string Mounts(IReadOnlyList<string> call) => string.Join(' ', call.Zip(call.Skip(1), (a, b) => a == "-v" ? b : "").Where(m => m != ""));

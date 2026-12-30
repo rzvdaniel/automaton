@@ -20,7 +20,7 @@ public static class BackupOutcomes
 public sealed class ServerBackupRunner(ApplicationDbContext db, BackupStorageSettings settings, IRunnerActionCommands runner,
     IBackupObjectStore store, IConfiguration configuration, ILogger<ServerBackupRunner> logger, ActiveApiService? activeApi = null)
 {
-        private static readonly TimeSpan RunLimit = TimeSpan.FromHours(2);
+        private static readonly TimeSpan RunLimit = TimeSpan.FromHours(2), AskLimit = TimeSpan.FromSeconds(30);
     internal static readonly SemaphoreSlim OneAtATime = new(1, 1);
 
     internal static async Task<string?> StartOneAsync(ActiveApiService? api, CancellationToken token)
@@ -51,9 +51,11 @@ public sealed class ServerBackupRunner(ApplicationDbContext db, BackupStorageSet
     /// <summary>restic keeps trying a refused key for about 15 minutes per app, so the server asks the storage once first.</summary>
     private async Task<string?> RefusalAsync(BackupStorageAccess storage, CancellationToken token)
     {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(AskLimit);
         try
         {
-            await store.ListAsync(storage, await settings.ServerFolderAsync(token) + "/", token);
+            await store.ListAsync(storage, await settings.ServerFolderAsync(token) + "/", limit.Token);
             return null;
         }
         catch (BackupStorageRefusedException exception) { return exception.Message; }
