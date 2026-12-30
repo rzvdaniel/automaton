@@ -405,6 +405,12 @@ public sealed class AppConnectionServiceTests
             Assert.That(HomeCardKeys.CanDismiss(card.Key), Is.True);
             Assert.That((await RestoredAsync(status.FullName, at.AddMinutes(5))).Single().Key, Is.Not.EqualTo(card.Key), "a dismissal covers one restore");
 
+            _db.AppConnections.Single().DecidedAtUtc = at.UtcDateTime.AddHours(-2);
+            await _db.SaveChangesAsync();
+            await RestoredAsync(status.FullName, at.AddHours(-1));
+            await As(_keeper).DecideAsync(_stats, "LOGS", false, (await ViewAsync()).Fingerprint, default);
+            Assert.That(await RestoredAsync(status.FullName, at.AddHours(-1)), Has.Count.EqualTo(1), "a rejection that keeps the approval does not hide it");
+
             await As(_keeper).RemoveAsync(_stats, "LOGS", default);
             Assert.That(await RestoredAsync(status.FullName, at), Is.Empty);
         }

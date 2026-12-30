@@ -140,7 +140,9 @@ public sealed class AppConnectionService(
         }
         else (row.ApprovedRules, row.DeclinedRules) = ([.. state.Allowed], [.. state.Rules.Except(state.Allowed)]);
         row.Offer = state.Offer.Name;
-        (row.DecidedByUserId, row.DecidedAtUtc, row.Revision) = (user.GetUserId(), DateTime.UtcNow, Guid.NewGuid());
+        // Rejecting only the new part leaves the earlier approval, and when and by whom it was given, as it was.
+        if (approved || row.ApprovedRules.Count == 0) (row.DecidedByUserId, row.DecidedAtUtc) = (user.GetUserId(), DateTime.UtcNow);
+        row.Revision = Guid.NewGuid();
         await SaveAsync(token);
         await RecordAsync(approved ? AuditActions.Approved : AuditActions.Rejected,
             approved ? AuditEventTypes.AppConnectionApproved : AuditEventTypes.AppConnectionRejected,
