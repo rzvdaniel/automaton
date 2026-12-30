@@ -118,6 +118,37 @@ public sealed class BackupAlertTests
         Assert.That(http.Posts[1], Does.Contain("current again"));
     }
 
+    private async Task FailEveryCopyAsync()
+        => await Storage().SaveServerResultAsync(new(clock.GetUtcNow().UtcDateTime, BackupOutcomes.Failed, "server-2", "The backup storage answered 401."), default);
+
+    private async Task<BackupAlertObservation?> StaleAsync() => (await Offsite().ObserveAsync(default)).SingleOrDefault(item => item.Event == BackupOffsiteWatch.StaleEvent);
+
+    [Test]
+    public async Task TheStaleAlertFiresWhenEveryRunAfterTheLastGoodCopyFailed()
+    {
+        await UseStorageAndServerCopyAsync(TimeSpan.FromHours(20));
+        await FailEveryCopyAsync();
+        Assert.That((await StaleAsync())!.Failed, Is.False);
+        clock.Advance(TimeSpan.FromHours(10));
+        var stale = (await StaleAsync())!;
+        Assert.That(stale.Failed, Is.True);
+        Assert.That(stale.Reason, Does.Contain("30 hours"));
+    }
+
+    [Test]
+    public async Task AServerThatFailedBeforeTheLastGoodCopyWasRememberedIsWarnedTooAndNewStorageGetsADay()
+    {
+        await UseStorageAndServerCopyAsync(TimeSpan.FromHours(1));
+        db.Settings.RemoveRange(db.Settings.Where(item => item.Key.StartsWith("Backup.LastOffsiteCopy")));
+        var storage = db.Settings.Single(item => item.Key == "Backup.Storage");
+        storage.UpdatedAt = clock.GetUtcNow().UtcDateTime;
+        await db.SaveChangesAsync();
+        await FailEveryCopyAsync();
+        Assert.That((await StaleAsync())!.Failed, Is.Null, "saving a key is not a copy, so it neither warns nor says that copies are current again");
+        clock.Advance(TimeSpan.FromHours(27));
+        Assert.That((await StaleAsync())!.Failed, Is.True);
+    }
+
     [Test]
     public async Task OffsiteVerificationFailsWhenTheArchiveIsGoneAndRecordsTheTimeWhenItIsThere()
     {

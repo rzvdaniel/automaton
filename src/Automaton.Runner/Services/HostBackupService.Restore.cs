@@ -63,24 +63,26 @@ internal sealed partial class HostBackupService
     private async Task<string> RestoreWhileStoppedAsync(AppSources app, string localRepository, IReadOnlyDictionary<string, string> environment, CancellationToken token)
     {
         var stopped = new List<string>();
-        InvalidOperationException? failure = null;
+        Exception? failure = null;
         var safety = "";
         try
         {
             foreach (var id in await ListContainersAsync(app.AppId, token))
             {
-                var stop = await run(["stop", id], environment, token);
+                var stop = await run(["stop", id], environment, CancellationToken.None);
                 if (stop.ExitCode != 0) throw new InvalidOperationException("Could not stop the app for its restore: " + Tail(stop.Error));
                 stopped.Add(id);
+                token.ThrowIfCancellationRequested();
             }
             safety = (await SnapshotLocalAsync(app, localRepository, environment, "safety-" + Tag(app), token)).Snapshot;
             await ForgetAsync(app, localRepository, localRepository, SafetyKeep, environment, token, "safety-" + Tag(app));
             var includes = Paths(app).SelectMany(path => new[] { "--include", path });
+            // Once it overwrites the app's data it must finish: a cancel here would start the app on half-restored data.
             var restore = await run(ResticArguments(localRepository, app, localRepository, environment,
-                ["restore", "latest", "--tag", Tag(app), "--target", "/", "--delete", .. includes], withSources: true, local: true, writable: true), environment, token);
+                ["restore", "latest", "--tag", Tag(app), "--target", "/", "--delete", .. includes], withSources: true, local: true, writable: true), environment, CancellationToken.None);
             if (restore.ExitCode != 0) throw new InvalidOperationException("The restore failed; the safety backup of the current data is kept: " + Tail(restore.Error));
         }
-        catch (InvalidOperationException exception) { failure = exception; }
+        catch (Exception exception) when (exception is InvalidOperationException or OperationCanceledException) { failure = exception; }
         var notResumed = new List<string>();
         foreach (var id in stopped)
         {

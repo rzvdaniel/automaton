@@ -43,11 +43,14 @@ public sealed class BackupStorageSettings(ApplicationDbContext db, IDataProtecti
     private const string PasswordPrefix = "Backup.RunnerPassword.";
     private const string ResultPrefix = "Backup.Result.";
     private const string ServerResultKey = "Backup.Result.server";
+    private const string LastCopyKey = "Backup.LastOffsiteCopy";
     private const string DrillPrefix = "Backup.Drill.";
     private const string SeenKey = "Backup.LastSeenAttempt";
     private const string AllowedKey = "Backup.AllowedRunners";
     private const string FolderKey = "Backup.ServerFolder";
     private readonly IDataProtector protector = protection.CreateProtector("Automaton.Backup.Storage", "v1");
+
+    private sealed record LastCopy(DateTime AtUtc, string Destination);
 
     private sealed record StoredStorage(string Endpoint, string Bucket, string Region, string AccessKey, string SecretKey, int Keep);
 
@@ -115,7 +118,25 @@ public sealed class BackupStorageSettings(ApplicationDbContext db, IDataProtecti
     }
 
     public async Task SaveResultAsync(RunnerBackupResult result, CancellationToken token)
-        => await UpsertAsync(ResultPrefix + result.RunnerId.ToString("N"), JsonSerializer.Serialize(result), "Latest backup result of one Runner.", token);
+    {
+        await UpsertAsync(ResultPrefix + result.RunnerId.ToString("N"), JsonSerializer.Serialize(result), "Latest backup result of one Runner.", token);
+        await RememberCopyAsync(result.Destination, result.FinishedAtUtc, token);
+    }
+
+    private async Task RememberCopyAsync(string? destination, DateTime at, CancellationToken token)
+    {
+        if (destination is not null)
+            await UpsertAsync(LastCopyKey, JsonSerializer.Serialize(new LastCopy(at, destination)), "Last copy that reached the backup storage; a later failure does not change it.", token);
+    }
+
+    /// <summary>The last copy that reached the current storage, or else when that storage was last saved. Null without storage.</summary>
+    public async Task<(DateTime AtUtc, bool Copied)?> LastCopyOrStorageSavedAsync(CancellationToken token)
+    {
+        if (await GetAccessAsync(token) is not { } storage) return null;
+        var rows = await db.Settings.AsNoTracking().Where(item => item.Key == LastCopyKey || item.Key == StorageKey).ToDictionaryAsync(item => item.Key, token);
+        var last = rows.TryGetValue(LastCopyKey, out var row) ? JsonSerializer.Deserialize<LastCopy>(row.Value) : null;
+        return last?.Destination == DestinationOf(storage.Access) ? (last.AtUtc, true) : (rows[StorageKey].UpdatedAt, false);
+    }
 
     public async Task SaveDrillAsync(RestoreDrillResult result, CancellationToken token)
         => await UpsertAsync(DrillPrefix + result.RunnerId.ToString("N"), JsonSerializer.Serialize(result), "Latest restore drill result of one Runner.", token);
@@ -130,7 +151,10 @@ public sealed class BackupStorageSettings(ApplicationDbContext db, IDataProtecti
     }
 
     public async Task SaveServerResultAsync(ServerArchiveResult result, CancellationToken token)
-        => await UpsertAsync(ServerResultKey, JsonSerializer.Serialize(result), "Latest backup result of the server's own archive.", token);
+    {
+        await UpsertAsync(ServerResultKey, JsonSerializer.Serialize(result), "Latest backup result of the server's own archive.", token);
+        await RememberCopyAsync(result.Destination, result.FinishedAtUtc, token);
+    }
 
     public IQueryable<Runner> BackedUpMachines() => db.Runners.AsNoTracking()
         .Where(item => item.ApplicationProfile == RunnerApplicationProfiles.MachineManagement && item.DeletionRequestedAtUtc == null

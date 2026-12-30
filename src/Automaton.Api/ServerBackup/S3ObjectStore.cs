@@ -12,6 +12,9 @@ public interface IBackupObjectStore
     Task DeleteAsync(BackupStorageAccess storage, string key, CancellationToken token);
 }
 
+/// <summary>The storage refused the key itself, so every other request with it will fail too.</summary>
+public sealed class BackupStorageRefusedException(string message) : InvalidOperationException(message);
+
 /// <summary>S3-compatible storage (R2, S3, Hetzner Object Storage) over path-style HTTPS with Signature V4.</summary>
 public sealed class S3ObjectStore(IHttpClientFactory clients) : IBackupObjectStore
 {
@@ -55,7 +58,8 @@ public sealed class S3ObjectStore(IHttpClientFactory clients) : IBackupObjectSto
         if (response.IsSuccessStatusCode) return response;
         var status = (int)response.StatusCode;
         response.Dispose();
-        throw new InvalidOperationException($"The backup storage answered {status}.");
+        var message = $"The backup storage answered {status}.";
+        throw status is 401 or 403 ? new BackupStorageRefusedException(message) : new InvalidOperationException(message);
     }
 
     private static HttpRequestMessage Signed(HttpMethod method, BackupStorageAccess storage, string key, string query, string payloadHash)

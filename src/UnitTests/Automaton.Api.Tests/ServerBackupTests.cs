@@ -400,6 +400,52 @@ public sealed class ServerBackupTests
     }
 
     [Test]
+    public async Task ARefusedKeyIsNeverSentToTheRunnerWhichStillBacksUpLocally()
+    {
+        var (runner, settings, fake, store, _) = SetUp();
+        store.ListError = new BackupStorageRefusedException("The backup storage answered 401.");
+        await runner.RunAsync(DateTime.UtcNow, default);
+        var request = (HostBackupRequest)fake.Payload!;
+        var result = (await settings.GetResultsAsync(default)).Runners.Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(request.Storage, Is.Null);
+            Assert.That(request.Keep, Is.EqualTo(Input.Keep));
+            Assert.That(result.Outcome, Is.EqualTo(BackupOutcomes.Failed));
+            Assert.That(result.OffSite, Is.False);
+            Assert.That(result.Apps, Is.EqualTo(3));
+            Assert.That(result.Errors.Single(), Does.Contain("this machine only").And.Contain("401"));
+        });
+    }
+
+    [Test]
+    public async Task AStorageThatFailsForAnotherReasonIsStillTriedByTheRunner()
+    {
+        var (runner, _, fake, store, _) = SetUp();
+        store.ListError = new HttpRequestException("reset");
+        await runner.RunAsync(DateTime.UtcNow, default);
+        Assert.That(((HostBackupRequest)fake.Payload!).Storage, Is.Not.Null);
+    }
+
+    [TestCase(401, true)]
+    [TestCase(403, true)]
+    [TestCase(503, false)]
+    public void OnlyARefusedKeyCountsAsARefusal(int status, bool refused)
+    {
+        var store = new S3ObjectStore(new OneAnswer(status));
+        var error = Assert.CatchAsync<InvalidOperationException>(() => store.ListAsync(new("https://e.example", "b", "auto", "a", "s"), "p/", default));
+        Assert.That(error is BackupStorageRefusedException, Is.EqualTo(refused));
+        Assert.That(error!.Message, Does.Contain(status.ToString()));
+    }
+
+    private sealed class OneAnswer(int status) : HttpMessageHandler, IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(this, false);
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+            => Task.FromResult(new HttpResponseMessage((System.Net.HttpStatusCode)status));
+    }
+
+    [Test]
     public async Task WithoutStorageTheRunnerBacksUpLocallyAndNothingIsUploaded()
     {
         var (runner, settings, fake, store, _) = SetUp(configured: false);
@@ -492,9 +538,10 @@ public sealed class ServerBackupTests
     private sealed class FakeStore : IBackupObjectStore
     {
         public List<string> Keys { get; } = [];
+        public Exception? ListError { get; set; }
         public Task PutFileAsync(BackupStorageAccess storage, string key, string path, CancellationToken token) { Keys.Add(key); return Task.CompletedTask; }
         public Task<IReadOnlyList<string>> ListAsync(BackupStorageAccess storage, string prefix, CancellationToken token)
-            => Task.FromResult<IReadOnlyList<string>>(Keys.Where(key => key.StartsWith(prefix, StringComparison.Ordinal)).ToList());
+            => ListError is not null ? Task.FromException<IReadOnlyList<string>>(ListError) : Task.FromResult<IReadOnlyList<string>>(Keys.Where(key => key.StartsWith(prefix, StringComparison.Ordinal)).ToList());
         public Task DeleteAsync(BackupStorageAccess storage, string key, CancellationToken token) { Keys.Remove(key); return Task.CompletedTask; }
     }
 }

@@ -72,19 +72,20 @@ internal sealed partial class HostBackupService(RunnerWorkspaceService workspace
         var local = environment.Where(pair => pair.Key == "RESTIC_PASSWORD").ToDictionary();
         var containers = await ListContainersAsync(app.AppId, token);
         var paused = new List<string>();
-        InvalidOperationException? failure = null;
+        Exception? failure = null;
         long added = 0;
         try
         {
             foreach (var id in containers)
             {
-                var pause = await run(["pause", id], local, token);
+                var pause = await run(["pause", id], local, CancellationToken.None);
                 if (pause.ExitCode != 0) throw new InvalidOperationException("Could not pause the app for its backup: " + Tail(pause.Error));
                 paused.Add(id);
+                token.ThrowIfCancellationRequested();
             }
             added = await BackUpLocalAsync(app, localRepository, local, token);
         }
-        catch (InvalidOperationException exception) { failure = exception; }
+        catch (Exception exception) when (exception is InvalidOperationException or OperationCanceledException) { failure = exception; }
         var notResumed = new List<string>();
         foreach (var id in paused)
         {
@@ -270,8 +271,15 @@ internal sealed partial class HostBackupService(RunnerWorkspaceService workspace
         catch (OperationCanceledException)
         {
             try { child.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            if (ContainerName(arguments) is { } name)
+                await RunDockerAsync(["stop", name], new Dictionary<string, string>(), CancellationToken.None);
             throw;
         }
         return (child.ExitCode, await output, await error);
     }
+
+    /// <summary>Ending <c>docker run</c> leaves its container running, so a cancelled command must stop the container by name.
+    /// A normal stop lets restic remove its lock from the repository.</summary>
+    internal static string? ContainerName(IReadOnlyList<string> arguments)
+        => arguments is ["run", ..] ? arguments.SkipWhile(argument => argument != "--name").Skip(1).FirstOrDefault() : null;
 }
