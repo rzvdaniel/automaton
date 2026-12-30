@@ -389,6 +389,22 @@ public sealed class AppConnectionServiceTests
         Assert.That(await FeedAsync(_asker), Is.Empty);
     }
 
+    [Test]
+    public async Task TheInstallPageShowsWhatMayBeUsedAndWhoCanApprove()
+    {
+        var option = (await As(_asker).OptionsAsync("logs", "search", default)).Single();
+        Assert.That((option.Id, option.Suggested, option.CanApprove, option.NeedsAdministrator), Is.EqualTo((_logs, true, false, false)));
+        Assert.That(option.Rules, Is.EqualTo(new[] { "GET /search/*" }));
+        Assert.That((await As(_keeper).OptionsAsync("other", "search", default)).Select(item => (item.Suggested, item.CanApprove)), Is.EqualTo(new[] { (false, true) }));
+        Assert.That(await As(_asker).OptionsAsync("logs", "write", default), Is.Empty);
+
+        (await _db.WebApps.FindAsync(_logs))!.SensitiveOfferPaths = ["/search/*"];
+        (await _db.WebApps.FindAsync(_logs))!.SharedWithServer = false;
+        await _db.SaveChangesAsync();
+        Assert.That(await As(_asker).OptionsAsync("logs", "search", default), Is.Empty, "an app the person cannot open is not shown");
+        Assert.That((await As(_keeper).OptionsAsync("logs", "search", default)).Select(item => (item.NeedsAdministrator, item.CanApprove)), Is.EqualTo(new[] { (true, false) }));
+    }
+
     private AuditEvent Approval(string message, DateTime at)
         => new() { Id = Guid.NewGuid(), EntityId = _stats, EventType = "AppConnectionApproved", Message = message, CreatedAtUtc = at };
 

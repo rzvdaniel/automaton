@@ -76,6 +76,9 @@ public sealed class AppConnectionEvaluator(ApplicationDbContext db)
             Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(shown))));
     }
 
+    public Task<bool> NeedsAdministratorAsync(WebApp provider, ApplicationOfferDeclaration offer, CancellationToken token)
+        => NeedsAdministratorAsync(provider, offer, [], token);
+
     private async Task<bool> NeedsAdministratorAsync(WebApp provider, ApplicationOfferDeclaration offer, HashSet<Guid> seen, CancellationToken token)
     {
         if (offer.Sensitive || offer.Allow.Any(rule => provider.SensitiveOfferPaths.Any(path =>

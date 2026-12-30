@@ -8,6 +8,7 @@ import InputText from 'primevue/inputtext'
 import InfoButton from '../components/InfoButton.vue'
 import InfoPopover from '../components/InfoPopover.vue'
 import AppFilterBar from '../components/AppFilterBar.vue'
+import InstallConnections from '../components/InstallConnections.vue'
 import { useToast } from 'primevue/usetoast'
 import Select from 'primevue/select'
 import { appsService } from '../services/apps.service'
@@ -55,6 +56,7 @@ const manifest = computed<InstallManifest>(() => source.value?.application ?? {}
 const isAdministrator = computed(() => authStore.user?.roles?.includes('SysAdmin') ?? false)
 const readmeHtml = computed(() => (source.value?.readme?.trim() ? renderMarkdown(source.value.readme) : ''))
 const permissions = computed(() => manifest.value.permissions ?? [])
+const neededApps = ref<InstanceType<typeof InstallConnections> | null>(null)
 const missingRequired = computed(() => [
   ...(manifest.value.settings ?? []).filter((item) => item.required && !settings[item.name]?.trim()).map((item) => item.name),
   ...(manifest.value.secrets ?? []).filter((item) => !item.from && !item.optional && !secrets[item.name]).map((item) => item.name),
@@ -220,6 +222,10 @@ async function install() {
     stage = 'Approving the requested permissions'
     if (isAdministrator.value && approvePermissions.value)
       for (const permission of permissions.value) await adminAppsService.setPermission(app.id, permission, true)
+    stage = 'Connecting it to the other app'
+    const changed = (await neededApps.value?.connect(app.id)) ?? []
+    if (changed.length > 0)
+      toast.add({ severity: 'warn', summary: 'A connection waits for approval', detail: `${changed.join(', ')} changed what it offers. Review it on the Connections tab.` })
     stage = 'Creating the schedules'
     await createSchedules(app.id)
     stage = 'Starting the first deploy'
@@ -292,6 +298,8 @@ const scheduleSummary = (item: { cron?: string | null; timeZone?: string | null;
               </div>
             </div>
           </section>
+
+          <InstallConnections v-if="manifest.connections?.length" ref="neededApps" :connections="manifest.connections" :disabled="installing" />
 
           <section v-if="settingItems.length || secretItems.length || hasAccess" class="card install-list-card">
             <div class="tools">
