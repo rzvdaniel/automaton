@@ -237,6 +237,7 @@ public sealed class ApplicationDeploymentService
     {
         try
         {
+            deploymentTargetStateService.ForgetUnsavedChanges();
             await deploymentTargetStateService.MarkCompletedAsync(
                 appId,
                 deploymentTargetId,

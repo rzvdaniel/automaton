@@ -108,17 +108,12 @@ public sealed class DeploymentPackageFinalizationService(
             approval.TokenHash = null;
             approval.UpdatedAtUtc = DateTime.UtcNow;
         }
-        StoreIfValid(app, stored);
+        // A runtime that is replaced, such as a static site, cannot always have the connections of the new one.
+        if (ApplicationContractValidator.Validate(stored).Count > 0) stored.Connections = [];
+        app.ApplicationContractJson = ApplicationContractSerialization.Serialize(stored);
         await dataContext.SaveChangesAsync(cancellationToken);
     }
 
-    // Together with the runtime that is replaced, such as a static site, the new declarations can be invalid.
-    private static void StoreIfValid(WebApp app, ApplicationContract stored)
-    {
-        if (ApplicationContractValidator.Validate(stored).Count > 0) stored.Connections = [];
-        if (ApplicationContractValidator.Validate(stored).Count == 0)
-            app.ApplicationContractJson = ApplicationContractSerialization.Serialize(stored);
-    }
 
     private static bool DeclaresTheSame(ApplicationContract stored, ApplicationContract package)
     {
