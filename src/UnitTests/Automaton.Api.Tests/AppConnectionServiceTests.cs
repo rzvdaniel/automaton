@@ -106,6 +106,22 @@ public sealed class AppConnectionServiceTests
     }
 
     [Test]
+    public async Task ApprovingSomethingNewDoesNotBringBackWhatWasRejected()
+    {
+        await ConnectAsync();
+        await DeployAsync(_logs, Offers(Rule("GET", "/search/*"), Rule("DELETE", "/data/*")));
+        var shown = (await ViewAsync()).Fingerprint;
+        await As(_keeper).DecideAsync(_stats, "LOGS", false, shown, default);
+        await DeployAsync(_logs, Offers(Rule("GET", "/search/*"), Rule("DELETE", "/data/*"), Rule("GET", "/live")));
+
+        var view = await ViewAsync();
+        Assert.That(view.Declined, Is.EqualTo(new[] { "DELETE /data/*" }));
+        Assert.That(view.ApprovalAllows, Is.EqualTo(new[] { "GET /live", "GET /search/*" }));
+        await ApproveAsync(_keeper);
+        Assert.That((await ViewAsync()).Allowed, Is.EqualTo(view.ApprovalAllows));
+    }
+
+    [Test]
     public async Task ASensitiveOfferNeedsAnAdministratorAlsoUnderAnotherName()
     {
         var sensitive = Offers(Rule("GET", "/search/*"));
@@ -119,10 +135,12 @@ public sealed class AppConnectionServiceTests
         Assert.That((await ViewAsync()).Status, Is.EqualTo(AppConnectionStatuses.Approved));
     }
 
-    [Test]
-    public async Task AnApprovalWaitsForAnAdministratorOnceTheUsedAppGetsAPermission()
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task AnApprovalWaitsForAnAdministratorOnceTheUsedAppGetsAPermission(bool approvedByAdministrator)
     {
-        await ConnectAsync();
+        await As(_asker).ChooseAsync(_stats, "LOGS", _logs, default);
+        await ApproveAsync(approvedByAdministrator ? _admin : _keeper);
         _db.AppPermissionApprovals.Add(new AppPermissionApproval { Id = Guid.NewGuid(), AppId = _logs, Permission = "server:read", ProtectedKey = "x", TokenHash = "x" });
         await _db.SaveChangesAsync();
 
@@ -155,8 +173,11 @@ public sealed class AppConnectionServiceTests
         await _db.SaveChangesAsync();
         Assert.That((await ViewAsync()).Status, Is.EqualTo(AppConnectionStatuses.Approved), "an ordinary offer goes on");
 
+        app.SharedWithServer = false;
         (await _db.WebApps.FindAsync(_logs))!.SensitiveOfferPaths = ["/search/*"];
-        (await _db.AppConnections.SingleAsync()).ApprovedByAdministrator = true;
+        await _db.SaveChangesAsync();
+        await ApproveAsync(_admin);
+        app.SharedWithServer = true;
         await _db.SaveChangesAsync();
         Assert.That((await ViewAsync()).Status, Is.EqualTo(AppConnectionStatuses.Waiting), "a sensitive one waits");
         await ApproveAsync(_admin);
@@ -175,6 +196,7 @@ public sealed class AppConnectionServiceTests
         await DeployAsync(_stats, Asks());
 
         Assert.That(await _db.AppConnections.CountAsync(), Is.Zero);
+        Assert.That((await _db.AuditEvents.SingleAsync()).EventType, Is.EqualTo("AppConnectionRemoved"));
         Assert.That((await ViewAsync()).Status, Is.EqualTo(AppConnectionStatuses.ChooseApp));
     }
 

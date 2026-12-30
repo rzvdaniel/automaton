@@ -30,7 +30,7 @@ namespace Automaton.Infrastructure.Migrations
                     Offer = table.Column<string>(type: "citext", maxLength: 60, nullable: true),
                     ApprovedRules = table.Column<List<string>>(type: "text[]", nullable: false),
                     DeclinedRules = table.Column<List<string>>(type: "text[]", nullable: false),
-                    ApprovedByAdministrator = table.Column<bool>(type: "boolean", nullable: false),
+                    ApprovedAsSensitive = table.Column<bool>(type: "boolean", nullable: false),
                     ApprovedOwner = table.Column<string>(type: "citext", maxLength: 200, nullable: true),
                     ApprovedAudience = table.Column<string>(type: "citext", maxLength: 20, nullable: true),
                     ChosenByUserId = table.Column<Guid>(type: "uuid", nullable: false),

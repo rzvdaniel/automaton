@@ -34,6 +34,7 @@ public sealed class ApplicationConnectionsTests
     {
         Assert.That(Errors(new() { Connections = [Asks("LOGS")] }), Is.Empty);
         Assert.That(Errors(new() { Connections = [Asks("AUTOMATON_X")] }), Is.Not.Empty);
+        Assert.That(Errors(new() { Connections = [Asks("AUTOMATON")] }), Is.Not.Empty);
         Assert.That(Errors(new() { Connections = [Asks("LOGS"), Asks("LOGS")] }), Is.Not.Empty);
         Assert.That(Errors(new() { Connections = [Asks("LOGS")], Secrets = [new() { Name = "LOGS_TOKEN" }] }), Is.Not.Empty);
         Assert.That(Errors(new() { Connections = [Asks("LOGS")], Settings = [new() { Name = "LOGS_URL" }] }), Is.Not.Empty);

@@ -15,7 +15,7 @@ public sealed class AppConnection
     public List<string> ApprovedRules { get; set; } = [];
     public List<string> DeclinedRules { get; set; } = [];
 
-    public bool ApprovedByAdministrator { get; set; }
+    public bool ApprovedAsSensitive { get; set; }
     [MaxLength(200)]
     public string? ApprovedOwner { get; set; }
     [MaxLength(20)]

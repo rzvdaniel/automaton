@@ -133,6 +133,7 @@ public sealed class AppMutationService(
 
         await runnerAssignmentPolicy.AssignAsync(entity, app.ExecutionRunnerId, UserId);
         ApplyUpdatedAppFields(entity, app);
+        if (app.Application is not null) await AppConnectionDeclarations.ApplyAsync(dataContext, entity, app.Application, CancellationToken.None);
 
         await dataContext.SaveChangesAsync();
 

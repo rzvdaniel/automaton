@@ -84,7 +84,12 @@ public sealed class DeploymentPackageFinalizationService(
         // A stored contract that no longer reads stays untouched; the deployment finalizes a new one.
         catch (InvalidOperationException) { return; }
         catch (System.Text.Json.JsonException) { return; }
-        if (DeclaresTheSame(stored, packageApplication)) return;
+        await AppConnectionDeclarations.ApplyAsync(dataContext, app, packageApplication, cancellationToken);
+        if (DeclaresTheSame(stored, packageApplication))
+        {
+            await dataContext.SaveChangesAsync(cancellationToken);
+            return;
+        }
         var permissions = packageApplication.Permissions ?? [];
         stored.Secrets = packageApplication.Secrets ?? [];
         stored.Permissions = permissions;
@@ -92,7 +97,6 @@ public sealed class DeploymentPackageFinalizationService(
         stored.Schedules = packageApplication.Schedules ?? [];
         stored.Offers = packageApplication.Offers ?? [];
         stored.Connections = packageApplication.Connections ?? [];
-        await AppConnectionDeclarations.ApplyAsync(dataContext, app, packageApplication, cancellationToken);
         var removedApprovals = await dataContext.AppPermissionApprovals
             .Where(approval => approval.AppId == appId && !permissions.Contains(approval.Permission))
             .ToListAsync(cancellationToken);

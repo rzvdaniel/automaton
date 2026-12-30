@@ -114,7 +114,8 @@ public static class ApplicationConnections
         var taken = VariablesOf(contract);
         foreach (var connection in connections)
         {
-            if (connection is null || !ApplicationSecretNames.IsValidName(connection.Name) || connection.Name.Length > 60)
+            if (connection is null || !ApplicationSecretNames.IsValidName(UrlVariable(connection.Name)) || !ApplicationSecretNames.IsValidName(connection.Name)
+                || connection.Name.Length > 60)
             {
                 errors.Add("connections[].name must be capital letters, digits and underscores, at most 60, not starting with a digit or AUTOMATON_");
                 continue;

@@ -27,7 +27,8 @@ public sealed record AppConnectionChoice(Guid Id, string Name, bool Suggested);
 
 public sealed record AppConnectionView(
     string Name, string Status, AppConnectionParty App, AppConnectionParty? Provider, string WantedApp, string Offer,
-    string? Summary, string? Cannot, IReadOnlyList<string> Allowed, IReadOnlyList<string> Waiting, bool NeedsAdministrator,
+    string? Summary, string? Cannot, IReadOnlyList<string> Allowed, IReadOnlyList<string> Waiting, IReadOnlyList<string> Declined,
+    IReadOnlyList<string> ApprovalAllows, bool NeedsAdministrator,
     IReadOnlyList<string> AlsoUses, IReadOnlyList<AppConnectionChoice> Choices, string? Fingerprint, DateTime? DecidedAtUtc);
 
 public sealed record AppConnectionsState(IReadOnlyList<AppConnectionView> CanUse, IReadOnlyList<AppConnectionView> UsedBy);
@@ -102,8 +103,8 @@ public sealed class AppConnectionService(
 
         if (approved)
         {
-            (row.ApprovedRules, row.DeclinedRules) = ([.. state.Rules], []);
-            (row.ApprovedByAdministrator, row.ApprovedOwner, row.ApprovedAudience) = (administrator, state.Owner, state.Audience);
+            (row.ApprovedRules, row.DeclinedRules) = ([.. state.ApprovalAllows], [.. state.Rules.Except(state.ApprovalAllows)]);
+            (row.ApprovedAsSensitive, row.ApprovedOwner, row.ApprovedAudience) = (state.NeedsAdministrator, state.Owner, state.Audience);
         }
         else (row.ApprovedRules, row.DeclinedRules) = ([.. state.Allowed], [.. state.Rules.Except(state.Allowed)]);
         row.Offer = state.Offer.Name;
@@ -126,7 +127,12 @@ public sealed class AppConnectionService(
     }
 
     private sealed record Evaluation(ApplicationOfferDeclaration? Offer, IReadOnlyList<string> Rules, IReadOnlyList<string> Allowed,
-        IReadOnlyList<string> Waiting, bool NeedsAdministrator, string Owner, string Audience, string? Fingerprint);
+        IReadOnlyList<string> Waiting, bool NeedsAdministrator, string Owner, string Audience, string? Fingerprint)
+    {
+        public IReadOnlyList<string> ApprovalAllows => Waiting.Count > 0 ? [.. Rules.Where(rule => Allowed.Contains(rule) || Waiting.Contains(rule))] : Rules;
+        public IReadOnlyList<string> Declined => [.. Rules.Except(Allowed).Except(Waiting)];
+    }
+
 
     private async Task<Evaluation> EvaluateAsync(
         WebApp app, ApplicationConnectionDeclaration declared, AppConnection row, WebApp provider, CancellationToken token)
@@ -137,7 +143,7 @@ public sealed class AppConnectionService(
         var needsAdministrator = await NeedsAdministratorAsync(provider, offer, [], token);
         var decided = row.Offer == offer.Name;
         var stands = decided && row.ApprovedOwner == owner
-            && (!needsAdministrator || row.ApprovedByAdministrator && !IsWider(audience, row.ApprovedAudience));
+            && (!needsAdministrator || row.ApprovedAsSensitive && !IsWider(audience, row.ApprovedAudience));
         var allowed = stands ? rules.Intersect(row.ApprovedRules).ToArray() : [];
         var waiting = rules.Except(allowed).Except(decided ? row.DeclinedRules : []).ToArray();
         var shown = JsonSerializer.Serialize(new object?[]
@@ -186,7 +192,7 @@ public sealed class AppConnectionService(
             var provider = row is null ? null
                 : await db.WebApps.AsNoTracking().SingleOrDefaultAsync(item => item.Id == row.ProviderAppId && item.DeletionClaimId == null, token);
             views.Add(provider is null
-                ? new(declared.Name, AppConnectionStatuses.ChooseApp, self, null, declared.App, declared.Offer, null, null, [], [], false,
+                ? new(declared.Name, AppConnectionStatuses.ChooseApp, self, null, declared.App, declared.Offer, null, null, [], [], [], [], false,
                     used, await ChoicesAsync(app.Id, declared, token), null, null)
                 : View(declared, row!, self, await PartyAsync(provider, token), await EvaluateAsync(app, declared, row!, provider, token), used));
         }
@@ -213,7 +219,7 @@ public sealed class AppConnectionService(
             _ => AppConnectionStatuses.Rejected
         };
         return new(declared.Name, status, app, provider, declared.App, declared.Offer, state.Offer?.Summary, state.Offer?.Cannot, state.Allowed,
-            state.Waiting, state.NeedsAdministrator, used.Where(name => name != provider.Name).ToArray(), [], state.Fingerprint, row.DecidedAtUtc);
+            state.Waiting, state.Declined, state.ApprovalAllows, state.NeedsAdministrator, used.Where(name => name != provider.Name).ToArray(), [], state.Fingerprint, row.DecidedAtUtc);
     }
 
     private async Task<IReadOnlyList<string>> UsedNamesAsync(Guid appId, CancellationToken token)

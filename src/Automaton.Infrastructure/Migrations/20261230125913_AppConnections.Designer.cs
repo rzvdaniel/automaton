@@ -13,7 +13,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace Automaton.Infrastructure.Migrations
 {
     [DbContext(typeof(ApplicationDbContext))]
-    [Migration("20261230123939_AppConnections")]
+    [Migration("20261230125913_AppConnections")]
     partial class AppConnections
     {
         /// <inheritdoc />
@@ -659,12 +659,12 @@ namespace Automaton.Infrastructure.Migrations
                     b.Property<Guid>("AppId")
                         .HasColumnType("uuid");
 
+                    b.Property<bool>("ApprovedAsSensitive")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("ApprovedAudience")
                         .HasMaxLength(20)
                         .HasColumnType("citext");
-
-                    b.Property<bool>("ApprovedByAdministrator")
-                        .HasColumnType("boolean");
 
                     b.Property<string>("ApprovedOwner")
                         .HasMaxLength(200)

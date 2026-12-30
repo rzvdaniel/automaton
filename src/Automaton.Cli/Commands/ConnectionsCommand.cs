@@ -6,13 +6,14 @@ namespace Automaton.Cli.Commands;
 
 internal static class ConnectionsCommand
 {
+    private const int CodeLength = 12;
     private const string AppHelp = "App id, or the exact name of an app with a waiting connection (the app that asks)";
 
     public static Command Build(ConfigService config)
         => new("connections", "Show and decide which apps may use which other apps")
         {
             BuildList(config), BuildChoose(config),
-            BuildDecision(config, "approve", "Let the app use the other one (system administrator)\nExample: automaton connections approve log-stats LOGS",
+            BuildDecision(config, "approve", "Let the app use the other one (system administrator)\nExample: automaton connections approve log-stats LOGS --code 1A2B3C4D5E6F",
                 (client, appId, name, view) => client.DecideConnectionAsync(appId, name, true, CatalogInstallCommand.Text(view, "fingerprint"))),
             BuildDecision(config, "reject", "Refuse what waits; what was approved before stays (system administrator)",
                 (client, appId, name, view) => client.DecideConnectionAsync(appId, name, false, CatalogInstallCommand.Text(view, "fingerprint"))),
@@ -50,7 +51,7 @@ internal static class ConnectionsCommand
             using var client = CatalogInstallCommand.Connect(config);
             await client.ChooseConnectionAppAsync(await ResolveAppAsync(client, reference), connection, otherId);
             if (asJson) CliJson.Write(new { success = true });
-            else Console.WriteLine($"Chosen. {connection} now waits for approval.");
+            else Console.WriteLine($"Chosen. {connection} now waits for approval. Connections work from a later version of Automaton.");
         }), app, name, other, json);
         return command;
     }
@@ -60,20 +61,34 @@ internal static class ConnectionsCommand
         var app = new Argument<string>("app", AppHelp);
         var name = new Argument<string>("connection", "The name of the connection, such as LOGS");
         var json = new Option<bool>("--json", "Print the result as JSON");
+        var code = new Option<string>("--code", "The code `connections list` printed, so you decide on exactly what you read") { IsRequired = verb != "remove" };
         var command = new Command(verb, description) { app, name, json };
-        command.SetHandler((string reference, string connection, bool asJson) => CatalogInstallCommand.RunAsync(asJson, async () =>
+        if (code.IsRequired) command.AddOption(code);
+        command.SetHandler((string reference, string connection, bool asJson, string? shown) => CatalogInstallCommand.RunAsync(asJson, async () =>
         {
             using var client = CatalogInstallCommand.Connect(config);
             var appId = await ResolveAppAsync(client, reference);
             var view = (await client.GetConnectionsAsync(appId)).GetProperty("canUse").EnumerateArray()
                 .FirstOrDefault(item => CatalogInstallCommand.Text(item, "name") == connection);
             if (view.ValueKind != JsonValueKind.Object) throw new InvalidOperationException($"The app has no connection named {connection}.");
-            if (!asJson) Console.WriteLine(Describe(view) + Environment.NewLine);
+            if (code.IsRequired) CheckCode(view, shown);
             await send(client, appId, connection, view);
             if (asJson) CliJson.Write(new { success = true, appId, connection, before = view });
             else Console.WriteLine($"Done: {verb} {connection}.");
-        }), app, name, json);
+        }), app, name, json, code);
         return command;
+    }
+
+    internal static string Code(JsonElement view)
+    {
+        var fingerprint = CatalogInstallCommand.Text(view, "fingerprint");
+        return fingerprint.Length > CodeLength ? fingerprint[..CodeLength] : string.Empty;
+    }
+
+    internal static void CheckCode(JsonElement view, string? shown)
+    {
+        if (Code(view).Length == 0 || !string.Equals(Code(view), shown?.Trim(), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The code does not fit: the connection changed since it was listed. Read `automaton connections list` again, then decide.");
     }
 
     internal static string Describe(JsonElement view)
@@ -91,17 +106,20 @@ internal static class ConnectionsCommand
         Add("the other app says it cannot", Text("cannot"));
         Add("allowed now", string.Join(", ", CatalogInstallCommand.Strings(view, "allowed")));
         Add("waiting", string.Join(", ", CatalogInstallCommand.Strings(view, "waiting")));
+        Add("rejected before", string.Join(", ", CatalogInstallCommand.Strings(view, "declined")));
+        Add("approving allows", string.Join(", ", CatalogInstallCommand.Strings(view, "approvalAllows")));
+        Add("code", Code(view));
         Add("the asking app also uses", string.Join(", ", CatalogInstallCommand.Strings(view, "alsoUses")));
         foreach (var choice in view.GetProperty("choices").EnumerateArray())
             Add("choice", $"{CatalogInstallCommand.Text(choice, "id")}  {CatalogInstallCommand.Text(choice, "name")}");
-        return string.Join(Environment.NewLine, lines);
+        return string.Join(Environment.NewLine, lines.Select(line => string.Concat(line.Where(c => !char.IsControl(c)))));
     }
 
     private static string Party(JsonElement app)
     {
         string Text(string property) => CatalogInstallCommand.Text(app, property);
-        var source = Text("source");
-        return $"{Text("name")} [{Text("id")}, of {Text("owner")}, open to: {Text("audience")}{(source.Length > 0 ? $", from {source}" : "")}]";
+        var (source, address) = (Text("source"), Text("address"));
+        return $"{Text("name")} [{Text("id")}, of {Text("owner")}, open to: {Text("audience")}{(address.Length > 0 ? $", at {address}" : "")}{(source.Length > 0 ? $", from {source}" : "")}]";
     }
 
     private static string LinkedApp(ConfigService config)

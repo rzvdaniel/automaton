@@ -14,7 +14,9 @@ public sealed class AppConnectionsController(AppConnectionService connections) :
 {
     [HttpGet]
     [Authorize(Policy = "AllowApiKey")]
-    public Task<IActionResult> Get(Guid appId, CancellationToken token) => RunAsync(appId, () => Task.CompletedTask, token);
+    public async Task<IActionResult> Get(Guid appId, CancellationToken token)
+        => User.HasClaim(claim => claim.Type == PrivateAppAuthConstants.ScopeClaim) ? Forbid()
+            : await RunAsync(appId, () => Task.CompletedTask, token);
 
     [HttpPut("{name}/app")]
     [Authorize(Policy = AppConnectionDecision.PolicyName)]
