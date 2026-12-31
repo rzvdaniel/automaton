@@ -6,9 +6,74 @@ updates:
       - /src/automaton-vue
     schedule:
       interval: weekly
+    open-pull-requests-limit: 20
     groups:
-      dev-dependencies:
-        dependency-type: development
+      npm-minor-and-patch:
+        update-types:
+          - minor
+          - patch
+  - package-ecosystem: nuget
+    directories:
+      - /src/*
+      - /src/UnitTests/*
+      - /scripts/tests/protected-data-check
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 50
+    groups:
+      nuget-test-packages:
+        patterns:
+          - "NUnit*"
+          - "NSubstitute*"
+          - "coverlet.*"
+      nuget-minor-and-patch:
+        exclude-patterns:
+          # From a beta to the stable release: the API may differ, so it gets its own pull request.
+          - "System.CommandLine*"
+        update-types:
+          - minor
+          - patch
+    ignore:
+      # We stay on .NET 10 LTS, and newer MediatR majors have a commercial license (#2870).
+      - dependency-name: "Microsoft.AspNetCore.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.EntityFrameworkCore*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.Extensions.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.Bcl.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.VisualStudio.Web.CodeGeneration.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "System.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Npgsql*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "MediatR*"
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: docker
+    directories:
+      - /docker
+      - /src/Automaton.Runner
+      - /scripts/ci/company-sign-in
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 20
+    groups:
+      docker-minor-and-patch:
+        update-types:
+          - minor
+          - patch
+    ignore:
+      - dependency-name: "dotnet/*"
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 20
+    groups:
+      actions-minor-and-patch:
         update-types:
           - minor
           - patch
