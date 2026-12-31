@@ -28,7 +28,7 @@ http:
   services: {pages: {loadBalancer: {servers: [{url: 'http://studio:80'}]}}, api: {loadBalancer: {servers: [{url: 'http://api:80'}]}}}
 Y
 cp "$config_dir/dynamic/installation.yml" "$work/edge"
-export IMAGE=nginx:1.29-alpine-slim PAGE=old START="exec nginx -g 'daemon off;'"
+export IMAGE=nginx:1.31-alpine-slim PAGE=old START="exec nginx -g 'daemon off;'"
 new_compose=(docker compose --project-directory "$work" -f "$work/compose.yaml")
 trap '"${new_compose[@]}" down -v >/dev/null 2>&1; rm -rf "$work"' EXIT
 traefik_reload_seconds=5
