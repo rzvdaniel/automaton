@@ -79,6 +79,22 @@ public sealed class HostContainerRuntimeTests
         Assert.That((await service.ExecuteAsync(request)).ErrorCode, Is.Not.EqualTo("restore_running"));
     }
 
+    [TestCase(HostContainerOperationKinds.StartComposeProject)]
+    [TestCase(HostContainerOperationKinds.ApplyComposeProject)]
+    public async Task AnAppWithAccessToAnotherAppsDataDoesNotStartWhileThatDataIsRestored(string operation)
+    {
+        var service = Service();
+        var source = Guid.NewGuid();
+        var request = Operation(operation) with { GrantedMounts = [new(source, Guid.NewGuid(), "db", "/granted/shop/db", false)] };
+        using (service.DataGate.BeginRestore(source))
+        {
+            var result = await service.ExecuteAsync(request);
+            Assert.That((result.ErrorCode, result.Error), Is.EqualTo(("restore_running", AppDataGate.UserText(source))));
+        }
+        Assert.That(calls, Is.Empty);
+        Assert.That((await service.ExecuteAsync(request)).ErrorCode, Is.Not.EqualTo("restore_running"));
+    }
+
     [Test]
     public async Task ARequestForAnotherRunnerIsRefusedBeforeTheRestoreIsLookedAt()
     {

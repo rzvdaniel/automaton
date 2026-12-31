@@ -8,8 +8,10 @@ internal sealed partial class HostBackupService
     /// <summary>
     /// Kept on disk while an app is paused or stopped for its data, so the next start of the Runner can finish what this one could not.
     /// <c>Writer</c> is the container that replaces the app's data; <c>CutOff</c> means such a restore ended halfway.
+    /// <c>Users</c> are other apps with access to this data, <c>UserContainers</c> those of their containers that must run again.
     /// </summary>
-    internal sealed record OpenWork(Guid AppId, bool Stopped, IReadOnlyList<string> Containers, string? Writer = null, string? Safety = null, bool CutOff = false);
+    internal sealed record OpenWork(Guid AppId, bool Stopped, IReadOnlyList<string> Containers, string? Writer = null, string? Safety = null, bool CutOff = false,
+        IReadOnlyList<Guid>? Users = null, IReadOnlyList<string>? UserContainers = null);
 
     private const string NamePrefix = "automaton-backup-";
     private string? instance;
@@ -67,11 +69,12 @@ internal sealed partial class HostBackupService
 
     private AppDataGate? dataGate;
 
-    internal AppDataGate DataGate => LazyInitializer.EnsureInitialized(ref dataGate, () => new(id => Recall(id) is { Writer: not null }));
+    internal AppDataGate DataGate => LazyInitializer.EnsureInitialized(ref dataGate, () => new(id => OpenNotes()
+        .Where(work => work.Writer is not null && (work.AppId == id || work.Users?.Contains(id) == true)).OrderByDescending(work => work.AppId == id).FirstOrDefault()?.AppId));
 
     /// <summary>Why the Runner must not start this app now, or null.</summary>
     internal string? StartHold(Guid appId)
-        => DataGate.IsRestoring(appId) ? AppDataGate.RestoringText : Recall(appId) is { CutOff: true } work ? CutOffMessage(work) : null;
+        => DataGate.WhyNot(appId) ?? (Recall(appId) is { CutOff: true } work ? CutOffMessage(work) : null);
 
     private static string CutOffMessage(OpenWork work)
         => $"The restore of this app was cut off, so its data may be incomplete. Restore it again." + (work.Safety is null ? "" : $" The data from before is in the safety backup {work.Safety}.");
@@ -79,7 +82,9 @@ internal sealed partial class HostBackupService
     /// <summary>Its owner started the app after a cut-off restore, so its data counts as good.</summary>
     internal void AppServes(Guid appId)
     {
-        if (Recall(appId) is { CutOff: true, Writer: null }) Forget(appId);
+        if (Recall(appId) is not { CutOff: true, Writer: null } work) return;
+        if (HasUsers(work)) Remember(work with { CutOff = false, Containers = [] });
+        else Forget(appId);
     }
 
     private List<OpenWork> OpenNotes()
@@ -101,7 +106,7 @@ internal sealed partial class HostBackupService
         finally { alone.Release(); }
     }
 
-    private static bool IsOpen(OpenWork work) => work.Writer is not null || !work.CutOff;
+    private static bool IsOpen(OpenWork work) => work.Writer is not null || !work.CutOff || HasUsers(work);
 
     /// <summary>
     /// Runs before the Runner starts its apps. The returned task ends when the restores that outlived the last Runner have ended;
@@ -119,7 +124,7 @@ internal sealed partial class HostBackupService
             foreach (var work in OpenNotes())
             {
                 if (work.Writer is not null) writing.Add(work);
-                else if (work.CutOff) logger?.LogWarning("App {AppId} stays stopped. {Reason}", work.AppId, CutOffMessage(work));
+                else if (work.CutOff) await KeepStoppedAsync(work, token);
                 else await ResumeAsync(work, token);
             }
         }
@@ -137,6 +142,7 @@ internal sealed partial class HostBackupService
         if (Recall(appId) is not { } work) return;
         if (work.Writer is not null) await FinishRestoreAsync(work, token);
         else if (!work.CutOff) await ResumeAsync(work, token);
+        else await ReleaseUsersAsync(work, token);
         if (Recall(appId) is { CutOff: false } or { Writer: not null })
             throw new InvalidOperationException("An earlier backup or restore of this app was interrupted, and the app could not be resumed yet.");
     }
@@ -181,11 +187,17 @@ internal sealed partial class HostBackupService
     /// <summary>After a restart of the machine Docker has already started some of them, or a deploy replaced them: those need nothing.</summary>
     private async Task StartAgainAsync(OpenWork work, CancellationToken token)
     {
+        var users = await StartUsersAsync(work, token);
         foreach (var id in work.Containers)
         {
             var started = await run([work.Stopped ? "start" : "unpause", id], new Dictionary<string, string>(), token);
             if (started.ExitCode == 0 || NothingToResume(started.Error)) continue;
             logger?.LogWarning("Container {Container} of app {AppId} was not resumed: {Reason}", id, work.AppId, Tail(started.Error));
+            return;
+        }
+        if (users is not null)
+        {
+            Remember(work with { Containers = [] });
             return;
         }
         Forget(work.AppId);
@@ -225,7 +237,13 @@ internal sealed partial class HostBackupService
         work = work with { Writer = null, CutOff = cutOff };
         Remember(work);
         if (status.ExitCode == 0) await run(["rm", writer], none, token);
-        if (cutOff) logger?.LogWarning("App {AppId} stays stopped. {Reason}", work.AppId, CutOffMessage(work));
+        if (cutOff) await KeepStoppedAsync(work, token);
         else await StartAgainAsync(work, token);
+    }
+
+    private Task KeepStoppedAsync(OpenWork work, CancellationToken token)
+    {
+        logger?.LogWarning("App {AppId} stays stopped. {Reason}", work.AppId, CutOffMessage(work));
+        return ReleaseUsersAsync(work, token);
     }
 }

@@ -445,7 +445,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
     private async Task<bool> MoveAsync(DeploymentRuntimeKey app, CancellationToken cancellationToken)
     {
         // Not a failed move: it is tried again after the restore.
-        using var start = DataGate.TryBeginStart(app.AppId);
+        using var start = DataGate.TryBeginStart(app.AppId, [], out _);
         if (start is null) return false;
         string reason;
         try

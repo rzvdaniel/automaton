@@ -73,10 +73,12 @@ internal sealed partial class HostBackupService
         var before = running.Count == 0 ? Recall(app.AppId) : null;
         var stopped = before is null ? [] : (await ListContainersAsync(app.AppId, token, all: true)).Intersect(before.Containers).ToList();
         var work = new OpenWork(app.AppId, Stopped: true, [.. running, .. stopped], Safety: before?.Safety, CutOff: before is not null);
+        work = await HoldUsersAsync(work, app, restoring, token);
         Remember(work);
         Exception? failure = null;
         try
         {
+            await StopForRestoreAsync(work.UserContainers!, [], environment, token);
             await StopForRestoreAsync(running, stopped, environment, token);
             // A second safety backup would hold the incomplete data, and could push out the good one.
             if (before?.Safety is null) work = work with { Safety = await SafetyBackupAsync(app, localRepository, environment, token, removeOld: before is null) };
@@ -86,7 +88,8 @@ internal sealed partial class HostBackupService
             if (ended == RestoreEnd.Failed) throw new InvalidOperationException("The restore failed; the safety backup of the current data is kept: " + error);
         }
         catch (Exception exception) when (exception is InvalidOperationException or OperationCanceledException) { failure = exception; }
-        if (!work.CutOff) await StartAfterRestoreAsync(app.AppId, stopped, environment, failure);
+        if (!work.CutOff) await StartAfterRestoreAsync(work, stopped, environment, failure);
+        else if (Recall(app.AppId) is { Writer: null } cutOff) await ReleaseUsersAsync(cutOff, CancellationToken.None);
         return failure is null ? work.Safety ?? "" : throw failure;
     }
 
@@ -145,7 +148,7 @@ internal sealed partial class HostBackupService
         return exitCode is > 0 and <= LastResticError ? RestoreEnd.Failed : exitCode == 0 ? RestoreEnd.Done : RestoreEnd.CutOff;
     }
 
-    private async Task StartAfterRestoreAsync(Guid appId, IReadOnlyList<string> stopped, IReadOnlyDictionary<string, string> environment, Exception? failure)
+    private async Task StartAfterRestoreAsync(OpenWork work, IReadOnlyList<string> stopped, IReadOnlyDictionary<string, string> environment, Exception? failure)
     {
         var notResumed = new List<string>();
         foreach (var id in stopped)
@@ -153,8 +156,15 @@ internal sealed partial class HostBackupService
             var started = await run(["start", id], environment, CancellationToken.None);
             if (started.ExitCode != 0) notResumed.Add(Tail(started.Error));
         }
+        var users = await StartUsersAsync(work, CancellationToken.None);
+        var because = failure is null ? "" : " (" + failure.Message + ")";
         if (notResumed.Count > 0)
-            throw new InvalidOperationException("Could not start the app again after its restore: " + string.Join("; ", notResumed) + (failure is null ? "" : " (" + failure.Message + ")"));
-        Forget(appId);
+            throw new InvalidOperationException("Could not start the app again after its restore: " + string.Join("; ", notResumed) + because);
+        if (users is not null)
+        {
+            Remember(work with { Containers = [] });
+            throw new InvalidOperationException("Could not start an app that uses this app's data again after the restore: " + users + because);
+        }
+        Forget(work.AppId);
     }
 }
