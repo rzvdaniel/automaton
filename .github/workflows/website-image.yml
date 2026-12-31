@@ -34,7 +34,7 @@ jobs:
       docs_sha: ${{ steps.shas.outputs.docs_sha }}
       digest: ${{ steps.push.outputs.digest }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -49,8 +49,8 @@ jobs:
           echo "docs_sha=$(git rev-parse "server-v$VERSION^{commit}")" >> "$GITHUB_OUTPUT"
       - name: Take the docs from the release commit
         run: bash scripts/ci/website-build-context.sh "${{ steps.shas.outputs.docs_sha }}"
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -60,7 +60,7 @@ jobs:
         run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}-website" >> "$GITHUB_OUTPUT"
       - name: Build and push
         id: push
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: docker/Dockerfile.website

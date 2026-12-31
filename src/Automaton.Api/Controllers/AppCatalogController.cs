@@ -65,6 +65,8 @@ public class CatalogController(AppCatalogService catalog, AppCatalogInstallServi
     {
         try { return Accepted(await updater.UpdateAsync(appId, request ?? new AppCatalogUpdateRequest(), cancellationToken)); }
         catch (KeyNotFoundException) { return NotFound(); }
+        catch (Exception exception) when (exception is HttpRequestException || exception is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        { return StatusCode(StatusCodes.Status502BadGateway, new { message = "GitHub could not be reached. Nothing was changed. Try again." }); }
         catch (UnauthorizedAccessException exception) { return StatusCode(StatusCodes.Status403Forbidden, new { message = exception.Message }); }
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or InvalidDataException)
         { return BadRequest(new { message = exception.Message }); }
