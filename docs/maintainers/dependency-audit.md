@@ -3,9 +3,9 @@
 - Pull requests: `tests.yml` runs `scripts/audit-compare.sh`, which fails only on advisories the PR adds versus its base branch: high or critical in shipped packages for Studio, critical for the website until the picomatch advisory is fixed (#1287).
 - Pushes to `main` keep the full `npm audit` gate, so a merged advisory still breaks the build until someone fixes it.
 - Nightly: `dependency-audit.yml` audits all three Vue projects including dev tools. It opens or updates one issue labelled `dependency-advisory` and closes it when the audit is clean. Run it by hand from the Actions tab.
-- Dependabot checks npm, NuGet, Docker images and GitHub Actions every week (`.github/dependabot.yml`): one pull request per area for minor and patch updates, a separate one for each major.
+- Dependabot checks npm, NuGet, Docker images and GitHub Actions every week (`.github/dependabot.yml`): one pull request per area for minor and patch updates, a separate one for each major. NuGet majors come once per project that uses the package, except test packages, which share one.
 - .NET and MediatR majors are not proposed: we stay on .NET 10 LTS, and newer MediatR majors have a commercial license.
-- An area with 20 open update pull requests gets no new ones until some are merged or closed. Security updates have their own limit.
+- An area with 20 open update pull requests (NuGet: 50) gets no new ones until some are merged or closed. Security updates have their own limit.
 - Not covered: the Python packages of the Runner image and the images in the Compose files. Update those by hand.
 
 ## Weekly updates

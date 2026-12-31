@@ -19,8 +19,13 @@ updates:
       - /scripts/tests/protected-data-check
     schedule:
       interval: weekly
-    open-pull-requests-limit: 20
+    open-pull-requests-limit: 50
     groups:
+      nuget-test-packages:
+        patterns:
+          - "NUnit*"
+          - "NSubstitute*"
+          - "coverlet.*"
       nuget-minor-and-patch:
         exclude-patterns:
           # From a beta to the stable release: the API may differ, so it gets its own pull request.
