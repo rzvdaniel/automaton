@@ -99,6 +99,17 @@ class T(unittest.TestCase):
         self.assertEqual(dr.run(f, "o/r", "o/automaton-reports", "o/17", "owner", NOW), "created")
         return f, f.created[0]
 
+    def test_waiting_package_updates_have_their_own_section(self):
+        _, body = self.report()
+        ours, updates = body.split("## Package updates waiting")
+        self.assertIn("(pu3) (open since 2026-12-01)", updates)
+        self.assertNotIn("(pu3)", ours)
+        self.assertIn("(pu)", ours)
+
+    def test_no_package_updates_no_section(self):
+        _, body = self.report(empty=True)
+        self.assertNotIn("Package updates waiting", body)
+
     def test_verdict_line_first(self):
         f, body = self.report()
         self.assertEqual(body.split("\n")[0], "@owner Wed 9 Dec: all good on main and production (0.2.227). 2 cards wait for you.")
