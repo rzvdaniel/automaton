@@ -160,7 +160,7 @@ public sealed class AppDeletionTests
     private HostBackupService Backups() => new(workspace, docker.RunAsync, _ => long.MaxValue, path => path);
 
     private string[] LeftOfTheApp()
-        => [.. Directory.GetFileSystemEntries(root, "*", SearchOption.AllDirectories).Where(path => path.Contains(app.ToString(), StringComparison.OrdinalIgnoreCase))];
+        => [.. Directory.GetFileSystemEntries(root, "*", SearchOption.AllDirectories).Where(path => path.Contains(app.ToString("D")) || path.Contains(app.ToString("N")))];
 
     private Task DeleteAsync(HostBackupService backups, string command)
     {

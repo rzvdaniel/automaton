@@ -123,7 +123,7 @@ internal sealed class RunnerApplicationDeploymentExecutor(
         }
     }
 
-    private async Task SaveResultWithoutChangingDeploymentOutcomeAsync(
+    internal async Task SaveResultWithoutChangingDeploymentOutcomeAsync(
         DeployAppPackageRequest request,
         DeployAppPackageResult result)
     {

@@ -91,7 +91,7 @@ public class RunnerDeploymentService
                 Success = false,
                 Message = "This deployment was canceled before it began, because the app was deleted or deployed again."
             };
-            await resultJournal.SaveAsync(request, result, CancellationToken.None);
+            await deploymentExecutor.SaveResultWithoutChangingDeploymentOutcomeAsync(request, result);
             return result;
         }
     }
