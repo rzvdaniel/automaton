@@ -94,6 +94,47 @@ public sealed class RunnerRuntimeRebootRecoveryTests
     }
 
     [Test]
+    public async Task ADeployThatBeginsWhileARetryStartsAnotherAppKeepsItsNewContainer()
+    {
+        var (fake, registry, workspace, _, _) = Setup();
+        var apps = new[] { (App: Guid.NewGuid(), Target: Guid.NewGuid()), (App: Guid.NewGuid(), Target: Guid.NewGuid()) };
+        var first = Manager(fake, registry, workspace);
+        await first.StartAsync(CancellationToken.None);
+        foreach (var (app, target) in apps) await first.ApplyAsync(app, target, RunnerRuntimeContainerManagerTests.Contract(fake.NextPort));
+        await first.StopAsync(CancellationToken.None);
+        fake.Reboot();
+
+        var hold = true;
+        var restarted = Manager(fake, new RunnerRuntimeRegistry(), workspace);
+        restarted.StartHold = _ => hold ? "wait" : null;
+        await restarted.StartAsync(CancellationToken.None);
+        await restarted.RetryPendingReconciliationAsync(CancellationToken.None);
+        hold = false;
+
+        var (deployed, retryGoesOn) = (new TaskCompletionSource(), new TaskCompletionSource());
+        Task? deploy = null;
+        fake.WhileStarting = async () =>
+        {
+            if (deploy is not null)
+            {
+                // The new container of the deploy starts: let the retry reach that app now.
+                retryGoesOn.TrySetResult();
+                await deployed.Task;
+                return;
+            }
+            var other = apps.Single(item => fake.OwnerOf(fake.StartedExisting[^1]) != item.App);
+            deploy = Task.CompletedTask;
+            deploy = restarted.ApplyAsync(other.App, other.Target, RunnerRuntimeContainerManagerTests.Contract(fake.NextPort));
+            await retryGoesOn.Task;
+        };
+        await restarted.RetryPendingReconciliationAsync(CancellationToken.None);
+        deployed.SetResult();
+        await deploy!;
+        Assert.That(fake.Removed, Does.Not.Contain("container-3"));
+        await restarted.StopAsync(CancellationToken.None);
+    }
+
+    [Test]
     public async Task StoppedOwnedContainerIsStartedNotRecreatedAndItsNewPortIsRegistered()
     {
         var (fake, registry, workspace, appId, targetId) = Setup();
@@ -232,6 +273,7 @@ public sealed class RunnerRuntimeRebootRecoveryTests
         private readonly Dictionary<string, (bool Running, TcpListener? Listener)> containers = [];
         private readonly Dictionary<string, (Guid AppId, Guid TargetId)> owners = [];
         public int CreateCalls { get; private set; }
+        public Guid OwnerOf(string id) => owners[id].AppId;
         public int CurrentPort { get; private set; }
         public List<string> Removed { get; } = [];
         public List<string> StartedExisting { get; } = [];

@@ -66,6 +66,7 @@ internal sealed partial class HostBackupService
 
     private async Task<string> RestoreWhileStoppedAsync(AppSources app, string localRepository, IReadOnlyDictionary<string, string> environment, CancellationToken token)
     {
+        using var restoring = DataGate.BeginRestore(app.AppId);
         await SettleAsync(app.AppId, token);
         var running = await ListContainersAsync(app.AppId, token);
         // An app that runs again after a cut-off restore was started by its owner: its data counts as good.

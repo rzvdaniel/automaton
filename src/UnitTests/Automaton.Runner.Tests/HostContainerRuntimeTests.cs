@@ -62,6 +62,23 @@ public sealed class HostContainerRuntimeTests
 
     private static string VolumeLabels() => MachineContainerTestEnvironment.CurrentVolumeLabels();
 
+    [TestCase(HostContainerOperationKinds.StartContainer, false)]
+    [TestCase(HostContainerOperationKinds.StartComposeProject, false)]
+    [TestCase(HostContainerOperationKinds.ApplyComposeProject, false)]
+    [TestCase(HostContainerOperationKinds.StopContainer, true)]
+    public async Task NothingStartsAnAppWhileARestoreReplacesItsData(string operation, bool allowed)
+    {
+        var service = Service();
+        var request = Operation(operation);
+        using (service.DataGate.BeginRestore(scope.AppId))
+        {
+            var result = await service.ExecuteAsync(request);
+            Assert.That(result.ErrorCode == "restore_running", Is.EqualTo(!allowed));
+            Assert.That(calls.Any(), Is.EqualTo(allowed));
+        }
+        Assert.That((await service.ExecuteAsync(request)).ErrorCode, Is.Not.EqualTo("restore_running"));
+    }
+
     [Test]
     public async Task ApplicationContainerHasReadOnlyRootBoundedScratchAndConfiguredLogs()
     {

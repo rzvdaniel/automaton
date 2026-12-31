@@ -65,13 +65,14 @@ internal sealed partial class HostBackupService
         }
     }
 
-    /// <summary>Why the Runner must not start this app now, or null.</summary>
-    internal string? StartHold(Guid appId) => Recall(appId) switch
-    {
-        { Writer: not null } => "A restore is still replacing the data of this app. It starts when the restore ends.",
-        { CutOff: true } work => CutOffMessage(work),
-        _ => null
-    };
+    private AppDataGate? dataGate;
+
+    /// <summary>Everything on this machine that starts an app asks here first.</summary>
+    internal AppDataGate DataGate => LazyInitializer.EnsureInitialized(ref dataGate, () => new(id => Recall(id) is { Writer: not null }));
+
+    /// <summary>Why the Runner must not start this app by itself now, or null. Its owner may start it after a cut-off restore.</summary>
+    internal string? StartHold(Guid appId)
+        => DataGate.IsRestoring(appId) ? AppDataGate.RestoringText : Recall(appId) is { CutOff: true } work ? CutOffMessage(work) : null;
 
     private static string CutOffMessage(OpenWork work)
         => $"The restore of this app was cut off, so its data may be incomplete. Restore it again." + (work.Safety is null ? "" : $" The data from before is in the safety backup {work.Safety}.");

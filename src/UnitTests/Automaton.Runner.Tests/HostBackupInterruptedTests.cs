@@ -181,6 +181,42 @@ public sealed class HostBackupInterruptedTests
     }
 
     [Test]
+    public async Task AnAppCannotStartDuringItsWholeRestoreAndARestoreWaitsForAStart([Values("backup", "restore")] string step)
+    {
+        docker.HangAt = step;
+        docker.Continue = new();
+        var service = Service();
+        var restore = service.RestoreAsync(Restore, default);
+        Assert.That(restore.IsCompleted, Is.False);
+        Assert.Throws<InvalidOperationException>(() => service.DataGate.BeginStart(App));
+        Assert.That(service.StartHold(App), Is.EqualTo(AppDataGate.RestoringText));
+        service.DataGate.BeginStart(Guid.NewGuid()).Dispose();
+
+        docker.Continue.SetResult();
+        await restore;
+        docker.HangAt = null;
+        docker.Calls.Clear();
+        using (service.DataGate.BeginStart(App))
+        using (service.DataGate.BeginStart(App))
+            Assert.That(Assert.ThrowsAsync<InvalidOperationException>(() => service.RestoreAsync(Restore, default))!.Message, Is.EqualTo(AppDataGate.StartingText));
+        Assert.That(docker.Calls, Does.Not.Contain("stop c1").And.Not.Contain("run restore"));
+        await service.RestoreAsync(Restore, default);
+        Assert.That(service.StartHold(App), Is.Null);
+    }
+
+    [Test]
+    public async Task ARestoreThatOutlivedTheRunnerAlsoBlocksItsOwnerButACutOffOneDoesNot()
+    {
+        KilledDuring("restore", service => service.RestoreAsync(Restore, default));
+        Assert.Throws<InvalidOperationException>(() => Service().DataGate.BeginStart(App));
+        docker.WriterExit.SetResult("137");
+        var next = Service();
+        await await next.RecoverAsync(default, default);
+        next.DataGate.BeginStart(App).Dispose();
+        Assert.That(next.StartHold(App), Does.Contain("cut off"));
+    }
+
+    [Test]
     public async Task AnUnreadableNoteKeepsTheAppStopped()
     {
         KilledDuring("restore", service => service.RestoreAsync(Restore, default));
@@ -251,10 +287,12 @@ public sealed class HostBackupInterruptedTests
         var backups = Service();
         var workspace = new RunnerWorkspaceService();
         var runtime = new RunnerRuntimeContainerManager(workspace, new RunnerRuntimeRegistry(), null!, NullLogger<RunnerRuntimeContainerManager>.Instance);
-        using var hosted = new InterruptedBackupHostedService(backups, runtime, NullLogger<InterruptedBackupHostedService>.Instance) { RetryInterval = TimeSpan.FromMilliseconds(20) };
+        var host = new HostContainerExecutionService((_, _, _) => throw new NotSupportedException());
+        using var hosted = new InterruptedBackupHostedService(backups, runtime, host, NullLogger<InterruptedBackupHostedService>.Instance) { RetryInterval = TimeSpan.FromMilliseconds(20) };
         await hosted.StartAsync(default);
         Assert.That(runtime.StartHold, Is.EqualTo((Func<Guid, string?>)backups.StartHold));
         Assert.That(runtime.AppServes, Is.EqualTo((Action<Guid>)backups.AppServes));
+        Assert.That((runtime.DataGate, host.DataGate), Is.EqualTo((backups.DataGate, backups.DataGate)));
         Assert.That(docker.App, Is.EqualTo("paused"));
 
         docker.Refuses = null;
@@ -317,6 +355,7 @@ public sealed class HostBackupInterruptedTests
         public string App = "running";
         public string? Writer;
         public string? HangAt;
+        public TaskCompletionSource Continue = new();
         public string? Refuses;
         public int RestoreExit;
         public string? AfterRestore;
@@ -331,7 +370,7 @@ public sealed class HostBackupInterruptedTests
             Calls.Add(args[0] switch { "run" => "run " + step, "ps" or "volume" => args[0], _ => $"{args[0]} {args[^1]}" });
             if (step == "restore") Writer = "running";
             if (args[0] == "run" && step == HangAt) Left.Add(args[args.ToList().IndexOf("--name") + 1]);
-            if (step != "" && step == HangAt) await new TaskCompletionSource().Task;
+            if (step != "" && step == HangAt) await Continue.Task;
             if (step == "restore")
             {
                 Writer = WriterVanishes ? null : "exited";
