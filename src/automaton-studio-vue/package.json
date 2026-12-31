@@ -41,7 +41,7 @@
     "vue-router": "^5.7.7"
   },
   "devDependencies": {
-    "@eslint/js": "^9.39.2",
+    "@eslint/js": "^10.0.1",
     "@playwright/test": "1.66.1",
     "@types/node": "^24.10.1",
     "@vitejs/plugin-vue": "^6.1.2",
