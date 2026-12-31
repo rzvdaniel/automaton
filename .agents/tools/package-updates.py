@@ -72,7 +72,7 @@ Dependabot proposed these updates and nobody has answered them yet:
 **Suggestion**
 - Follow "Weekly updates" in `docs/maintainers/dependency-audit.md`.
 - Put everything that works into **one** pull request, and leave out an update that breaks something or needs larger code changes.
-- Take exactly the versions listed above, never a newer one. Leave out a version published less than 7 days ago, also when another package brings it in, unless it fixes an open Dependabot alert. Read the publish date before you install anything.
+- Take exactly the versions in those pull requests, never a newer one. Leave out a version published less than 7 days ago, also when another package brings it in, unless it fixes an open Dependabot alert. Read the publish date before you install anything.
 - Leave out an update that fails the license check. Never change the license list, the checks or `.github/dependabot.yml` to make an update pass.
 - Comment on each update you leave out, with the reason. That comment is what keeps it from being tried again next week.
 {extra}- An update left out only because it is too new gets a comment that starts with "Not yet", so the next week tries it again.
