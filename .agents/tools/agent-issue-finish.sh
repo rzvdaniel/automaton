@@ -2,7 +2,7 @@
 # Last step of agent-issue.yml (#2034). For each open agent/<N>- PR of the issue (#2120): start the main and security reviews at once, without waiting for CI, and wait for both
 # and CI; if a row other than review/security fails or a review has Important findings, run a fix round (fix-pr.md, at most two) that gets both; review the new commits
 # again (the reviewers get the earlier findings and commit), merge through the gate. Then settle the card: it follows its own PR
-# only (a merged PR older than an open or closed one is an earlier round, #2317). Merged -> Done. Anything else (open, closed unmerged, no PR) -> Inbox with a comment naming the failing gate lines.
+# only (a merged PR older than an open or closed one is an earlier round, #2317). Merged, or no PR and the issue closed -> Done. Anything else (open, closed unmerged, no PR) -> Inbox with a comment naming the failing gate lines.
 # A branch install check of the PR head that is still queued or running (#2134): reviews only, no fix round, merge or Inbox; the PR gets a
 # "deferred" comment, the card stays Running and install-check-finish.py finishes the job when the check completes.
 # STEP=review (reviews and merge only), settle (move the card only) or all (default; tests).
@@ -161,6 +161,8 @@ if [ -n "$merged" ] && [ "${newer:-0}" -le "$merged" ] && ! delivers_whole "$mer
   gh issue comment "$number" -R "$repo" --body "Agent run ${RUN_URL:-}: PR #$merged merged but delivers only a part of this issue (it says Part of #$number, not Closes). The issue stays open and the card moved to Inbox. Comment here and start Agent issue by hand for the next part. @rzvdaniel" >/dev/null || true
   move_card Inbox || true
 elif [ -n "$merged" ] && [ "${newer:-0}" -le "$merged" ]; then
+  move_card Done || true
+elif [ -z "$merged$newer" ] && [ "$(gh issue view "$number" -R "$repo" --json state -q .state 2>/dev/null)" = CLOSED ]; then
   move_card Done || true
 else
   # A PR whose branch check is running, or that this run left to install-check-finish.py, keeps its card where it is (#2134).

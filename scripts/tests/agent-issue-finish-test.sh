@@ -25,6 +25,7 @@ case "$1 $2" in
     case "$*" in *comments*) cat "$FAKE_DIR/prcomments" 2>/dev/null; exit 0 ;; esac
     if [ -e "$FAKE_DIR/fixed51" ]; then echo bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb; else echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; fi ;;
   "issue comment") echo "$*" >> "$FAKE_DIR/comments" ;;
+  "issue view") echo "${FAKE_ISSUE_STATE:-OPEN}" ;;
 esac
 exit 0
 SH
@@ -207,6 +208,8 @@ grep -q '^61$' "$t/merged" || fail "3j: not merged"
 # 4. No PR at all: Inbox with a reason. A PR closed unmerged: Inbox too.
 run FAKE_OPEN= FAKE_MERGED= FAKE_CLOSED=
 grep -q 'without an agent/5- pull request' "$t/comments" || fail "4: reason"
+run FAKE_OPEN= FAKE_MERGED= FAKE_CLOSED= FAKE_ISSUE_STATE=CLOSED
+grep -q '^move o/r 5 Done' "$t/board" || fail "4: closed issue without a PR not Done"
 run FAKE_OPEN= FAKE_MERGED= FAKE_CLOSED=9
 grep -q 'closed without merging' "$t/comments" || fail "4: closed reason"
 grep -q '^move o/r 5 Inbox' "$t/board" || fail "4: card not Inbox"
