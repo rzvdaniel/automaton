@@ -34,6 +34,49 @@ public class CatalogUpdateCommandTests
     public void NothingNewer_SaysUpToDateOnlyWhenSomethingWasChecked(string json, string installed, string expected) =>
         Assert.That(CatalogUpdateCommand.NothingNewerText(System.Text.Json.JsonDocument.Parse(json).RootElement, "Notes", installed), Does.Contain(expected));
 
+    [TestCase("aaaaaaa1", true, false)]
+    [TestCase("aaaaaaa1", false, true)]
+    [TestCase("bbbbbbb2", false, true)]
+    public async Task Update_SendsTheCommitItShowed_AndRetriesWhileGitHubDoesNotAnswer(string latest, bool gitHubDown, bool readsTheContract)
+    {
+        const string appId = "11111111-1111-1111-1111-111111111111";
+        var retry = latest == "aaaaaaa1";
+        string? sent = null;
+        var contracts = 0;
+        using var http = new HttpClient(new Stub(request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (request.Method == HttpMethod.Post)
+            {
+                sent = request.Content!.ReadAsStringAsync().Result;
+                return Json("""{"operationId":"op"}""");
+            }
+            if (path.EndsWith("/update"))
+                return Json($$"""{"available":true,"installedCommit":"aaaaaaa1","latestCommit":"{{latest}}","deployFailed":{{(retry ? "true" : "false")}},"checked":{{(gitHubDown ? "false" : "true")}}}""");
+            if (path.Contains("install-source"))
+            {
+                if (gitHubDown) return new(System.Net.HttpStatusCode.BadRequest) { Content = new StringContent("""{"message":"GitHub did not answer"}""") };
+                contracts++;
+                return Json("""{"application":{}}""");
+            }
+            return path.EndsWith(appId) ? Json($$"""{"id":"{{appId}}","name":"Notes","installedFromRepo":"acme/notes","installedFromFolder":""}""") : Json("[]");
+        })) { BaseAddress = new Uri("https://api.example.com/") };
+        using var client = new AutomatonApiClient(http, "test-key");
+
+        await CatalogUpdateCommand.UpdateAsync(client, appId, check: false, confirmEdited: false, [], [], secretsStdin: false, wait: false, asJson: false, noSchedules: false, []);
+
+        Assert.That(sent, Is.Not.Null);
+        Assert.That(System.Text.Json.JsonDocument.Parse(sent!).RootElement.GetProperty("commit").GetString(), Is.EqualTo(latest));
+        Assert.That(contracts > 0, Is.EqualTo(readsTheContract));
+    }
+
+    private static HttpResponseMessage Json(string body) => new(System.Net.HttpStatusCode.OK) { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
+
+    private sealed class Stub(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => Task.FromResult(respond(request));
+    }
+
     [Test]
     public void Catalog_HasTheUpdateCommand() =>
         Assert.That(CatalogCommand.Build(new ConfigService()).Subcommands.Select(c => c.Name), Does.Contain("update"));

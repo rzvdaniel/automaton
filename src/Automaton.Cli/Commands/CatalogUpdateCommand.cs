@@ -56,6 +56,11 @@ public static class CatalogUpdateCommand
         var givenSecrets = CatalogInstallValues.ReadSecrets(secretsFile, secretsStdin, null, secretFiles);
         var secrets = CatalogInstallValues.WithoutEmpty(givenSecrets);
         using var client = CatalogInstallCommand.Connect(config);
+        await UpdateAsync(client, appReference, check, confirmEdited, givenSecrets, secrets, secretsStdin, wait, asJson, noSchedules, scheduleNames);
+    }
+
+    internal static async Task UpdateAsync(AutomatonApiClient client, string appReference, bool check, bool confirmEdited, Dictionary<string, string> givenSecrets, Dictionary<string, string> secrets, bool secretsStdin, bool wait, bool asJson, bool noSchedules, string[] scheduleNames)
+    {
         var app = await client.GetAppByIdOrSlugAsync(appReference);
         var appId = CatalogInstallCommand.Text(app, "id");
         var name = CatalogInstallCommand.Text(app, "name");
@@ -82,6 +87,7 @@ public static class CatalogUpdateCommand
         if (!asJson)
         {
             if (deployFailed) Console.WriteLine(FailureText(name, deployError, running, Flag(update, "hasPreviousVersion"), retryOnly ? installed : null, appReference));
+            if (retryOnly && WasNotChecked(update)) Console.WriteLine(NotCheckedText);
             if (!retryOnly) Describe(name, installed, latest, compare, edited, newSettings, newSecrets, newPermissions);
         }
         if (check)
@@ -104,9 +110,8 @@ public static class CatalogUpdateCommand
         var installed = CatalogInstallCommand.Text(update, "installedCommit");
         var latest = CatalogInstallCommand.Text(update, "latestCommit");
         var newSecrets = CatalogInstallCommand.Strings(update, "newSecrets");
-        var application = await ContractAsync(client, app, latest);
         var (plan, _) = await PlanSchedulesAsync(client, app, name, update, noSchedules, scheduleNames);
-        var required = RequiredSecrets(application, newSecrets, givenNames);
+        var required = await RequiredSecretsAsync(client, app, latest, newSecrets, givenNames);
         var missing = required.Where(secret => !secrets.ContainsKey(secret)).ToList();
         if (missing.Count > 0) AskForSecrets(missing, secrets, secretsStdin, asJson, appReference);
 
@@ -114,7 +119,7 @@ public static class CatalogUpdateCommand
         {
             foreach (var (key, value) in secrets) await client.SetSecretAsync(appId, "app", key, value, null);
             var waitFor = wait || plan.Any(change => change.Kind != ScheduleChange.Keep);
-            var deployment = await client.UpdateCatalogAppAsync(appId, confirmEdited, waitFor);
+            var deployment = await client.UpdateCatalogAppAsync(appId, latest, confirmEdited, waitFor);
             var failure = waitFor ? CatalogInstallCommand.DeploymentFailure(deployment) : null;
             if (failure is not null) throw new InvalidOperationException(failure);
             var (created, updatedSchedules, removedSchedules) = await CatalogScheduleSync.ApplyAsync(client, appId, name, plan);
@@ -138,6 +143,9 @@ public static class CatalogUpdateCommand
         if (unknown.Count > 0) throw new InvalidOperationException($"The new version does not declare: {string.Join(", ", unknown)}. Nothing was changed.");
         return missing.Where(newSecrets.Contains).ToList();
     }
+
+    private static async Task<List<string>> RequiredSecretsAsync(AutomatonApiClient client, JsonElement app, string latest, List<string> newSecrets, HashSet<string> given)
+        => newSecrets.Count == 0 && given.Count == 0 ? [] : RequiredSecrets(await ContractAsync(client, app, latest), newSecrets, given);
 
     private static void AskForSecrets(List<string> missing, Dictionary<string, string> secrets, bool stdinUsed, bool asJson, string app)
     {
@@ -169,12 +177,19 @@ public static class CatalogUpdateCommand
     /// <summary>What the update does to the app's default schedules: --no-schedules none; --schedule only those names, and nothing is removed then.</summary>
     private static async Task<(List<ScheduleChange> Plan, List<JsonElement> Chosen)> PlanSchedulesAsync(AutomatonApiClient client, JsonElement app, string name, JsonElement update, bool noSchedules, string[] scheduleNames)
     {
-        var application = await ContractAsync(client, app, CatalogInstallCommand.Text(update, "latestCommit"));
+        var latest = CatalogInstallCommand.Text(update, "latestCommit");
+        JsonElement application;
+        try { application = await ContractAsync(client, app, latest); }
+        catch (HttpRequestException) when (WasNotChecked(update) && scheduleNames.Length == 0)
+        {
+            if (!noSchedules) Console.Error.WriteLine("The app's default schedules could not be read and stay as they are. Run this again later to check them.");
+            return ([], []);
+        }
         var chosen = CatalogSchedules.Select(application, noSchedules, scheduleNames);
         if (noSchedules) return ([], chosen);
         var all = CatalogSchedules.Select(application, false, []);
         var installed = CatalogInstallCommand.Text(update, "installedCommit");
-        var previous = installed == CatalogInstallCommand.Text(update, "latestCommit") ? all
+        var previous = installed == latest ? all
             : await CatalogScheduleSync.ReadDeclaredAsync(client, CatalogInstallCommand.Text(app, "installedFromRepo"), CatalogInstallCommand.Text(app, "installedFromFolder"), installed, CatalogInstallCommand.Text(app, "id"));
         var have = CatalogScheduleSync.ForApp(await client.ListActionSchedulesAsync(), CatalogInstallCommand.Text(app, "id"));
         return (CatalogScheduleSync.Plan(name, have, previous, chosen, all, scheduleNames.Length == 0), chosen);

@@ -205,7 +205,7 @@ describe('AppRuntimeView runtime bootstrap', () => {
     expect(wrapper.get('[data-testid="runtime-update"]').text()).toBe('Retry')
     await wrapper.get('[data-testid="runtime-update"]').trigger('click')
     await flushPromises()
-    expect(mocks.applyCatalogUpdate).toHaveBeenCalledWith('app-id', false)
+    expect(mocks.applyCatalogUpdate).toHaveBeenCalledWith('app-id', false, 'a1')
     expect(router.currentRoute.value.path).toBe('/apps/app-id')
     await router.push('/apps/app-id/application')
     await wrapper.get('[data-testid="runtime-log"]').trigger('click')
