@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 5
     steps:
       # The script comes from the default branch; the issue body is read from the event payload by the script only.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: .agents/tools
       - name: Run issue-check.py
