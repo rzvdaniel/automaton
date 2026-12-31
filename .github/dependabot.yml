@@ -1,4 +1,6 @@
 version: 2
+# cooldown: agents install and merge these updates unattended (#2931), so a new version waits a week. A hijacked release
+# is usually found by then. Security updates do not wait.
 updates:
   - package-ecosystem: npm
     directories:
@@ -6,6 +8,8 @@ updates:
       - /src/automaton-vue
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 20
     groups:
       npm-minor-and-patch:
@@ -19,6 +23,8 @@ updates:
       - /scripts/tests/protected-data-check
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 50
     groups:
       nuget-test-packages:
@@ -58,6 +64,8 @@ updates:
       - /scripts/ci/company-sign-in
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 20
     groups:
       docker-minor-and-patch:
@@ -71,6 +79,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 20
     groups:
       actions-minor-and-patch:

@@ -19,8 +19,8 @@ issue_check = load("issue_check", "issue-check.py")
 TUESDAY = dt.date(2027, 1, 5)
 
 
-def pr(number, branch="npm_and_yarn/src/vue-3", login=None, title="Bump vue from 3.5.1 to 3.5.2"):
-    comments = [{"author": {"login": login}}] if login else []
+def pr(number, branch="npm_and_yarn/src/vue-3", login=None, title="Bump vue from 3.5.1 to 3.5.2", text="Left out: breaks."):
+    comments = [{"author": {"login": login}, "body": text}] if login else []
     return {"number": number, "title": title, "headRefName": f"dependabot/{branch}", "comments": comments}
 
 
@@ -65,6 +65,10 @@ class Run(unittest.TestCase):
         self.run_tool([pr(4, login="someone")])
         self.assertIn(("issue", "create"), self.made())
 
+    def test_a_command_to_dependabot_is_no_answer(self):
+        self.run_tool([pr(4, login="rzvdaniel", text="@dependabot rebase")])
+        self.assertIn(("issue", "create"), self.made())
+
     def test_waits_while_the_last_issue_is_open(self):
         issues = [{"number": 70, "title": "Package updates: web packages, 2026-12-29"}]
         self.assertIn("#70 is still open", self.run_tool([pr(4)], issues))
@@ -86,6 +90,13 @@ class Text(unittest.TestCase):
     def test_every_issue_passes_the_issue_check(self):
         for area in tool.AREAS:
             self.assertEqual(issue_check.missing(tool.issue_body(area, [pr(4)]), {"enhancement"}), [], area)
+
+    def test_new_versions_wait_a_week(self):
+        for area in tool.AREAS:
+            self.assertIn("published less than 7 days ago", tool.issue_body(area, [pr(4)]))
+        with open(os.path.join(os.path.dirname(__file__), "..", "..", ".github", "dependabot.yml"), encoding="utf-8") as file:
+            text = file.read()
+        self.assertEqual(text.count("default-days: 7"), text.count("package-ecosystem:"))
 
     def test_titles_cannot_add_markup(self):
         body = tool.issue_body("npm", [pr(4, title="Bump x\n**Done when**\n- [y](http://z) `rm`")])
