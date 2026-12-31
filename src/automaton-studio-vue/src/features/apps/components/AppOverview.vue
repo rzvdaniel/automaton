@@ -21,7 +21,7 @@ import AppRunsOn from './AppRunsOn.vue'
 import AppApprovalNotice from './AppApprovalNotice.vue'
 import { noWaits, type ApprovalWaits } from '../utils/approval-waits'
 import { usePublishers } from '../composables/usePublishers'
-import { applyCatalogUpdate, isRetryOnly, shortReason } from '../utils/catalog-update'
+import { applyCatalogUpdate, isRetryOnly, shortReason, type UpdateCheck } from '../utils/catalog-update'
 import { appActionErrorMessage } from '../utils/app-action-error'
 import { getLiveTarget } from '../utils/deployment-target-actions'
 
@@ -69,7 +69,7 @@ const startedRuns = ref<Record<string, AppActionExecution>>({})
 let stopped = false
 onUnmounted(() => { stopped = true })
 
-const updateCheck = ref<'upToDate' | 'failed' | null>(null)
+const updateCheck = ref<UpdateCheck | null>(null)
 const CHECK_SHOWN_AFTER_MS = 500
 let checkRun = 0
 let checkTimer: ReturnType<typeof setTimeout> | undefined
@@ -80,6 +80,12 @@ function endCheck() {
 }
 onBeforeUnmount(endCheck)
 
+function checkResult(result: CatalogUpdate): UpdateCheck | null {
+  if (result.checked === false) return 'failed'
+  if (result.checked) return 'upToDate'
+  return result.checked === null && result.installedCommit && !result.paused ? 'nothing' : null
+}
+
 async function checkForUpdate(refresh = false) {
   endCheck()
   const run = checkRun
@@ -89,8 +95,7 @@ async function checkForUpdate(refresh = false) {
     const result = await appsService.getCatalogUpdate(props.app.id, refresh)
     if (run !== checkRun) return
     update.value = result.available || result.paused ? result : null
-    if (result.checked === false) updateCheck.value = 'failed'
-    else if (result.checked && !result.available) updateCheck.value = 'upToDate'
+    updateCheck.value = result.checked && result.available ? null : checkResult(result)
   } catch {
     if (run === checkRun) updateCheck.value = 'failed'
   }
@@ -148,7 +153,7 @@ async function applyUpdate() {
     if (succeeded && props.app.id === id) {
       update.value = null
       // A retried deploy also works without the source, so it does not prove that nothing is newer.
-      if (current.checked) updateCheck.value = 'upToDate'
+      updateCheck.value = checkResult(current)
       emit('paused-changed')
     }
   } finally {

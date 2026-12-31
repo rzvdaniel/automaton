@@ -165,7 +165,7 @@ public sealed partial class AppCatalogUpdateService(
     /// <summary>Null when the app has neither a token nor a branch: it came from a catalog that is gone or unreachable, so nothing newer is known.</summary>
     private async Task<string?> NewestAsync(GitAppSource source, string? token, CancellationToken cancellationToken, bool refresh)
     {
-        if (token is null && source.Branch is null) return null;
+        if (AppCatalogInstallService.IsExactCommit(source.Branch) || token is null && source.Branch is null) return null;
         var branch = source.Branch ?? "HEAD";
         // Without a token GitHub allows 60 questions an hour for the whole server.
         var key = $"git-newest:{source.Repo}:{branch}";
@@ -387,7 +387,7 @@ public sealed partial class AppCatalogUpdateService(
 
     /// <summary>Null when the app is in no catalog and follows no branch: nobody was asked, so nothing failed either.</summary>
     private static bool? WasChecked(bool isPinned, string? latest, GitAppSource source, bool unread) =>
-        isPinned ? !unread : latest is not null ? true : unread || source.Branch is not null ? false : null;
+        isPinned ? !unread : latest is not null ? true : unread || source.Branch is not null && !AppCatalogInstallService.IsExactCommit(source.Branch) ? false : null;
 
     private static AppCatalogUpdateModel NothingNewer(string commit, string? failure) =>
         failure is null ? None(commit) : new AppCatalogUpdateModel(true, commit, commit, null, false, [], [], [], true, failure);

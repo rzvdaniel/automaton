@@ -8,12 +8,13 @@ import { runnersService } from '@/features/runners/services/runners.service'
 import { actionSchedulesService } from '../services/action-schedules.service'
 import { appsService, type AppActionVersion } from '../services/apps.service'
 import type { App, AppDeploymentTarget } from '../types/apps.types'
+import type { UpdateCheck } from '../utils/catalog-update'
 import { getDeploymentTargetRunnerOptions, getDeploymentTargetRunnerProjectId } from '../utils/deployment-target-runner'
 import { getLiveTarget } from '../utils/deployment-target-actions'
 import { formatWhen } from '../utils/app-overview'
 import type { AppViewKey } from '../app-navigation'
 
-const props = defineProps<{ app: App; targets: ReadonlyArray<AppDeploymentTarget>; updateCheck?: 'upToDate' | 'failed' | null }>()
+const props = defineProps<{ app: App; targets: ReadonlyArray<AppDeploymentTarget>; updateCheck?: UpdateCheck | null }>()
 const emit = defineEmits<{ changed: []; 'check-updates': []; navigate: [view: AppViewKey] }>()
 const toast = useToast()
 
@@ -127,6 +128,7 @@ async function restore(actionKey: string, version: string) {
           <code v-if="commit" data-testid="running-commit">{{ commit }}</code><template v-if="commit && liveTarget?.lastSuccessfulDeploymentAt"> · </template><span v-if="liveTarget?.lastSuccessfulDeploymentAt" class="hint">deployed {{ formatWhen(liveTarget.lastSuccessfulDeploymentAt) }}</span>
           <span v-if="updateCheck" class="hint update-check" role="status" data-testid="update-check">
             <template v-if="updateCheck === 'upToDate'">Up to date</template>
+            <template v-else-if="updateCheck === 'nothing'">Follows no branch, so there are no updates to check</template>
             <template v-else>Could not check for updates. <button type="button" class="link" data-testid="update-check-retry" @click="emit('check-updates')">Try again</button></template>
           </span>
         </span>

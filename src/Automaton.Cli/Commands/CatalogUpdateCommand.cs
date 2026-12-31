@@ -12,6 +12,15 @@ public static class CatalogUpdateCommand
 
     internal const string NotCheckedText = "Could not check for updates: the app's source could not be reached. Try again later.";
 
+    internal static bool HasNothingToCheck(JsonElement update) =>
+        update.TryGetProperty("checked", out var value) && value.ValueKind == JsonValueKind.Null;
+
+    internal static string NothingNewerText(JsonElement update, string name, string installed) =>
+        !HasNothingToCheck(update) ? $"Up to date: {name} is at {Short(installed)}."
+        : Flag(update, "paused") ? $"Not checked: updates are stopped for {name}. Resume them on its Overview in Studio."
+        : installed.Length == 0 ? $"Nothing to check: {name} was not installed from a repository."
+        : $"Nothing to check: {name} is at {Short(installed)} and follows neither a catalog nor a branch. To get updates, install it again from its branch.";
+
     /// <summary>The server says that it could not read the newest version. Older servers say nothing.</summary>
     internal static bool WasNotChecked(JsonElement update) =>
         update.TryGetProperty("checked", out var value) && value.ValueKind == JsonValueKind.False;
@@ -19,7 +28,7 @@ public static class CatalogUpdateCommand
     public static Command Build(ConfigService config)
     {
         var app = new Argument<string>("app", "App id or slug of an app installed from the catalog");
-        var check = new Option<bool>("--check", "Only report: exit 0 when up to date, 2 when an update exists, change nothing");
+        var check = new Option<bool>("--check", "Only report: exit 0 when up to date or nothing to check, 2 when an update exists, change nothing");
         var confirmEdited = new Option<bool>("--confirm-edited", "Allow the update to replace files that were edited after the install");
         var secretsFile = new Option<string?>("--secrets-file", "File with NAME=VALUE lines for secrets the new version needs (never pass a secret as an argument)");
         var secretsStdin = new Option<bool>("--secrets-stdin", "Read the secrets as NAME=VALUE lines from standard input");
@@ -204,8 +213,8 @@ public static class CatalogUpdateCommand
             if (asJson) CliJson.Write(new { success = false, appId, error = NotCheckedText });
             else Console.Error.WriteLine($"{name}: {NotCheckedText}");
         }
-        else if (asJson) CliJson.Write(new { success = true, appId, updateAvailable = false, installedCommit = installed.Length > 0 ? installed : null });
-        else Console.WriteLine($"Up to date: {name} is at {Short(installed)}.");
+        else if (asJson) CliJson.Write(new { success = true, appId, updateAvailable = false, nothingToCheck = HasNothingToCheck(update), installedCommit = installed.Length > 0 ? installed : null });
+        else Console.WriteLine(NothingNewerText(update, name, installed));
     }
 
     private static bool Flag(JsonElement item, string property) => item.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.True;
