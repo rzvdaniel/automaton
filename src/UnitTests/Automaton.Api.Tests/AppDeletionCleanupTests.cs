@@ -138,13 +138,55 @@ public sealed class AppDeletionCleanupTests
         Assert.That(Attempt(started: false), Is.EqualTo(untouched));
         Assert.That(Attempt(started: false), Is.EqualTo(untouched));
         Assert.That(Attempt(started: true), Is.EqualTo(AppDeploymentTargetRuntimeCleanupService.MayStillFinishText));
-        // This attempt waited behind the one that still runs.
+        Assert.That(Attempt(started: true), Is.EqualTo(AppDeploymentTargetRuntimeCleanupService.PartlyRemovedText));
         Assert.That(Attempt(started: false), Is.EqualTo(AppDeploymentTargetRuntimeCleanupService.PartlyRemovedText));
 
         fixture.Commands.RunnerStopsAnswering = false;
         await fixture.Service.ClaimAndCleanupAppRuntimesAsync(fixture.App.Id);
         Assert.That(fixture.Commands.Requests.Select(request => request.DeleteApplicationStorage), Is.EqualTo(new[] { false, true }));
         Assert.That((await fixture.Db.AppDeploymentTargets.AsNoTracking().SingleAsync(t => t.Id == target.Id)).CleanupPending, Is.False);
+    }
+
+    [Test]
+    public async Task AnEnvironmentThatWasRemovedBefore_IsNotCalledUntouched_UntilItIsDeployedAgain()
+    {
+        await using var fixture = await AppDeploymentTargetManagementServiceTests.TestFixtureContext.CreateAsync(successfulCleanup: true);
+        var runner = fixture.AddRunner(online: true);
+        var target = await fixture.Db.AppDeploymentTargets.SingleAsync(t => t.WebAppId == fixture.App.Id);
+        target.ExecutionRunnerId = runner.Id;
+        await fixture.Db.SaveChangesAsync();
+        var claims = await fixture.Service.ClaimAndCleanupAppRuntimesAsync(fixture.App.Id);
+        await fixture.Service.ReleaseAppDeletionClaimsAsync(fixture.App.Id, claims);
+        fixture.Commands.RunnerStopsAnswering = true;
+        async Task<string> AttemptAsync(DateTimeOffset? deployedAt)
+        {
+            fixture.Db.ChangeTracker.Clear();
+            var current = await fixture.Db.AppDeploymentTargets.SingleAsync(t => t.Id == target.Id);
+            (current.CleanupPending, current.LastCleanupError, current.LastSuccessfulDeploymentAt) = (false, null, deployedAt);
+            await fixture.Db.SaveChangesAsync();
+            return Assert.ThrowsAsync<AppDeploymentTargetConflictException>(() => fixture.Service.ClaimAndCleanupAppRuntimesAsync(fixture.App.Id))!.Message;
+        }
+
+        Assert.That(await AttemptAsync(null), Is.EqualTo(AppDeploymentTargetRuntimeCleanupService.PartlyRemovedText));
+        Assert.That(await AttemptAsync(DateTimeOffset.UtcNow.AddDays(-1)), Is.EqualTo(AppDeploymentTargetRuntimeCleanupService.PartlyRemovedText));
+        Assert.That(await AttemptAsync(DateTimeOffset.UtcNow.AddMinutes(1)), Is.EqualTo(AppDeploymentTargetRuntimeCleanupService.NothingRemovedText(target.Name)));
+    }
+
+    [Test]
+    public async Task TwoEnvironments_TheOneThatWasRemovedIsNotCalledUntouched()
+    {
+        await using var fixture = await AppDeploymentTargetManagementServiceTests.TestFixtureContext.CreateAsync(successfulCleanup: true);
+        await AppDeploymentTargetTestScenarios.CreateRunningTargetAsync(fixture, "Staging", "staging");
+        var runner = fixture.AddRunner(online: true);
+        await foreach (var target in fixture.Db.AppDeploymentTargets.Where(t => t.WebAppId == fixture.App.Id).AsAsyncEnumerable())
+            target.ExecutionRunnerId = runner.Id;
+        await fixture.Db.SaveChangesAsync();
+        fixture.Commands.BeforeSend = () => { fixture.Commands.RunnerStopsAnswering = true; return Task.CompletedTask; };
+        string Attempt() => Assert.ThrowsAsync<AppDeploymentTargetConflictException>(() => fixture.Service.ClaimAndCleanupAppRuntimesAsync(fixture.App.Id))!.Message;
+
+        Assert.That(Attempt(), Does.Contain("Nothing was removed from the environment"));
+        Assert.That(fixture.Commands.Requests, Has.Count.EqualTo(1));
+        Assert.That(Attempt(), Is.EqualTo(AppDeploymentTargetRuntimeCleanupService.PartlyRemovedText));
     }
 
     [Test]

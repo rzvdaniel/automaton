@@ -18,6 +18,15 @@ public sealed class AppDeploymentTargetRuntimeCleanupService(
     internal static string NothingRemovedText(string environment) =>
         $"The Runner did not answer in time and may be offline. Nothing was removed from the environment '{environment}'; try again when the Runner is back online.";
 
+    private static (string Begun, string NotBegun) TimeoutTexts(AppDeploymentTarget target, bool dataStep) =>
+        (target.LastCleanupError is MayStillFinishText or PartlyRemovedText ? PartlyRemovedText : MayStillFinishText,
+            !dataStep && IsUntouched(target) ? NothingRemovedText(target.Name) : PartlyRemovedText);
+
+    private static bool IsUntouched(AppDeploymentTarget target) =>
+        target.LastCleanupAttemptAt is null
+        || target.LastCleanupError == NothingRemovedText(target.Name)
+        || !target.CleanupPending && target.LastSuccessfulDeploymentAt > target.LastCleanupAttemptAt;
+
     public async Task<bool> CleanupForDeletionAsync(
         AppDeploymentTarget target, bool abandonOfflineRuntime, CancellationToken cancellationToken,
         List<string>? skippedHostCleanup = null)
@@ -45,7 +54,7 @@ public sealed class AppDeploymentTargetRuntimeCleanupService(
         bool deleteApplicationStorage = false,
         bool abandonIfUnresponsive = false)
     {
-        var untouched = !deleteApplicationStorage && (!target.CleanupPending || target.LastCleanupError == NothingRemovedText(target.Name));
+        var (begunText, notBegunText) = TimeoutTexts(target, deleteApplicationStorage);
         target.CleanupPending = true;
         target.LastCleanupAttemptAt = DateTimeOffset.UtcNow;
         target.LastCleanupError = null;
@@ -91,7 +100,7 @@ public sealed class AppDeploymentTargetRuntimeCleanupService(
         {
             await RecordCleanupFailureAsync(
                 target,
-                exception.HasStarted ? MayStillFinishText : untouched ? NothingRemovedText(target.Name) : PartlyRemovedText,
+                exception.HasStarted ? begunText : notBegunText,
                 CancellationToken.None);
         }
         catch (InvalidOperationException exception) when (!string.IsNullOrWhiteSpace(exception.Message))
