@@ -316,8 +316,9 @@ describe('AppOverview shows the check for updates (#2856)', () => {
       vi.mocked(appsService.getCatalogUpdate).mockReturnValue(new Promise(() => {}))
       const wrapper = mountOverview({})
       await vi.advanceTimersByTimeAsync(600)
+      const checking = wrapper.emitted('checking-updates')
       wrapper.unmount()
-      expect(wrapper.emitted('checking-updates')?.slice(-1)[0]).toEqual([false])
+      expect(checking?.slice(-1)[0]).toEqual([false])
     } finally { vi.useRealTimers() }
   })
 
