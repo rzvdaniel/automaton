@@ -4,9 +4,9 @@
   "images": {
     "server": 289200000,
     "worker": 218400000,
-    "studio": 16100000,
+    "studio": 23300000,
     "store": 12900000,
-    "website": 17400000,
+    "website": 24500000,
     "runner": 449600000
   }
 }
