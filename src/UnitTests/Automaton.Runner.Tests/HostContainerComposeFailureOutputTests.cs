@@ -65,7 +65,7 @@ public sealed class HostContainerComposeFailureOutputTests
     }
 
     [Test]
-    public async Task InspectingARunningProjectAsTheServerSendsIt_ReturnsTheImageOfEveryService()
+    public async Task InspectingAProjectAsTheServerSendsIt_ReturnsTheImageOfEveryServiceAlsoWhenItIsStopped([Values] bool running)
     {
         using var machine = MachineContainerTestEnvironment.Create();
         using var testWorkspace = RunnerRuntimeContainerTestWorkspace.Create();
@@ -75,7 +75,7 @@ public sealed class HostContainerComposeFailureOutputTests
         string Container(string id, string name) => System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object>
         {
             ["Id"] = id,
-            ["State"] = new { Running = true },
+            ["State"] = new { Running = running },
             ["Config"] = new { Labels = new Dictionary<string, string>
             {
                 ["com.automaton.managed"] = "true", ["com.automaton.runtime-kind"] = "generic",

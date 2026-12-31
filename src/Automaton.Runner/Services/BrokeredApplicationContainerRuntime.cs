@@ -113,7 +113,7 @@ public sealed class BrokeredApplicationContainerRuntime : IApplicationContainerR
         }, cancellationToken);
         EnsureSuccess(result);
         if (!result.Exists) return null;
-        if (!HostContainerRuntimeValidation.IsContainerId(result.ContainerId) || result.HostPort is not > 0)
+        if (!HostContainerRuntimeValidation.IsContainerId(result.ContainerId) || result.HostPort is not > 0 && operation != HostContainerOperationKinds.InspectComposeProject)
             throw new InvalidOperationException("Docker Compose did not return a public runtime endpoint.");
         var service = compose.Services.Single(item => item.Name == compose.PublicService);
         return new(result.ContainerId, result.ContainerId,

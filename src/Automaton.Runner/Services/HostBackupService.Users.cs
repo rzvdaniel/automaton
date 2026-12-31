@@ -29,26 +29,27 @@ internal sealed partial class HostBackupService
         return users;
     }
 
-    private async Task<string?> StartUsersAsync(OpenWork work, CancellationToken token)
+    private async Task<(IReadOnlyList<string> Failed, string? Error)> StartUsersAsync(OpenWork work, CancellationToken token)
     {
+        var failed = new List<string>();
         string? error = null;
         foreach (var id in work.UserContainers ?? [])
         {
             var started = await run(["start", id], new Dictionary<string, string>(), token);
             if (started.ExitCode == 0 || IsMissing(started.Error)) continue;
+            failed.Add(id);
             error ??= Tail(started.Error);
             logger?.LogWarning("Container {Container}, which uses data of app {AppId}, was not started again: {Reason}", id, work.AppId, Tail(started.Error));
         }
-        return error;
+        return (failed, error);
     }
 
     private static bool HasUsers(OpenWork work) => work.UserContainers is { Count: > 0 };
 
-    /// <summary>After a cut-off restore only the restored app stays stopped: nothing writes its data any more.</summary>
     private async Task ReleaseUsersAsync(OpenWork work, CancellationToken token)
     {
-        if (!HasUsers(work) || await StartUsersAsync(work, token) is not null) return;
-        Remember(work with { Users = null, UserContainers = null });
+        if (!HasUsers(work)) return;
+        Remember(work with { Users = null, UserContainers = (await StartUsersAsync(work, token)).Failed });
         HoldEnded?.Invoke();
     }
 }

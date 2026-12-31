@@ -45,7 +45,7 @@ internal sealed class HostContainerComposeProjectExecutor(
         CancellationToken cancellationToken)
     {
         var project = await FindExistingComposeProjectAsync(request.Scope, request.CandidateId,
-            request.Compose!, HostContainerRuntimeEndpoint.GetPrivateRuntimeHostAddress(), cancellationToken);
+            request.Compose!, HostContainerRuntimeEndpoint.GetPrivateRuntimeHostAddress(), cancellationToken, mayBeStopped: true);
         return project ?? new HostContainerExecutionResponse { Success = true, Exists = false };
     }
 
@@ -190,7 +190,8 @@ internal sealed class HostContainerComposeProjectExecutor(
         Guid candidateId,
         ApplicationComposeSpec compose,
         string hostAddress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool mayBeStopped = false)
     {
         var ids = await FindComposeContainerIdsAsync(candidateId, cancellationToken);
         if (ids.Count == 0) return null;
@@ -202,7 +203,7 @@ internal sealed class HostContainerComposeProjectExecutor(
         foreach (var id in ids)
         {
             var inspected = await InspectComposeContainerAsync(id, scope, candidateId, hostAddress, cancellationToken);
-            if (!inspected.Success || !inspected.Running)
+            if (!inspected.Success || !inspected.Running && !mayBeStopped)
                 return Failure("compose_incomplete", "An existing Compose candidate is incomplete; it was preserved without re-executing service commands.");
             var service = inspected.Labels!.GetValueOrDefault("com.docker.compose.service", string.Empty);
             images[service] = inspected.Labels!.GetValueOrDefault("com.automaton.resolved-image", string.Empty);
@@ -210,7 +211,7 @@ internal sealed class HostContainerComposeProjectExecutor(
                 publicResult = inspected;
         }
         if (publicResult is not null) return publicResult with { ComposeImages = images };
-        return Failure("compose_public_service", "The running Compose candidate has no identified public service.");
+        return Failure("compose_public_service", "The Compose candidate has no identified public service.");
     }
 
     private async Task<HostContainerExecutionResponse> FindRunningPublicServiceAsync(

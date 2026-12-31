@@ -30,8 +30,8 @@ internal sealed partial class HostBackupService
         var local = new Dictionary<string, string> { ["RESTIC_PASSWORD"] = request.RepositoryPassword };
         if (request.Storage is { } storage) await PullFromBucketAsync(app, request, storage, localRepository, token);
         var restored = await LatestSnapshotAsync(app, localRepository, local, token);
-        var safety = await RestoreWhileStoppedAsync(app, localRepository, local, token);
-        return new(safety, restored, (int)started.Elapsed.TotalSeconds);
+        try { return new(await RestoreWhileStoppedAsync(app, localRepository, local, token), restored, (int)started.Elapsed.TotalSeconds); }
+        finally { HoldEnded?.Invoke(); }
     }
 
     private async Task PullFromBucketAsync(AppSources app, HostRestoreRequest request, BackupStorageAccess storage, string localRepository, CancellationToken token)
@@ -154,16 +154,16 @@ internal sealed partial class HostBackupService
         foreach (var id in stopped)
         {
             var started = await run(["start", id], environment, CancellationToken.None);
-            if (started.ExitCode != 0) notResumed.Add(Tail(started.Error));
+            if (started.ExitCode != 0 && !IsMissing(started.Error)) notResumed.Add(Tail(started.Error));
         }
-        var users = await StartUsersAsync(work, CancellationToken.None);
+        var (failed, error) = await StartUsersAsync(work, CancellationToken.None);
         var because = failure is null ? "" : " (" + failure.Message + ")";
         if (notResumed.Count > 0)
             throw new InvalidOperationException("Could not start the app again after its restore: " + string.Join("; ", notResumed) + because);
-        if (users is not null)
+        if (failed.Count > 0)
         {
-            Remember(work with { Containers = [] });
-            throw new InvalidOperationException("Could not start an app that uses this app's data again after the restore: " + users + because);
+            Remember(work with { Containers = [], UserContainers = failed });
+            throw new InvalidOperationException("Could not start an app that uses this app's data again after the restore: " + error + because);
         }
         Forget(work.AppId);
     }

@@ -131,6 +131,40 @@ public sealed class RunnerRuntimeMoveTests
     }
 
     [Test]
+    public async Task AChangeOfDataAccessDuringARestoreRemovesTheOldContainersAndTheAppStartsAfterIt([Values] bool runnerRestarts)
+    {
+        await DeployComposeAsync(keepsData: true);
+        var state = new RunnerRuntimeMetadataStore(new RunnerWorkspaceService()).GetPath(appId, targetId);
+        var old = (await ReadStateAsync(state)).ContainerId!;
+        using (manager.DataGate.BeginRestore(appId))
+        {
+            Assert.ThrowsAsync<InvalidOperationException>(() => deployments.RestartRuntimeAsync(appId, targetId, CancellationToken.None));
+            Assert.That((await runtime.InspectAsync(new ApplicationContainerScope(appId, targetId), old)).Exists, Is.True);
+            Assert.That(await deployments.RestartRuntimeAsync(appId, targetId, CancellationToken.None, replaceCompose: true), Is.True);
+            Assert.That((await runtime.InspectAsync(new ApplicationContainerScope(appId, targetId), old)).Exists, Is.False);
+            Assert.That(runtime.ComposeStarts, Has.Count.EqualTo(1));
+            if (runnerRestarts)
+            {
+                await manager.StopAsync(CancellationToken.None);
+                manager.Dispose();
+            }
+        }
+        if (runnerRestarts)
+        {
+            registry = new RunnerRuntimeRegistry();
+            manager = new RunnerRuntimeContainerManager(new RunnerWorkspaceService(), registry, runtime, NullLogger<RunnerRuntimeContainerManager>.Instance);
+            await manager.StartAsync(CancellationToken.None);
+        }
+        else await manager.RetryPendingReconciliationAsync(CancellationToken.None);
+        Assert.That(() => registry.TryGet(appId, targetId, out _), Is.True.After(5000, 20));
+        Assert.That(runtime.ComposeStarts, Is.EqualTo(new[] { "web:latest cache:latest", RunningImages }));
+        await manager.RetryPendingReconciliationAsync(CancellationToken.None);
+        var now = await ReadStateAsync(state);
+        Assert.That(now.State, Is.EqualTo(RuntimeReadinessState.Ready));
+        Assert.That(runtime.IsRunning(now.ContainerId!), Is.True);
+    }
+
+    [Test]
     public async Task OneAppMovesPerCall()
     {
         runtime.HostAddress = "127.0.0.1";

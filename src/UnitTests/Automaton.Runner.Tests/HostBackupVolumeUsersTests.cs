@@ -26,6 +26,7 @@ public sealed class HostBackupVolumeUsersTests
         Environment.SetEnvironmentVariable("AUTOMATON_WORKSPACE_ROOT", root);
         docker = new();
         (refusesStartOf, afterListing) = (null, null);
+        users.Clear();
         users["u1"] = (User, "running");
         users["u2"] = (Stopped, "exited");
     }
@@ -121,19 +122,21 @@ public sealed class HostBackupVolumeUsersTests
     public async Task OneThatCouldNotStartIsTriedAgainWithoutStartingTheRestoredAppAgain(int exit)
     {
         docker.RestoreExit = exit;
+        users["u3"] = (Guid.NewGuid(), "running");
         refusesStartOf = "u1";
         var service = Service();
         var error = Assert.ThrowsAsync<InvalidOperationException>(() => service.RestoreAsync(Restore, default))!.Message;
         Assert.That(error, Does.Contain(exit == 0 ? "uses this app's data" : "cut off"));
         if (exit != 0) service.AppServes(App);
         docker.App = "exited";
-
-        await service.RetryOpenAsync(default);
-        Assert.That(States, Is.EqualTo("exited exited"));
+        Assert.That(States, Is.EqualTo("exited exited running"));
+        users["u3"] = (users["u3"].App, "exited");
+        Assert.That(Assert.ThrowsAsync<InvalidOperationException>(() => service.RestoreAsync(Restore, default))!.Message, Does.Contain("Deploy or delete that app"));
+        Assert.That(States, Is.EqualTo("exited exited exited"));
         refusesStartOf = null;
         await service.RetryOpenAsync(default);
 
-        Assert.That(States, Is.EqualTo("running exited"));
+        Assert.That(States, Is.EqualTo("running exited exited"), "u3 did start, and its owner stopped it meanwhile.");
         Assert.That(docker.App, Is.EqualTo("exited"), "Its owner stopped it meanwhile.");
         Assert.That(Directory.GetFiles(Path.Combine(root, "backups", "open")), Is.Empty);
     }
@@ -142,11 +145,15 @@ public sealed class HostBackupVolumeUsersTests
     public async Task OneThatWasDeletedMeanwhileDoesNotFailTheRestore()
     {
         docker.HangAt = "restore";
-        var restore = Service().RestoreAsync(Restore, default);
+        var service = Service();
+        var heldAtTheEnd = new List<string?>();
+        service.HoldEnded += () => heldAtTheEnd.Add(service.StartHold(User));
+        var restore = service.RestoreAsync(Restore, default);
         users.Remove("u1");
         docker.Continue.SetResult();
         await restore;
         Assert.That(docker.App, Is.EqualTo("running"));
+        Assert.That(heldAtTheEnd[^1], Is.Null, "It is started again from its deployed files now.");
     }
 
     private string States => string.Join(' ', users.Values.Select(user => user.State));

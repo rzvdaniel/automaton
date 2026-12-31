@@ -253,7 +253,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         try
         {
             await ApplyAsync(appId, targetId, RunnerRuntimeMetadataPolicy.CreateApplicationContract(metadata), cancellationToken,
-                metadata.ArtifactRoot, metadata.CandidateId);
+                metadata.ArtifactRoot, metadata.ComposeCandidateId is null ? metadata.CandidateId : Guid.NewGuid());
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
@@ -544,13 +544,36 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
     public async Task<bool> RestartAsync(Guid appId, Guid deploymentTargetId, CancellationToken cancellationToken, bool replaceCompose = false)
     {
         // Outside the try: an app that waits for its restore has not failed.
-        using var start = DataGate.BeginStart(appId);
+        using var start = DataGate.TryBeginStart(appId, [], out var reason);
+        if (start is null)
+            return replaceCompose && await ReplaceAfterRestoreAsync(appId, deploymentTargetId, reason!, cancellationToken) ? true : throw new InvalidOperationException(reason);
         try { return await RestartCoreAsync(appId, deploymentTargetId, cancellationToken, replaceCompose); }
         catch (Exception error) when (error is not OperationCanceledException)
         {
             registry.MarkFailed(appId, deploymentTargetId, $"The restart failed: {error.Message}");
             throw;
         }
+    }
+
+    /// <summary>Removes the old containers now, so access to another app's data that was taken away cannot come back with them.</summary>
+    private async Task<bool> ReplaceAfterRestoreAsync(Guid appId, Guid targetId, string reason, CancellationToken cancellationToken)
+    {
+        var path = metadataStore.GetPath(appId, targetId);
+        var metadata = await ReadExistingMetadataAsync(path, cancellationToken);
+        if (metadata is not { State: RuntimeReadinessState.Ready, ComposeCandidateId: not null, Candidate: null or { State: RuntimeReadinessState.Failed } }
+            || string.IsNullOrWhiteSpace(metadata.ContainerId) || !workspace.RuntimeArtifactExists(metadata.ArtifactRoot)) return false;
+        var contract = await ContractWithRunningImagesAsync(appId, targetId, metadata, move: false, cancellationToken);
+        metadata.ComposeJson = RunnerRuntimeMetadataPolicy.SerializeCompose(contract.Compose);
+        await metadataStore.WriteAsync(metadata, cancellationToken);
+        await StopAsync(appId, targetId);
+        registry.MarkFailed(appId, targetId, reason);
+        lock (gate)
+        {
+            pendingReconciliation.Add(path);
+            reconciliationTask = Task.WhenAll(reconciliationTask ?? Task.CompletedTask,
+                Task.Run(() => RetryPendingReconciliationUntilCompleteAsync(reconciliationCts.Token), CancellationToken.None));
+        }
+        return true;
     }
 
     private async Task<bool> RestartCoreAsync(Guid appId, Guid deploymentTargetId, CancellationToken cancellationToken, bool replaceCompose, bool move = false)

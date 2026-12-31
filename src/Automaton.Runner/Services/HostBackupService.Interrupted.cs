@@ -144,7 +144,9 @@ internal sealed partial class HostBackupService
         else if (!work.CutOff) await ResumeAsync(work, token);
         else await ReleaseUsersAsync(work, token);
         if (Recall(appId) is { CutOff: false } or { Writer: not null })
-            throw new InvalidOperationException("An earlier backup or restore of this app was interrupted, and the app could not be resumed yet.");
+            throw new InvalidOperationException(Recall(appId) is { Containers.Count: 0, Writer: null } left && HasUsers(left)
+                ? "An app that uses this app's data could not be started again after an earlier restore. Deploy or delete that app, then try again."
+                : "An earlier backup or restore of this app was interrupted, and the app could not be resumed yet.");
     }
 
     private async Task ResumeAsync(OpenWork work, CancellationToken token)
@@ -187,7 +189,7 @@ internal sealed partial class HostBackupService
     /// <summary>After a restart of the machine Docker has already started some of them, or a deploy replaced them: those need nothing.</summary>
     private async Task StartAgainAsync(OpenWork work, CancellationToken token)
     {
-        var users = await StartUsersAsync(work, token);
+        var (failed, _) = await StartUsersAsync(work, token);
         foreach (var id in work.Containers)
         {
             var started = await run([work.Stopped ? "start" : "unpause", id], new Dictionary<string, string>(), token);
@@ -195,9 +197,9 @@ internal sealed partial class HostBackupService
             logger?.LogWarning("Container {Container} of app {AppId} was not resumed: {Reason}", id, work.AppId, Tail(started.Error));
             return;
         }
-        if (users is not null)
+        if (failed.Count > 0)
         {
-            Remember(work with { Containers = [] });
+            Remember(work with { Containers = [], UserContainers = failed });
             return;
         }
         Forget(work.AppId);
