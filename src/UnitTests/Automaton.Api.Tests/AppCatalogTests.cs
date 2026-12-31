@@ -68,6 +68,20 @@ public sealed class AppCatalogTests
     }
 
     [Test]
+    public async Task Pinned_SaysWhenItComesFromAnOldCopyBecauseTheSourceIsDown()
+    {
+        await using var db = CreateDb();
+        var handler = new FakeHandler(_ => Respond(CatalogJson, null));
+        var service = CreateService(db, handler, version: "0.2.31");
+        Assert.That((await service.FindPinnedAsync("owner/apps", "maintenance/backup", default, refresh: false)).Unread, Is.False);
+
+        handler.Respond = _ => throw new HttpRequestException("blocked");
+        var (app, unread) = await service.FindPinnedAsync("owner/apps", "maintenance/backup", default, refresh: true);
+        Assert.That((app?.Commit, unread), Is.EqualTo((Commit, true)));
+        Assert.That((await service.FindPinnedAsync("owner/apps", "other", default, refresh: true)).Unread, Is.True);
+    }
+
+    [Test]
     public async Task PinnedCommit_ReadsTheCachedPin_UnlessAFreshReadIsAsked()
     {
         await using var db = CreateDb();

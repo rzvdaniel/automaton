@@ -123,7 +123,7 @@ describe('AppOverview catalog update', () => {
     getUpdate.mockResolvedValue({ available: false } as never)
     mountOverview({ installedFromRepo: null } as Partial<App>)
     await flushPromises()
-    expect(getUpdate).toHaveBeenCalledWith('app-1')
+    expect(getUpdate).toHaveBeenCalledWith('app-1', false)
   })
 
   it('does not ask when the viewer cannot update the app', async () => {
@@ -279,5 +279,108 @@ describe('AppOverview announces update work (#1929)', () => {
   it('emits ended(false) when the update fails', async () => {
     const wrapper = await run(async () => { throw new Error('boom') })
     expect(wrapper.emitted('work-ended')?.[0]).toEqual([false])
+  })
+})
+
+describe('AppOverview shows the check for updates (#2856)', () => {
+  const answer = (patch: object) => ({ available: false, installedCommit: 'aaaaaaa1', latestCommit: null, edited: false, editedFiles: [], newSecrets: [], newSettings: [], newPermissions: [], ...patch }) as never
+  const note = (wrapper: ReturnType<typeof mountOverview>) => wrapper.find('[data-testid="update-check"]')
+
+  it('announces only a check that takes longer than half a second, and its end', async () => {
+    vi.useFakeTimers()
+    try {
+      let finish = (_: never) => {}
+      vi.mocked(appsService.getCatalogUpdate).mockReturnValue(new Promise((resolve) => { finish = resolve as never }))
+      const wrapper = mountOverview({})
+      await vi.advanceTimersByTimeAsync(400)
+      expect(wrapper.emitted('checking-updates')?.flat()).not.toContain(true)
+      await vi.advanceTimersByTimeAsync(200)
+      expect(wrapper.emitted('checking-updates')?.slice(-1)[0]).toEqual([true])
+      expect(note(wrapper).exists()).toBe(false)
+      finish(answer({ available: true, latestCommit: 'bbbbbbb2', checked: true }))
+      await flushPromises()
+      expect(wrapper.emitted('checking-updates')?.slice(-1)[0]).toEqual([false])
+      expect(wrapper.find('[data-testid="update-card"]').exists()).toBe(true)
+      expect(note(wrapper).exists()).toBe(false)
+
+      vi.mocked(appsService.getCatalogUpdate).mockResolvedValue(answer({ checked: true }))
+      const quick = mountOverview({})
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(quick.emitted('checking-updates')?.flat()).not.toContain(true)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('ends the check when the tab closes', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.mocked(appsService.getCatalogUpdate).mockReturnValue(new Promise(() => {}))
+      const wrapper = mountOverview({})
+      await vi.advanceTimersByTimeAsync(600)
+      wrapper.unmount()
+      expect(wrapper.emitted('checking-updates')?.slice(-1)[0]).toEqual([false])
+    } finally { vi.useRealTimers() }
+  })
+
+  it.each([[true, 'Up to date'], [false, 'Could not check for updates']])('after a retried deploy with checked=%s says %s', async (checked, text) => {
+    vi.mocked(appsService.getCatalogUpdate).mockResolvedValue(answer({ available: true, deployFailed: true, latestCommit: 'aaaaaaa1', checked }))
+    vi.mocked(appsService.applyCatalogUpdate).mockResolvedValue({ operationId: 'op', status: 'Pending' } as never)
+    const wrapper = mountOverview({})
+    await flushPromises()
+    await wrapper.get('[data-testid="update-apply"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="update-card"]').exists()).toBe(false)
+    expect(note(wrapper).text()).toContain(text)
+  })
+
+  it('a check that finds nothing removes the old card, and an answer after Retry deploy does not bring it back', async () => {
+    const failed = answer({ available: true, deployFailed: true, latestCommit: 'aaaaaaa1', checked: false })
+    vi.mocked(appsService.getCatalogUpdate).mockResolvedValue(failed)
+    vi.mocked(appsService.applyCatalogUpdate).mockResolvedValue({ operationId: 'op', status: 'Pending' } as never)
+    const card = (wrapper: ReturnType<typeof mountOverview>) => wrapper.find('[data-testid="update-card"]')
+    const cleared = mountOverview({})
+    const retried = mountOverview({})
+    await flushPromises()
+
+    let late = (_: never) => {}
+    vi.mocked(appsService.getCatalogUpdate).mockReturnValue(new Promise((resolve) => { late = resolve as never }))
+    await retried.get('[data-testid="update-check-retry"]').trigger('click')
+    await retried.get('[data-testid="update-apply"]').trigger('click')
+    await flushPromises()
+    late(failed)
+    await flushPromises()
+    expect(card(retried).exists()).toBe(false)
+
+    vi.mocked(appsService.getCatalogUpdate).mockResolvedValue(answer({ checked: true }))
+    await cleared.get('[data-testid="update-check-retry"]').trigger('click')
+    await flushPromises()
+    expect(card(cleared).exists()).toBe(false)
+    expect(note(cleared).text()).toBe('Up to date')
+  })
+
+  it('says Up to date, and nothing for an app without a source', async () => {
+    vi.mocked(appsService.getCatalogUpdate).mockResolvedValue(answer({ checked: true }))
+    const wrapper = mountOverview({})
+    await flushPromises()
+    expect(note(wrapper).text()).toBe('Up to date')
+
+    vi.mocked(appsService.getCatalogUpdate).mockResolvedValue(answer({ checked: null }))
+    const uploaded = mountOverview({})
+    await flushPromises()
+    expect(note(uploaded).exists()).toBe(false)
+  })
+
+  it.each([
+    ['the server could not reach the source', () => Promise.resolve(answer({ checked: false }))],
+    ['the request failed', () => Promise.reject(new Error('502'))],
+  ])('offers Try again when %s, and asks the source again', async (_, reply) => {
+    vi.mocked(appsService.getCatalogUpdate).mockImplementation(reply as never)
+    const wrapper = mountOverview({})
+    await flushPromises()
+    expect(note(wrapper).text()).toContain('Could not check for updates')
+    vi.mocked(appsService.getCatalogUpdate).mockResolvedValue(answer({ checked: true }))
+    await wrapper.get('[data-testid="update-check-retry"]').trigger('click')
+    await flushPromises()
+    expect(appsService.getCatalogUpdate).toHaveBeenLastCalledWith('app-1', true)
+    expect(note(wrapper).text()).toBe('Up to date')
   })
 })

@@ -57,6 +57,8 @@ export type CatalogUpdate = {
   editsMatchLatest?: boolean
   /** The owner chose Keep my version: no update is offered until they resume. */
   paused?: boolean
+  /** Whether the newest version could be read; null when the app has no source to check. */
+  checked?: boolean | null
 }
 
 export type DeployAppResult = {
@@ -481,8 +483,8 @@ class AppsService {
   }
 
   /** Whether the catalog pins a newer commit than the one this app was installed from, and what would change. */
-  async getCatalogUpdate(id: string): Promise<CatalogUpdate> {
-    const { data } = await apiClient.get<CatalogUpdate>(`/api/catalog/apps/${id}/update`)
+  async getCatalogUpdate(id: string, refresh = false): Promise<CatalogUpdate> {
+    const { data } = await apiClient.get<CatalogUpdate>(`/api/catalog/apps/${id}/update`, { params: refresh ? { refresh } : undefined })
     return data
   }
 

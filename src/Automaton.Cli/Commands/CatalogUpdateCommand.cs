@@ -10,6 +10,12 @@ public static class CatalogUpdateCommand
     /// <summary>Exit code of --check when an update exists (0: up to date, 1: error).</summary>
     public const int UpdateAvailableExitCode = 2;
 
+    internal const string NotCheckedText = "Could not check for updates: the app's source could not be reached. Try again later.";
+
+    /// <summary>The server says that it could not read the newest version. Older servers say nothing.</summary>
+    internal static bool WasNotChecked(JsonElement update) =>
+        update.TryGetProperty("checked", out var value) && value.ValueKind == JsonValueKind.False;
+
     public static Command Build(ConfigService config)
     {
         var app = new Argument<string>("app", "App id or slug of an app installed from the catalog");
@@ -60,8 +66,7 @@ public static class CatalogUpdateCommand
 
         if (!available)
         {
-            if (asJson) CliJson.Write(new { success = true, appId, updateAvailable = false, installedCommit = installed.Length > 0 ? installed : null });
-            else Console.WriteLine($"Up to date: {name} is at {Short(installed)}.");
+            ReportNothingNewer(update, appId, name, installed, asJson);
             return;
         }
 
@@ -189,6 +194,18 @@ public static class CatalogUpdateCommand
             runningCommit = running.Length > 0 ? running : null, retry,
             schedules = plan.Select(change => new { change = change.Kind, name = change.Name, detail = change.Detail })
         });
+    }
+
+    private static void ReportNothingNewer(JsonElement update, string appId, string name, string installed, bool asJson)
+    {
+        if (WasNotChecked(update))
+        {
+            Environment.ExitCode = 1;
+            if (asJson) CliJson.Write(new { success = false, appId, error = NotCheckedText });
+            else Console.Error.WriteLine($"{name}: {NotCheckedText}");
+        }
+        else if (asJson) CliJson.Write(new { success = true, appId, updateAvailable = false, installedCommit = installed.Length > 0 ? installed : null });
+        else Console.WriteLine($"Up to date: {name} is at {Short(installed)}.");
     }
 
     private static bool Flag(JsonElement item, string property) => item.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.True;
