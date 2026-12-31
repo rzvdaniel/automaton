@@ -177,6 +177,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7
+      - run: python3 scripts/tests/license-check-test.py
       - run: python3 .agents/tools/test_check_action_pins.py
       - run: python3 .agents/tools/test_merge_gate.py
       - run: python3 .agents/tools/test_deploy_notice.py
@@ -230,6 +231,8 @@ jobs:
       - name: Lint (ESLint, errors fail the build)
         run: npm run lint:check -- --quiet
       - run: npm test
+      - name: Check package licenses (#2930)
+        run: python3 ../../scripts/ci/license-check.py npm . ../automaton-vue
       # Shipped packages only; dev tools are covered by the nightly audit (docs/maintainers/dependency-audit.md).
       # Pull requests fail only on advisories they add versus the base branch (#2070);
       # pushes to main keep the full audit, so a merged advisory still breaks the build.
@@ -295,6 +298,8 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - run: dotnet restore Automaton.All.sln
+      - name: Check package licenses (#2930)
+        run: python3 scripts/ci/license-check.py nuget src
       - name: List vulnerable packages
         run: |
           dotnet list Automaton.All.sln package --vulnerable --include-transitive 2>&1 | tee vulnerable.txt
