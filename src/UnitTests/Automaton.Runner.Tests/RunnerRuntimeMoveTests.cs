@@ -49,6 +49,26 @@ public sealed class RunnerRuntimeMoveTests
     private RunnerRuntimeStateReport Report() => registry.StateReports().Single(report => report.AppId == appId);
 
     [Test]
+    public async Task DuringARestoreNothingReplacesTheAppAndNothingIsMarkedFailed()
+    {
+        var contract = RunnerRuntimeStopFirstUpdateTests.Contract(null);
+        using (manager.DataGate.BeginRestore(appId))
+        {
+            Assert.ThrowsAsync<InvalidOperationException>(() => manager.ApplyAsync(appId, targetId, contract));
+            Assert.ThrowsAsync<InvalidOperationException>(() => manager.RestartAsync(appId, targetId, CancellationToken.None));
+            Assert.That(await MoveAsync(), Is.False);
+        }
+        Assert.That(runtime.Events, Is.EqualTo(new[] { "create c1", "start c1" }));
+        Assert.That((Report().Failed, Report().Notice), Is.EqualTo((false, (string?)null)));
+
+        Assert.That(await MoveAsync(), Is.True, "the move is tried again after the restore");
+        Assert.That(await manager.PauseAsync(appId, targetId, CancellationToken.None), Is.True);
+        using (manager.DataGate.BeginRestore(appId))
+            Assert.ThrowsAsync<InvalidOperationException>(() => manager.ResumeAsync(appId, targetId, CancellationToken.None));
+        Assert.That(await manager.ResumeAsync(appId, targetId, CancellationToken.None), Is.True);
+    }
+
+    [Test]
     public async Task AnAppIsReplacedOnceAndTheOldContainerGoesAfterTheNewOneIsReady()
     {
         Assert.That(await MoveAsync(active: false), Is.False);

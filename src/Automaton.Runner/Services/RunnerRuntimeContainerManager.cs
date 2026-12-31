@@ -239,6 +239,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
                 return;
             }
             ThrowWhenHeld(appId, targetId);
+            using var start = DataGate.BeginStart(appId);
             await StartStoppedContainerAsync(metadata, identity, appId, targetId, cancellationToken);
             return;
         }
@@ -263,6 +264,8 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
 
     /// <summary>Why an app must stay stopped for now (its data is being restored, or is incomplete), or null.</summary>
     internal Func<Guid, string?> StartHold { get; set; } = _ => null;
+
+    internal AppDataGate DataGate { get; set; } = new();
 
     /// <summary>Called when an app runs, whoever started it.</summary>
     internal Action<Guid> AppServes { get; set; } = _ => { };
@@ -441,6 +444,9 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
 
     private async Task<bool> MoveAsync(DeploymentRuntimeKey app, CancellationToken cancellationToken)
     {
+        // Not a failed move: it is tried again after the restore.
+        using var start = DataGate.TryBeginStart(app.AppId);
+        if (start is null) return false;
         string reason;
         try
         {
@@ -521,6 +527,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
             if (RunnerRuntimeMetadataPolicy.IsStoppedContract(contract))
                 return await StopConfiguredRuntimeAsync(appId, deploymentTargetId, contract, cancellationToken);
 
+            using var start = DataGate.BeginStart(appId);
             var attempt = await PrepareRuntimeCandidateAsync(
                 appId, deploymentTargetId, contract, previous, metadataPath, artifactRoot, candidateId, deploymentAttemptId, cancellationToken);
             return await StartAndPromoteCandidateAsync(attempt, previous, cancellationToken);
@@ -536,6 +543,8 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
     /// </summary>
     public async Task<bool> RestartAsync(Guid appId, Guid deploymentTargetId, CancellationToken cancellationToken, bool replaceCompose = false)
     {
+        // Outside the try: an app that waits for its restore has not failed.
+        using var start = DataGate.BeginStart(appId);
         try { return await RestartCoreAsync(appId, deploymentTargetId, cancellationToken, replaceCompose); }
         catch (Exception error) when (error is not OperationCanceledException)
         {
@@ -1294,15 +1303,16 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         finally { retrying.Release(); }
     }
 
+    /// <summary>Leaves out an app that is deployed right now: its candidate is not ready yet, and a retry would discard it.</summary>
     private async Task RetryPendingAsync(CancellationToken cancellationToken)
     {
         string[] paths;
-        // A deploy that runs now has a candidate that is not ready yet: a retry would discard it.
-        lock (gate) paths = pendingReconciliation.Except(applying, StringComparer.OrdinalIgnoreCase).ToArray();
+        lock (gate) paths = pendingReconciliation.ToArray();
         foreach (var path in paths)
         {
             try
             {
+                lock (gate) if (applying.Contains(path, StringComparer.OrdinalIgnoreCase)) continue;
                 await ReconcileMetadataAsync(path, cancellationToken);
                 lock (gate) pendingReconciliation.Remove(path);
             }

@@ -4,7 +4,7 @@ using Microsoft.Extensions.Logging;
 namespace Automaton.Runner.Console.Services;
 
 /// <summary>Resumes the apps that a backup or restore left paused or stopped when the last Runner ended. Starts before the apps do.</summary>
-internal sealed class InterruptedBackupHostedService(HostBackupService backups, RunnerRuntimeContainerManager runtime,
+internal sealed class InterruptedBackupHostedService(HostBackupService backups, RunnerRuntimeContainerManager runtime, HostContainerExecutionService host,
     ILogger<InterruptedBackupHostedService> logger) : IHostedService, IDisposable
 {
     private readonly CancellationTokenSource stopping = new();
@@ -15,6 +15,7 @@ internal sealed class InterruptedBackupHostedService(HostBackupService backups, 
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
+        runtime.DataGate = host.DataGate = backups.DataGate;
         runtime.StartHold = backups.StartHold;
         runtime.AppServes = backups.AppServes;
         try { restores = await backups.RecoverAsync(cancellationToken, stopping.Token); }
