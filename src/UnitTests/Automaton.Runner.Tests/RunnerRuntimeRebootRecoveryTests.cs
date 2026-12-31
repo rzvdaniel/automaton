@@ -113,9 +113,11 @@ public sealed class RunnerRuntimeRebootRecoveryTests
 
         var (deployed, retryGoesOn) = (new TaskCompletionSource(), new TaskCompletionSource());
         Task? deploy = null;
+        var starts = 0;
         fake.WhileStarting = async () =>
         {
-            if (deploy is not null)
+            if (++starts > 2) return;
+            if (starts == 2)
             {
                 // The new container of the deploy starts: let the retry reach that app now.
                 retryGoesOn.TrySetResult();
@@ -123,7 +125,6 @@ public sealed class RunnerRuntimeRebootRecoveryTests
                 return;
             }
             var other = apps.Single(item => fake.OwnerOf(fake.StartedExisting[^1]) != item.App);
-            deploy = Task.CompletedTask;
             deploy = restarted.ApplyAsync(other.App, other.Target, RunnerRuntimeContainerManagerTests.Contract(fake.NextPort));
             await retryGoesOn.Task;
         };
