@@ -489,8 +489,8 @@ class AppsService {
   }
 
   /** Replaces the app's files with the catalog's newer commit and redeploys it (data, settings, secrets and schedules stay). */
-  async applyCatalogUpdate(id: string, confirmEdited: boolean): Promise<DeploymentOperation> {
-    const { data } = await apiClient.post<DeploymentOperation>(`/api/catalog/apps/${id}/update`, { confirmEdited })
+  async applyCatalogUpdate(id: string, confirmEdited: boolean, commit: string | null): Promise<DeploymentOperation> {
+    const { data } = await apiClient.post<DeploymentOperation>(`/api/catalog/apps/${id}/update`, { confirmEdited, commit })
     return data
   }
 

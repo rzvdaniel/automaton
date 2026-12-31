@@ -256,7 +256,7 @@ describe('AppOverview never-deployed app (#1844)', () => {
     await wrapper.findAll('button').find((b) => b.text() === 'Update')!.trigger('click')
     await flushPromises()
     expect(appsService.setSecret).toHaveBeenCalledWith('app-1', 'AGENT_GH_TOKEN', 'v')
-    expect(appsService.applyCatalogUpdate).toHaveBeenCalled()
+    expect(appsService.applyCatalogUpdate).toHaveBeenCalledWith('app-1', false, 'b')
   })
 })
 
@@ -329,6 +329,7 @@ describe('AppOverview shows the check for updates (#2856)', () => {
     await flushPromises()
     await wrapper.get('[data-testid="update-apply"]').trigger('click')
     await flushPromises()
+    expect(appsService.applyCatalogUpdate).toHaveBeenLastCalledWith('app-1', false, 'aaaaaaa1')
     expect(wrapper.find('[data-testid="update-card"]').exists()).toBe(false)
     expect(note(wrapper).text()).toContain(text)
   })

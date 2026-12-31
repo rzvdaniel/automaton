@@ -28,7 +28,7 @@ public sealed record AppCatalogUpdateModel(
     bool EditsMatchLatest = false,
     bool Paused = false,
     // Whether the newest version could be read; null when there is nothing to check.
-    bool? Checked = null);
+    bool? Checked = null, string? CheckError = null);
 
 /// <summary>One file the owner changed against the installed catalog version. Diff is null for binary or very large files.</summary>
 public sealed record CatalogEditedFile(string Path, string Status, bool Binary, string? Diff);
@@ -37,6 +37,9 @@ public sealed class AppCatalogUpdateRequest
 {
     /// <summary>Required when the app's files were edited after the install: the update replaces those changes.</summary>
     public bool ConfirmEdited { get; set; }
+
+    /// <summary>The commit the person was shown. The installed one retries its failed deploy, without asking GitHub.</summary>
+    public string? Commit { get; set; }
 
     /// <summary>Create the default schedules the new version declares and the app lacks. Clients that plan schedules themselves (the CLI) send false.</summary>
     public bool CreateSchedules { get; set; } = true;
@@ -96,16 +99,28 @@ public sealed partial class AppCatalogUpdateService(
         var running = app.DeployedFromCommit;
         var (pinned, unread) = await catalog.FindPinnedAsync(source.Repo, source.Folder, cancellationToken, refresh);
         var token = pinned is null ? await StoredTokenAsync(appId, cancellationToken) : null;
-        var latest = pinned?.Commit ?? await NewestAsync(source, token, cancellationToken, fresh || refresh);
+        var (latest, unreachable) = pinned is not null ? (pinned.Commit, null)
+            : await NewestOrRetryAsync(source, token, fresh || refresh, retryable: !fresh && failure is not null, cancellationToken);
         // The last deploy failed: the app still runs the previous version, so it is not up to date, and an update retries the deploy.
         if (latest is null || latest == source.Commit)
-            return NothingNewer(source.Commit, failure) with { RunningCommit = running, HasPreviousVersion = hasDeployed, Checked = WasChecked(pinned is not null, latest, source, unread) };
+            return NothingNewer(source.Commit, failure) with { RunningCommit = running, HasPreviousVersion = hasDeployed, Checked = WasChecked(pinned is not null, latest, source, unread || unreachable is not null), CheckError = unreachable };
         // The edited flag changes when the app's files do, so the key includes their fingerprint (#1149).
         var key = $"catalog-update:{appId}:{source.Commit}:{latest}:{SourceFingerprint(fileStorageService.GetAppSourceDirectoryPath(ownerId, appId))}";
         if (!fresh && cache.TryGetValue(key, out AppCatalogUpdateModel? cached) && cached is not null) return WithDeploy(cached, failure, running, hasDeployed);
         var model = await CompareAsync(app, ownerId, source, pinned is null ? new GitAppSource(source.Repo, source.Folder, latest!) : Target(pinned), token, cancellationToken);
         cache.Set(key, model, CacheFor);
         return WithDeploy(model, failure, running, hasDeployed);
+    }
+
+    /// <summary>A failed deploy can be retried without GitHub, so then an outage does not hide it.</summary>
+    private async Task<(string? Commit, string? Unreachable)> NewestOrRetryAsync(GitAppSource source, string? token, bool refresh, bool retryable, CancellationToken cancellationToken)
+    {
+        try { return (await NewestAsync(source, token, cancellationToken, refresh), null); }
+        catch (Exception exception) when (retryable && !cancellationToken.IsCancellationRequested
+            && exception is ArgumentException or HttpRequestException or OperationCanceledException)
+        {
+            return (null, exception is ArgumentException ? exception.Message : "GitHub could not be reached.");
+        }
     }
 
     internal static AppCatalogUpdateModel WithDeploy(AppCatalogUpdateModel model, string? failure, string? running, bool hasDeployed) =>
@@ -233,12 +248,17 @@ public sealed partial class AppCatalogUpdateService(
         var (app, ownerId, source) = await FindAsync(appId, cancellationToken);
         if (!await authorizationService.CanUpdateAppAsync(appId, userId, cancellationToken))
             throw new UnauthorizedAccessException("You do not have permission to update this app.");
+        if (source is not null && request.Commit == source.Commit)
+        {
+            await RequireRetryAsync(app, cancellationToken);
+            return await deployment.AcceptAsync(appId, userId, ownerId, null, false, cancellationToken);
+        }
         var update = await GetAsync(appId, fresh: true, cancellationToken);
         RequireUpdate(update, source, request);
 
         // Same commit as installed: the files are in place and only the deploy failed, so retry it.
         if (update.LatestCommit == source!.Commit)
-            return await deployment.AcceptAsync(appId, userId, ownerId, null, false, cancellationToken);
+            return request.Commit is not null ? throw new InvalidOperationException("The newest version changed since you looked. Nothing was changed. Check for updates again.") : await deployment.AcceptAsync(appId, userId, ownerId, null, false, cancellationToken);
 
         var token = await StoredTokenAsync(appId, cancellationToken);
         var target = await CurrentTargetAsync(source, update.LatestCommit!, token, cancellationToken);
@@ -298,9 +318,18 @@ public sealed partial class AppCatalogUpdateService(
         if (Directory.Exists(previous)) Directory.Delete(previous, true);
     }
 
+    private async Task RequireRetryAsync(WebApp app, CancellationToken cancellationToken)
+    {
+        if (app.CatalogUpdatesPaused) throw new InvalidOperationException(PausedText);
+        if ((await DeployStateAsync(dbContext, app.Id, cancellationToken)).Error is null)
+            throw new InvalidOperationException("The last deploy of this version did not fail, so there is nothing to retry.");
+    }
+
+    private const string PausedText = "Updates are stopped for this app because you kept your version. Resume catalog updates first.";
+
     private static void RequireUpdate(AppCatalogUpdateModel update, GitAppSource? source, AppCatalogUpdateRequest request)
     {
-        if (update.Paused) throw new InvalidOperationException("Updates are stopped for this app because you kept your version. Resume catalog updates first.");
+        if (update.Paused) throw new InvalidOperationException(PausedText);
         if (!update.Available || source is null) throw new InvalidOperationException("This app has no update.");
         if (update.Edited && !request.ConfirmEdited)
             throw new InvalidOperationException("This app was edited after it was installed. Confirm that the update replaces your changes.");

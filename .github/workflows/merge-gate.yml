@@ -24,7 +24,7 @@ jobs:
     timeout-minutes: 5
     steps:
       # The gate comes from the base branch, so a pull request cannot loosen its own gate.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.base.sha }}
       # Check only: never --merge. The other checks are required by branch protection, so --skip-ci.
