@@ -37,4 +37,12 @@ test('the check for updates of an installed app', async ({ browser }) => {
   await page.getByTestId('update-check-retry').click()
   await expect(page.getByTestId('update-check')).toHaveText('Up to date')
   await page.screenshot({ path: join(dir, 'update-none.png') })
+
+  await page.unroute('**/api/catalog/apps/*/update*')
+  await page.route('**/api/catalog/apps/*/update*', (route) =>
+    route.fulfill({ json: { available: false, installedCommit: 'a', latestCommit: null, newSecrets: [], newSettings: [], newPermissions: [], checked: null } }))
+  await goTo(page, '/apps')
+  await goTo(page, `/apps/${id}`)
+  await expect(page.getByTestId('update-check')).toHaveText('Follows no branch, so there are no updates to check')
+  await page.screenshot({ path: join(dir, 'update-no-branch.png') })
 })

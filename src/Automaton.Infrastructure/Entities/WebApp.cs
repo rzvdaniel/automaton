@@ -136,7 +136,7 @@ public class WebApp
     /// <summary>The pinned commit the app's files were fetched at.</summary>
     public string? InstalledFromCommit { get; set; }
 
-    /// <summary>The branch updates follow; null for the default branch.</summary>
+    /// <summary>The branch updates follow ("HEAD": the default branch), or the commit itself for an app installed at an exact commit. Null: not recorded.</summary>
     public string? InstalledFromBranch { get; set; }
 
     /// <summary>The commit of <see cref="InstalledFromCommit"/> at the last successful deploy: what the app runs now. Null until a deploy succeeds after the install.</summary>

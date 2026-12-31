@@ -73,7 +73,7 @@ public class PrivateRepoInstallTests
         var missing = (await controller.Resolve("https://github.com/acme/priv", "NOT_SAVED", default)).Result;
 
         Assert.That(((Microsoft.AspNetCore.Mvc.ObjectResult)anonymous!).StatusCode, Is.EqualTo(expected));
-        Assert.That(((Microsoft.AspNetCore.Mvc.ObjectResult)named!).Value, Is.EqualTo(new GitAppSource("acme/priv", "", Commit)));
+        Assert.That(((Microsoft.AspNetCore.Mvc.ObjectResult)named!).Value, Is.EqualTo(new GitAppSource("acme/priv", "", Commit, "HEAD")));
         Assert.That(((Microsoft.AspNetCore.Mvc.ObjectResult)missing!).StatusCode, Is.EqualTo(400));
     }
 
@@ -159,7 +159,7 @@ public class PrivateRepoInstallTests
     }
 
     [TestCase("dev", "dev", "/commits/dev")]
-    [TestCase("HEAD", null, "/commits/HEAD")]
+    [TestCase("HEAD", "HEAD", "/commits/HEAD")]
     public async Task AnInstallKeepsItsBranch_AndTheUpdateCheckAsksForIt(string branch, string? stored, string expected)
     {
         var root = Directory.CreateTempSubdirectory("automaton-branch-").FullName;
@@ -183,6 +183,40 @@ public class PrivateRepoInstallTests
             Assert.That((await db.WebApps.SingleAsync(x => x.InstalledFromRepo == "acme/priv")).InstalledFromBranch, Is.EqualTo(stored));
             Assert.That(update.Available, Is.False);
             Assert.That(asked, Has.Count.EqualTo(2).And.All.EndsWith(expected));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [TestCase("https://github.com/acme/pub", true)]
+    [TestCase("https://github.com/acme/priv", true)]
+    [TestCase("https://github.com/acme/pub/tree/" + Commit, false)]
+    [TestCase("https://github.com/acme/priv/tree/" + Commit, false)]
+    [TestCase("https://github.com/acme/pub/tree/0123456", false)]
+    public async Task ADefaultBranchInstallIsOfferedANewerCommit_AndAnExactCommitInstallStaysOnIts(string url, bool offered)
+    {
+        var root = Directory.CreateTempSubdirectory("automaton-follow-").FullName;
+        try
+        {
+            var (db, secrets, user, _) = Seeded();
+            var newest = Commit;
+            var newer = new string('b', 40);
+            var factory = new Factory(new Stub(request =>
+            {
+                var path = request.RequestUri!.AbsolutePath;
+                if (path.Contains("/priv/") && request.Headers.Authorization is null) return new HttpResponseMessage(HttpStatusCode.NotFound);
+                return path.Contains("/commits/") ? Text(path.EndsWith("/HEAD") ? newest : Commit)
+                    : new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Zip()) };
+            }));
+            var (installer, updater) = InstallAndUpdate(db, secrets, user, root, factory, """{"schemaVersion":1,"repo":"owner/apps","apps":[]}""");
+            var token = url.Contains("/priv") ? Token : null;
+            var source = await installer.ResolveUrlAsync(url, default, token);
+            var app = await installer.InstallAsync(new CatalogInstallRequest { Repo = source.Repo, Commit = source.Commit, Branch = source.Branch, Token = token }, default);
+
+            newest = newer;
+            var update = await updater.GetAsync(app.Id, default, refresh: true);
+
+            Assert.That((update.Available, update.LatestCommit), Is.EqualTo((offered, offered ? newer : null)));
+            Assert.That(update.Checked, Is.EqualTo(offered ? true : (bool?)null));
         }
         finally { Directory.Delete(root, true); }
     }
@@ -228,7 +262,7 @@ public class PrivateRepoInstallTests
             var factory = new Factory(new Stub(request => request.RequestUri!.AbsolutePath.Contains("/commits/") ? Text(Commit)
                 : new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Zip()) }));
             var (installer, updater) = InstallAndUpdate(db, secrets, user, root, factory, catalogJson);
-            var app = await installer.InstallAsync(new CatalogInstallRequest { Repo = "acme/pub", Branch = "HEAD" }, default);
+            var app = await installer.InstallAsync(new CatalogInstallRequest { Repo = "acme/pub", Commit = Commit }, default);
 
             Assert.That((await updater.GetAsync(app.Id, default, refresh: true)).Checked, Is.EqualTo(expected));
         }
@@ -315,9 +349,9 @@ public class PrivateRepoInstallTests
     }
 
     [TestCase("https://github.com/acme/pub/tree/dev", "dev")]
-    [TestCase("https://github.com/acme/pub/tree/0123456", null)]
-    [TestCase("https://github.com/acme/pub", null)]
-    [TestCase("https://github.com/acme/pub/tree/" + Commit, null)]
+    [TestCase("https://github.com/acme/pub/tree/0123456", Commit)]
+    [TestCase("https://github.com/acme/pub", "HEAD")]
+    [TestCase("https://github.com/acme/pub/tree/" + Commit, Commit)]
     public async Task APastedAddress_KeepsItsBranch(string url, string? branch)
     {
         var source = await Installer(new Stub(_ => Text(Commit))).ResolveUrlAsync(url, default);

@@ -2,6 +2,8 @@ import type { ToastServiceMethods } from 'primevue/toastservice'
 import { appsService, type CatalogUpdate } from '../services/apps.service'
 import { appActionErrorMessage } from './app-action-error'
 
+export type UpdateCheck = 'upToDate' | 'failed' | 'nothing'
+
 /** One short line of a deploy error: its first line and, when it has more, the last (a traceback ends with the cause). Same rule as Home. */
 export function shortReason(error: string | null | undefined): string {
   const lines = (error ?? '').split('\n').map((line) => line.trim()).filter(Boolean)

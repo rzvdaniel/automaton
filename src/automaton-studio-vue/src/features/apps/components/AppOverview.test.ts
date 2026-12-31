@@ -346,6 +346,7 @@ describe('AppOverview shows the check for updates (#2856)', () => {
     await retried.get('[data-testid="update-check-retry"]').trigger('click')
     await retried.get('[data-testid="update-apply"]').trigger('click')
     await flushPromises()
+    expect(note(retried).text()).toContain('Could not check for updates')
     late(failed)
     await flushPromises()
     expect(card(retried).exists()).toBe(false)
@@ -357,13 +358,38 @@ describe('AppOverview shows the check for updates (#2856)', () => {
     expect(note(cleared).text()).toBe('Up to date')
   })
 
+  it.each([[true, 'Up to date'], [false, 'Could not check for updates'], [null, 'Follows no branch']])('Try again and then Retry deploy keep the text for checked=%s', async (checked, text) => {
+    vi.mocked(appsService.getCatalogUpdate).mockResolvedValue(answer({ available: true, deployFailed: true, latestCommit: 'aaaaaaa1', checked: false }))
+    vi.mocked(appsService.applyCatalogUpdate).mockResolvedValue({ operationId: 'op', status: 'Pending' } as never)
+    const wrapper = mountOverview({})
+    await flushPromises()
+    vi.mocked(appsService.getCatalogUpdate).mockResolvedValue(answer({ available: true, deployFailed: true, latestCommit: 'aaaaaaa1', checked }))
+    await wrapper.get('[data-testid="update-check-retry"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="update-apply"]').trigger('click')
+    await flushPromises()
+    expect(note(wrapper).text()).toContain(text)
+  })
+
+  it('says that there is nothing to check for an installed app that follows no branch, but not when its updates are stopped', async () => {
+    vi.mocked(appsService.getCatalogUpdate).mockResolvedValue(answer({ checked: null }))
+    const wrapper = mountOverview({})
+    await flushPromises()
+    expect(note(wrapper).text()).toBe('Follows no branch, so there are no updates to check')
+
+    vi.mocked(appsService.getCatalogUpdate).mockResolvedValue(answer({ checked: null, paused: true }))
+    const paused = mountOverview({})
+    await flushPromises()
+    expect(note(paused).exists()).toBe(false)
+  })
+
   it('says Up to date, and nothing for an app without a source', async () => {
     vi.mocked(appsService.getCatalogUpdate).mockResolvedValue(answer({ checked: true }))
     const wrapper = mountOverview({})
     await flushPromises()
     expect(note(wrapper).text()).toBe('Up to date')
 
-    vi.mocked(appsService.getCatalogUpdate).mockResolvedValue(answer({ checked: null }))
+    vi.mocked(appsService.getCatalogUpdate).mockResolvedValue(answer({ checked: null, installedCommit: null }))
     const uploaded = mountOverview({})
     await flushPromises()
     expect(note(uploaded).exists()).toBe(false)

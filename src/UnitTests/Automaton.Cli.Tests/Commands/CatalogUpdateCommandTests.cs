@@ -26,6 +26,14 @@ public class CatalogUpdateCommandTests
     public void WasNotChecked_IsTrueOnlyWhenTheServerSaysTheCheckFailed(string json, bool expected) =>
         Assert.That(CatalogUpdateCommand.WasNotChecked(System.Text.Json.JsonDocument.Parse(json).RootElement), Is.EqualTo(expected));
 
+    [TestCase("""{"available":false,"checked":null}""", "0123456789", "Nothing to check: Notes is at 0123456 and follows neither")]
+    [TestCase("""{"available":false,"checked":null}""", "", "was not installed from a repository")]
+    [TestCase("""{"available":false,"checked":null,"paused":true}""", "0123456789", "updates are stopped")]
+    [TestCase("""{"available":false,"checked":true}""", "0123456789", "Up to date: Notes is at 0123456.")]
+    [TestCase("""{"available":false}""", "0123456789", "Up to date: Notes is at 0123456.")]
+    public void NothingNewer_SaysUpToDateOnlyWhenSomethingWasChecked(string json, string installed, string expected) =>
+        Assert.That(CatalogUpdateCommand.NothingNewerText(System.Text.Json.JsonDocument.Parse(json).RootElement, "Notes", installed), Does.Contain(expected));
+
     [Test]
     public void Catalog_HasTheUpdateCommand() =>
         Assert.That(CatalogCommand.Build(new ConfigService()).Subcommands.Select(c => c.Name), Does.Contain("update"));

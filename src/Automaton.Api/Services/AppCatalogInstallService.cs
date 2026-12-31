@@ -58,6 +58,8 @@ public sealed partial class AppCatalogInstallService(
         && CommitPattern().IsMatch(commit)
         && IsValidFolder(folder);
 
+    internal static bool IsExactCommit(string? branch) => branch is not null && CommitPattern().IsMatch(branch);
+
     private static bool IsValidFolder(string? folder) =>
         string.IsNullOrEmpty(folder) || (folder.Length <= 300 && FolderPattern().IsMatch(folder) && !folder.Split('/').Any(part => part is "." or ".."));
 
@@ -230,11 +232,12 @@ public sealed partial class AppCatalogInstallService(
         return (Validated(request.Repo, request.Folder, commit) with { Branch = BranchToFollow(request.Branch, commit) }, token);
     }
 
-    /// <summary>Null means the default branch, also for an exact commit, which has nothing newer to follow.</summary>
+    /// <summary>"HEAD" follows the default branch; an exact commit is kept as itself and follows nothing. Null: the install named neither, as from a catalog.</summary>
     internal static string? BranchToFollow(string? reference, string commit)
     {
         reference = reference?.Trim();
-        if (string.IsNullOrEmpty(reference) || reference == "HEAD" || (reference.Length >= 7 && commit.StartsWith(reference, StringComparison.OrdinalIgnoreCase))) return null;
+        if (string.IsNullOrEmpty(reference)) return null;
+        if (reference.Length >= 7 && commit.StartsWith(reference, StringComparison.OrdinalIgnoreCase)) return commit;
         return reference.Length <= 255 ? reference : throw new ArgumentException("That branch name is too long.");
     }
 
