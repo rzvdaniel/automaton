@@ -14,11 +14,11 @@ public sealed class KeysAndPasswordLoginTests
     public void RefusesScopesAnAgentShouldNotMint() => Assert.Throws<InvalidOperationException>(() => KeysCommand.ParseScope("admin"));
 
     [Test]
-    public void PasswordLoginNeedsAPipeAndANonEmptyPassword()
+    public async Task PasswordLoginNeedsAPipeAndANonEmptyPassword()
     {
-        Assert.ThatAsync(() => LoginCommand.CreateKeyWithPasswordAsync("http://x", "a@b.c", new StringReader("pw"), redirected: false),
+        await Assert.ThatAsync(() => LoginCommand.CreateKeyWithPasswordAsync("http://x", "a@b.c", new StringReader("pw"), redirected: false),
             Throws.InvalidOperationException);
-        Assert.ThatAsync(() => LoginCommand.CreateKeyWithPasswordAsync("http://x", "a@b.c", new StringReader("\n"), redirected: true),
+        await Assert.ThatAsync(() => LoginCommand.CreateKeyWithPasswordAsync("http://x", "a@b.c", new StringReader("\n"), redirected: true),
             Throws.InvalidOperationException);
     }
 
