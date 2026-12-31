@@ -182,6 +182,7 @@ public class ConnectGitTests
         {
             var offer = await rig.Updater.GetAsync(rig.AppId, default, refresh);
             Assert.That((offer.Available, offer.DeployFailed, offer.LatestCommit, offer.Checked), Is.EqualTo((true, true, First, (bool?)false)));
+            if (refresh) Assert.That(offer.CheckError, Does.Contain("status 429"));
         }
         Assert.ThrowsAsync<ArgumentException>(() => rig.Updater.UpdateAsync(rig.AppId, new() { Commit = Second }, default));
         Assert.ThrowsAsync<ArgumentException>(() => rig.Updater.UpdateAsync(rig.AppId, new(), default));

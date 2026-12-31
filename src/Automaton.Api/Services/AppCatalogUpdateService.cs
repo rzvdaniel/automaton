@@ -28,7 +28,7 @@ public sealed record AppCatalogUpdateModel(
     bool EditsMatchLatest = false,
     bool Paused = false,
     // Whether the newest version could be read; null when there is nothing to check.
-    bool? Checked = null);
+    bool? Checked = null, string? CheckError = null);
 
 /// <summary>One file the owner changed against the installed catalog version. Diff is null for binary or very large files.</summary>
 public sealed record CatalogEditedFile(string Path, string Status, bool Binary, string? Diff);
@@ -99,11 +99,11 @@ public sealed partial class AppCatalogUpdateService(
         var running = app.DeployedFromCommit;
         var (pinned, unread) = await catalog.FindPinnedAsync(source.Repo, source.Folder, cancellationToken, refresh);
         var token = pinned is null ? await StoredTokenAsync(appId, cancellationToken) : null;
-        var (latest, unreachable) = pinned is not null ? (pinned.Commit, false)
+        var (latest, unreachable) = pinned is not null ? (pinned.Commit, null)
             : await NewestOrRetryAsync(source, token, fresh || refresh, retryable: !fresh && failure is not null, cancellationToken);
         // The last deploy failed: the app still runs the previous version, so it is not up to date, and an update retries the deploy.
         if (latest is null || latest == source.Commit)
-            return NothingNewer(source.Commit, failure) with { RunningCommit = running, HasPreviousVersion = hasDeployed, Checked = WasChecked(pinned is not null, latest, source, unread || unreachable) };
+            return NothingNewer(source.Commit, failure) with { RunningCommit = running, HasPreviousVersion = hasDeployed, Checked = WasChecked(pinned is not null, latest, source, unread || unreachable is not null), CheckError = unreachable };
         // The edited flag changes when the app's files do, so the key includes their fingerprint (#1149).
         var key = $"catalog-update:{appId}:{source.Commit}:{latest}:{SourceFingerprint(fileStorageService.GetAppSourceDirectoryPath(ownerId, appId))}";
         if (!fresh && cache.TryGetValue(key, out AppCatalogUpdateModel? cached) && cached is not null) return WithDeploy(cached, failure, running, hasDeployed);
@@ -113,13 +113,13 @@ public sealed partial class AppCatalogUpdateService(
     }
 
     /// <summary>A failed deploy can be retried without GitHub, so then an outage does not hide it.</summary>
-    private async Task<(string? Commit, bool Unreachable)> NewestOrRetryAsync(GitAppSource source, string? token, bool refresh, bool retryable, CancellationToken cancellationToken)
+    private async Task<(string? Commit, string? Unreachable)> NewestOrRetryAsync(GitAppSource source, string? token, bool refresh, bool retryable, CancellationToken cancellationToken)
     {
-        try { return (await NewestAsync(source, token, cancellationToken, refresh), false); }
+        try { return (await NewestAsync(source, token, cancellationToken, refresh), null); }
         catch (Exception exception) when (retryable && !cancellationToken.IsCancellationRequested
             && exception is ArgumentException or HttpRequestException or OperationCanceledException)
         {
-            return (null, true);
+            return (null, exception is ArgumentException ? exception.Message : "GitHub could not be reached.");
         }
     }
 
