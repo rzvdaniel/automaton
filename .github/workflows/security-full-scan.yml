@@ -74,7 +74,7 @@ jobs:
           ref: server-v${{ steps.versions.outputs.version }}
           path: release-src
           persist-credentials: false
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
       - name: Generate openapi.json

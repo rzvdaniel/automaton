@@ -137,7 +137,7 @@ jobs:
           ref: ${{ steps.versions.outputs.checkout_ref }}
           path: release-src
           persist-credentials: false
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
       # Not blocking (owner, 2026-11-27): if the spec cannot be built, the install, upgrade, restore and baseline scans still run
