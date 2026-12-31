@@ -1,3 +1,4 @@
+using Automaton.Api.Enums;
 using System.IO.Compression;
 using System.Net;
 using System.Security.Claims;
@@ -166,6 +167,57 @@ public class ConnectGitTests
         await rig.AssertUnchangedAsync();
     }
 
+    [TestCase("acme/pub", "dev")]
+    [TestCase("acme/pub", null)]
+    [TestCase("acme/priv", null)]
+    public async Task WhileGitHubDoesNotAnswer_AFailedDeployIsRetried_ButANewerCommitIsRefused(string repo, string? branch)
+    {
+        await using var rig = await Rig.CreateAsync();
+        await rig.Secrets.SetPersonalAsync(rig.Owner, "GIT_ACCESS_TOKEN", Token, null, default);
+        await rig.Updater.ConnectAsync(rig.AppId, new() { Repo = repo, Branch = branch, TokenSecret = "GIT_ACCESS_TOKEN", ConfirmReplace = true }, default);
+        await rig.FinishDeployAsync(failed: true);
+        rig.Down = true;
+
+        foreach (var refresh in new[] { true, false })
+        {
+            var offer = await rig.Updater.GetAsync(rig.AppId, default, refresh);
+            Assert.That((offer.Available, offer.DeployFailed, offer.LatestCommit, offer.Checked), Is.EqualTo((true, true, First, (bool?)false)));
+            if (refresh) Assert.That(offer.CheckError, Does.Contain("status 429"));
+        }
+        Assert.ThrowsAsync<ArgumentException>(() => rig.Updater.UpdateAsync(rig.AppId, new() { Commit = Second }, default));
+        Assert.ThrowsAsync<ArgumentException>(() => rig.Updater.UpdateAsync(rig.AppId, new(), default));
+        Assert.That(await rig.Db.DeploymentOperations.CountAsync(), Is.EqualTo(1));
+
+        var retried = await rig.Updater.UpdateAsync(rig.AppId, new() { Commit = First }, default);
+
+        Assert.That(await rig.Db.DeploymentOperations.AnyAsync(x => x.Id == retried.OperationId), Is.True);
+        Assert.That((await rig.AppAsync()).InstalledFromCommit, Is.EqualTo(First));
+    }
+
+    [Test]
+    public async Task ARetryDeploysTheInstalledCommit_AndNothingElseIsTakenForIt()
+    {
+        await using var rig = await Rig.CreateAsync();
+        await rig.Updater.ConnectAsync(rig.AppId, new() { Repo = "acme/pub", ConfirmReplace = true }, default);
+        await rig.FinishDeployAsync(failed: true);
+
+        var gone = Assert.ThrowsAsync<InvalidOperationException>(() => rig.Updater.UpdateAsync(rig.AppId, new() { Commit = Second }, default));
+        Assert.That(gone!.Message, Does.Contain("changed since you looked"));
+
+        rig.Commit = Second;
+        await rig.Updater.UpdateAsync(rig.AppId, new() { Commit = First }, default);
+        Assert.That((await rig.AppAsync()).InstalledFromCommit, Is.EqualTo(First), "a retry must not install the newer commit");
+
+        await rig.FinishDeployAsync(failed: false);
+        var finished = Assert.ThrowsAsync<InvalidOperationException>(() => rig.Updater.UpdateAsync(rig.AppId, new() { Commit = First }, default));
+        Assert.That(finished!.Message, Does.Contain("nothing to retry"));
+
+        await rig.FinishDeployAsync(failed: true);
+        await rig.Updater.SetPausedAsync(rig.AppId, true, default);
+        var paused = Assert.ThrowsAsync<InvalidOperationException>(() => rig.Updater.UpdateAsync(rig.AppId, new() { Commit = First }, default));
+        Assert.That(paused!.Message, Does.Contain("Updates are stopped"));
+    }
+
     [Test]
     public void SameStorage_ComparesMountsAndVolumes()
     {
@@ -188,6 +240,18 @@ public class ConnectGitTests
         public string Application { get; set; } = App;
         public List<string> Asked { get; } = [];
         public HttpStatusCode? WithoutToken { get; set; }
+        public bool Down { get; set; }
+
+        public async Task FinishDeployAsync(bool failed)
+        {
+            Db.ChangeTracker.Clear();
+            var target = await Db.AppDeploymentTargets.SingleAsync(x => x.WebAppId == AppId && x.IsDefault);
+            target.Status = failed ? DeploymentTargetStatus.Failed : DeploymentTargetStatus.Running;
+            foreach (var operation in await Db.DeploymentOperations.Where(x => x.WebAppId == AppId).ToListAsync())
+                operation.Status = failed ? DeploymentOperationStatuses.Failed : DeploymentOperationStatuses.Succeeded;
+            await Db.SaveChangesAsync();
+            Db.ChangeTracker.Clear();
+        }
         public AppSecretService Secrets { get; private set; } = null!;
         public AppCatalogUpdateService Updater { get { ActAs(Owner); return updater; } }
         private AppCatalogUpdateService updater = null!;
@@ -255,6 +319,7 @@ public class ConnectGitTests
         private HttpResponseMessage Answer(HttpRequestMessage request)
         {
             var path = request.RequestUri!.AbsolutePath;
+            if (Down) return new(HttpStatusCode.TooManyRequests);
             if (WithoutToken is { } status && request.Headers.Authorization is null) return new(status);
             if (path.Contains("/priv/") && request.Headers.Authorization?.ToString() != "Bearer " + Token) return new(HttpStatusCode.NotFound);
             if (path.Contains("/commits/")) { Asked.Add(path); return new(HttpStatusCode.OK) { Content = new StringContent(Commit) }; }

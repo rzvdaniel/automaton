@@ -19,7 +19,7 @@ export const isRetryOnly = (update: Pick<CatalogUpdate, 'deployFailed' | 'instal
 /** Replaces the app with the catalog's newer commit and redeploys it; asks first when the owner edited the files. Returns whether it started. */
 export async function applyCatalogUpdate(appId: string, update: CatalogUpdate, toast: ToastServiceMethods): Promise<boolean> {
   try {
-    await appsService.applyCatalogUpdate(appId, update.edited)
+    await appsService.applyCatalogUpdate(appId, update.edited, update.latestCommit)
     toast.add({ severity: 'success', summary: 'Updating', detail: 'The new version is being deployed.', life: 5000 })
     return true
   } catch (error) {

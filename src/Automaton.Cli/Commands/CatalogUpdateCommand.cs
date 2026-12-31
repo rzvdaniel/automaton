@@ -21,6 +21,9 @@ public static class CatalogUpdateCommand
         : installed.Length == 0 ? $"Nothing to check: {name} was not installed from a repository."
         : $"Nothing to check: {name} is at {Short(installed)} and follows neither a catalog nor a branch. To get updates, install it again from its branch.";
 
+    internal static string NotCheckedReason(JsonElement update) =>
+        CatalogInstallCommand.Text(update, "checkError") is { Length: > 0 } reason ? $"Could not check for updates: {reason}" : NotCheckedText;
+
     /// <summary>The server says that it could not read the newest version. Older servers say nothing.</summary>
     internal static bool WasNotChecked(JsonElement update) =>
         update.TryGetProperty("checked", out var value) && value.ValueKind == JsonValueKind.False;
@@ -56,6 +59,11 @@ public static class CatalogUpdateCommand
         var givenSecrets = CatalogInstallValues.ReadSecrets(secretsFile, secretsStdin, null, secretFiles);
         var secrets = CatalogInstallValues.WithoutEmpty(givenSecrets);
         using var client = CatalogInstallCommand.Connect(config);
+        await UpdateAsync(client, appReference, check, confirmEdited, givenSecrets, secrets, secretsStdin, wait, asJson, noSchedules, scheduleNames);
+    }
+
+    internal static async Task UpdateAsync(AutomatonApiClient client, string appReference, bool check, bool confirmEdited, Dictionary<string, string> givenSecrets, Dictionary<string, string> secrets, bool secretsStdin, bool wait, bool asJson, bool noSchedules, string[] scheduleNames)
+    {
         var app = await client.GetAppByIdOrSlugAsync(appReference);
         var appId = CatalogInstallCommand.Text(app, "id");
         var name = CatalogInstallCommand.Text(app, "name");
@@ -82,6 +90,7 @@ public static class CatalogUpdateCommand
         if (!asJson)
         {
             if (deployFailed) Console.WriteLine(FailureText(name, deployError, running, Flag(update, "hasPreviousVersion"), retryOnly ? installed : null, appReference));
+            if (retryOnly && WasNotChecked(update)) Console.WriteLine(NotCheckedReason(update));
             if (!retryOnly) Describe(name, installed, latest, compare, edited, newSettings, newSecrets, newPermissions);
         }
         if (check)
@@ -104,24 +113,25 @@ public static class CatalogUpdateCommand
         var installed = CatalogInstallCommand.Text(update, "installedCommit");
         var latest = CatalogInstallCommand.Text(update, "latestCommit");
         var newSecrets = CatalogInstallCommand.Strings(update, "newSecrets");
-        var application = await ContractAsync(client, app, latest);
-        var (plan, _) = await PlanSchedulesAsync(client, app, name, update, noSchedules, scheduleNames);
-        var required = RequiredSecrets(application, newSecrets, givenNames);
+        var plan = await PlanSchedulesAsync(client, app, name, update, noSchedules, scheduleNames);
+        var required = await RequiredSecretsAsync(client, app, latest, newSecrets, givenNames);
         var missing = required.Where(secret => !secrets.ContainsKey(secret)).ToList();
         if (missing.Count > 0) AskForSecrets(missing, secrets, secretsStdin, asJson, appReference);
 
         try
         {
             foreach (var (key, value) in secrets) await client.SetSecretAsync(appId, "app", key, value, null);
-            var waitFor = wait || plan.Any(change => change.Kind != ScheduleChange.Keep);
-            var deployment = await client.UpdateCatalogAppAsync(appId, confirmEdited, waitFor);
+            var waitFor = wait || plan is null || plan.Any(change => change.Kind != ScheduleChange.Keep);
+            SayWhyItWaits(plan, wait);
+            var deployment = await client.UpdateCatalogAppAsync(appId, latest, confirmEdited, waitFor);
             var failure = waitFor ? CatalogInstallCommand.DeploymentFailure(deployment) : null;
             if (failure is not null) throw new InvalidOperationException(failure);
+            plan ??= await PlanFromAsync(client, app, name, update, (await client.GetAppAsync(appId)).GetProperty("application"), scheduleNames);
             var (created, updatedSchedules, removedSchedules) = await CatalogScheduleSync.ApplyAsync(client, appId, name, plan);
             wait = waitFor;
             var operationId = CatalogInstallCommand.Text(deployment, "operationId");
             if (asJson) CliJson.Write(new { success = true, appId, updated = true, installedCommit = installed, latestCommit = latest, deployed = wait, schedulesCreated = created, schedulesUpdated = updatedSchedules, schedulesRemoved = removedSchedules, schedulesKept = plan.Where(change => change.Kind == ScheduleChange.Keep).Select(change => change.Name), operationId = operationId.Length > 0 ? operationId : null });
-            else Console.WriteLine(retry ? (wait ? $"Redeployed {name} at {Short(latest)}." : $"Retrying the deploy of {name} at {Short(latest)}. Check it with: automaton apps show {appId}") : wait ? $"Updated and deployed {name} to {Short(latest)}." : $"Updating {name} to {Short(latest)}; deployment started. Check it with: automaton apps show {appId}");
+            else Console.WriteLine(DoneText(retry, wait, name, Short(latest), appId));
             if (!asJson) PrintScheduleChanges(created, updatedSchedules, removedSchedules, plan);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException && secrets.Count > 0)
@@ -139,6 +149,27 @@ public static class CatalogUpdateCommand
         return missing.Where(newSecrets.Contains).ToList();
     }
 
+    private static void SayWhyItWaits(List<ScheduleChange>? plan, bool wait)
+    {
+        if (plan is null && !wait) Console.Error.WriteLine(WaitsText);
+    }
+
+    internal const string WaitsText = "Waiting for the deploy to finish, to create the app's default schedules. Use --no-schedules to skip them and not wait.";
+
+    internal static bool? Checked(JsonElement update) =>
+        update.TryGetProperty("checked", out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False ? value.GetBoolean() : null;
+
+    private static string DoneText(bool retry, bool deployed, string name, string commit, string appId) => (retry, deployed) switch
+    {
+        (true, true) => $"Redeployed {name} at {commit}.",
+        (true, false) => $"Retrying the deploy of {name} at {commit}. Check it with: automaton apps show {appId}",
+        (false, true) => $"Updated and deployed {name} to {commit}.",
+        _ => $"Updating {name} to {commit}; deployment started. Check it with: automaton apps show {appId}"
+    };
+
+    private static async Task<List<string>> RequiredSecretsAsync(AutomatonApiClient client, JsonElement app, string latest, List<string> newSecrets, HashSet<string> given)
+        => newSecrets.Count == 0 && given.Count == 0 ? [] : RequiredSecrets(await ContractAsync(client, app, latest), newSecrets, given);
+
     private static void AskForSecrets(List<string> missing, Dictionary<string, string> secrets, bool stdinUsed, bool asJson, string app)
     {
         if (asJson || stdinUsed || Console.IsInputRedirected)
@@ -154,8 +185,8 @@ public static class CatalogUpdateCommand
 
     private static async Task ReportCheckAsync(AutomatonApiClient client, JsonElement app, string name, JsonElement update, bool noSchedules, string[] scheduleNames, bool asJson, bool retryOnly)
     {
-        var plan = (await PlanSchedulesAsync(client, app, name, update, noSchedules, scheduleNames)).Plan;
-        if (!asJson && plan.Count > 0) Console.WriteLine($"Schedules: {string.Join("; ", plan.Select(CatalogScheduleSync.Describe))}.");
+        var plan = await PlanSchedulesAsync(client, app, name, update, noSchedules, scheduleNames);
+        if (!asJson && plan is { Count: > 0 }) Console.WriteLine($"Schedules: {string.Join("; ", plan.Select(CatalogScheduleSync.Describe))}.");
         if (asJson) WriteCheck(update, CatalogInstallCommand.Text(app, "id"), retryOnly, plan);
     }
 
@@ -166,18 +197,29 @@ public static class CatalogUpdateCommand
         return source.TryGetProperty("application", out var contract) ? contract : default;
     }
 
-    /// <summary>What the update does to the app's default schedules: --no-schedules none; --schedule only those names, and nothing is removed then.</summary>
-    private static async Task<(List<ScheduleChange> Plan, List<JsonElement> Chosen)> PlanSchedulesAsync(AutomatonApiClient client, JsonElement app, string name, JsonElement update, bool noSchedules, string[] scheduleNames)
+    /// <summary>What the update does to the app's default schedules: --no-schedules none; --schedule only those names, and nothing is removed then. Null while GitHub does not answer: a retry reads them from the app after its deploy.</summary>
+    private static async Task<List<ScheduleChange>?> PlanSchedulesAsync(AutomatonApiClient client, JsonElement app, string name, JsonElement update, bool noSchedules, string[] scheduleNames)
     {
-        var application = await ContractAsync(client, app, CatalogInstallCommand.Text(update, "latestCommit"));
-        var chosen = CatalogSchedules.Select(application, noSchedules, scheduleNames);
-        if (noSchedules) return ([], chosen);
+        if (noSchedules)
+        {
+            CatalogSchedules.Select(default, true, scheduleNames);
+            return [];
+        }
+        JsonElement application;
+        try { application = await ContractAsync(client, app, CatalogInstallCommand.Text(update, "latestCommit")); }
+        catch (HttpRequestException) when (WasNotChecked(update) && scheduleNames.Length == 0) { return null; }
+        return await PlanFromAsync(client, app, name, update, application, scheduleNames);
+    }
+
+    private static async Task<List<ScheduleChange>> PlanFromAsync(AutomatonApiClient client, JsonElement app, string name, JsonElement update, JsonElement application, string[] scheduleNames)
+    {
+        var chosen = CatalogSchedules.Select(application, false, scheduleNames);
         var all = CatalogSchedules.Select(application, false, []);
         var installed = CatalogInstallCommand.Text(update, "installedCommit");
         var previous = installed == CatalogInstallCommand.Text(update, "latestCommit") ? all
             : await CatalogScheduleSync.ReadDeclaredAsync(client, CatalogInstallCommand.Text(app, "installedFromRepo"), CatalogInstallCommand.Text(app, "installedFromFolder"), installed, CatalogInstallCommand.Text(app, "id"));
         var have = CatalogScheduleSync.ForApp(await client.ListActionSchedulesAsync(), CatalogInstallCommand.Text(app, "id"));
-        return (CatalogScheduleSync.Plan(name, have, previous, chosen, all, scheduleNames.Length == 0), chosen);
+        return CatalogScheduleSync.Plan(name, have, previous, chosen, all, scheduleNames.Length == 0);
     }
 
     private static void PrintScheduleChanges(List<string> created, List<string> updated, List<string> removed, List<ScheduleChange> plan)
@@ -188,7 +230,7 @@ public static class CatalogUpdateCommand
         foreach (var kept in plan.Where(change => change.Kind == ScheduleChange.Keep)) Console.WriteLine($"Schedule {CatalogScheduleSync.Describe(kept)}.");
     }
 
-    private static void WriteCheck(JsonElement update, string appId, bool retry, List<ScheduleChange> plan)
+    private static void WriteCheck(JsonElement update, string appId, bool retry, List<ScheduleChange>? plan)
     {
         var running = CatalogInstallCommand.Text(update, "runningCommit");
         var deployFailed = Flag(update, "deployFailed");
@@ -201,7 +243,8 @@ public static class CatalogUpdateCommand
             newPermissions = CatalogInstallCommand.Strings(update, "newPermissions"),
             deployFailed, deployError = deployFailed ? CatalogInstallCommand.Text(update, "deployError") : null,
             runningCommit = running.Length > 0 ? running : null, retry,
-            schedules = plan.Select(change => new { change = change.Kind, name = change.Name, detail = change.Detail })
+            @checked = Checked(update), checkError = WasNotChecked(update) ? NotCheckedReason(update) : null,
+            schedules = plan?.Select(change => new { change = change.Kind, name = change.Name, detail = change.Detail })
         });
     }
 

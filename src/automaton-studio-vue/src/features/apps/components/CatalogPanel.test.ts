@@ -318,7 +318,7 @@ describe('CatalogPanel', () => {
     expect(wrapper.find('[data-testid="catalog-update"]').exists()).toBe(false)
     await wrapper.get('button[aria-label="Update Off-site Backup"]').trigger('click')
     await flushPromises()
-    expect(applyCatalogUpdate).toHaveBeenCalledWith('app-7', false)
+    expect(applyCatalogUpdate).toHaveBeenCalledWith('app-7', false, 'bbbbbbb2')
     expect(wrapper.find('button[aria-label="Update Off-site Backup"]').exists()).toBe(false)
     wrapper.unmount()
   })
