@@ -55,7 +55,7 @@ jobs:
         run: |
           sha256sum packages/*.nupkg > packages/checksums.txt
           git rev-parse HEAD > packages/source-revision.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.project }}-packages
           path: packages

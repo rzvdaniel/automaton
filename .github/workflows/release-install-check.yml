@@ -158,7 +158,7 @@ jobs:
             sleep 2
           done
           jq -e '.paths | length > 1' "$RUNNER_TEMP/openapi.json" >/dev/null
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: openapi
           path: ${{ runner.temp }}/openapi.json
@@ -185,7 +185,7 @@ jobs:
           mkdir "$RUNNER_TEMP/cli-dist"
           install -m 0755 "$RUNNER_TEMP/cli-publish/automaton" "$RUNNER_TEMP/cli-dist/automaton-linux-x64"
           echo "built=true" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.branch_cli.outputs.built == 'true'
         with:
           name: cli-linux-x64
@@ -321,7 +321,7 @@ jobs:
       # A passing run on the default branch only (#2295): its durations feed later comparisons.
       - name: Upload the step timings
         if: github.ref_name == github.event.repository.default_branch
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: install-check-timing-${{ needs.openapi.outputs.depth }}-${{ matrix.part }}
           path: ${{ runner.temp }}/install-check-timing.json
@@ -346,7 +346,7 @@ jobs:
           bash scripts/ci/compare-install-check-timing.sh "$RUNNER_TEMP/install-check-timing.json" "$history" || true
       - name: Upload Studio smoke screenshots
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: studio-smoke-screenshots-${{ matrix.part }}
           path: ${{ runner.temp }}/studio-smoke

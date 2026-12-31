@@ -72,7 +72,7 @@ jobs:
           persist-credentials: false
       - name: Weekly archive check
         run: bash scripts/ci/restore-drill.sh archive
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: archive-result
@@ -111,7 +111,7 @@ jobs:
           sudo tar -xzf hcloud.tgz -C /usr/local/bin hcloud
       - name: Monthly full drill
         run: bash scripts/ci/restore-drill.sh drill
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: drill-result
