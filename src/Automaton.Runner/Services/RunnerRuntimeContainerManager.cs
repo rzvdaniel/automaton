@@ -367,14 +367,6 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
 
     public async Task<int?> RefreshPortAsync(Guid appId, Guid deploymentTargetId, int failedPort, CancellationToken cancellationToken)
     {
-        int? port = null;
-        await turns.TryRetryAsync(appId, deploymentTargetId,
-            async token => port = await RefreshPortCoreAsync(appId, deploymentTargetId, failedPort, token), cancellationToken);
-        return port;
-    }
-
-    private async Task<int?> RefreshPortCoreAsync(Guid appId, Guid deploymentTargetId, int failedPort, CancellationToken cancellationToken)
-    {
         ActiveContainer? current;
         lock (gate) active.TryGetValue(new DeploymentRuntimeKey(appId, deploymentTargetId), out current);
         if (current is null || current.ComposeCandidateId is not null) return null;
@@ -383,15 +375,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
             var identity = await InspectAsync(appId, deploymentTargetId, current.ContainerId, cancellationToken);
             if (!identity.Exists || !identity.Running || identity.HostPort is not > 0 || identity.HostPort == failedPort
                 || !RunnerRuntimeMetadataPolicy.HasExpectedIdentity(identity, appId, deploymentTargetId)) return null;
-            var metadataPath = metadataStore.GetPath(appId, deploymentTargetId);
-            var metadata = await ReadExistingMetadataAsync(metadataPath, cancellationToken);
-            if (metadata is not null && metadata.ContainerId == current.ContainerId)
-            {
-                metadata.EffectivePort = identity.HostPort;
-                metadata.EffectiveHost = NetworkHost(identity.HostAddress);
-                await metadataStore.WriteAsync(metadata, cancellationToken);
-            }
-            Register(appId, deploymentTargetId, current.ContainerId, current.ContainerName, identity.HostPort, host: NetworkHost(identity.HostAddress));
+            await turns.RunIfFreeAsync(appId, deploymentTargetId, () => SavePortAsync(current, identity, cancellationToken));
             logger.LogInformation("Container {ContainerId} of {AppId}/{TargetId} moved to host port {Port}.", current.ContainerId, appId, deploymentTargetId, identity.HostPort);
             return identity.HostPort;
         }
@@ -400,6 +384,21 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
             logger.LogDebug(ex, "Could not refresh the port of {AppId}/{TargetId}.", appId, deploymentTargetId);
             return null;
         }
+    }
+
+    private async Task SavePortAsync(ActiveContainer container, DockerContainerIdentity identity, CancellationToken cancellationToken)
+    {
+        var (appId, targetId) = (container.AppId, container.TargetId);
+        lock (gate)
+            if (!active.TryGetValue(new DeploymentRuntimeKey(appId, targetId), out var now) || now.ContainerId != container.ContainerId) return;
+        var metadata = await ReadExistingMetadataAsync(metadataStore.GetPath(appId, targetId), cancellationToken);
+        if (metadata is not null && metadata.ContainerId == container.ContainerId)
+        {
+            metadata.EffectivePort = identity.HostPort;
+            metadata.EffectiveHost = NetworkHost(identity.HostAddress);
+            await metadataStore.WriteAsync(metadata, cancellationToken);
+        }
+        Register(appId, targetId, container.ContainerId, container.ContainerName, identity.HostPort, host: NetworkHost(identity.HostAddress));
     }
 
     private const int ProbeBatchSize = 10;
@@ -1385,6 +1384,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
     }
 
     private readonly SemaphoreSlim retrying = new(1, 1);
+    private bool retryQueued;
 
     internal async Task RetryPendingReconciliationAsync(CancellationToken cancellationToken)
     {
@@ -1396,13 +1396,22 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
     private void RetryNow()
     {
         lock (gate)
-            if (acceptingLifecycleWork && pendingReconciliation.Count > 0)
-                reconciliationTask = Task.WhenAll(reconciliationTask ?? Task.CompletedTask, RetryOnceAsync());
+        {
+            if (!acceptingLifecycleWork || retryQueued || pendingReconciliation.Count == 0) return;
+            retryQueued = true;
+            reconciliationTask = Task.WhenAll(reconciliationTask ?? Task.CompletedTask, RetryOnceAsync());
+        }
 
         async Task RetryOnceAsync()
         {
             await Task.Yield();
-            try { await RetryPendingReconciliationAsync(reconciliationCts.Token); }
+            try
+            {
+                await retrying.WaitAsync(reconciliationCts.Token);
+                lock (gate) retryQueued = false;
+                try { await RetryPendingAsync(reconciliationCts.Token); }
+                finally { retrying.Release(); }
+            }
             catch (OperationCanceledException) { }
         }
     }

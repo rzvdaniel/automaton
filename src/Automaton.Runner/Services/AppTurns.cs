@@ -87,6 +87,15 @@ internal sealed class AppTurns(Action retryMissed)
         }
     }
 
+    public async Task RunIfFreeAsync(Guid appId, Guid targetId, Func<Task> work)
+    {
+        var turn = turns.GetOrAdd(new(appId, targetId), _ => new());
+        lock (turn)
+            if (turn.Waiting > 0 || !turn.Free.Wait(0, CancellationToken.None)) return;
+        try { await work(); }
+        finally { turn.Free.Release(); }
+    }
+
     private void AskForMissedRetry(Turn turn)
     {
         lock (turn)

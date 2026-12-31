@@ -215,10 +215,38 @@ public sealed class RunnerRuntimeRebootRecoveryTests
         fake.WhileStarting = async () => refreshed = await manager.RefreshPortAsync(appId, targetId, 1, CancellationToken.None);
         await manager.ApplyAsync(appId, targetId, RunnerRuntimeContainerManagerTests.Contract(fake.CurrentPort));
 
-        Assert.That(refreshed, Is.Null);
+        Assert.That(refreshed, Is.EqualTo(fake.CurrentPort), "the visitor is still served");
         Assert.That((await RunnerRuntimeContainerManagerTests.ReadMetadataAsync(workspace, appId, targetId)).ContainerId, Is.EqualTo("container-2"));
         Assert.That(await manager.RefreshPortAsync(appId, targetId, 1, CancellationToken.None), Is.EqualTo(fake.CurrentPort));
         await manager.StopAsync(CancellationToken.None);
+    }
+
+    [Test]
+    public async Task PortRefreshesOfOneAppNeverRetryAnotherOne()
+    {
+        var (fake, registry, workspace, appId, targetId) = Setup();
+        var first = Manager(fake, registry, workspace);
+        await first.StartAsync(CancellationToken.None);
+        await first.ApplyAsync(appId, targetId, RunnerRuntimeContainerManagerTests.Contract(fake.NextPort));
+        await first.StopAsync(CancellationToken.None);
+        fake.Reboot();
+
+        var restarted = Manager(fake, new RunnerRuntimeRegistry(), workspace);
+        var asked = 0;
+        restarted.StartHold = _ => { Interlocked.Increment(ref asked); return "wait"; };
+        await restarted.StartAsync(CancellationToken.None);
+        await restarted.RetryPendingReconciliationAsync(CancellationToken.None);
+        var (app, target) = (Guid.NewGuid(), Guid.NewGuid());
+        await restarted.ApplyAsync(app, target, RunnerRuntimeContainerManagerTests.Contract(fake.NextPort));
+        var before = Volatile.Read(ref asked);
+        for (var i = 0; i < 40; i++)
+        {
+            var ports = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => restarted.RefreshPortAsync(app, target, 1, CancellationToken.None))));
+            Assert.That(ports, Is.All.EqualTo(fake.CurrentPort));
+        }
+
+        Assert.That(Volatile.Read(ref asked) - before, Is.LessThanOrEqualTo(2), "only the Runner's own schedule");
+        await restarted.StopAsync(CancellationToken.None);
     }
 
     [Test]
