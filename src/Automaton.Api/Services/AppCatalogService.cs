@@ -126,21 +126,27 @@ public sealed class AppCatalogService(
     /// (the first enabled source, in display order); otherwise an app that moved to another repository is found through its
     /// <c>movedFrom</c> entry, so apps installed before the move keep getting updates.
     /// </summary>
-    public async Task<PinnedApp?> PinnedAsync(string repo, string? folder, CancellationToken cancellationToken, bool refresh = false)
+    public async Task<PinnedApp?> PinnedAsync(string repo, string? folder, CancellationToken cancellationToken, bool refresh = false) =>
+        (await FindPinnedAsync(repo, folder, cancellationToken, refresh)).App;
+
+    /// <summary>Unread: the catalog that lists the app (or, when none does, any catalog) could not be read just now, so something newer may exist.</summary>
+    internal async Task<(PinnedApp? App, bool Unread)> FindPinnedAsync(string repo, string? folder, CancellationToken cancellationToken, bool refresh)
     {
         var key = InstalledKey(repo, folder);
         var rawBase = RawBase();
-        PinnedApp? moved = null;
+        (PinnedApp? App, bool Unread) moved = (null, false);
+        var anyUnread = false;
         foreach (var source in await sources.EnabledAsync(cancellationToken))
         {
             var (entry, failure) = await LoadSourceAsync(source, refresh, cancellationToken);
+            anyUnread |= failure is not null;
             if (entry is null) continue;
             var exact = entry.Document.Apps.FirstOrDefault(item => InstalledKey(entry.Document.Repo, item.Folder) == key);
-            if (exact is not null) return new PinnedApp(entry.Document.Repo, exact.Folder, exact.Commit, exact.Category, AssetUrl(rawBase, entry.Document.Repo, exact, exact.Icon), failure is not null);
-            var successor = moved is null ? entry.Document.Apps.FirstOrDefault(item => item.MovedFrom is { } from && InstalledKey(from.Repo, from.Folder) == key) : null;
-            if (successor is not null) moved = new PinnedApp(entry.Document.Repo, successor.Folder, successor.Commit, successor.Category, AssetUrl(rawBase, entry.Document.Repo, successor, successor.Icon), failure is not null);
+            if (exact is not null) return (new PinnedApp(entry.Document.Repo, exact.Folder, exact.Commit, exact.Category, AssetUrl(rawBase, entry.Document.Repo, exact, exact.Icon)), failure is not null);
+            var successor = moved.App is null ? entry.Document.Apps.FirstOrDefault(item => item.MovedFrom is { } from && InstalledKey(from.Repo, from.Folder) == key) : null;
+            if (successor is not null) moved = (new PinnedApp(entry.Document.Repo, successor.Folder, successor.Commit, successor.Category, AssetUrl(rawBase, entry.Document.Repo, successor, successor.Icon)), failure is not null);
         }
-        return moved;
+        return moved.App is null ? (null, anyUnread) : moved;
     }
 
     /// <summary>True when an enabled public catalog source lists this repository and folder.</summary>
@@ -422,7 +428,7 @@ public sealed class AppCatalogService(
     private sealed record StoredCache(DateTime FetchedAt, string? ETag, string Body);
 
     /// <summary>The repository and folder an app was installed from before it moved, and where it is pinned now.</summary>
-    public sealed record PinnedApp(string Repo, string Folder, string Commit, string? Category = null, string? IconUrl = null, bool Stale = false);
+    public sealed record PinnedApp(string Repo, string Folder, string Commit, string? Category = null, string? IconUrl = null);
 
     internal sealed class CatalogPublisher
     {

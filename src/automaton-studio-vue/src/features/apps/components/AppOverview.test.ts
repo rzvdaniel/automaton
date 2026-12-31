@@ -321,6 +321,42 @@ describe('AppOverview shows the check for updates (#2856)', () => {
     } finally { vi.useRealTimers() }
   })
 
+  it.each([[true, 'Up to date'], [false, 'Could not check for updates']])('after a retried deploy with checked=%s says %s', async (checked, text) => {
+    vi.mocked(appsService.getCatalogUpdate).mockResolvedValue(answer({ available: true, deployFailed: true, latestCommit: 'aaaaaaa1', checked }))
+    vi.mocked(appsService.applyCatalogUpdate).mockResolvedValue({ operationId: 'op', status: 'Pending' } as never)
+    const wrapper = mountOverview({})
+    await flushPromises()
+    await wrapper.get('[data-testid="update-apply"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="update-card"]').exists()).toBe(false)
+    expect(note(wrapper).text()).toContain(text)
+  })
+
+  it('a check that finds nothing removes the old card, and an answer after Retry deploy does not bring it back', async () => {
+    const failed = answer({ available: true, deployFailed: true, latestCommit: 'aaaaaaa1', checked: false })
+    vi.mocked(appsService.getCatalogUpdate).mockResolvedValue(failed)
+    vi.mocked(appsService.applyCatalogUpdate).mockResolvedValue({ operationId: 'op', status: 'Pending' } as never)
+    const card = (wrapper: ReturnType<typeof mountOverview>) => wrapper.find('[data-testid="update-card"]')
+    const cleared = mountOverview({})
+    const retried = mountOverview({})
+    await flushPromises()
+
+    let late = (_: never) => {}
+    vi.mocked(appsService.getCatalogUpdate).mockReturnValue(new Promise((resolve) => { late = resolve as never }))
+    await retried.get('[data-testid="update-check-retry"]').trigger('click')
+    await retried.get('[data-testid="update-apply"]').trigger('click')
+    await flushPromises()
+    late(failed)
+    await flushPromises()
+    expect(card(retried).exists()).toBe(false)
+
+    vi.mocked(appsService.getCatalogUpdate).mockResolvedValue(answer({ checked: true }))
+    await cleared.get('[data-testid="update-check-retry"]').trigger('click')
+    await flushPromises()
+    expect(card(cleared).exists()).toBe(false)
+    expect(note(cleared).text()).toBe('Up to date')
+  })
+
   it('says Up to date, and nothing for an app without a source', async () => {
     vi.mocked(appsService.getCatalogUpdate).mockResolvedValue(answer({ checked: true }))
     const wrapper = mountOverview({})

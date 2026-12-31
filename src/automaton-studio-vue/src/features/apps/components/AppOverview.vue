@@ -88,7 +88,7 @@ async function checkForUpdate(refresh = false) {
   try {
     const result = await appsService.getCatalogUpdate(props.app.id, refresh)
     if (run !== checkRun) return
-    if (result.available || result.paused) update.value = result
+    update.value = result.available || result.paused ? result : null
     if (result.checked === false) updateCheck.value = 'failed'
     else if (result.checked && !result.available) updateCheck.value = 'upToDate'
   } catch {
@@ -139,13 +139,16 @@ async function applyUpdate() {
   const current = update.value
   if (!current || updateBusy.value) return
   updateBusy.value = true
+  endCheck()
   emit('work-started', 'updating…')
+  const id = props.app.id
   let succeeded = false
   try {
-    succeeded = await applyCatalogUpdate(props.app.id, current, toast)
-    if (succeeded) {
+    succeeded = await applyCatalogUpdate(id, current, toast)
+    if (succeeded && props.app.id === id) {
       update.value = null
-      updateCheck.value = 'upToDate'
+      // A retried deploy also works without the source, so it does not prove that nothing is newer.
+      if (current.checked) updateCheck.value = 'upToDate'
       emit('paused-changed')
     }
   } finally {

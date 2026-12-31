@@ -19,6 +19,13 @@ public class CatalogUpdateCommandTests
         Assert.That(update.Description, Does.Contain("--confirm-edited").And.Contain("--secrets-file"));
     }
 
+    [TestCase("""{"available":false,"checked":false}""", true)]
+    [TestCase("""{"available":false,"checked":true}""", false)]
+    [TestCase("""{"available":false,"checked":null}""", false)]
+    [TestCase("""{"available":false}""", false)]
+    public void WasNotChecked_IsTrueOnlyWhenTheServerSaysTheCheckFailed(string json, bool expected) =>
+        Assert.That(CatalogUpdateCommand.WasNotChecked(System.Text.Json.JsonDocument.Parse(json).RootElement), Is.EqualTo(expected));
+
     [Test]
     public void Catalog_HasTheUpdateCommand() =>
         Assert.That(CatalogCommand.Build(new ConfigService()).Subcommands.Select(c => c.Name), Does.Contain("update"));

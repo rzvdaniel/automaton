@@ -217,6 +217,24 @@ public class PrivateRepoInstallTests
         finally { Directory.Delete(root, true); }
     }
 
+    [TestCase("""{"schemaVersion":1,"repo":"owner/apps","apps":[]}""", null)]
+    [TestCase(null, false)]
+    public async Task AnAppThatFollowsNothingHasNothingToCheck_UnlessACatalogCouldNotBeRead(string? catalogJson, bool? expected)
+    {
+        var root = Directory.CreateTempSubdirectory("automaton-check-").FullName;
+        try
+        {
+            var (db, secrets, user, _) = Seeded();
+            var factory = new Factory(new Stub(request => request.RequestUri!.AbsolutePath.Contains("/commits/") ? Text(Commit)
+                : new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Zip()) }));
+            var (installer, updater) = InstallAndUpdate(db, secrets, user, root, factory, catalogJson);
+            var app = await installer.InstallAsync(new CatalogInstallRequest { Repo = "acme/pub", Branch = "HEAD" }, default);
+
+            Assert.That((await updater.GetAsync(app.Id, default, refresh: true)).Checked, Is.EqualTo(expected));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     [TestCase("acme/pub", HttpStatusCode.OK, false, true)]
     [TestCase("acme/priv", HttpStatusCode.NotFound, true, true)]
     [TestCase("acme/pub", HttpStatusCode.TooManyRequests, false, false)]
@@ -413,7 +431,7 @@ public class PrivateRepoInstallTests
     }
 
     // Not async: the signed-in user is kept per async call and would be lost on return.
-    private static (AppCatalogInstallService Installer, AppCatalogUpdateService Updater) InstallAndUpdate(ApplicationDbContext db, AppSecretService secrets, Guid user, string root, IHttpClientFactory factory)
+    private static (AppCatalogInstallService Installer, AppCatalogUpdateService Updater) InstallAndUpdate(ApplicationDbContext db, AppSecretService secrets, Guid user, string root, IHttpClientFactory factory, string? catalogJson = null)
     {
         var runner = new Runner
         {
@@ -427,7 +445,8 @@ public class PrivateRepoInstallTests
         var users = AppAuthorizationTestData.CreateUserContextService(user);
         var authorization = new ResourceAuthorizationService(db, users);
         var storage = new AppFileStorageService(new TestWebHostEnvironment { ContentRootPath = root, WebRootPath = root }, Microsoft.Extensions.Options.Options.Create(new AppFileRuleBaselineOptions()));
-        var catalog = new AppCatalogService(db, new Factory(new Stub(_ => new HttpResponseMessage(HttpStatusCode.NotFound))), config, NullLogger<AppCatalogService>.Instance, new CatalogSourceStore(db, null!));
+        var catalogs = new Factory(new Stub(_ => catalogJson is null ? new HttpResponseMessage(HttpStatusCode.NotFound) : Text(catalogJson)));
+        var catalog = new AppCatalogService(db, catalogs, config, NullLogger<AppCatalogService>.Instance, new CatalogSourceStore(db, null!));
         var installer = new AppCatalogInstallService(db, users, storage, new AppRunnerAssignmentPolicy(db, new AppRunnerAuthorizationPolicy(db, authorization), null!),
             new RecentActivityService(db, users), new AuditEventService(db, users, new HttpContextAccessor()), factory, config, catalog, secrets);
         var cache = new MemoryCache(new MemoryCacheOptions());

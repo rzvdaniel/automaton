@@ -94,12 +94,12 @@ public sealed partial class AppCatalogUpdateService(
         var (failure, hasDeployed) = await DeployStateAsync(dbContext, appId, cancellationToken);
         // Apps deployed before DeployedFromCommit existed have no recorded commit: say "previous version", never guess one.
         var running = app.DeployedFromCommit;
-        var pinned = await catalog.PinnedAsync(source.Repo, source.Folder, cancellationToken, refresh);
+        var (pinned, unread) = await catalog.FindPinnedAsync(source.Repo, source.Folder, cancellationToken, refresh);
         var token = pinned is null ? await StoredTokenAsync(appId, cancellationToken) : null;
         var latest = pinned?.Commit ?? await NewestAsync(source, token, cancellationToken, fresh || refresh);
         // The last deploy failed: the app still runs the previous version, so it is not up to date, and an update retries the deploy.
         if (latest is null || latest == source.Commit)
-            return NothingNewer(source.Commit, failure) with { RunningCommit = running, HasPreviousVersion = hasDeployed, Checked = latest is not null && pinned is not { Stale: true } };
+            return NothingNewer(source.Commit, failure) with { RunningCommit = running, HasPreviousVersion = hasDeployed, Checked = WasChecked(pinned is not null, latest, source, unread) };
         // The edited flag changes when the app's files do, so the key includes their fingerprint (#1149).
         var key = $"catalog-update:{appId}:{source.Commit}:{latest}:{SourceFingerprint(fileStorageService.GetAppSourceDirectoryPath(ownerId, appId))}";
         if (!fresh && cache.TryGetValue(key, out AppCatalogUpdateModel? cached) && cached is not null) return WithDeploy(cached, failure, running, hasDeployed);
@@ -384,6 +384,10 @@ public sealed partial class AppCatalogUpdateService(
         var own = await dbContext.WebApps.AsNoTracking().Where(app => app.Id == appId).Select(app => new { app.InstalledFromRepo, app.InstalledFromFolder }).FirstOrDefaultAsync(cancellationToken);
         return string.Equals(own?.InstalledFromRepo, source.Repo, StringComparison.OrdinalIgnoreCase) && (own?.InstalledFromFolder ?? "").Trim('/') == source.Folder ? await StoredTokenAsync(appId, cancellationToken) : null;
     }
+
+    /// <summary>Null when the app is in no catalog and follows no branch: nobody was asked, so nothing failed either.</summary>
+    private static bool? WasChecked(bool isPinned, string? latest, GitAppSource source, bool unread) =>
+        isPinned ? !unread : latest is not null ? true : unread || source.Branch is not null ? false : null;
 
     private static AppCatalogUpdateModel NothingNewer(string commit, string? failure) =>
         failure is null ? None(commit) : new AppCatalogUpdateModel(true, commit, commit, null, false, [], [], [], true, failure);
