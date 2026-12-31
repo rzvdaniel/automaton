@@ -133,12 +133,12 @@ public sealed class AppCatalogService(
         PinnedApp? moved = null;
         foreach (var source in await sources.EnabledAsync(cancellationToken))
         {
-            var (entry, _) = await LoadSourceAsync(source, refresh, cancellationToken);
+            var (entry, failure) = await LoadSourceAsync(source, refresh, cancellationToken);
             if (entry is null) continue;
             var exact = entry.Document.Apps.FirstOrDefault(item => InstalledKey(entry.Document.Repo, item.Folder) == key);
-            if (exact is not null) return new PinnedApp(entry.Document.Repo, exact.Folder, exact.Commit, exact.Category, AssetUrl(rawBase, entry.Document.Repo, exact, exact.Icon));
+            if (exact is not null) return new PinnedApp(entry.Document.Repo, exact.Folder, exact.Commit, exact.Category, AssetUrl(rawBase, entry.Document.Repo, exact, exact.Icon), failure is not null);
             var successor = moved is null ? entry.Document.Apps.FirstOrDefault(item => item.MovedFrom is { } from && InstalledKey(from.Repo, from.Folder) == key) : null;
-            if (successor is not null) moved = new PinnedApp(entry.Document.Repo, successor.Folder, successor.Commit, successor.Category, AssetUrl(rawBase, entry.Document.Repo, successor, successor.Icon));
+            if (successor is not null) moved = new PinnedApp(entry.Document.Repo, successor.Folder, successor.Commit, successor.Category, AssetUrl(rawBase, entry.Document.Repo, successor, successor.Icon), failure is not null);
         }
         return moved;
     }
@@ -422,7 +422,7 @@ public sealed class AppCatalogService(
     private sealed record StoredCache(DateTime FetchedAt, string? ETag, string Body);
 
     /// <summary>The repository and folder an app was installed from before it moved, and where it is pinned now.</summary>
-    public sealed record PinnedApp(string Repo, string Folder, string Commit, string? Category = null, string? IconUrl = null);
+    public sealed record PinnedApp(string Repo, string Folder, string Commit, string? Category = null, string? IconUrl = null, bool Stale = false);
 
     internal sealed class CatalogPublisher
     {

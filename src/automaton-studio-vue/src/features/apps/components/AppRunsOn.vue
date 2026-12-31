@@ -13,8 +13,8 @@ import { getLiveTarget } from '../utils/deployment-target-actions'
 import { formatWhen } from '../utils/app-overview'
 import type { AppViewKey } from '../app-navigation'
 
-const props = defineProps<{ app: App; targets: ReadonlyArray<AppDeploymentTarget> }>()
-const emit = defineEmits<{ changed: []; navigate: [view: AppViewKey] }>()
+const props = defineProps<{ app: App; targets: ReadonlyArray<AppDeploymentTarget>; updateCheck?: 'upToDate' | 'failed' | null }>()
+const emit = defineEmits<{ changed: []; 'check-updates': []; navigate: [view: AppViewKey] }>()
 const toast = useToast()
 
 const canEdit = computed(() => props.app.canUpdate !== false)
@@ -121,10 +121,14 @@ async function restore(actionKey: string, version: string) {
         <span class="value hint">Stuck? Cancel it to redeploy or delete.</span>
         <span class="act"><Button label="Cancel deploy" size="small" severity="danger" text :loading="cancelling" @click="cancelDeploy" /></span>
       </div>
-      <div v-if="commit || liveTarget?.lastSuccessfulDeploymentAt || (canEdit && hasActions)" class="row">
+      <div v-if="commit || updateCheck || liveTarget?.lastSuccessfulDeploymentAt || (canEdit && hasActions)" class="row">
         <span class="label">Version</span>
         <span class="value">
           <code v-if="commit" data-testid="running-commit">{{ commit }}</code><template v-if="commit && liveTarget?.lastSuccessfulDeploymentAt"> · </template><span v-if="liveTarget?.lastSuccessfulDeploymentAt" class="hint">deployed {{ formatWhen(liveTarget.lastSuccessfulDeploymentAt) }}</span>
+          <span v-if="updateCheck" class="hint update-check" role="status" data-testid="update-check">
+            <template v-if="updateCheck === 'upToDate'">Up to date</template>
+            <template v-else>Could not check for updates. <button type="button" class="link" data-testid="update-check-retry" @click="emit('check-updates')">Try again</button></template>
+          </span>
         </span>
         <span class="act"><Button v-if="canEdit && hasActions" label="Earlier versions…" size="small" severity="secondary" outlined @click="openVersions" /></span>
       </div>
@@ -189,6 +193,8 @@ h2 { margin: 0 0 10px; font-size: 17px; font-weight: 600; }
   color: var(--ink);
 }
 .hint { color: var(--ink-soft); font-size: 13px; }
+.update-check { display: block; }
+.link { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
 .mono, code { font-family: var(--mono); font-size: 13px; }
 .versions { margin-bottom: 12px; }
 .version-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--row-line); }

@@ -154,6 +154,22 @@ describe('AppEditorView pill during an update or deploy (#1929)', () => {
     expect(wrapper.get('[data-testid="app-health"]').text()).toBe('healthy')
   })
 
+  it('shows a check for updates in the same place, and other work wins over it (#2856)', async () => {
+    const wrapper = await mountView()
+    const overview = wrapper.getComponent(AppOverview)
+    const pill = () => wrapper.get('[data-testid="app-health"]').text()
+    overview.vm.$emit('checking-updates', true)
+    await flushPromises()
+    expect(pill()).toBe('checking for updates…')
+    overview.vm.$emit('work-started', 'updating…')
+    await flushPromises()
+    expect(pill()).toBe('updating…')
+    overview.vm.$emit('work-ended', false)
+    overview.vm.$emit('checking-updates', false)
+    await flushPromises()
+    expect(pill()).toBe('healthy')
+  })
+
   it('a failed update clears the pill', async () => {
     const wrapper = await mountView()
     const overview = wrapper.getComponent(AppOverview)

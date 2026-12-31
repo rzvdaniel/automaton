@@ -170,7 +170,8 @@ const pauseExplanation = computed(() => app.value?.actionsOnly
 /** What the app is doing right now after a menu click, shown by its name at once. */
 const workLabel = ref('')
 const liveDeploying = computed(() => liveTarget.value?.status === 'Deploying')
-const transition = computed(() => deleting.value ? 'deleting…' : workLabel.value || (liveDeploying.value ? 'deploying…' : ''))
+const checkingUpdates = ref(false)
+const transition = computed(() => deleting.value ? 'deleting…' : workLabel.value || (liveDeploying.value ? 'deploying…' : checkingUpdates.value ? 'checking for updates…' : ''))
 async function restartNow(id: string) {
   workLabel.value = 'restarting…'
   try {
@@ -519,6 +520,7 @@ async function handleSharingChanged() {
           @paused-changed="editorStore.refreshApp(appId)"
           @work-started="workStarted"
           @work-ended="workEnded"
+          @checking-updates="checkingUpdates = $event"
           @targets-changed="refreshTargets"
           @executions-changed="refreshExecutions"
         />

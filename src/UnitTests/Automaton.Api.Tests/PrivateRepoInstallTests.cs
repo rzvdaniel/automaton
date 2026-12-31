@@ -166,14 +166,6 @@ public class PrivateRepoInstallTests
         try
         {
             var (db, secrets, user, _) = Seeded();
-            var runner = new Runner
-            {
-                Id = Guid.NewGuid(), Name = "main", Purpose = RunnerPurposes.Managed, ApplicationProfile = RunnerApplicationProfiles.MachineManagement,
-                CapabilitiesJson = RunnerCapabilities.Serialize(RunnerCapabilities.DefaultsForPurpose(RunnerPurposes.Managed), RunnerPurposes.Managed), Status = "Online"
-            };
-            db.Runners.Add(runner);
-            db.RunnerUsers.Add(new RunnerUser { RunnerId = runner.Id, UserId = user });
-            await db.SaveChangesAsync();
             var asked = new List<string>();
             var factory = new Factory(new Stub(request =>
             {
@@ -183,18 +175,7 @@ public class PrivateRepoInstallTests
                 asked.Add(path);
                 return Text(Commit);
             }));
-            var config = new ConfigurationBuilder().Build();
-            var users = AppAuthorizationTestData.CreateUserContextService(user);
-            var authorization = new ResourceAuthorizationService(db, users);
-            var storage = new AppFileStorageService(new TestWebHostEnvironment { ContentRootPath = root, WebRootPath = root }, Microsoft.Extensions.Options.Options.Create(new AppFileRuleBaselineOptions()));
-            var catalog = new AppCatalogService(db, new Factory(new Stub(_ => new HttpResponseMessage(HttpStatusCode.NotFound))), config, NullLogger<AppCatalogService>.Instance, new CatalogSourceStore(db, null!));
-            var installer = new AppCatalogInstallService(db, users, storage, new AppRunnerAssignmentPolicy(db, new AppRunnerAuthorizationPolicy(db, authorization), null!),
-                new RecentActivityService(db, users), new AuditEventService(db, users, new HttpContextAccessor()), factory, config, catalog, secrets);
-            var cache = new MemoryCache(new MemoryCacheOptions());
-            var http = new DefaultHttpContext { User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity([new(System.Security.Claims.ClaimTypes.NameIdentifier, user.ToString())], "Test")) };
-            var updater = new AppCatalogUpdateService(db, UserAppsTestServices.CreateAppsService(db, http), users, authorization, storage, catalog, installer,
-                new AppCatalogBackfillService(db, catalog, installer, storage, cache, NullLogger<AppCatalogBackfillService>.Instance), null!, null!, null!,
-                NullLogger<AppCatalogUpdateService>.Instance, null!, cache, secrets);
+            var (installer, updater) = InstallAndUpdate(db, secrets, user, root, factory);
 
             var app = await installer.InstallAsync(new CatalogInstallRequest { Repo = "acme/priv", Branch = branch, Token = Token }, default);
             var update = await updater.GetAsync(app.Id, default);
@@ -202,6 +183,36 @@ public class PrivateRepoInstallTests
             Assert.That((await db.WebApps.SingleAsync(x => x.InstalledFromRepo == "acme/priv")).InstalledFromBranch, Is.EqualTo(stored));
             Assert.That(update.Available, Is.False);
             Assert.That(asked, Has.Count.EqualTo(2).And.All.EndsWith(expected));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Test]
+    public async Task AnUpdateCheckThatCannotReachGitHubSaysSo_AndTryingAgainAsksGitHubAgain()
+    {
+        var root = Directory.CreateTempSubdirectory("automaton-check-").FullName;
+        try
+        {
+            var (db, secrets, user, _) = Seeded();
+            var down = false;
+            var factory = new Factory(new Stub(request => down ? new HttpResponseMessage(HttpStatusCode.BadGateway)
+                : request.RequestUri!.AbsolutePath.Contains("/commits/") ? Text(Commit)
+                : new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Zip()) }));
+            var (installer, updater) = InstallAndUpdate(db, secrets, user, root, factory);
+            var app = await installer.InstallAsync(new CatalogInstallRequest { Repo = "acme/pub", Branch = "dev" }, default);
+
+            down = true;
+            var failed = await updater.GetAsync(app.Id, default);
+            down = false;
+            var kept = await updater.GetAsync(app.Id, default);
+            var again = await updater.GetAsync(app.Id, default, refresh: true);
+
+            Assert.That((failed.Checked, kept.Checked, again.Checked), Is.EqualTo(((bool?)false, (bool?)false, (bool?)true)));
+            Assert.That(again.Available, Is.False);
+
+            await db.WebApps.Where(x => x.Id == app.Id).ForEachAsync(x => x.CatalogUpdatesPaused = true);
+            await db.SaveChangesAsync();
+            Assert.That((await updater.GetAsync(app.Id, default)).Checked, Is.Null);
         }
         finally { Directory.Delete(root, true); }
     }
@@ -399,6 +410,32 @@ public class PrivateRepoInstallTests
         var users = AppAuthorizationTestData.CreateUserContextService(user);
         var audit = new SecretAuditLog(new AuditEventService(db, users, new HttpContextAccessor()), db);
         return (db, new AppSecretService(db, new SecretStore(db, protector), protector, new ResourceAuthorizationService(db, users), audit), user, appId);
+    }
+
+    // Not async: the signed-in user is kept per async call and would be lost on return.
+    private static (AppCatalogInstallService Installer, AppCatalogUpdateService Updater) InstallAndUpdate(ApplicationDbContext db, AppSecretService secrets, Guid user, string root, IHttpClientFactory factory)
+    {
+        var runner = new Runner
+        {
+            Id = Guid.NewGuid(), Name = "main", Purpose = RunnerPurposes.Managed, ApplicationProfile = RunnerApplicationProfiles.MachineManagement,
+            CapabilitiesJson = RunnerCapabilities.Serialize(RunnerCapabilities.DefaultsForPurpose(RunnerPurposes.Managed), RunnerPurposes.Managed), Status = "Online"
+        };
+        db.Runners.Add(runner);
+        db.RunnerUsers.Add(new RunnerUser { RunnerId = runner.Id, UserId = user });
+        db.SaveChanges();
+        var config = new ConfigurationBuilder().Build();
+        var users = AppAuthorizationTestData.CreateUserContextService(user);
+        var authorization = new ResourceAuthorizationService(db, users);
+        var storage = new AppFileStorageService(new TestWebHostEnvironment { ContentRootPath = root, WebRootPath = root }, Microsoft.Extensions.Options.Options.Create(new AppFileRuleBaselineOptions()));
+        var catalog = new AppCatalogService(db, new Factory(new Stub(_ => new HttpResponseMessage(HttpStatusCode.NotFound))), config, NullLogger<AppCatalogService>.Instance, new CatalogSourceStore(db, null!));
+        var installer = new AppCatalogInstallService(db, users, storage, new AppRunnerAssignmentPolicy(db, new AppRunnerAuthorizationPolicy(db, authorization), null!),
+            new RecentActivityService(db, users), new AuditEventService(db, users, new HttpContextAccessor()), factory, config, catalog, secrets);
+        var cache = new MemoryCache(new MemoryCacheOptions());
+        var http = new DefaultHttpContext { User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity([new(System.Security.Claims.ClaimTypes.NameIdentifier, user.ToString())], "Test")) };
+        var updater = new AppCatalogUpdateService(db, UserAppsTestServices.CreateAppsService(db, http), users, authorization, storage, catalog, installer,
+            new AppCatalogBackfillService(db, catalog, installer, storage, cache, NullLogger<AppCatalogBackfillService>.Instance), null!, null!, null!,
+            NullLogger<AppCatalogUpdateService>.Instance, null!, cache, secrets);
+        return (installer, updater);
     }
 
     private static AppCatalogUpdateService Updater(ApplicationDbContext db, AppCatalogInstallService installer, AppSecretService secrets)

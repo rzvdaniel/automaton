@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onUnmounted, reactive, ref, watch } from 'vue'
 import Button from 'primevue/button'
 import { useToast } from 'primevue/usetoast'
 import type { ActionModule, ActionSchedule } from '../services/action-schedules.service'
@@ -47,6 +47,8 @@ const emit = defineEmits<{
   /** An update or deploy started (label for the pill) or ended (succeeded or not). */
   'work-started': [label: string]
   'work-ended': [succeeded: boolean]
+  /** A check for a newer version takes long enough to show, or ended. */
+  'checking-updates': [checking: boolean]
   'targets-changed': []
   'executions-changed': []
   'decide-permission': [permission: string, approved: boolean]
@@ -67,7 +69,37 @@ const startedRuns = ref<Record<string, AppActionExecution>>({})
 let stopped = false
 onUnmounted(() => { stopped = true })
 
+const updateCheck = ref<'upToDate' | 'failed' | null>(null)
+const CHECK_SHOWN_AFTER_MS = 500
+let checkRun = 0
+let checkTimer: ReturnType<typeof setTimeout> | undefined
+function endCheck() {
+  checkRun++
+  clearTimeout(checkTimer)
+  emit('checking-updates', false)
+}
+onBeforeUnmount(endCheck)
+
+async function checkForUpdate(refresh = false) {
+  endCheck()
+  const run = checkRun
+  updateCheck.value = null
+  checkTimer = setTimeout(() => emit('checking-updates', true), CHECK_SHOWN_AFTER_MS)
+  try {
+    const result = await appsService.getCatalogUpdate(props.app.id, refresh)
+    if (run !== checkRun) return
+    if (result.available || result.paused) update.value = result
+    if (result.checked === false) updateCheck.value = 'failed'
+    else if (result.checked && !result.available) updateCheck.value = 'upToDate'
+  } catch {
+    if (run === checkRun) updateCheck.value = 'failed'
+  }
+  if (run === checkRun) endCheck()
+}
+
 watch(() => props.app.id, async (id) => {
+  endCheck()
+  updateCheck.value = null
   update.value = null
   disk.value = null
   startedRuns.value = {}
@@ -76,7 +108,7 @@ watch(() => props.app.id, async (id) => {
   }
   // Ask even without a recorded source: the server links apps installed before update tracking during this call (#1080).
   if (props.app.canUpdate !== false) {
-    appsService.getCatalogUpdate(id).then((result) => { if (props.app.id === id && (result.available || result.paused)) update.value = result }).catch(() => {})
+    void checkForUpdate()
   }
 }, { immediate: true })
 
@@ -88,10 +120,12 @@ async function setKeepVersion(paused: boolean) {
   keepBusy.value = true
   try {
     await appsService.setCatalogUpdatesPaused(props.app.id, paused)
-    if (paused) update.value = { ...(update.value as CatalogUpdate), available: false, paused: true, edited: false }
-    else {
+    if (paused) {
+      updateCheck.value = null
+      update.value = { ...(update.value as CatalogUpdate), available: false, paused: true, edited: false }
+    } else {
       update.value = null
-      appsService.getCatalogUpdate(props.app.id).then((result) => { if (result.available) update.value = result }).catch(() => {})
+      void checkForUpdate()
     }
   } catch (error) {
     toast.add({ severity: 'error', summary: 'Could not change updates', detail: appActionErrorMessage(error, 'The change was not saved.'), life: 8000 })
@@ -111,6 +145,7 @@ async function applyUpdate() {
     succeeded = await applyCatalogUpdate(props.app.id, current, toast)
     if (succeeded) {
       update.value = null
+      updateCheck.value = 'upToDate'
       emit('paused-changed')
     }
   } finally {
@@ -444,7 +479,7 @@ async function runScheduleNow(schedule: ActionSchedule) {
     </div>
 
     <div class="cards">
-      <AppRunsOn :app="app" :targets="targets" @changed="emit('targets-changed')" @navigate="emit('navigate', $event)" />
+      <AppRunsOn :app="app" :targets="targets" :update-check="updateCheck" @check-updates="checkForUpdate(true)" @changed="emit('targets-changed')" @navigate="emit('navigate', $event)" />
       <AppDiskCard v-if="disk && typeof disk.totalBytes === 'number'" :disk="disk" :data-directory="kind !== 'site' && kind !== 'tool' ? dataDirectory : ''" />
     </div>
   </div>
