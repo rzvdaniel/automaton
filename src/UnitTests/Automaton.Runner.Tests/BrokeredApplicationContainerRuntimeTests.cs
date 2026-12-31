@@ -55,6 +55,20 @@ public sealed class BrokeredApplicationContainerRuntimeTests
     }
 
     [Test]
+    public async Task TheImagesOfAStoppedComposeAppCanBeReadButItDoesNotCountAsStarted()
+    {
+        var images = new Dictionary<string, string> { ["web"] = "example/web@sha256:" + new string('a', 64) };
+        var runtime = Runtime(_ => new() { Success = true, Exists = true, ContainerId = new string('b', 64), ComposeImages = images });
+        var contract = new ApplicationContract
+        {
+            Compose = new() { PublicService = "web", Services = [new() { Name = "web", Image = "example/web:1", Port = 8080 }] }
+        };
+
+        Assert.That((await runtime.InspectComposeProjectAsync(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), contract))!.ComposeImages, Is.EqualTo(images));
+        Assert.ThrowsAsync<InvalidOperationException>(() => runtime.StartComposeProjectAsync(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), contract));
+    }
+
+    [Test]
     public async Task CreateSendsTypedCandidateAndOriginalStorageWithoutResourcesOrPhysicalPaths()
     {
         var appId = Guid.NewGuid();

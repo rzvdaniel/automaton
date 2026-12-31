@@ -350,7 +350,7 @@ public sealed class HostBackupInterruptedTests
         docker.Calls.Clear();
     }
 
-    private sealed class FakeDocker
+    internal sealed class FakeDocker
     {
         public string App = "running";
         public string? Writer;

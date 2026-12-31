@@ -53,8 +53,8 @@ public sealed partial class HostContainerExecutionService
         if (ValidateRequest(request) is { } refused) return refused;
         if (request.Operation is not (HostContainerOperationKinds.StartContainer or HostContainerOperationKinds.StartComposeProject or HostContainerOperationKinds.ApplyComposeProject))
             return await ExecuteAllowedAsync(request, cancellationToken);
-        using var start = DataGate.TryBeginStart(request.Scope.AppId);
-        return start is null ? Failure("restore_running", AppDataGate.RestoringText) : await ExecuteAllowedAsync(request, cancellationToken);
+        using var start = DataGate.TryBeginStart(request.Scope.AppId, request.GrantedMounts.Select(grant => grant.SourceAppId), out var reason);
+        return start is null ? Failure("restore_running", reason!) : await ExecuteAllowedAsync(request, cancellationToken);
     }
 
     private async Task<HostContainerExecutionResponse> ExecuteAllowedAsync(
