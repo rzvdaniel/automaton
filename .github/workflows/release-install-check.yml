@@ -90,7 +90,7 @@ jobs:
       depth: ${{ steps.plan.outputs.depth }}
       parts: ${{ steps.plan.outputs.parts }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.repository.default_branch }}
           persist-credentials: false
@@ -132,7 +132,7 @@ jobs:
           echo "version=${current#server-v}" >> "$GITHUB_OUTPUT"
           echo "checkout_ref=$current" >> "$GITHUB_OUTPUT"
           echo "is_candidate=false" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ steps.versions.outputs.checkout_ref }}
           path: release-src
@@ -166,7 +166,7 @@ jobs:
           if-no-files-found: ignore
       # A branch run builds the linux-x64 CLI from the branch and installs it everywhere; a release candidate installs the
       # file its release run built; the nightly installs the published files.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: steps.versions.outputs.is_candidate != 'true' && github.ref_name != github.event.repository.default_branch
         with:
           path: branch-src
@@ -226,7 +226,7 @@ jobs:
       CI_SUB: ${{ matrix.part == 'upgrade' && 'ci2' || 'ci' }}
     steps:
       # On workflow_dispatch (--ref branch), run that branch's commit so PR changes to the check are tested; other triggers use the default branch.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.repository.default_branch }}
           persist-credentials: false
@@ -369,7 +369,7 @@ jobs:
       actions: read
       issues: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Report the failed full check
@@ -400,7 +400,7 @@ jobs:
       actions: read
       issues: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Refresh the release summary

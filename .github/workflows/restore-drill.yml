@@ -33,7 +33,7 @@ jobs:
       archive: ${{ steps.pick.outputs.archive }}
       drill: ${{ steps.pick.outputs.drill }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 50
           persist-credentials: false
@@ -67,7 +67,7 @@ jobs:
       R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
       RESULT_FILE: /tmp/restore-drill-result.md
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Weekly archive check
@@ -99,7 +99,7 @@ jobs:
       RUN_ID: ${{ github.run_id }}
       RESULT_FILE: /tmp/restore-drill-result.md
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Wait for earlier CI server runs
@@ -135,7 +135,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v4

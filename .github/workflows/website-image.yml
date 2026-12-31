@@ -34,7 +34,7 @@ jobs:
       docs_sha: ${{ steps.shas.outputs.docs_sha }}
       digest: ${{ steps.push.outputs.digest }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false

@@ -51,7 +51,7 @@ jobs:
     outputs:
       version: ${{ steps.versions.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
@@ -69,7 +69,7 @@ jobs:
           current="${INPUT_VERSION:+server-v$INPUT_VERSION}"; current="${current:-${tags[0]}}"
           printf '%s\n' "${tags[@]}" | grep -qxF -- "$current" || { echo "::error::$current is not a published server release."; exit 1; }
           echo "version=${current#server-v}" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: server-v${{ steps.versions.outputs.version }}
           path: release-src
@@ -124,7 +124,7 @@ jobs:
       SCAN_MODE: ${{ inputs.mode }}
     steps:
       # The default branch, never the commit under test: the scripts are the trusted part.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.scripts_ref || github.event.repository.default_branch }}
           fetch-depth: 0
