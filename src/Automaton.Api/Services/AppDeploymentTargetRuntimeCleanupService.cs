@@ -12,6 +12,12 @@ public sealed class AppDeploymentTargetRuntimeCleanupService(
     ApplicationDbContext dbContext,
     IRunnerActionCommands gateway)
 {
+    internal const string MayStillFinishText = "The Runner did not finish in time. It may still be deleting; try again in a few minutes. Trying again is safe.";
+    internal const string PartlyRemovedText = "The Runner did not answer in time and may be offline. Some of it may already be deleted; try again when the Runner is back online. Trying again is safe.";
+
+    internal static string NothingRemovedText(string environment) =>
+        $"The Runner did not answer in time and may be offline. Nothing was removed from the environment '{environment}'; try again when the Runner is back online.";
+
     public async Task<bool> CleanupForDeletionAsync(
         AppDeploymentTarget target, bool abandonOfflineRuntime, CancellationToken cancellationToken,
         List<string>? skippedHostCleanup = null)
@@ -39,6 +45,7 @@ public sealed class AppDeploymentTargetRuntimeCleanupService(
         bool deleteApplicationStorage = false,
         bool abandonIfUnresponsive = false)
     {
+        var untouched = !deleteApplicationStorage && (!target.CleanupPending || target.LastCleanupError == NothingRemovedText(target.Name));
         target.CleanupPending = true;
         target.LastCleanupAttemptAt = DateTimeOffset.UtcNow;
         target.LastCleanupError = null;
@@ -80,13 +87,11 @@ public sealed class AppDeploymentTargetRuntimeCleanupService(
             await dbContext.SaveChangesAsync(CancellationToken.None);
             return false;
         }
-        catch (RunnerNotRespondingException)
+        catch (RunnerNotRespondingException exception)
         {
-            // A Runner that stopped recently still looks online; answer now instead of waiting on it. Giving up
-            // cancels the queued command, so nothing is removed and the owner deletes again once the Runner is back.
             await RecordCleanupFailureAsync(
                 target,
-                "The Runner did not answer in time and may be offline. Nothing was removed; delete the app again when the Runner is back online.",
+                exception.HasStarted ? MayStillFinishText : untouched ? NothingRemovedText(target.Name) : PartlyRemovedText,
                 CancellationToken.None);
         }
         catch (InvalidOperationException exception) when (!string.IsNullOrWhiteSpace(exception.Message))

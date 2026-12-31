@@ -43,7 +43,8 @@ public sealed class AppActionRunnerGateway(
         catch (OperationCanceledException) when (!token.IsCancellationRequested && limit is not null)
         {
             throw new RunnerNotRespondingException(
-                $"The Runner assigned to this app did not answer within {limit.Value.TotalSeconds:0} seconds. It may be offline; try again when it is back.");
+                $"The Runner assigned to this app did not answer within {limit.Value.TotalSeconds:0} seconds. It may be offline; try again when it is back.",
+                await operations.HasStartedAsync(id, CancellationToken.None));
         }
         finally
         {

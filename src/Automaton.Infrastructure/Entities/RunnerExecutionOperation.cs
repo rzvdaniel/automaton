@@ -13,5 +13,7 @@ public sealed class RunnerExecutionOperation
     public string? ResultJson { get; set; }
     public bool CancellationRequested { get; set; }
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+    /// <summary>When the Runner fetched the work of an Action command; from then on cancelling may be too late.</summary>
+    public DateTime? StartedAtUtc { get; set; }
     public DateTime? CompletedAtUtc { get; set; }
 }

@@ -319,10 +319,28 @@ public sealed class RunnerExecutionOperationService(
                 token, authenticatedUserId, runnerId);
             return new("already-applied", null);
         }
+        if (request?.Action is not null && !operation.CancellationRequested && !await MarkStartedAsync(operationId, token))
+            return await AssignmentAsync(keyId, operationId, token, includeRequest, authenticatedUserId, runnerId);
         if (includeRequest && !operation.CancellationRequested) await actions.MarkStartedAsync(operationId, token);
 
         return new(operation.CancellationRequested ? "cancel" : "execute", request);
     }
+
+    /// <summary>False when the command was cancelled or ended just before, so the Runner must not begin it.</summary>
+    internal async Task<bool> MarkStartedAsync(Guid id, CancellationToken token)
+    {
+        var now = DateTime.UtcNow;
+        var open = db.RunnerExecutionOperations.Where(o => o.Id == id && o.CompletedAtUtc == null && !o.CancellationRequested);
+        if (db.Database.IsRelational())
+            return await open.ExecuteUpdateAsync(s => s.SetProperty(o => o.StartedAtUtc, o => o.StartedAtUtc ?? now), token) == 1;
+        if (await open.SingleOrDefaultAsync(token) is not { } operation) return false;
+        operation.StartedAtUtc ??= now;
+        await db.SaveChangesAsync(token);
+        return true;
+    }
+
+    public Task<bool> HasStartedAsync(Guid id, CancellationToken token)
+        => db.RunnerExecutionOperations.AsNoTracking().AnyAsync(o => o.Id == id && o.StartedAtUtc != null, token);
 
     private async Task<bool> TryTerminalizeStaleAssignmentAsync(
         Guid keyId,

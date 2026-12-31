@@ -120,6 +120,50 @@ public sealed class AppDeletionCleanupTests
     }
 
     [Test]
+    public async Task ADeletionThatRunsLate_NeverSaysThatNothingWasRemoved_AndDeletingAgainWorks()
+    {
+        await using var fixture = await AppDeploymentTargetManagementServiceTests.TestFixtureContext.CreateAsync(successfulCleanup: true);
+        var runner = fixture.AddRunner(online: true);
+        var target = await fixture.Db.AppDeploymentTargets.SingleAsync(t => t.WebAppId == fixture.App.Id);
+        target.ExecutionRunnerId = runner.Id;
+        await fixture.Db.SaveChangesAsync();
+        string Attempt(bool started)
+        {
+            fixture.Commands.RunnerStopsAnswering = true;
+            fixture.Commands.RunnerHasStarted = started;
+            return Assert.ThrowsAsync<AppDeploymentTargetConflictException>(() => fixture.Service.ClaimAndCleanupAppRuntimesAsync(fixture.App.Id))!.Message;
+        }
+
+        var untouched = AppDeploymentTargetRuntimeCleanupService.NothingRemovedText(target.Name);
+        Assert.That(Attempt(started: false), Is.EqualTo(untouched));
+        Assert.That(Attempt(started: false), Is.EqualTo(untouched));
+        Assert.That(Attempt(started: true), Is.EqualTo(AppDeploymentTargetRuntimeCleanupService.MayStillFinishText));
+        // This attempt waited behind the one that still runs.
+        Assert.That(Attempt(started: false), Is.EqualTo(AppDeploymentTargetRuntimeCleanupService.PartlyRemovedText));
+
+        fixture.Commands.RunnerStopsAnswering = false;
+        await fixture.Service.ClaimAndCleanupAppRuntimesAsync(fixture.App.Id);
+        Assert.That(fixture.Commands.Requests.Select(request => request.DeleteApplicationStorage), Is.EqualTo(new[] { false, true }));
+        Assert.That((await fixture.Db.AppDeploymentTargets.AsNoTracking().SingleAsync(t => t.Id == target.Id)).CleanupPending, Is.False);
+    }
+
+    [Test]
+    public async Task TheDataStep_NeverSaysThatNothingWasRemoved()
+    {
+        await using var fixture = await AppDeploymentTargetManagementServiceTests.TestFixtureContext.CreateAsync(successfulCleanup: true);
+        var runner = fixture.AddRunner(online: true);
+        var target = await fixture.Db.AppDeploymentTargets.SingleAsync(t => t.WebAppId == fixture.App.Id);
+        target.ExecutionRunnerId = runner.Id;
+        await fixture.Db.SaveChangesAsync();
+        fixture.Commands.BeforeSend = () => { fixture.Commands.RunnerStopsAnswering = true; return Task.CompletedTask; };
+
+        var error = Assert.ThrowsAsync<AppDeploymentTargetConflictException>(() => fixture.Service.ClaimAndCleanupAppRuntimesAsync(fixture.App.Id));
+
+        Assert.That(fixture.Commands.Requests, Has.Count.EqualTo(1));
+        Assert.That(error!.Message, Is.EqualTo(AppDeploymentTargetRuntimeCleanupService.PartlyRemovedText));
+    }
+
+    [Test]
     public async Task WholeAppCleanup_RunnerThatLooksOnlineButDoesNotAnswer_IsAbandonedWhenOperatorConfirmed()
     {
         await using var fixture = await AppDeploymentTargetManagementServiceTests.TestFixtureContext.CreateAsync(successfulCleanup: true);
