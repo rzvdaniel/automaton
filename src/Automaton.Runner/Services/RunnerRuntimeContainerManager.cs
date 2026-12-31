@@ -23,6 +23,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
     private readonly object gate = new();
     private readonly Dictionary<DeploymentRuntimeKey, ActiveContainer> active = [];
     private readonly HashSet<string> pendingReconciliation = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<string> applying = [];
     private readonly CancellationTokenSource reconciliationCts = new();
     private int disposed;
     private volatile bool acceptingLifecycleWork;
@@ -513,13 +514,18 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
     {
         RunnerRuntimeMetadataPolicy.ValidateApplyRequest(contract, acceptingLifecycleWork);
         var metadataPath = metadataStore.GetPath(appId, deploymentTargetId);
-        var previous = await ReadExistingMetadataAsync(metadataPath, cancellationToken);
-        if (RunnerRuntimeMetadataPolicy.IsStoppedContract(contract))
-            return await StopConfiguredRuntimeAsync(appId, deploymentTargetId, contract, cancellationToken);
+        lock (gate) applying.Add(metadataPath);
+        try
+        {
+            var previous = await ReadExistingMetadataAsync(metadataPath, cancellationToken);
+            if (RunnerRuntimeMetadataPolicy.IsStoppedContract(contract))
+                return await StopConfiguredRuntimeAsync(appId, deploymentTargetId, contract, cancellationToken);
 
-        var attempt = await PrepareRuntimeCandidateAsync(
-            appId, deploymentTargetId, contract, previous, metadataPath, artifactRoot, candidateId, deploymentAttemptId, cancellationToken);
-        return await StartAndPromoteCandidateAsync(attempt, previous, cancellationToken);
+            var attempt = await PrepareRuntimeCandidateAsync(
+                appId, deploymentTargetId, contract, previous, metadataPath, artifactRoot, candidateId, deploymentAttemptId, cancellationToken);
+            return await StartAndPromoteCandidateAsync(attempt, previous, cancellationToken);
+        }
+        finally { lock (gate) applying.Remove(metadataPath); }
     }
 
     /// <summary>
@@ -1088,6 +1094,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         readyCandidate.Candidate = null;
         await WritePromotionCheckpointAsync(appId, targetId, previous, readyCandidate, cancellationToken);
         var old = PromoteInMemory(appId, targetId, previous, readyCandidate);
+        AppServes(appId);
         if (routeSwitch?.Invoke() is { } gateway) await gateway.WaitUntilSwitchedAsync(CancellationToken.None);
         var warnings = await RemovePreviousRuntimeAsync(appId, targetId, old, previous, candidate);
         await CompactReadyMetadataAsync(readyCandidate, warnings);
@@ -1290,7 +1297,8 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
     private async Task RetryPendingAsync(CancellationToken cancellationToken)
     {
         string[] paths;
-        lock (gate) paths = pendingReconciliation.ToArray();
+        // A deploy that runs now has a candidate that is not ready yet: a retry would discard it.
+        lock (gate) paths = pendingReconciliation.Except(applying, StringComparer.OrdinalIgnoreCase).ToArray();
         foreach (var path in paths)
         {
             try

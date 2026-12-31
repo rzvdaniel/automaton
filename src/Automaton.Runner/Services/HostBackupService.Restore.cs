@@ -78,7 +78,7 @@ internal sealed partial class HostBackupService
         {
             await StopForRestoreAsync(running, stopped, environment, token);
             // A second safety backup would hold the incomplete data, and could push out the good one.
-            if (before is null) work = work with { Safety = await SafetyBackupAsync(app, localRepository, environment, token) };
+            if (before?.Safety is null) work = work with { Safety = await SafetyBackupAsync(app, localRepository, environment, token, removeOld: before is null) };
             var (ended, error) = await ReplaceDataAsync(app, work, localRepository, environment);
             work = work with { CutOff = ended == RestoreEnd.CutOff || work.CutOff && ended == RestoreEnd.Failed };
             if (ended == RestoreEnd.CutOff) throw new InvalidOperationException(CutOffMessage(work));
@@ -100,10 +100,10 @@ internal sealed partial class HostBackupService
         }
     }
 
-    private async Task<string> SafetyBackupAsync(AppSources app, string localRepository, IReadOnlyDictionary<string, string> environment, CancellationToken token)
+    private async Task<string> SafetyBackupAsync(AppSources app, string localRepository, IReadOnlyDictionary<string, string> environment, CancellationToken token, bool removeOld)
     {
         var safety = (await SnapshotLocalAsync(app, localRepository, environment, "safety-" + Tag(app), token)).Snapshot;
-        await ForgetAsync(app, localRepository, localRepository, SafetyKeep, environment, token, "safety-" + Tag(app));
+        if (removeOld) await ForgetAsync(app, localRepository, localRepository, SafetyKeep, environment, token, "safety-" + Tag(app));
         return safety;
     }
 
@@ -128,13 +128,15 @@ internal sealed partial class HostBackupService
         return (ended.Value, Tail(restore.Error));
     }
 
+    private const int DockerCouldNotRun = 125;
+
     private enum RestoreEnd { Done, Failed, CutOff }
 
     /// <summary>restic's own error codes are small. Anything else means it was stopped from outside, such as a machine that shuts down.</summary>
     private async Task<RestoreEnd?> HowItFailedAsync(string writer, int exitCode)
     {
         var state = await run(["container", "inspect", "--format", "{{.State.Status}} {{.State.ExitCode}}", writer], new Dictionary<string, string>(), CancellationToken.None);
-        if (state.ExitCode != 0) return IsMissing(state.Error) ? RestoreEnd.Failed : null;
+        if (state.ExitCode != 0) return !IsMissing(state.Error) ? null : exitCode == DockerCouldNotRun ? RestoreEnd.Failed : RestoreEnd.CutOff;
         var parts = state.Output.Trim().Split(' ');
         if (parts[0] == "created") return RestoreEnd.Failed;
         if (parts[0] is "running" or "paused") return null;

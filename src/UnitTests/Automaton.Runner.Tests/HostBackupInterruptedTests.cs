@@ -189,6 +189,20 @@ public sealed class HostBackupInterruptedTests
         await await next.RecoverAsync(default, default);
         Assert.That(docker.App, Is.EqualTo("exited"));
         Assert.That(next.StartHold(App), Does.Contain("Restore it again"));
+
+        docker.Calls.Clear();
+        Assert.That((await next.RestoreAsync(Restore, default)).SafetySnapshot, Is.EqualTo("safe9999"), "No safety backup is known, so the data is copied first.");
+        Assert.That(docker.Calls.IndexOf("run backup"), Is.InRange(0, docker.Calls.IndexOf("run restore")));
+    }
+
+    [TestCase(125, "running")]
+    [TestCase(137, "exited")]
+    public void ARestoreContainerThatIsGoneCountsAsCutOffUnlessDockerNeverStartedIt(int exit, string app)
+    {
+        docker.RestoreExit = exit;
+        docker.WriterVanishes = true;
+        Assert.ThrowsAsync<InvalidOperationException>(() => Service().RestoreAsync(Restore, default));
+        Assert.That(docker.App, Is.EqualTo(app));
     }
 
     [Test]
@@ -306,6 +320,7 @@ public sealed class HostBackupInterruptedTests
         public string? Refuses;
         public int RestoreExit;
         public string? AfterRestore;
+        public bool WriterVanishes;
         public TaskCompletionSource<string> WriterExit = new();
         public List<string> Calls { get; } = [];
         public List<string> Left { get; } = [];
@@ -319,7 +334,7 @@ public sealed class HostBackupInterruptedTests
             if (step != "" && step == HangAt) await new TaskCompletionSource().Task;
             if (step == "restore")
             {
-                Writer = "exited";
+                Writer = WriterVanishes ? null : "exited";
                 if (AfterRestore is { } refuse) Refuses = refuse;
             }
             if (args[0] == Refuses) return (1, "", "Cannot connect to the Docker daemon");
