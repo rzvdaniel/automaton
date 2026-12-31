@@ -50,7 +50,7 @@ public sealed class AppRestoreRunner(ApplicationDbContext db, BackupStorageSetti
         catch (Exception exception) when (exception is not OperationCanceledException || !token.IsCancellationRequested)
         {
             logger.LogWarning("Restoring app {App} on Runner {Runner} failed", appId, id);
-            if (exception is OperationCanceledException && watcher is { IsCompletedSuccessfully: true, Result: { } name }) return new(false, OfflineMessage(name), null);
+            if (exception is OperationCanceledException && await OfflineNameAsync(watcher) is { } name) return new(false, OfflineMessage(name), null);
             return new(false, exception is OperationCanceledException ? "The Runner did not finish the restore in time." : Scrub(exception.Message, storage, password, sourcePassword), null);
         }
         finally { ServerBackupRunner.OneAtATime.Release(); }
@@ -63,6 +63,14 @@ public sealed class AppRestoreRunner(ApplicationDbContext db, BackupStorageSetti
         if (storage is null) return (null, "No backup storage is set.");
         if (!await settings.MayReceiveStorageAsync(id, token)) return (null, "The storage access is sent only to Runners a system administrator owns or allowed.");
         return (storage, null);
+    }
+
+    // The cancelled request can end before the watcher has returned the Runner's name.
+    private static async Task<string?> OfflineNameAsync(Task<string?>? watcher)
+    {
+        if (watcher is null) return null;
+        await Task.WhenAny(watcher);
+        return watcher.IsCompletedSuccessfully ? await watcher : null;
     }
 
     private static string OfflineMessage(string runnerName)

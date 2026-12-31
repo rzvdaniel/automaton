@@ -138,6 +138,32 @@ public sealed class ServerBackupTests
         });
     }
 
+    [Test]
+    public async Task AnOfflineRunnerIsNamedWhenTheCancelledRequestEndsBeforeTheWatcher()
+    {
+        var (_, settings, _, _, db) = SetUp();
+        var appId = AddApp(db);
+        var restorer = new AppRestoreRunner(db, settings, new RunnerThatEndsFirst(() =>
+        {
+            db.Runners.Single().LastHeartbeatAtUtc = DateTime.UtcNow.AddHours(-1);
+            db.SaveChanges();
+        }), Scopes(db), NullLogger<AppRestoreRunner>.Instance, TimeSpan.FromMilliseconds(20));
+        var outcome = await restorer.RestoreAsync(appId, null, AppRestoreSource.Local, null, default).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.That(outcome.Error, Does.Contain("runner-01").And.Contain("offline"));
+    }
+
+    private sealed class RunnerThatEndsFirst(Action onSend) : IRunnerActionCommands
+    {
+        public async Task<T> SendAsync<T>(Guid runnerId, string kind, object payload, CancellationToken token)
+        {
+            onSend();
+            var ended = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+            // Keeps the watcher inside its cancel call while the request has already ended.
+            token.UnsafeRegister(_ => { ended.SetCanceled(token); Thread.Sleep(500); }, null);
+            return await ended.Task;
+        }
+    }
+
     private sealed class HangingRunner(Action onSend) : IRunnerActionCommands
     {
         public async Task<T> SendAsync<T>(Guid runnerId, string kind, object payload, CancellationToken token)
