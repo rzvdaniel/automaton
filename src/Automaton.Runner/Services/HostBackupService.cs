@@ -57,6 +57,7 @@ internal sealed partial class HostBackupService(RunnerWorkspaceService workspace
         Directory.CreateDirectory(localRepository);
         await FindWorkspaceVolumeAsync(token);
         var environment = Environment(request);
+        await ClearLocksAsync(localRepository, request.RepositoryPassword, token);
         foreach (var app in await FindAppsAsync(token))
         {
             var needed = app.DataFolder is null ? 0 : DirectoryBytes(app.DataFolder);
@@ -82,7 +83,11 @@ internal sealed partial class HostBackupService(RunnerWorkspaceService workspace
         IReadOnlyDictionary<string, string> environment, CancellationToken token)
     {
         var local = environment.Where(pair => pair.Key == "RESTIC_PASSWORD").ToDictionary();
+        await SettleAsync(app.AppId, token);
         var containers = await ListContainersAsync(app.AppId, token);
+        if (containers.Count == 0 && Recall(app.AppId) is { } cutOff) throw new InvalidOperationException("Not backed up. " + CutOffMessage(cutOff));
+        // Only what runs now: a container its owner paused by hand must stay paused if the Runner ends here.
+        Remember(new(app.AppId, Stopped: false, await ListContainersAsync(app.AppId, token, state: "running")));
         var paused = new List<string>();
         Exception? failure = null;
         long added = 0;
@@ -106,6 +111,7 @@ internal sealed partial class HostBackupService(RunnerWorkspaceService workspace
         }
         if (notResumed.Count > 0)
             throw new InvalidOperationException("Could not resume the app after its backup: " + string.Join("; ", notResumed) + (failure is null ? "" : " (" + failure.Message + ")"));
+        Forget(app.AppId);
         if (failure is not null) throw failure;
         await ForgetAsync(app, localRepository, localRepository, request.Keep, local, token, Tag(app));
         if (request.Storage is { } storage)
@@ -148,6 +154,8 @@ internal sealed partial class HostBackupService(RunnerWorkspaceService workspace
             var init = await run(ResticArguments(bucket, app, localRepository, from, ["init", "--copy-chunker-params", "--from-repo", FromRepository], withSources: false, local: false), from, token);
             if (init.ExitCode != 0) throw new InvalidOperationException("Could not open or create the storage repository: " + Tail(init.Error));
         }
+        // Removes only locks that restic calls stale, so one from a machine that stopped cannot block this repository for good.
+        await run(ResticArguments(bucket, app, localRepository, from, ["unlock"], withSources: false, local: false), from, token);
         var copy = await run(ResticArguments(bucket, app, localRepository, from, ["copy", "--from-repo", FromRepository, "--tag", Tag(app)], withSources: false, local: false), from, token);
         if (copy.ExitCode != 0) throw new InvalidOperationException("Sending the backup to storage failed: " + Tail(copy.Error));
     }
@@ -158,7 +166,7 @@ internal sealed partial class HostBackupService(RunnerWorkspaceService workspace
     private IReadOnlyList<string> ResticArguments(string repository, AppSources app, string localRepository, IReadOnlyDictionary<string, string> environment,
         IReadOnlyList<string> command, bool withSources, bool local, bool writable = false, bool mountLocal = false, string? scratch = null)
     {
-        var arguments = new List<string> { "run", "--rm", "--name", "automaton-backup-" + Guid.NewGuid().ToString("N") };
+        var arguments = new List<string> { "run", "--rm", "--name", $"{NamePrefix}{Instance}-{Guid.NewGuid():N}" };
         if (local) arguments.AddRange(["--network", "none"]);
         foreach (var name in environment.Keys) arguments.AddRange(["-e", name]);
         var usesLocalRepository = local || mountLocal || command.Contains("--from-repo");
@@ -232,9 +240,9 @@ internal sealed partial class HostBackupService(RunnerWorkspaceService workspace
         return folders.Keys.Union(volumes.Keys).Select(id => new AppSources(id, folders.GetValueOrDefault(id), volumes.GetValueOrDefault(id) ?? [])).ToList();
     }
 
-    private async Task<IReadOnlyList<string>> ListContainersAsync(Guid appId, CancellationToken token)
+    private async Task<IReadOnlyList<string>> ListContainersAsync(Guid appId, CancellationToken token, bool all = false, string? state = null)
     {
-        var listed = await run(["ps", "-q", "--filter", $"label={AppLabel}={appId:D}"], new Dictionary<string, string>(), token);
+        var listed = await run(["ps", all ? "-aq" : "-q", "--filter", $"label={AppLabel}={appId:D}", .. state is null ? Array.Empty<string>() : ["--filter", "status=" + state]], new Dictionary<string, string>(), token);
         if (listed.ExitCode != 0) throw new InvalidOperationException("Could not list the app's containers to pause: " + Tail(listed.Error));
         return listed.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     }

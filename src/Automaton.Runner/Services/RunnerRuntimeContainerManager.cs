@@ -23,6 +23,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
     private readonly object gate = new();
     private readonly Dictionary<DeploymentRuntimeKey, ActiveContainer> active = [];
     private readonly HashSet<string> pendingReconciliation = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<string> applying = [];
     private readonly CancellationTokenSource reconciliationCts = new();
     private int disposed;
     private volatile bool acceptingLifecycleWork;
@@ -237,9 +238,11 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
                 registry.MarkFailed(appId, targetId, message);
                 return;
             }
+            ThrowWhenHeld(appId, targetId);
             await StartStoppedContainerAsync(metadata, identity, appId, targetId, cancellationToken);
             return;
         }
+        ThrowWhenHeld(appId, targetId);
         logger.LogWarning("Container {ContainerId} is missing; starting the runtime again from its deployed files.", metadata.ContainerId);
         if (!workspace.RuntimeArtifactExists(metadata.ArtifactRoot))
         {
@@ -256,6 +259,19 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
             registry.MarkFailed(appId, targetId, ex.Message);
             throw;
         }
+    }
+
+    /// <summary>Why an app must stay stopped for now (its data is being restored, or is incomplete), or null.</summary>
+    internal Func<Guid, string?> StartHold { get; set; } = _ => null;
+
+    /// <summary>Called when an app runs, whoever started it.</summary>
+    internal Action<Guid> AppServes { get; set; } = _ => { };
+
+    private void ThrowWhenHeld(Guid appId, Guid targetId)
+    {
+        if (StartHold(appId) is not { } reason) return;
+        registry.MarkFailed(appId, targetId, reason);
+        throw new InvalidOperationException(reason);
     }
 
     /// <summary>The Runner stopped while it replaced this container, which serves again: a restart or a move needs "ready".</summary>
@@ -498,13 +514,18 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
     {
         RunnerRuntimeMetadataPolicy.ValidateApplyRequest(contract, acceptingLifecycleWork);
         var metadataPath = metadataStore.GetPath(appId, deploymentTargetId);
-        var previous = await ReadExistingMetadataAsync(metadataPath, cancellationToken);
-        if (RunnerRuntimeMetadataPolicy.IsStoppedContract(contract))
-            return await StopConfiguredRuntimeAsync(appId, deploymentTargetId, contract, cancellationToken);
+        lock (gate) applying.Add(metadataPath);
+        try
+        {
+            var previous = await ReadExistingMetadataAsync(metadataPath, cancellationToken);
+            if (RunnerRuntimeMetadataPolicy.IsStoppedContract(contract))
+                return await StopConfiguredRuntimeAsync(appId, deploymentTargetId, contract, cancellationToken);
 
-        var attempt = await PrepareRuntimeCandidateAsync(
-            appId, deploymentTargetId, contract, previous, metadataPath, artifactRoot, candidateId, deploymentAttemptId, cancellationToken);
-        return await StartAndPromoteCandidateAsync(attempt, previous, cancellationToken);
+            var attempt = await PrepareRuntimeCandidateAsync(
+                appId, deploymentTargetId, contract, previous, metadataPath, artifactRoot, candidateId, deploymentAttemptId, cancellationToken);
+            return await StartAndPromoteCandidateAsync(attempt, previous, cancellationToken);
+        }
+        finally { lock (gate) applying.Remove(metadataPath); }
     }
 
     /// <summary>
@@ -1073,6 +1094,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         readyCandidate.Candidate = null;
         await WritePromotionCheckpointAsync(appId, targetId, previous, readyCandidate, cancellationToken);
         var old = PromoteInMemory(appId, targetId, previous, readyCandidate);
+        AppServes(appId);
         if (routeSwitch?.Invoke() is { } gateway) await gateway.WaitUntilSwitchedAsync(CancellationToken.None);
         var warnings = await RemovePreviousRuntimeAsync(appId, targetId, old, previous, candidate);
         await CompactReadyMetadataAsync(readyCandidate, warnings);
@@ -1263,10 +1285,20 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         }
     }
 
-    private async Task RetryPendingReconciliationAsync(CancellationToken cancellationToken)
+    private readonly SemaphoreSlim retrying = new(1, 1);
+
+    internal async Task RetryPendingReconciliationAsync(CancellationToken cancellationToken)
+    {
+        await retrying.WaitAsync(cancellationToken);
+        try { await RetryPendingAsync(cancellationToken); }
+        finally { retrying.Release(); }
+    }
+
+    private async Task RetryPendingAsync(CancellationToken cancellationToken)
     {
         string[] paths;
-        lock (gate) paths = pendingReconciliation.ToArray();
+        // A deploy that runs now has a candidate that is not ready yet: a retry would discard it.
+        lock (gate) paths = pendingReconciliation.Except(applying, StringComparer.OrdinalIgnoreCase).ToArray();
         foreach (var path in paths)
         {
             try
@@ -1294,6 +1326,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         if (port is not > 0) return;
         lock (gate) active[new DeploymentRuntimeKey(appId, targetId)] = new ActiveContainer(appId, targetId, id, name ?? id, port.Value, composeCandidateId);
         registry.Register(appId, targetId, port.Value, host);
+        AppServes(appId);
     }
 
     private static string? NetworkHost(string? hostAddress)

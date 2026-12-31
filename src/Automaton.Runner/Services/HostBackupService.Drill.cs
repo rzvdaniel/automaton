@@ -17,6 +17,7 @@ internal sealed partial class HostBackupService
         var localRepository = Path.Combine(workspace.WorkspaceRoot, "backups", "restic");
         if (!Directory.Exists(localRepository)) throw new InvalidOperationException("This machine has no backups to test yet.");
         await FindWorkspaceVolumeAsync(token);
+        await ClearLocksAsync(localRepository, request.RepositoryPassword, token);
         var environment = new Dictionary<string, string> { ["RESTIC_PASSWORD"] = request.RepositoryPassword };
         var none = new AppSources(Guid.Empty, null, []);
         var check = await run(ResticArguments(localRepository, none, localRepository, environment, ["check"], withSources: false, local: true), environment, token);
