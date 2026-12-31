@@ -170,6 +170,54 @@ public sealed class RunnerRuntimeMoveTests
     }
 
     [Test]
+    public async Task ASecondChangeOfDataAccessWhileTheAppIsMadeAgainIsNotLost()
+    {
+        await DeployComposeAsync(keepsData: true);
+        using (manager.DataGate.BeginRestore(appId))
+            Assert.That(await deployments.RestartRuntimeAsync(appId, targetId, CancellationToken.None, replaceCompose: true), Is.True);
+        var starting = runtime.NextStartBlocks = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var retry = manager.RetryPendingReconciliationAsync(CancellationToken.None);
+        await starting.Task;
+
+        Assert.That(await deployments.RestartRuntimeAsync(appId, targetId, CancellationToken.None, replaceCompose: true), Is.True);
+
+        await retry;
+        var now = await ReadStateAsync(new RunnerRuntimeMetadataStore(new RunnerWorkspaceService()).GetPath(appId, targetId));
+        Assert.That((now.State, now.ReplaceContainers, runtime.IsRunning(now.ContainerId!)), Is.EqualTo((RuntimeReadinessState.Ready, false, true)));
+        Assert.That(manager.IsRecoveryPending(appId, targetId), Is.False);
+    }
+
+    [Test]
+    public async Task ContainersThatStillCannotBeRemovedAfterTheRestoreShowTheReason()
+    {
+        await DeployComposeAsync(keepsData: true);
+        runtime.RemoveFails = true;
+        using (manager.DataGate.BeginRestore(appId))
+            Assert.That(await deployments.RestartRuntimeAsync(appId, targetId, CancellationToken.None, replaceCompose: true), Is.True);
+        await manager.RetryPendingReconciliationAsync(CancellationToken.None);
+
+        Assert.That(() => registry.PendingReports().Any(report => report.AppId == appId && report.Failed && report.Error!.Contains("Docker does not answer")),
+            Is.True.After(5000, 20));
+        runtime.RemoveFails = false;
+    }
+
+    [Test]
+    public async Task AStopDoesNotWaitForAStartThatHangs([Values("deploy", "restart")] string operation)
+    {
+        var starting = runtime.NextStartBlocks = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task hangs = operation == "deploy"
+            ? manager.ApplyAsync(appId, targetId, RunnerRuntimeStopFirstUpdateTests.Contract(null))
+            : manager.RestartAsync(appId, targetId, CancellationToken.None);
+        await starting.Task;
+
+        await manager.StopAsync(appId, targetId).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.CatchAsync<OperationCanceledException>(() => hangs);
+        Assert.That(runtime.Events, Does.Contain("remove c1").And.Contain("remove c2"));
+        Assert.That(registry.TryGet(appId, targetId, out _), Is.False);
+    }
+
+    [Test]
     public async Task OneAppMovesPerCall()
     {
         runtime.HostAddress = "127.0.0.1";
