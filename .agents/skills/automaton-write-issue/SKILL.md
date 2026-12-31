@@ -123,6 +123,26 @@ So issues read well for people and agents alike:
 - Bold only the key term at the start of a bullet, or the default choice.
 - No ASCII-art boxes, images of text or emoji. Plain words; name things the way the UI names them.
 
+## Check it
+
+1. **Before creating**, save the body to a file and run the checker on it from the repository root. Fix what it lists;
+   `[]` means nothing is missing. Put the issue's labels in `labels`:
+
+   ```bash
+   python3 - issue.md <<'EOF'
+   import runpy, sys
+   labels = {"enhancement"}
+   check = runpy.run_path(".agents/tools/issue-check.py")
+   print(check["missing"](open(sys.argv[1], encoding="utf-8").read(), labels))
+   EOF
+   ```
+
+   A `Mock:` link is always listed here, because the checker can only confirm it on GitHub.
+2. **After creating or editing**, wait for the `Issue check` workflow run of this issue to finish. A run that failed is not
+   a pass. Then read the issue: a comment starting "This feature issue needs attention" (or "This bug issue") or the label
+   `needs-shape` means it is not ready. Edit the issue; the check runs again and removes both when it is fixed.
+3. Report the issue as done only when the check passed. If you could not check it, say so.
+
 ## Board
 
 If you maintain the project boards, put the issue on the right board with its fields and parent issue, as
