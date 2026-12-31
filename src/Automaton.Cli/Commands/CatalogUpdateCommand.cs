@@ -122,6 +122,7 @@ public static class CatalogUpdateCommand
         {
             foreach (var (key, value) in secrets) await client.SetSecretAsync(appId, "app", key, value, null);
             var waitFor = wait || plan is null || plan.Any(change => change.Kind != ScheduleChange.Keep);
+            SayWhyItWaits(plan, wait);
             var deployment = await client.UpdateCatalogAppAsync(appId, latest, confirmEdited, waitFor);
             var failure = waitFor ? CatalogInstallCommand.DeploymentFailure(deployment) : null;
             if (failure is not null) throw new InvalidOperationException(failure);
@@ -147,6 +148,16 @@ public static class CatalogUpdateCommand
         if (unknown.Count > 0) throw new InvalidOperationException($"The new version does not declare: {string.Join(", ", unknown)}. Nothing was changed.");
         return missing.Where(newSecrets.Contains).ToList();
     }
+
+    private static void SayWhyItWaits(List<ScheduleChange>? plan, bool wait)
+    {
+        if (plan is null && !wait) Console.Error.WriteLine(WaitsText);
+    }
+
+    internal const string WaitsText = "Waiting for the deploy to finish, to create the app's default schedules. Use --no-schedules to skip them and not wait.";
+
+    internal static bool? Checked(JsonElement update) =>
+        update.TryGetProperty("checked", out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False ? value.GetBoolean() : null;
 
     private static string DoneText(bool retry, bool deployed, string name, string commit, string appId) => (retry, deployed) switch
     {
@@ -232,7 +243,7 @@ public static class CatalogUpdateCommand
             newPermissions = CatalogInstallCommand.Strings(update, "newPermissions"),
             deployFailed, deployError = deployFailed ? CatalogInstallCommand.Text(update, "deployError") : null,
             runningCommit = running.Length > 0 ? running : null, retry,
-            @checked = !WasNotChecked(update), checkError = WasNotChecked(update) ? NotCheckedReason(update) : null,
+            @checked = Checked(update), checkError = WasNotChecked(update) ? NotCheckedReason(update) : null,
             schedules = plan?.Select(change => new { change = change.Kind, name = change.Name, detail = change.Detail })
         });
     }

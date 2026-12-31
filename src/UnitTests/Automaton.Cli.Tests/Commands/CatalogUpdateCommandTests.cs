@@ -75,7 +75,12 @@ public class CatalogUpdateCommandTests
         })) { BaseAddress = new Uri("https://api.example.com/") };
         using var client = new AutomatonApiClient(http, "test-key");
 
-        await CatalogUpdateCommand.UpdateAsync(client, appId, check: false, confirmEdited: false, [], [], secretsStdin: false, wait: false, asJson: false, noSchedules: false, []);
+        var stderr = Console.Error;
+        using var said = new StringWriter();
+        Console.SetError(said);
+        try { await CatalogUpdateCommand.UpdateAsync(client, appId, check: false, confirmEdited: false, [], [], secretsStdin: false, wait: false, asJson: false, noSchedules: false, []); }
+        finally { Console.SetError(stderr); }
+        Assert.That(said.ToString().Contains(CatalogUpdateCommand.WaitsText), Is.EqualTo(gitHubDown));
 
         Assert.That(sent, Is.Not.Null);
         Assert.That(System.Text.Json.JsonDocument.Parse(sent!).RootElement.GetProperty("commit").GetString(), Is.EqualTo(latest));
@@ -84,6 +89,13 @@ public class CatalogUpdateCommandTests
     }
 
     private const string Nightly = """{"schedules":[{"name":"Nightly","action":"report","cron":"0 2 * * *"}]}""";
+
+    [TestCase("""{"checked":true}""", true)]
+    [TestCase("""{"checked":false}""", false)]
+    [TestCase("""{"checked":null}""", null)]
+    [TestCase("{}", null)]
+    public void Checked_PassesTheServersAnswerOn(string json, bool? expected) =>
+        Assert.That(CatalogUpdateCommand.Checked(System.Text.Json.JsonDocument.Parse(json).RootElement), Is.EqualTo(expected));
 
     [TestCase("""{"checkError":"That branch is gone."}""", "Could not check for updates: That branch is gone.")]
     [TestCase("""{"checkError":null}""", CatalogUpdateCommand.NotCheckedText)]
