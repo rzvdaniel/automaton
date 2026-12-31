@@ -216,6 +216,14 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         CancellationToken cancellationToken)
     {
         if (!currentIsOci || string.IsNullOrWhiteSpace(metadata.ContainerId)) return;
+        if (metadata.ReplaceContainers)
+        {
+            ThrowWhenHeld(appId, targetId);
+            using var replacing = DataGate.BeginStart(appId);
+            await StopAsync(appId, targetId);
+            await RecreateAsync(metadata, appId, targetId, cancellationToken);
+            return;
+        }
         var identity = await InspectAsync(appId, targetId, metadata.ContainerId, cancellationToken);
         var replacementInterrupted = metadata is { ComposeCandidateId: not null, State: RuntimeReadinessState.Starting };
         if (identity.Exists && identity.Running && !replacementInterrupted && RunnerRuntimeMetadataPolicy.HasExpectedIdentity(identity, appId, targetId))
@@ -245,6 +253,11 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         }
         ThrowWhenHeld(appId, targetId);
         logger.LogWarning("Container {ContainerId} is missing; starting the runtime again from its deployed files.", metadata.ContainerId);
+        await RecreateAsync(metadata, appId, targetId, cancellationToken);
+    }
+
+    private async Task RecreateAsync(RunnerRuntimeDeploymentMetadata metadata, Guid appId, Guid targetId, CancellationToken cancellationToken)
+    {
         if (!workspace.RuntimeArtifactExists(metadata.ArtifactRoot))
         {
             registry.MarkFailed(appId, targetId, "The container and the deployed files are missing.");
@@ -564,8 +577,10 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
             || string.IsNullOrWhiteSpace(metadata.ContainerId) || !workspace.RuntimeArtifactExists(metadata.ArtifactRoot)) return false;
         var contract = await ContractWithRunningImagesAsync(appId, targetId, metadata, move: false, cancellationToken);
         metadata.ComposeJson = RunnerRuntimeMetadataPolicy.SerializeCompose(contract.Compose);
+        metadata.ReplaceContainers = true;
         await metadataStore.WriteAsync(metadata, cancellationToken);
-        await StopAsync(appId, targetId);
+        try { await StopAsync(appId, targetId); }
+        catch (Exception ex) { logger.LogWarning(ex, "The old containers of {AppId}/{TargetId} could not be removed yet; this is tried again.", appId, targetId); }
         registry.MarkFailed(appId, targetId, reason);
         lock (gate)
         {

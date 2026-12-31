@@ -765,6 +765,7 @@ public sealed class RunnerRuntimeDeploymentMetadata
     public string? ComposeJson { get; set; }
     public string? ComposeProjectId { get; set; }
     public Guid? ComposeCandidateId { get; set; }
+    public bool ReplaceContainers { get; set; }
     public Guid? DeploymentAttemptId { get; set; }
     public int? EffectivePort { get; set; }
     public string? EffectiveHost { get; set; }

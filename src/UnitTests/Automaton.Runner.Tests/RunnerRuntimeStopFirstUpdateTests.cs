@@ -285,6 +285,7 @@ public sealed class RunnerRuntimeStopFirstUpdateTests
                 blocked.Started.SetResult();
                 await blocked.Go;
             }
+            if (RemoveFails) throw new InvalidOperationException("Docker does not answer.");
             Events.Add("remove " + id);
             if (containers.Remove(id, out var state)) state.Listener?.Stop();
         }

@@ -131,7 +131,7 @@ public sealed class RunnerRuntimeMoveTests
     }
 
     [Test]
-    public async Task AChangeOfDataAccessDuringARestoreRemovesTheOldContainersAndTheAppStartsAfterIt([Values] bool runnerRestarts)
+    public async Task AChangeOfDataAccessDuringARestoreRemovesTheOldContainersAndTheAppStartsAfterIt([Values] bool runnerRestarts, [Values] bool removalFailsOnce)
     {
         await DeployComposeAsync(keepsData: true);
         var state = new RunnerRuntimeMetadataStore(new RunnerWorkspaceService()).GetPath(appId, targetId);
@@ -140,8 +140,11 @@ public sealed class RunnerRuntimeMoveTests
         {
             Assert.ThrowsAsync<InvalidOperationException>(() => deployments.RestartRuntimeAsync(appId, targetId, CancellationToken.None));
             Assert.That((await runtime.InspectAsync(new ApplicationContainerScope(appId, targetId), old)).Exists, Is.True);
+            runtime.RemoveFails = removalFailsOnce;
             Assert.That(await deployments.RestartRuntimeAsync(appId, targetId, CancellationToken.None, replaceCompose: true), Is.True);
-            Assert.That((await runtime.InspectAsync(new ApplicationContainerScope(appId, targetId), old)).Exists, Is.False);
+            Assert.That((await runtime.InspectAsync(new ApplicationContainerScope(appId, targetId), old)).Exists, Is.EqualTo(removalFailsOnce));
+            runtime.RemoveFails = false;
+            if (removalFailsOnce) await runtime.StartApplicationAsync(new ApplicationContainerScope(appId, targetId), old);
             Assert.That(runtime.ComposeStarts, Has.Count.EqualTo(1));
             if (runnerRestarts)
             {
@@ -162,6 +165,8 @@ public sealed class RunnerRuntimeMoveTests
         var now = await ReadStateAsync(state);
         Assert.That(now.State, Is.EqualTo(RuntimeReadinessState.Ready));
         Assert.That(runtime.IsRunning(now.ContainerId!), Is.True);
+        Assert.That((now.ReplaceContainers, now.ContainerId != old), Is.EqualTo((false, true)));
+        Assert.That((await runtime.InspectAsync(new ApplicationContainerScope(appId, targetId), old)).Exists, Is.False);
     }
 
     [Test]
