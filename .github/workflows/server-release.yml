@@ -28,7 +28,7 @@ jobs:
       skip_install_check: ${{ steps.check.outputs.skip_install_check }}
       skip_reason: ${{ steps.check.outputs.skip_reason }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -90,7 +90,7 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -114,7 +114,7 @@ jobs:
         timeout-minutes: 10
         # The token exists only in this workflow (manual runs from main), never in pull_request workflows.
         # Pinned to a commit; tools are read-only plus one output file. PR text is untrusted input.
-        uses: anthropics/claude-code-action@4fa93a88de49bbef68b10eb15aabedf28ca0e1ed # v1
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
@@ -148,7 +148,7 @@ jobs:
             echo
             if [[ -f release-report.md ]]; then cat release-report.md; else echo "Release report unavailable; see the merged pull requests."; fi
           } > release-body.md
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: release-body
@@ -163,8 +163,8 @@ jobs:
       matrix:
         component: [server, worker, studio, age]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         if: matrix.component == 'studio'
         with:
           node-version: '22'
@@ -177,8 +177,8 @@ jobs:
           npm ci --ignore-scripts
           npm run test -- src/features/install
           VITE_RUNTIME_CONFIG=true VITE_BASE_PATH=/ npm run build
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -188,7 +188,7 @@ jobs:
         env:
           REPOSITORY: ${{ github.repository }}
         run: echo "name=${REPOSITORY,,}" >> "$GITHUB_OUTPUT"
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         id: image
         with:
           context: .
@@ -217,7 +217,7 @@ jobs:
           docker pull "$IMAGE"
           docker run --rm "$IMAGE" age --version
           docker run --rm "$IMAGE" age-keygen --help >/dev/null
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: image-${{ matrix.component }}
           path: '*.image'
@@ -231,12 +231,12 @@ jobs:
       packages: read
       actions: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           pattern: image-*
           merge-multiple: true
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         continue-on-error: true
         with:
           name: release-body
@@ -308,7 +308,7 @@ jobs:
               resolve RUNNER_IMAGE ghcr.io/rzvdaniel/automaton-runner:latest
             fi
           } > automaton-server/release.env
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -325,7 +325,7 @@ jobs:
         run: |
           tar -czf automaton-server.tar.gz automaton-server
           sha256sum automaton-server.tar.gz > automaton-server.tar.gz.sha256
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: candidate-bundle
           path: |
@@ -349,10 +349,10 @@ jobs:
       matrix:
         part: [install, restore]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: candidate-bundle
       - name: Unpack the candidate bundle
@@ -397,10 +397,10 @@ jobs:
           - { rid: osx-x64, os: macos-15-intel, ext: '' }
           - { rid: win-x64, os: windows-2025, ext: '.exe' }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
       - name: Publish and smoke test
@@ -422,7 +422,7 @@ jobs:
           grep -q "^Version: $VERSION" <<< "$out"
           cd dist
           if command -v sha256sum >/dev/null; then sha256sum "automaton-$RID$EXT" > "automaton-$RID$EXT.sha256"; else shasum -a 256 "automaton-$RID$EXT" > "automaton-$RID$EXT.sha256"; fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: cli-${{ matrix.rid }}
           path: dist/*
@@ -441,7 +441,7 @@ jobs:
       actions: write
       issues: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Run candidate install check
@@ -506,18 +506,18 @@ jobs:
     outputs:
       digest: ${{ steps.push.outputs.digest }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: candidate-bundle
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
       - name: Publish the candidate distribution image
         id: push
         env:
@@ -541,27 +541,27 @@ jobs:
       contents: write
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: candidate-bundle
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         continue-on-error: true
         with:
           name: release-body
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: cli-*
           path: cli-dist
           merge-multiple: true
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
       - name: Give the image its stable tag
         env:
           VERSION: ${{ inputs.version }}
@@ -603,7 +603,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Start the release card
@@ -620,7 +620,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Tick published on the release card
@@ -698,7 +698,7 @@ jobs:
       contents: read
       actions: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Publish the CLI when it changed
@@ -750,7 +750,7 @@ jobs:
       group: agent
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Upgrade test server and Runners

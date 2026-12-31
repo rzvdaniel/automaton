@@ -90,7 +90,7 @@ jobs:
       depth: ${{ steps.plan.outputs.depth }}
       parts: ${{ steps.plan.outputs.parts }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.repository.default_branch }}
           persist-credentials: false
@@ -132,12 +132,12 @@ jobs:
           echo "version=${current#server-v}" >> "$GITHUB_OUTPUT"
           echo "checkout_ref=$current" >> "$GITHUB_OUTPUT"
           echo "is_candidate=false" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ steps.versions.outputs.checkout_ref }}
           path: release-src
           persist-credentials: false
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
       # Not blocking (owner, 2026-11-27): if the spec cannot be built, the install, upgrade, restore and baseline scans still run
@@ -158,7 +158,7 @@ jobs:
             sleep 2
           done
           jq -e '.paths | length > 1' "$RUNNER_TEMP/openapi.json" >/dev/null
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: openapi
           path: ${{ runner.temp }}/openapi.json
@@ -166,7 +166,7 @@ jobs:
           if-no-files-found: ignore
       # A branch run builds the linux-x64 CLI from the branch and installs it everywhere; a release candidate installs the
       # file its release run built; the nightly installs the published files.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: steps.versions.outputs.is_candidate != 'true' && github.ref_name != github.event.repository.default_branch
         with:
           path: branch-src
@@ -185,7 +185,7 @@ jobs:
           mkdir "$RUNNER_TEMP/cli-dist"
           install -m 0755 "$RUNNER_TEMP/cli-publish/automaton" "$RUNNER_TEMP/cli-dist/automaton-linux-x64"
           echo "built=true" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.branch_cli.outputs.built == 'true'
         with:
           name: cli-linux-x64
@@ -226,7 +226,7 @@ jobs:
       CI_SUB: ${{ matrix.part == 'upgrade' && 'ci2' || 'ci' }}
     steps:
       # On workflow_dispatch (--ref branch), run that branch's commit so PR changes to the check are tested; other triggers use the default branch.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.repository.default_branch }}
           persist-credentials: false
@@ -264,7 +264,7 @@ jobs:
           echo "previous=${previous#server-v}" >> "$GITHUB_OUTPUT"
           echo "### Release install check: ${current#server-v} (upgrade from ${previous#server-v})" >> "$GITHUB_STEP_SUMMARY"
       # The OpenAPI file comes from the "openapi" job, which builds the release source without any secret.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         continue-on-error: true
         with:
           name: openapi
@@ -321,7 +321,7 @@ jobs:
       # A passing run on the default branch only (#2295): its durations feed later comparisons.
       - name: Upload the step timings
         if: github.ref_name == github.event.repository.default_branch
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: install-check-timing-${{ needs.openapi.outputs.depth }}-${{ matrix.part }}
           path: ${{ runner.temp }}/install-check-timing.json
@@ -346,7 +346,7 @@ jobs:
           bash scripts/ci/compare-install-check-timing.sh "$RUNNER_TEMP/install-check-timing.json" "$history" || true
       - name: Upload Studio smoke screenshots
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: studio-smoke-screenshots-${{ matrix.part }}
           path: ${{ runner.temp }}/studio-smoke
@@ -369,7 +369,7 @@ jobs:
       actions: read
       issues: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Report the failed full check
@@ -400,7 +400,7 @@ jobs:
       actions: read
       issues: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Refresh the release summary
