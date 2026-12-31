@@ -23,7 +23,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
     private readonly object gate = new();
     private readonly Dictionary<DeploymentRuntimeKey, ActiveContainer> active = [];
     private readonly HashSet<string> pendingReconciliation = new(StringComparer.OrdinalIgnoreCase);
-    private readonly List<string> applying = [];
+    private readonly AppTurns turns;
     private readonly CancellationTokenSource reconciliationCts = new();
     private int disposed;
     private volatile bool acceptingLifecycleWork;
@@ -37,6 +37,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         IRuntimeSecretSource? secretSource = null,
         Func<IAppRouteSwitch?>? routeSwitch = null)
     {
+        turns = new(RetryNow);
         this.routeSwitch = routeSwitch;
         this.secretSource = secretSource;
         this.workspace = workspace;
@@ -62,11 +63,11 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
             }
             try
             {
+                lock (gate) pendingReconciliation.Add(metadataPath);
                 await ReconcileMetadataAsync(metadataPath, cancellationToken);
             }
             catch (Exception ex)
             {
-                lock (gate) pendingReconciliation.Add(metadataPath);
                 logger.LogWarning(ex, "Could not reconcile managed application container metadata from {MetadataPath}", metadataPath);
             }
         }
@@ -82,10 +83,22 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
 
     private async Task ReconcileMetadataAsync(string metadataPath, CancellationToken cancellationToken)
     {
-        var metadata = await metadataStore.ReadAsync(metadataPath, cancellationToken);
-        if (metadata is null)
+        if (await ReadExistingMetadataAsync(metadataPath, cancellationToken) is not { } known)
+        {
+            lock (gate) pendingReconciliation.Remove(metadataPath);
             return;
-        var (appId, targetId) = ParseDeploymentIdentifiers(metadata);
+        }
+        var (appId, targetId) = ParseDeploymentIdentifiers(known);
+        await turns.TryRetryAsync(appId, targetId, async token =>
+        {
+            if (await ReadExistingMetadataAsync(metadataPath, token) is { } metadata)
+                await ReconcileMetadataAsync(metadata, appId, targetId, token);
+            lock (gate) pendingReconciliation.Remove(metadataPath);
+        }, cancellationToken);
+    }
+
+    private async Task ReconcileMetadataAsync(RunnerRuntimeDeploymentMetadata metadata, Guid appId, Guid targetId, CancellationToken cancellationToken)
+    {
         var currentIsOci = RunnerRuntimeMetadataPolicy.IsOciContainer(metadata);
         var candidateIsOci = RunnerRuntimeMetadataPolicy.IsOciCandidate(metadata.Candidate);
         if (!candidateIsOci && !currentIsOci) return;
@@ -137,6 +150,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         if (!identity.Exists || !identity.Running || !RunnerRuntimeMetadataPolicy.HasExpectedIdentity(identity, appId, targetId)
             || !string.Equals(candidate.State, RuntimeReadinessState.Ready, StringComparison.Ordinal))
             return false;
+        cancellationToken = CancellationToken.None;
         if (identity.HostPort is > 0) { candidate.EffectivePort = identity.HostPort; candidate.EffectiveHost = NetworkHost(identity.HostAddress); }
         var promoted = metadataStore.Clone(candidate);
         promoted.Candidate = null;
@@ -220,7 +234,12 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         {
             ThrowWhenHeld(appId, targetId);
             using var replacing = DataGate.BeginStart(appId);
-            await StopAsync(appId, targetId);
+            try { await RemoveContainersAsync(appId, targetId); }
+            catch (Exception ex)
+            {
+                registry.MarkFailed(appId, targetId, ex.Message);
+                throw;
+            }
             await RecreateAsync(metadata, appId, targetId, cancellationToken);
             return;
         }
@@ -265,7 +284,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         }
         try
         {
-            await ApplyAsync(appId, targetId, RunnerRuntimeMetadataPolicy.CreateApplicationContract(metadata), cancellationToken,
+            await ApplyCoreAsync(appId, targetId, RunnerRuntimeMetadataPolicy.CreateApplicationContract(metadata), cancellationToken,
                 metadata.ArtifactRoot, metadata.ComposeCandidateId is null ? metadata.CandidateId : Guid.NewGuid());
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
@@ -449,7 +468,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
             if (next is not { } app) return false;
             using var stopping = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, reconciliationCts.Token);
             var moved = false;
-            await exclusive(app.AppId, app.DeploymentTargetId, async token => moved = await MoveAsync(app, token), stopping.Token);
+            await exclusive(app.AppId, app.DeploymentTargetId, async token => moved = await turns.RunAsync(app.AppId, app.DeploymentTargetId, () => MoveAsync(app, token), token), stopping.Token);
             return moved;
         }
         finally { Volatile.Write(ref moving, 0); }
@@ -522,7 +541,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         reconciliationCts.Dispose();
     }
 
-    public async Task<RuntimeApplyResult> ApplyAsync(
+    public Task<RuntimeApplyResult> ApplyAsync(
         Guid appId,
         Guid deploymentTargetId,
         ApplicationContract contract,
@@ -530,22 +549,30 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         string? artifactRoot = null,
         Guid? candidateId = null,
         Guid? deploymentAttemptId = null)
+        => turns.RunAsync(appId, deploymentTargetId, () => ApplyCoreAsync(
+            appId, deploymentTargetId, contract, cancellationToken, artifactRoot, candidateId, deploymentAttemptId), cancellationToken);
+
+    private async Task<RuntimeApplyResult> ApplyCoreAsync(
+        Guid appId,
+        Guid deploymentTargetId,
+        ApplicationContract contract,
+        CancellationToken cancellationToken,
+        string? artifactRoot = null,
+        Guid? candidateId = null,
+        Guid? deploymentAttemptId = null)
     {
         RunnerRuntimeMetadataPolicy.ValidateApplyRequest(contract, acceptingLifecycleWork);
         var metadataPath = metadataStore.GetPath(appId, deploymentTargetId);
-        lock (gate) applying.Add(metadataPath);
-        try
-        {
-            var previous = await ReadExistingMetadataAsync(metadataPath, cancellationToken);
-            if (RunnerRuntimeMetadataPolicy.IsStoppedContract(contract))
-                return await StopConfiguredRuntimeAsync(appId, deploymentTargetId, contract, cancellationToken);
+        var previous = await ReadExistingMetadataAsync(metadataPath, cancellationToken);
+        if (RunnerRuntimeMetadataPolicy.IsStoppedContract(contract))
+            return await StopConfiguredRuntimeAsync(appId, deploymentTargetId, contract, cancellationToken);
 
-            using var start = DataGate.BeginStart(appId);
-            var attempt = await PrepareRuntimeCandidateAsync(
-                appId, deploymentTargetId, contract, previous, metadataPath, artifactRoot, candidateId, deploymentAttemptId, cancellationToken);
-            return await StartAndPromoteCandidateAsync(attempt, previous, cancellationToken);
-        }
-        finally { lock (gate) applying.Remove(metadataPath); }
+        using var start = DataGate.BeginStart(appId);
+        var attempt = await PrepareRuntimeCandidateAsync(
+            appId, deploymentTargetId, contract, previous, metadataPath, artifactRoot, candidateId, deploymentAttemptId, cancellationToken);
+        var result = await StartAndPromoteCandidateAsync(attempt, previous, cancellationToken);
+        lock (gate) pendingReconciliation.Remove(metadataPath);
+        return result;
     }
 
     /// <summary>
@@ -554,7 +581,10 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
     /// The copy gets a fresh candidate identity because brokered hosts name (and reuse) containers by it.
     /// Compose runtimes receive no app secrets, so they are left alone unless <paramref name="replaceCompose"/> (changed data grants).
     /// </summary>
-    public async Task<bool> RestartAsync(Guid appId, Guid deploymentTargetId, CancellationToken cancellationToken, bool replaceCompose = false)
+    public Task<bool> RestartAsync(Guid appId, Guid deploymentTargetId, CancellationToken cancellationToken, bool replaceCompose = false)
+        => turns.RunAsync(appId, deploymentTargetId, () => RestartNowAsync(appId, deploymentTargetId, cancellationToken, replaceCompose), cancellationToken);
+
+    private async Task<bool> RestartNowAsync(Guid appId, Guid deploymentTargetId, CancellationToken cancellationToken, bool replaceCompose)
     {
         // Outside the try: an app that waits for its restore has not failed.
         using var start = DataGate.TryBeginStart(appId, [], out var reason);
@@ -579,7 +609,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         metadata.ComposeJson = RunnerRuntimeMetadataPolicy.SerializeCompose(contract.Compose);
         metadata.ReplaceContainers = true;
         await metadataStore.WriteAsync(metadata, cancellationToken);
-        try { await StopAsync(appId, targetId); }
+        try { await RemoveContainersAsync(appId, targetId); }
         catch (Exception ex) { logger.LogWarning(ex, "The old containers of {AppId}/{TargetId} could not be removed yet; this is tried again.", appId, targetId); }
         registry.MarkFailed(appId, targetId, reason);
         lock (gate)
@@ -611,7 +641,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         try
         {
             RunnerWorkspaceService.CopyRuntimeArtifact(metadata.ArtifactRoot!, artifact);
-            await ApplyAsync(appId, deploymentTargetId, contract,
+            await ApplyCoreAsync(appId, deploymentTargetId, contract,
                 cancellationToken, artifact, candidateId);
         }
         catch
@@ -665,14 +695,17 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
     /// Stops the app's containers and records the runtime as paused. The deployed files and storage stay, and a
     /// paused runtime is not started again when the Runner restarts.
     /// </summary>
-    public async Task<bool> PauseAsync(Guid appId, Guid deploymentTargetId, CancellationToken cancellationToken)
+    public Task<bool> PauseAsync(Guid appId, Guid deploymentTargetId, CancellationToken cancellationToken)
+        => turns.RunAsync(appId, deploymentTargetId, () => PauseCoreAsync(appId, deploymentTargetId, cancellationToken), cancellationToken);
+
+    private async Task<bool> PauseCoreAsync(Guid appId, Guid deploymentTargetId, CancellationToken cancellationToken)
     {
         var metadata = await ReadExistingMetadataAsync(metadataStore.GetPath(appId, deploymentTargetId), cancellationToken);
         if (metadata is null || metadata.State == RuntimeReadinessState.Paused
             || !RunnerRuntimeMetadataPolicy.IsOciContainer(metadata) || !workspace.RuntimeArtifactExists(metadata.ArtifactRoot))
             return false;
         var contract = await ContractWithRunningImagesAsync(appId, deploymentTargetId, metadata, move: false, cancellationToken);
-        await StopAsync(appId, deploymentTargetId);
+        await RemoveContainersAsync(appId, deploymentTargetId);
         var paused = metadataStore.Clone(metadata);
         paused.ComposeJson = RunnerRuntimeMetadataPolicy.SerializeCompose(contract.Compose);
         paused.Candidate = null;
@@ -688,7 +721,10 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
     }
 
     /// <summary>Starts a paused runtime from the files it was deployed with, through the normal start and readiness path.</summary>
-    public async Task<bool> ResumeAsync(Guid appId, Guid deploymentTargetId, CancellationToken cancellationToken)
+    public Task<bool> ResumeAsync(Guid appId, Guid deploymentTargetId, CancellationToken cancellationToken)
+        => turns.RunAsync(appId, deploymentTargetId, () => ResumeCoreAsync(appId, deploymentTargetId, cancellationToken), cancellationToken);
+
+    private async Task<bool> ResumeCoreAsync(Guid appId, Guid deploymentTargetId, CancellationToken cancellationToken)
     {
         var metadata = await ReadExistingMetadataAsync(metadataStore.GetPath(appId, deploymentTargetId), cancellationToken);
         // Already running (a repeated resume, or one whose answer was lost) is success: the app is up.
@@ -702,7 +738,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         try
         {
             RunnerWorkspaceService.CopyRuntimeArtifact(metadata.ArtifactRoot!, artifact);
-            await ApplyAsync(appId, deploymentTargetId, RunnerRuntimeMetadataPolicy.CreateApplicationContract(metadata),
+            await ApplyCoreAsync(appId, deploymentTargetId, RunnerRuntimeMetadataPolicy.CreateApplicationContract(metadata),
                 cancellationToken, artifact, candidateId);
         }
         catch
@@ -735,7 +771,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         ApplicationContract contract,
         CancellationToken cancellationToken)
     {
-        await StopAsync(appId, targetId);
+        await RemoveContainersAsync(appId, targetId);
         await metadataStore.WriteAsync(CreateStoppedMetadata(appId, targetId, contract), cancellationToken);
         return new RuntimeApplyResult();
     }
@@ -1093,7 +1129,14 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         await metadataStore.WriteAsync(retained, CancellationToken.None);
     }
 
-    public async Task StopAsync(Guid appId, Guid deploymentTargetId)
+    public Task StopAsync(Guid appId, Guid deploymentTargetId)
+        => turns.RunAsync(appId, deploymentTargetId, async () =>
+        {
+            await RemoveContainersAsync(appId, deploymentTargetId);
+            lock (gate) return pendingReconciliation.Remove(metadataStore.GetPath(appId, deploymentTargetId));
+        }, CancellationToken.None);
+
+    private async Task RemoveContainersAsync(Guid appId, Guid deploymentTargetId)
     {
         var key = new DeploymentRuntimeKey(appId, deploymentTargetId);
         ActiveContainer? current;
@@ -1341,7 +1384,20 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         finally { retrying.Release(); }
     }
 
-    /// <summary>Leaves out an app that is deployed right now: its candidate is not ready yet, and a retry would discard it.</summary>
+    private void RetryNow()
+    {
+        lock (gate)
+            if (acceptingLifecycleWork && pendingReconciliation.Count > 0)
+                reconciliationTask = Task.WhenAll(reconciliationTask ?? Task.CompletedTask, RetryOnceAsync());
+
+        async Task RetryOnceAsync()
+        {
+            await Task.Yield();
+            try { await RetryPendingReconciliationAsync(reconciliationCts.Token); }
+            catch (OperationCanceledException) { }
+        }
+    }
+
     private async Task RetryPendingAsync(CancellationToken cancellationToken)
     {
         string[] paths;
@@ -1350,9 +1406,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         {
             try
             {
-                lock (gate) if (applying.Contains(path, StringComparer.OrdinalIgnoreCase)) continue;
                 await ReconcileMetadataAsync(path, cancellationToken);
-                lock (gate) pendingReconciliation.Remove(path);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {

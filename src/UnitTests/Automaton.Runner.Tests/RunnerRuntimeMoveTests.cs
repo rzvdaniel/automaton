@@ -170,6 +170,38 @@ public sealed class RunnerRuntimeMoveTests
     }
 
     [Test]
+    public async Task ASecondChangeOfDataAccessWhileTheAppIsMadeAgainIsNotLost()
+    {
+        await DeployComposeAsync(keepsData: true);
+        using (manager.DataGate.BeginRestore(appId))
+            Assert.That(await deployments.RestartRuntimeAsync(appId, targetId, CancellationToken.None, replaceCompose: true), Is.True);
+        var starting = runtime.NextStartBlocks = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var retry = manager.RetryPendingReconciliationAsync(CancellationToken.None);
+        await starting.Task;
+
+        Assert.That(await deployments.RestartRuntimeAsync(appId, targetId, CancellationToken.None, replaceCompose: true), Is.True);
+
+        await retry;
+        var now = await ReadStateAsync(new RunnerRuntimeMetadataStore(new RunnerWorkspaceService()).GetPath(appId, targetId));
+        Assert.That((now.State, now.ReplaceContainers, runtime.IsRunning(now.ContainerId!)), Is.EqualTo((RuntimeReadinessState.Ready, false, true)));
+        Assert.That(manager.IsRecoveryPending(appId, targetId), Is.False);
+    }
+
+    [Test]
+    public async Task ContainersThatStillCannotBeRemovedAfterTheRestoreShowTheReason()
+    {
+        await DeployComposeAsync(keepsData: true);
+        runtime.RemoveFails = true;
+        using (manager.DataGate.BeginRestore(appId))
+            Assert.That(await deployments.RestartRuntimeAsync(appId, targetId, CancellationToken.None, replaceCompose: true), Is.True);
+        await manager.RetryPendingReconciliationAsync(CancellationToken.None);
+
+        Assert.That(Report().Failed, Is.True);
+        Assert.That(registry.PendingReports().Single(report => report.AppId == appId).Error, Does.Contain("Docker does not answer"));
+        runtime.RemoveFails = false;
+    }
+
+    [Test]
     public async Task OneAppMovesPerCall()
     {
         runtime.HostAddress = "127.0.0.1";
