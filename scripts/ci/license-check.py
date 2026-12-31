@@ -15,6 +15,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.request
 import xml.etree.ElementTree as ET
 
@@ -22,12 +23,10 @@ ALLOWED = {"MIT", "MIT-0", "ISC", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", 
            "CC-BY-4.0", "OFL-1.1", "MPL-2.0", "Python-2.0", "PostgreSQL"}
 
 # NuGet packages without a license name: the text of their license file (years ignored), or their license address.
-# A changed text fails, so someone reads it again.
+# A changed text fails, so someone reads it again. Read the whole text first: it must allow shipping, not only using.
 ALLOWED_TEXTS = {
     "d53ea3ac07bdae43": "Hangfire: LGPL v3 or commercial, we use it under LGPL v3",
     "a39e9fa8bda96f0c": "Hangfire.PostgreSql: LGPL v3",
-    "67b33f45bdc82e5a": "Microsoft.Data.SqlClient.SNI: Microsoft terms, free to use and ship",
-    "adf031fe6e62a9eb": "Microsoft.Identity.Client.NativeInterop: Microsoft terms, free to use and ship",
     "dcf6998d360186b8": "NUnit: MIT",
     "fe2a9817987f862e": "NUnit.Analyzers: MIT",
 }
@@ -59,6 +58,7 @@ def fetch(url):
         except OSError:
             if attempt == 2:
                 raise
+            time.sleep(5 * (attempt + 1))
 
 
 def npm_license(entry):
@@ -72,11 +72,11 @@ def npm_license(entry):
 def npm_problems(lock, get=fetch):
     packages = {}
     for path, entry in lock["packages"].items():
-        if path and not entry.get("link") and entry.get("version"):
+        if path and not entry.get("link"):
             name = entry.get("name") or path.split("node_modules/")[-1]
-            packages[name, entry["version"]] = npm_license(entry)
+            packages[name, entry.get("version", "")] = npm_license(entry)
     # Lock files leave the license out for some packages: ask the registry.
-    unknown = [key for key, value in packages.items() if not value]
+    unknown = [key for key, value in packages.items() if not value and key[1]]
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
         found = pool.map(lambda key: npm_license(get(f"https://registry.npmjs.org/{key[0].replace('/', '%2f')}/{key[1]}")), unknown)
         packages.update(zip(unknown, found))

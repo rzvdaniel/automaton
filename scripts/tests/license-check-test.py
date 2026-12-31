@@ -55,6 +55,9 @@ class Npm(unittest.TestCase):
         self.assertEqual(self.problems(lock("a"), {"license": "Commercial"}), ["a 1.0.0: Commercial"])
         self.assertEqual(self.problems(lock("a"), {}), ["a 1.0.0: no license"])
 
+    def test_entry_without_a_version_is_checked(self):
+        self.assertEqual(self.problems({"packages": {"node_modules/a": {"license": "Commercial"}}}), ["a : Commercial"])
+
 
 class NuGet(unittest.TestCase):
     def setUp(self):
