@@ -114,11 +114,12 @@ jobs:
         timeout-minutes: 10
         # The token exists only in this workflow (manual runs from main), never in pull_request workflows.
         # Pinned to a commit; tools are read-only plus one output file. PR text is untrusted input.
+        # The action defaults to permission mode auto, which can allow tools outside this list.
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          claude_args: --allowedTools "Read,Write,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*)"
+          claude_args: --permission-mode default --allowedTools "Read,Write,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*)"
           prompt: |
             You check a release before the owner approves its production deploy. Read release-report.md (a report on the
             pull requests merged since the previous release) and, where the report says a change is risky, the diffs

@@ -139,9 +139,17 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v8
+        if: needs.archive.result != 'skipped'
         continue-on-error: true
         with:
-          path: results
+          name: archive-result
+          path: results/archive-result
+      - uses: actions/download-artifact@v8
+        if: needs.drill.result != 'skipped'
+        continue-on-error: true
+        with:
+          name: drill-result
+          path: results/drill-result
       - name: Comment on the restore-drill issue
         env:
           ARCHIVE: ${{ needs.archive.result }}
