@@ -80,6 +80,16 @@ public sealed class HostContainerRuntimeTests
     }
 
     [Test]
+    public async Task ARequestForAnotherRunnerIsRefusedBeforeTheRestoreIsLookedAt()
+    {
+        var service = Service();
+        var request = Operation(HostContainerOperationKinds.StartContainer) with { Scope = scope with { MachineRunnerId = Guid.NewGuid() } };
+        using (service.DataGate.BeginRestore(scope.AppId))
+            Assert.That((await service.ExecuteAsync(request)).ErrorCode, Is.EqualTo("scope"));
+        Assert.That(calls, Is.Empty);
+    }
+
+    [Test]
     public async Task ApplicationContainerHasReadOnlyRootBoundedScratchAndConfiguredLogs()
     {
         var result = await Service().ExecuteAsync(CreateRequest());

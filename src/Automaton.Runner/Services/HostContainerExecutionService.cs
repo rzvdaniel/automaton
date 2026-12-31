@@ -46,11 +46,11 @@ public sealed partial class HostContainerExecutionService
 
     internal AppDataGate DataGate { get; set; } = new();
 
-    /// <summary>Every Runner of this machine starts its apps through here, so this also covers apps of other Runners.</summary>
     public async Task<HostContainerExecutionResponse> ExecuteAsync(
         HostContainerExecutionRequest request,
         CancellationToken cancellationToken = default)
     {
+        if (ValidateRequest(request) is { } refused) return refused;
         if (request.Operation is not (HostContainerOperationKinds.StartContainer or HostContainerOperationKinds.StartComposeProject or HostContainerOperationKinds.ApplyComposeProject))
             return await ExecuteAllowedAsync(request, cancellationToken);
         using var start = DataGate.TryBeginStart(request.Scope.AppId);
@@ -61,8 +61,7 @@ public sealed partial class HostContainerExecutionService
         HostContainerExecutionRequest request,
         CancellationToken cancellationToken)
     {
-        var validationFailure = ValidateRequest(request)
-            ?? ValidateRequiredResources(request)
+        var validationFailure = ValidateRequiredResources(request)
             ?? ValidateRuntimeLimits(request)
             ?? CheckMachineDiskAdmission(request);
         if (validationFailure is not null) return validationFailure;

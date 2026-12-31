@@ -1,9 +1,5 @@
 namespace Automaton.Runner.Console.Services;
 
-/// <summary>
-/// Keeps an app from starting while a restore replaces its data, and a restore from beginning while the app starts.
-/// <paramref name="writing"/> tells whether a restore that an earlier Runner began still writes the data of an app.
-/// </summary>
 internal sealed class AppDataGate(Func<Guid, bool>? writing = null)
 {
     internal const string RestoringText = "A restore is still replacing the data of this app. It starts when the restore ends.";
@@ -13,11 +9,9 @@ internal sealed class AppDataGate(Func<Guid, bool>? writing = null)
     private readonly HashSet<Guid> restoring = [];
     private readonly Dictionary<Guid, int> starting = [];
 
-    /// <summary>Held while something starts the app. Throws while a restore replaces its data.</summary>
     internal IDisposable BeginStart(Guid appId)
         => TryBeginStart(appId) ?? throw new InvalidOperationException(RestoringText);
 
-    /// <summary>Null while a restore replaces the app's data.</summary>
     internal IDisposable? TryBeginStart(Guid appId)
     {
         lock (gate)
@@ -28,7 +22,6 @@ internal sealed class AppDataGate(Func<Guid, bool>? writing = null)
         return new Held(() => EndStart(appId));
     }
 
-    /// <summary>Held for a whole restore of the app. Throws while the app starts.</summary>
     internal IDisposable BeginRestore(Guid appId)
     {
         lock (gate)

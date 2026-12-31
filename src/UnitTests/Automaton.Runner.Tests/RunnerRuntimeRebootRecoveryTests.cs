@@ -119,7 +119,6 @@ public sealed class RunnerRuntimeRebootRecoveryTests
             if (++starts > 2) return;
             if (starts == 2)
             {
-                // The new container of the deploy starts: let the retry reach that app now.
                 retryGoesOn.TrySetResult();
                 await deployed.Task;
                 return;

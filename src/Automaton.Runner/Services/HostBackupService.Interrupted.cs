@@ -67,10 +67,9 @@ internal sealed partial class HostBackupService
 
     private AppDataGate? dataGate;
 
-    /// <summary>Everything on this machine that starts an app asks here first.</summary>
     internal AppDataGate DataGate => LazyInitializer.EnsureInitialized(ref dataGate, () => new(id => Recall(id) is { Writer: not null }));
 
-    /// <summary>Why the Runner must not start this app by itself now, or null. Its owner may start it after a cut-off restore.</summary>
+    /// <summary>Why the Runner must not start this app now, or null.</summary>
     internal string? StartHold(Guid appId)
         => DataGate.IsRestoring(appId) ? AppDataGate.RestoringText : Recall(appId) is { CutOff: true } work ? CutOffMessage(work) : null;
 
