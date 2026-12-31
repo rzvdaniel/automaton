@@ -196,9 +196,25 @@ public sealed class RunnerRuntimeMoveTests
             Assert.That(await deployments.RestartRuntimeAsync(appId, targetId, CancellationToken.None, replaceCompose: true), Is.True);
         await manager.RetryPendingReconciliationAsync(CancellationToken.None);
 
-        Assert.That(Report().Failed, Is.True);
-        Assert.That(registry.PendingReports().Single(report => report.AppId == appId).Error, Does.Contain("Docker does not answer"));
+        Assert.That(() => registry.PendingReports().Any(report => report.AppId == appId && report.Failed && report.Error!.Contains("Docker does not answer")),
+            Is.True.After(5000, 20));
         runtime.RemoveFails = false;
+    }
+
+    [Test]
+    public async Task AStopDoesNotWaitForAStartThatHangs([Values("deploy", "restart")] string operation)
+    {
+        var starting = runtime.NextStartBlocks = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task hangs = operation == "deploy"
+            ? manager.ApplyAsync(appId, targetId, RunnerRuntimeStopFirstUpdateTests.Contract(null))
+            : manager.RestartAsync(appId, targetId, CancellationToken.None);
+        await starting.Task;
+
+        await manager.StopAsync(appId, targetId).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.CatchAsync<OperationCanceledException>(() => hangs);
+        Assert.That(runtime.Events, Does.Contain("remove c1").And.Contain("remove c2"));
+        Assert.That(registry.TryGet(appId, targetId, out _), Is.False);
     }
 
     [Test]

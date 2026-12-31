@@ -177,6 +177,51 @@ public sealed class RunnerRuntimeRebootRecoveryTests
     }
 
     [Test]
+    public async Task AnAppStoppedWhileARetryStartsAnotherOneIsNotStartedAgain()
+    {
+        var (fake, registry, workspace, _, _) = Setup();
+        var apps = new[] { (App: Guid.NewGuid(), Target: Guid.NewGuid()), (App: Guid.NewGuid(), Target: Guid.NewGuid()) };
+        var first = Manager(fake, registry, workspace);
+        await first.StartAsync(CancellationToken.None);
+        foreach (var (app, target) in apps) await first.ApplyAsync(app, target, RunnerRuntimeContainerManagerTests.Contract(fake.NextPort));
+        await first.StopAsync(CancellationToken.None);
+        fake.Reboot();
+
+        var registryAfter = new RunnerRuntimeRegistry();
+        var restarted = Manager(fake, registryAfter, workspace);
+        fake.WhileStarting = async () =>
+        {
+            fake.WhileStarting = () => Task.CompletedTask;
+            var other = apps.Single(item => fake.OwnerOf(fake.StartedExisting[^1]) != item.App);
+            await restarted.StopAsync(other.App, other.Target);
+        };
+        await restarted.StartAsync(CancellationToken.None);
+        await WaitAsync(() => registryAfter.Snapshot().Count == 1);
+        await restarted.RetryPendingReconciliationAsync(CancellationToken.None);
+
+        Assert.That((fake.CreateCalls, registryAfter.Snapshot().Count), Is.EqualTo((2, 1)));
+        await restarted.StopAsync(CancellationToken.None);
+    }
+
+    [Test]
+    public async Task APortRefreshDuringADeployLeavesItsDetailsAlone()
+    {
+        var (fake, registry, workspace, appId, targetId) = Setup();
+        var manager = Manager(fake, registry, workspace);
+        await manager.StartAsync(CancellationToken.None);
+        await manager.ApplyAsync(appId, targetId, RunnerRuntimeContainerManagerTests.Contract(fake.NextPort));
+        _ = fake.NextPort;
+        int? refreshed = 0;
+        fake.WhileStarting = async () => refreshed = await manager.RefreshPortAsync(appId, targetId, 1, CancellationToken.None);
+        await manager.ApplyAsync(appId, targetId, RunnerRuntimeContainerManagerTests.Contract(fake.CurrentPort));
+
+        Assert.That(refreshed, Is.Null);
+        Assert.That((await RunnerRuntimeContainerManagerTests.ReadMetadataAsync(workspace, appId, targetId)).ContainerId, Is.EqualTo("container-2"));
+        Assert.That(await manager.RefreshPortAsync(appId, targetId, 1, CancellationToken.None), Is.EqualTo(fake.CurrentPort));
+        await manager.StopAsync(CancellationToken.None);
+    }
+
+    [Test]
     public async Task ARetryDuringADeployOfTheSameAppChangesNothing()
     {
         var (fake, registry, workspace, appId, targetId) = Setup();

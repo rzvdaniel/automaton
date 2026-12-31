@@ -91,6 +91,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         var (appId, targetId) = ParseDeploymentIdentifiers(known);
         await turns.TryRetryAsync(appId, targetId, async token =>
         {
+            lock (gate) if (!pendingReconciliation.Contains(metadataPath)) return;
             if (await ReadExistingMetadataAsync(metadataPath, token) is { } metadata)
                 await ReconcileMetadataAsync(metadata, appId, targetId, token);
             lock (gate) pendingReconciliation.Remove(metadataPath);
@@ -366,6 +367,14 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
 
     public async Task<int?> RefreshPortAsync(Guid appId, Guid deploymentTargetId, int failedPort, CancellationToken cancellationToken)
     {
+        int? port = null;
+        await turns.TryRetryAsync(appId, deploymentTargetId,
+            async token => port = await RefreshPortCoreAsync(appId, deploymentTargetId, failedPort, token), cancellationToken);
+        return port;
+    }
+
+    private async Task<int?> RefreshPortCoreAsync(Guid appId, Guid deploymentTargetId, int failedPort, CancellationToken cancellationToken)
+    {
         ActiveContainer? current;
         lock (gate) active.TryGetValue(new DeploymentRuntimeKey(appId, deploymentTargetId), out current);
         if (current is null || current.ComposeCandidateId is not null) return null;
@@ -468,7 +477,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
             if (next is not { } app) return false;
             using var stopping = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, reconciliationCts.Token);
             var moved = false;
-            await exclusive(app.AppId, app.DeploymentTargetId, async token => moved = await turns.RunAsync(app.AppId, app.DeploymentTargetId, () => MoveAsync(app, token), token), stopping.Token);
+            await exclusive(app.AppId, app.DeploymentTargetId, async token => moved = await turns.RunAsync(app.AppId, app.DeploymentTargetId, turn => MoveAsync(app, turn), token), stopping.Token);
             return moved;
         }
         finally { Volatile.Write(ref moving, 0); }
@@ -549,8 +558,8 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
         string? artifactRoot = null,
         Guid? candidateId = null,
         Guid? deploymentAttemptId = null)
-        => turns.RunAsync(appId, deploymentTargetId, () => ApplyCoreAsync(
-            appId, deploymentTargetId, contract, cancellationToken, artifactRoot, candidateId, deploymentAttemptId), cancellationToken);
+        => turns.RunAsync(appId, deploymentTargetId, token => ApplyCoreAsync(
+            appId, deploymentTargetId, contract, token, artifactRoot, candidateId, deploymentAttemptId), cancellationToken);
 
     private async Task<RuntimeApplyResult> ApplyCoreAsync(
         Guid appId,
@@ -582,7 +591,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
     /// Compose runtimes receive no app secrets, so they are left alone unless <paramref name="replaceCompose"/> (changed data grants).
     /// </summary>
     public Task<bool> RestartAsync(Guid appId, Guid deploymentTargetId, CancellationToken cancellationToken, bool replaceCompose = false)
-        => turns.RunAsync(appId, deploymentTargetId, () => RestartNowAsync(appId, deploymentTargetId, cancellationToken, replaceCompose), cancellationToken);
+        => turns.RunAsync(appId, deploymentTargetId, token => RestartNowAsync(appId, deploymentTargetId, token, replaceCompose), cancellationToken);
 
     private async Task<bool> RestartNowAsync(Guid appId, Guid deploymentTargetId, CancellationToken cancellationToken, bool replaceCompose)
     {
@@ -696,7 +705,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
     /// paused runtime is not started again when the Runner restarts.
     /// </summary>
     public Task<bool> PauseAsync(Guid appId, Guid deploymentTargetId, CancellationToken cancellationToken)
-        => turns.RunAsync(appId, deploymentTargetId, () => PauseCoreAsync(appId, deploymentTargetId, cancellationToken), cancellationToken);
+        => turns.RunAsync(appId, deploymentTargetId, token => PauseCoreAsync(appId, deploymentTargetId, token), cancellationToken);
 
     private async Task<bool> PauseCoreAsync(Guid appId, Guid deploymentTargetId, CancellationToken cancellationToken)
     {
@@ -722,7 +731,7 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
 
     /// <summary>Starts a paused runtime from the files it was deployed with, through the normal start and readiness path.</summary>
     public Task<bool> ResumeAsync(Guid appId, Guid deploymentTargetId, CancellationToken cancellationToken)
-        => turns.RunAsync(appId, deploymentTargetId, () => ResumeCoreAsync(appId, deploymentTargetId, cancellationToken), cancellationToken);
+        => turns.RunAsync(appId, deploymentTargetId, token => ResumeCoreAsync(appId, deploymentTargetId, token), cancellationToken);
 
     private async Task<bool> ResumeCoreAsync(Guid appId, Guid deploymentTargetId, CancellationToken cancellationToken)
     {
@@ -1130,11 +1139,11 @@ public sealed class RunnerRuntimeContainerManager : IAppRuntimeProcessManager, I
     }
 
     public Task StopAsync(Guid appId, Guid deploymentTargetId)
-        => turns.RunAsync(appId, deploymentTargetId, async () =>
+        => turns.InterruptAndRunAsync(appId, deploymentTargetId, async () =>
         {
             await RemoveContainersAsync(appId, deploymentTargetId);
             lock (gate) return pendingReconciliation.Remove(metadataStore.GetPath(appId, deploymentTargetId));
-        }, CancellationToken.None);
+        });
 
     private async Task RemoveContainersAsync(Guid appId, Guid deploymentTargetId)
     {
