@@ -87,6 +87,8 @@ internal sealed partial class HostBackupService
         else Forget(appId);
     }
 
+    internal void AppDeleted(Guid appId) => AppServes(appId);
+
     private List<OpenWork> OpenNotes()
         => !Directory.Exists(WorkFolder) ? [] : [.. Directory.GetFiles(WorkFolder, "*.json")
             .Select(file => Guid.TryParse(Path.GetFileNameWithoutExtension(file), out var id) ? Recall(id) : null).OfType<OpenWork>()];

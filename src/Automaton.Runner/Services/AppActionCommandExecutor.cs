@@ -86,6 +86,7 @@ internal sealed class AppActionCommandExecutor(AppActionExecutionService executi
     {
         if (request.DeleteApplicationStorage && storageCleanup is null)
             throw new InvalidOperationException("App data cleanup is unavailable. App storage was preserved for retry.");
+        using var deletion = hostBackup?.DataGate.BeginDeletion(request.AppId);
         if (request.UnpublishStaticSite || request.DeleteApplicationStorage)
         {
             if (staticSites is null || !await staticSites.UnpublishAsync(
@@ -93,7 +94,10 @@ internal sealed class AppActionCommandExecutor(AppActionExecutionService executi
                 throw new InvalidOperationException("Static-site cleanup failed. App files were preserved for retry.");
         }
         if (request.DeleteApplicationStorage)
+        {
             await runtime.CleanupApplicationAsync(request.AppId, request.DeploymentTargetId, storageCleanup!);
+            hostBackup?.AppDeleted(request.AppId);
+        }
         else
             await runtime.CleanupTargetAsync(request.AppId, request.DeploymentTargetId);
         return new(request.AppId, request.DeploymentTargetId, true);

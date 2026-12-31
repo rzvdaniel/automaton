@@ -11,8 +11,7 @@ public class RunnerDeploymentService
     private readonly RunnerApplicationDeploymentExecutor deploymentExecutor;
     private readonly ConcurrentDictionary<(Guid AppId, Guid TargetId), Guid> activeExecutionAttempts = new();
     private readonly ConcurrentDictionary<(Guid AppId, Guid TargetId), CancellationTokenSource> executionCancellations = new();
-    private readonly ConcurrentDictionary<(Guid AppId, Guid TargetId), SemaphoreSlim> deploymentGates = new();
-    private readonly ConcurrentDictionary<(Guid AppId, Guid TargetId), (CancellationTokenSource Cancellation, Task Done)> moves = new();
+    private readonly AppTurns turns = new(() => { });
 
     public RunnerDeploymentService(
         RunnerWorkspaceService runnerWorkspaceService,
@@ -47,7 +46,7 @@ public class RunnerDeploymentService
             return completedResult;
 
         if (request.ExecutionAttemptId is not Guid executionAttemptId)
-            return await DeployPackageCore(request);
+            return await DeployInTurnAsync(request, CancellationToken.None);
 
         var key = (request.AppId, request.DeploymentTargetId);
         activeExecutionAttempts[key] = executionAttemptId;
@@ -55,18 +54,14 @@ public class RunnerDeploymentService
         if (executionCancellations.TryGetValue(key, out var previousCancellation))
             previousCancellation.Cancel();
         executionCancellations[key] = executionCancellation;
-        var gate = deploymentGates.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
-        await StopMoveAsync(request.AppId, request.DeploymentTargetId);
-        await gate.WaitAsync();
         try
         {
-            return await DeployPackageCore(request, executionCancellation.Token);
+            return await DeployInTurnAsync(request, executionCancellation.Token);
         }
         finally
         {
             executionCancellation.Cancel();
             executionCancellation.Dispose();
-            gate.Release();
             if (activeExecutionAttempts.TryGetValue(key, out var activeAttempt)
                 && activeAttempt == executionAttemptId)
             {
@@ -82,9 +77,28 @@ public class RunnerDeploymentService
         }
     }
 
+    private async Task<DeployAppPackageResult> DeployInTurnAsync(DeployAppPackageRequest request, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await turns.RunAsync(request.AppId, request.DeploymentTargetId, token => DeployPackageCore(request, token), cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            var result = new DeployAppPackageResult
+            {
+                DeploymentTargetId = request.DeploymentTargetId,
+                Success = false,
+                Message = "This deployment was canceled before it began, because the app was deleted or deployed again."
+            };
+            await resultJournal.SaveAsync(request, result, CancellationToken.None);
+            return result;
+        }
+    }
+
     private async Task<DeployAppPackageResult> DeployPackageCore(
         DeployAppPackageRequest request,
-        CancellationToken executionCancellationToken = default)
+        CancellationToken executionCancellationToken)
         => await deploymentExecutor.DeployAsync(
             request,
             executionCancellationToken,
@@ -109,82 +123,43 @@ public class RunnerDeploymentService
     /// <summary>Runs a move under the deployment gate; false when the app is busy or another operation cancelled the move and went first.</summary>
     internal async Task<bool> TryMoveAsync(Guid appId, Guid deploymentTargetId, Func<CancellationToken, Task> move, CancellationToken cancellationToken)
     {
-        var key = (appId, deploymentTargetId);
-        var gate = deploymentGates.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
-        if (!await gate.WaitAsync(0, cancellationToken)) return false;
-        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        moves[key] = (cancellation, done.Task);
-        try
-        {
-            await move(cancellation.Token);
-            return true;
-        }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { return false; }
-        finally
-        {
-            moves.TryRemove(key, out _);
-            gate.Release();
-            done.SetResult();
-        }
-    }
-
-    private async Task StopMoveAsync(Guid appId, Guid deploymentTargetId)
-    {
-        if (!moves.TryGetValue((appId, deploymentTargetId), out var move)) return;
-        await move.Cancellation.CancelAsync();
-        await move.Done;
+        try { return await turns.TryRetryAsync(appId, deploymentTargetId, move, cancellationToken); }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { return false; }
     }
 
     /// <summary>Restarts a running runtime under the same per-target gate as deployments.</summary>
-    public async Task<bool> RestartRuntimeAsync(Guid appId, Guid deploymentTargetId, CancellationToken cancellationToken, bool replaceCompose = false)
-    {
-        var gate = deploymentGates.GetOrAdd((appId, deploymentTargetId), _ => new SemaphoreSlim(1, 1));
-        await StopMoveAsync(appId, deploymentTargetId);
-        await gate.WaitAsync(cancellationToken);
-        try { return await runtimeProcessManager.RestartAsync(appId, deploymentTargetId, cancellationToken, replaceCompose); }
-        finally { gate.Release(); }
-    }
+    public Task<bool> RestartRuntimeAsync(Guid appId, Guid deploymentTargetId, CancellationToken cancellationToken, bool replaceCompose = false)
+        => turns.RunAsync(appId, deploymentTargetId, token => runtimeProcessManager.RestartAsync(appId, deploymentTargetId, token, replaceCompose), cancellationToken);
 
     /// <summary>The last lines of an app container's output.</summary>
     public Task<string?> ReadRuntimeLogsAsync(Guid appId, Guid deploymentTargetId, int lines, CancellationToken cancellationToken)
         => runtimeProcessManager.ReadLogsAsync(appId, deploymentTargetId, lines, cancellationToken);
 
     /// <summary>Stops a runtime without removing its files, under the same per-target gate as deployments.</summary>
-    public async Task<bool> PauseRuntimeAsync(Guid appId, Guid deploymentTargetId, CancellationToken cancellationToken)
-    {
-        var gate = deploymentGates.GetOrAdd((appId, deploymentTargetId), _ => new SemaphoreSlim(1, 1));
-        await StopMoveAsync(appId, deploymentTargetId);
-        await gate.WaitAsync(cancellationToken);
-        try { return await runtimeProcessManager.PauseAsync(appId, deploymentTargetId, cancellationToken); }
-        finally { gate.Release(); }
-    }
+    public Task<bool> PauseRuntimeAsync(Guid appId, Guid deploymentTargetId, CancellationToken cancellationToken)
+        => turns.RunAsync(appId, deploymentTargetId, token => runtimeProcessManager.PauseAsync(appId, deploymentTargetId, token), cancellationToken);
 
     /// <summary>Starts a paused runtime again under the same per-target gate as deployments.</summary>
-    public async Task<bool> ResumeRuntimeAsync(Guid appId, Guid deploymentTargetId, CancellationToken cancellationToken)
-    {
-        var gate = deploymentGates.GetOrAdd((appId, deploymentTargetId), _ => new SemaphoreSlim(1, 1));
-        await StopMoveAsync(appId, deploymentTargetId);
-        await gate.WaitAsync(cancellationToken);
-        try { return await runtimeProcessManager.ResumeAsync(appId, deploymentTargetId, cancellationToken); }
-        finally { gate.Release(); }
-    }
+    public Task<bool> ResumeRuntimeAsync(Guid appId, Guid deploymentTargetId, CancellationToken cancellationToken)
+        => turns.RunAsync(appId, deploymentTargetId, token => runtimeProcessManager.ResumeAsync(appId, deploymentTargetId, token), cancellationToken);
 
-    public async Task CleanupTargetAsync(
-        Guid appId,
-        Guid deploymentTargetId,
-        bool deleteApplicationStorage = false)
-    {
-        await StopMoveAsync(appId, deploymentTargetId);
-        await runtimeProcessManager.StopAsync(appId, deploymentTargetId);
-        runnerWorkspaceService.DeleteApplicationTarget(appId, deploymentTargetId);
-        if (deleteApplicationStorage) runnerWorkspaceService.DeleteApplicationStorage(appId);
-    }
+    public Task CleanupTargetAsync(Guid appId, Guid deploymentTargetId)
+        => turns.InterruptAndRunAsync(appId, deploymentTargetId, async () =>
+        {
+            await runtimeProcessManager.StopAsync(appId, deploymentTargetId);
+            runnerWorkspaceService.DeleteApplicationTarget(appId, deploymentTargetId);
+            return true;
+        });
 
-    public async Task CleanupApplicationAsync(Guid appId, Guid deploymentTargetId,
-        MachineApplicationStorageCleanup storageCleanup)
+    public Task CleanupApplicationAsync(Guid appId, Guid deploymentTargetId, MachineApplicationStorageCleanup storageCleanup)
+        => turns.InterruptAndRunAsync(appId, deploymentTargetId, async () =>
+        {
+            await DeleteApplicationAsync(appId, deploymentTargetId, storageCleanup);
+            return true;
+        });
+
+    private async Task DeleteApplicationAsync(Guid appId, Guid deploymentTargetId, MachineApplicationStorageCleanup storageCleanup)
     {
-        await StopMoveAsync(appId, deploymentTargetId);
         await runtimeProcessManager.StopAsync(appId, deploymentTargetId);
         await storageCleanup.DeleteComposeVolumesAsync(appId);
         try { DeleteApplicationFiles(appId, deploymentTargetId); }
