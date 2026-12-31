@@ -38,6 +38,64 @@ public sealed class AppActionRunnerGatewayTests
         Assert.That((await db.RunnerExecutionOperations.SingleAsync()).CancellationRequested, Is.True);
     }
 
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task ATimeoutTellsWhetherTheRunnerHadBegun(bool begun)
+    {
+        await using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        var runner = new Runner { Id = Guid.NewGuid(), ApiKeyId = Guid.NewGuid(), Name = "slow", Purpose = Automaton.Core.Enums.RunnerPurposes.Managed, ApplicationProfile = Automaton.Core.Enums.RunnerApplicationProfiles.MachineManagement, RunnerUsers = [] };
+        db.Runners.Add(runner);
+        await db.SaveChangesAsync();
+        var operations = RunnerExecutionTestServices.Operations(db);
+        IRunnerActionCommands gateway = new AppActionRunnerGateway(operations,
+            AppAuthorizationTestData.CreateUserContextService(Guid.NewGuid()),
+            Options.Create(new HostedRunnerOptions { ActionCommandTimeoutSeconds = 1 }));
+
+        var send = gateway.SendBoundedAsync<object>(runner.Id, "cleanup-target-resources", new { }, CancellationToken.None);
+        var id = (await db.RunnerExecutionOperations.AsNoTracking().SingleAsync()).Id;
+        if (begun) await operations.AssignmentAsync(runner.ApiKeyId.Value, id, CancellationToken.None);
+
+        var error = Assert.ThrowsAsync<RunnerNotRespondingException>(() => send);
+        Assert.That(error!.HasStarted, Is.EqualTo(begun));
+        Assert.That((await operations.AssignmentAsync(runner.ApiKeyId.Value, id, CancellationToken.None)).Disposition, Is.EqualTo("cancel"));
+        Assert.That(await operations.HasStartedAsync(id, CancellationToken.None), Is.EqualTo(begun));
+    }
+
+    [Test]
+    public async Task ACommandCancelledJustBeforeIsNotBegun_AndAStartedOneStaysStarted()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "runner-start-" + Guid.NewGuid() + ".db");
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseSqlite(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString()).Options;
+        try
+        {
+            await using var db = new ApplicationDbContext(options);
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE TABLE RunnerExecutionOperations (Id TEXT PRIMARY KEY, RunnerId TEXT, RequestedByUserId TEXT, ProtectedRequest TEXT,
+                    ResultJson TEXT NULL, CancellationRequested INTEGER, CreatedAtUtc TEXT, StartedAtUtc TEXT NULL, CompletedAtUtc TEXT NULL)
+                """);
+            var cancelled = new RunnerExecutionOperation { Id = Guid.NewGuid(), CancellationRequested = true };
+            var ended = new RunnerExecutionOperation { Id = Guid.NewGuid(), CompletedAtUtc = DateTime.UtcNow };
+            var open = new RunnerExecutionOperation { Id = Guid.NewGuid() };
+            db.AddRange(cancelled, ended, open);
+            await db.SaveChangesAsync();
+            var operations = RunnerExecutionTestServices.Operations(db);
+            Task<DateTime?> Started() => db.RunnerExecutionOperations.Where(o => o.Id == open.Id).Select(o => o.StartedAtUtc).SingleAsync();
+
+            Assert.That(await operations.MarkStartedAsync(cancelled.Id, CancellationToken.None), Is.False);
+            Assert.That(await operations.MarkStartedAsync(ended.Id, CancellationToken.None), Is.False);
+            Assert.That(await operations.MarkStartedAsync(open.Id, CancellationToken.None), Is.True);
+            var first = await Started();
+            Assert.That(await operations.MarkStartedAsync(open.Id, CancellationToken.None), Is.True);
+
+            Assert.That(await Started(), Is.Not.Null.And.EqualTo(first));
+            Assert.That(await operations.HasStartedAsync(cancelled.Id, CancellationToken.None), Is.False);
+            Assert.That(await operations.HasStartedAsync(open.Id, CancellationToken.None), Is.True);
+        }
+        finally { File.Delete(path); }
+    }
+
     [Test]
     public void ATimeoutIsReportedAsServiceUnavailable()
     {

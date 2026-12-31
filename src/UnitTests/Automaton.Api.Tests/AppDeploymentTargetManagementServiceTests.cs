@@ -483,9 +483,10 @@ public class AppDeploymentTargetManagementServiceTests
         public bool FailStorageCleanup { get; set; }
         public Func<Task>? BeforeSend { get; set; }
         public bool RunnerStopsAnswering { get; set; }
+        public bool RunnerHasStarted { get; set; }
         public Task<T> SendBoundedAsync<T>(Guid runnerId, string kind, object payload, CancellationToken token)
             => RunnerStopsAnswering
-                ? throw new RunnerNotRespondingException("no answer")
+                ? throw new RunnerNotRespondingException("no answer", RunnerHasStarted)
                 : SendAsync<T>(runnerId, kind, payload, token);
         public async Task<T> SendAsync<T>(Guid runnerId, string kind, object payload, CancellationToken token)
         {

@@ -20,7 +20,7 @@ Open **Apps** in Studio and read the app's status, or run `automaton apps`.
 | Runs, but requests fail | The app must listen on `AUTOMATON_PORT` and answer the health path in `automaton.json` | Fix the port or health path, deploy again |
 | A server-code request fails after a change | The changed code is not deployed | Deploy, then check the route, method, body and the status in the logs |
 
-Starting an Action or reading its logs returns **503** "It may be offline" when the Runner does not answer within 60 seconds.
+Starting an Action or reading its logs returns **503** "It may be offline" when the Runner does not answer within 60 seconds. Deleting or moving an app also stops waiting after 60 seconds: if Studio says that the Runner may still be deleting, wait a few minutes and try again, which is safe.
 
 ## A Runner is offline
 

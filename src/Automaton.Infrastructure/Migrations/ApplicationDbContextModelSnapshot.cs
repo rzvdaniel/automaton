@@ -3327,6 +3327,9 @@ namespace Automaton.Infrastructure.Migrations
                     b.Property<Guid>("RunnerId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTime?>("StartedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
                     b.HasKey("Id");
 
                     b.HasIndex("RunnerId", "CompletedAtUtc");
