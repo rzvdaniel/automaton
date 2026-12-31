@@ -19,20 +19,20 @@ internal sealed partial class HostBackupService
         Directory.CreateDirectory(localRepository);
         await FindWorkspaceVolumeAsync(token);
         await ClearLocksAsync(localRepository, request.RepositoryPassword, token);
-        var app = (await FindAppsAsync(token)).FirstOrDefault(item => item.AppId == request.AppId)
-            ?? throw new InvalidOperationException("This machine holds no data for that app. Deploy the app here first.");
-        if (app.DataFolder is null)
-        {
-            var folder = Path.Combine(workspace.DataRoot, app.AppId.ToString());
-            Directory.CreateDirectory(folder);
-            app = app with { DataFolder = folder };
-        }
+        var app = await FindAppAsync(request.AppId, token);
         var local = new Dictionary<string, string> { ["RESTIC_PASSWORD"] = request.RepositoryPassword };
         if (request.Storage is { } storage) await PullFromBucketAsync(app, request, storage, localRepository, token);
         var restored = await LatestSnapshotAsync(app, localRepository, local, token);
-        try { return new(await RestoreWhileStoppedAsync(app, localRepository, local, token), restored, (int)started.Elapsed.TotalSeconds); }
+        try { return new(await RestoreWhileStoppedAsync(app.AppId, localRepository, local, token), restored, (int)started.Elapsed.TotalSeconds); }
         finally { HoldEnded?.Invoke(); }
     }
+
+    private async Task<AppSources> FindAppAsync(Guid appId, CancellationToken token)
+        => (await FindAppsAsync(token)).FirstOrDefault(item => item.AppId == appId)
+            ?? throw new InvalidOperationException("This machine holds no data for that app. Deploy the app here first.");
+
+    private AppSources WithDataFolder(AppSources app)
+        => app.DataFolder is not null ? app : app with { DataFolder = Directory.CreateDirectory(Path.Combine(workspace.DataRoot, app.AppId.ToString())).FullName };
 
     private async Task PullFromBucketAsync(AppSources app, HostRestoreRequest request, BackupStorageAccess storage, string localRepository, CancellationToken token)
     {
@@ -64,9 +64,11 @@ internal sealed partial class HostBackupService
         return newest ?? throw new InvalidOperationException("There is no backup of this app on this machine.");
     }
 
-    private async Task<string> RestoreWhileStoppedAsync(AppSources app, string localRepository, IReadOnlyDictionary<string, string> environment, CancellationToken token)
+    private async Task<string> RestoreWhileStoppedAsync(Guid appId, string localRepository, IReadOnlyDictionary<string, string> environment, CancellationToken token)
     {
-        using var restoring = DataGate.BeginRestore(app.AppId);
+        using var restoring = DataGate.BeginRestore(appId);
+        // Read again: the app can have been deleted while its backup was fetched.
+        var app = WithDataFolder(await FindAppAsync(appId, token));
         await SettleAsync(app.AppId, token);
         var running = await ListContainersAsync(app.AppId, token);
         // An app that runs again after a cut-off restore was started by its owner: its data counts as good.
