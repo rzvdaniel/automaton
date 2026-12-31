@@ -6,6 +6,7 @@ updates:
       - /src/automaton-vue
     schedule:
       interval: weekly
+    open-pull-requests-limit: 20
     groups:
       npm-minor-and-patch:
         update-types:
@@ -15,10 +16,15 @@ updates:
     directories:
       - /src/*
       - /src/UnitTests/*
+      - /scripts/tests/protected-data-check
     schedule:
       interval: weekly
+    open-pull-requests-limit: 20
     groups:
       nuget-minor-and-patch:
+        exclude-patterns:
+          # From a beta to the stable release: the API may differ, so it gets its own pull request.
+          - "System.CommandLine*"
         update-types:
           - minor
           - patch
@@ -29,6 +35,10 @@ updates:
       - dependency-name: "Microsoft.EntityFrameworkCore*"
         update-types: ["version-update:semver-major"]
       - dependency-name: "Microsoft.Extensions.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.Bcl.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.VisualStudio.Web.CodeGeneration.*"
         update-types: ["version-update:semver-major"]
       - dependency-name: "System.*"
         update-types: ["version-update:semver-major"]
@@ -43,6 +53,7 @@ updates:
       - /scripts/ci/company-sign-in
     schedule:
       interval: weekly
+    open-pull-requests-limit: 20
     groups:
       docker-minor-and-patch:
         update-types:
@@ -55,6 +66,7 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    open-pull-requests-limit: 20
     groups:
       actions-minor-and-patch:
         update-types:
