@@ -11,8 +11,13 @@
 
 ## Weekly updates
 
-The daily report lists Dependabot pull requests older than a day under **Package updates waiting**. The maintainer, or an
-agent they ask, goes through them once a week, starting with the packages in the open Dependabot alerts:
+`package-updates.yml` starts an agent for them by itself, one area a day: Tuesday npm, Wednesday NuGet, Thursday Docker,
+Friday GitHub Actions. It files one issue with the Dependabot pull requests that have no comment from `rzvdaniel` or
+`rzvdaniel-bot` yet. So **a comment is the answer**: write the reason on every update you leave out, or it is tried again
+the next week. While an area's issue is open, nothing new starts for that area. To stop it, disable the workflow on the
+Actions page. The daily report still lists everything older than a day under **Package updates waiting**.
+
+Whoever handles them, an agent or a person, starts with the packages in the open Dependabot alerts:
 
 1. **Minor and patch:** read the release notes of packages that ship, and wait for green CI.
 2. Dependabot's description does not pass the merge gate. Edit it: name an issue (`Part of #N`) and add **How verified**,

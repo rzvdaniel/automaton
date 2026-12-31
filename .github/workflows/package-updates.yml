@@ -1,0 +1,48 @@
+name: Package updates
+
+# Starts the weekly package updates by itself (#2931): one area a day from Tuesday to
+# Friday, after Dependabot's run on Monday. Files an issue and starts agent-issue.yml for it; the reviews and the merge gate stay as they are.
+#
+# Self-hosted on purpose: the board move and the start need the machine's login, like pr-sweeper.yml. No pull_request
+# trigger, and the checkout is a trusted ref.
+on:
+  schedule:
+    - cron: '37 7 * * 2-5'
+  workflow_dispatch:
+    inputs:
+      area:
+        description: 'Area to handle'
+        type: choice
+        options: [npm, nuget, docker, actions]
+        required: true
+      apply:
+        description: 'File the issue and start the agent (true) or dry run (false, the default)'
+        required: false
+        default: 'false'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-updates
+  cancel-in-progress: false
+
+jobs:
+  start:
+    if: github.event_name == 'schedule' || contains(fromJSON('["rzvdaniel","rzvdaniel-bot"]'), github.actor)
+    runs-on: [self-hosted, agent]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: File the issue and start the agent
+        env:
+          AREA: ${{ inputs.area }}
+          APPLY: ${{ github.event_name == 'schedule' || inputs.apply == 'true' }}
+        run: |
+          set -euo pipefail
+          args=()
+          [[ -z "$AREA" ]] || args+=(--area "$AREA")
+          [[ "$APPLY" != true ]] || args+=(--apply)
+          python3 .agents/tools/package-updates.py "${args[@]}"

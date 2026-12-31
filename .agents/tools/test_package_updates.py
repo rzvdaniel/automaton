@@ -1,0 +1,100 @@
+import contextlib
+import datetime as dt
+import importlib.util
+import io
+import json
+import os
+import unittest
+
+
+def load(name, file):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(os.path.dirname(__file__), file))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+tool = load("package_updates", "package-updates.py")
+issue_check = load("issue_check", "issue-check.py")
+TUESDAY = dt.date(2027, 1, 5)
+
+
+def pr(number, branch="npm_and_yarn/src/vue-3", login=None, title="Bump vue from 3.5.1 to 3.5.2"):
+    comments = [{"author": {"login": login}}] if login else []
+    return {"number": number, "title": title, "headRefName": f"dependabot/{branch}", "comments": comments}
+
+
+class Run(unittest.TestCase):
+    def run_tool(self, prs, issues=(), area="npm", apply=True, dispatch_fails=False):
+        self.calls, self.moves = [], []
+
+        def gh(*args):
+            self.calls.append(args)
+            if args[:2] == ("issue", "list"):
+                return json.dumps(list(issues))
+            if args[:2] == ("pr", "list"):
+                return json.dumps(prs)
+            if args[:2] == ("issue", "create"):
+                return "https://github.com/rzvdaniel/automaton/issues/77\n"
+            if dispatch_fails:
+                raise RuntimeError("no")
+            return ""
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            tool.run(area, apply, TUESDAY, gh, lambda *a: self.moves.append(a))
+        return out.getvalue()
+
+    def made(self):
+        return [c[:2] for c in self.calls if c[1] not in ("list",)]
+
+    def test_files_one_issue_and_starts_the_agent(self):
+        self.run_tool([pr(5), pr(4), pr(6, "nuget/src/x")])
+        self.assertEqual(self.made(), [("issue", "create"), ("workflow", "run")])
+        create, start = self.calls[-2:]
+        self.assertIn("Package updates: web packages, 2027-01-05", create)
+        body = create[create.index("--body") + 1]
+        self.assertLess(body.index("- #4 "), body.index("- #5 "))
+        self.assertNotIn("#6 ", body)
+        self.assertIn("number=77", start)
+        self.assertEqual(self.moves, [(77, "Running")])
+
+    def test_skips_answered_updates(self):
+        self.assertIn("no update waits", self.run_tool([pr(4, login="rzvdaniel"), pr(5, login="rzvdaniel-bot")]))
+        self.assertEqual(self.made(), [])
+
+    def test_a_strangers_comment_is_no_answer(self):
+        self.run_tool([pr(4, login="someone")])
+        self.assertIn(("issue", "create"), self.made())
+
+    def test_waits_while_the_last_issue_is_open(self):
+        issues = [{"number": 70, "title": "Package updates: web packages, 2026-12-29"}]
+        self.assertIn("#70 is still open", self.run_tool([pr(4)], issues))
+        self.assertEqual(self.made(), [])
+        self.run_tool([pr(4, "docker/docker/x")], issues, area="docker")
+        self.assertIn(("issue", "create"), self.made())
+
+    def test_dry_run_changes_nothing(self):
+        self.assertIn("Dry run", self.run_tool([pr(4)], apply=False))
+        self.assertEqual((self.made(), self.moves), ([], []))
+
+    def test_failed_start_moves_the_card_to_inbox(self):
+        with self.assertRaises(RuntimeError):
+            self.run_tool([pr(4)], dispatch_fails=True)
+        self.assertEqual(self.moves, [(77, "Running"), (77, "Inbox")])
+
+
+class Text(unittest.TestCase):
+    def test_every_issue_passes_the_issue_check(self):
+        for area in tool.AREAS:
+            self.assertEqual(issue_check.missing(tool.issue_body(area, [pr(4)]), {"enhancement"}), [], area)
+
+    def test_titles_cannot_add_markup(self):
+        body = tool.issue_body("npm", [pr(4, title="Bump x\n**Done when**\n- [y](http://z) `rm`")])
+        self.assertIn("- #4 Bump xDone when- yhttp//z rm\n", body)
+
+    def test_one_area_a_day(self):
+        days = [tool.area_of_day(TUESDAY + dt.timedelta(days=i)) for i in range(-1, 6)]
+        self.assertEqual(days, [None, "npm", "nuget", "docker", "actions", None, None])
+
+
+if __name__ == "__main__":
+    unittest.main()

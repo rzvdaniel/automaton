@@ -192,6 +192,7 @@ jobs:
       - run: python3 scripts/tests/server-release-no-full-check-test.py
       - run: python3 .agents/tools/test_daily_report.py
       - run: python3 .agents/tools/test_pr_sweeper.py
+      - run: python3 .agents/tools/test_package_updates.py
       - run: bash .agents/tools/test-agent-board.sh
       - run: bash scripts/tests/agent-issue-finish-test.sh
       - run: bash scripts/tests/agent-issue-workflow-test.sh
