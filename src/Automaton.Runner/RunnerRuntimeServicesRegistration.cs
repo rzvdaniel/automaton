@@ -34,6 +34,7 @@ internal static class RunnerRuntimeServicesRegistration
             (Func<IAppRouteSwitch?>)provider.GetService<AppGatewayService>));
         services.AddSingleton<IAppRuntimeProcessManager>(provider => provider.GetRequiredService<RunnerRuntimeContainerManager>());
         services.AddSingleton<IRuntimePortRefresher>(provider => provider.GetRequiredService<RunnerRuntimeContainerManager>());
+        services.AddHostedService<InterruptedBackupHostedService>();
         services.AddHostedService<RunnerRuntimeContainerHostedService>();
         services.AddSingleton(CreateAppGateway);
         services.AddSingleton(provider => new AppGatewayReport(new GatewayTunnelFile(Path.GetDirectoryName(RouteFile(provider))!),

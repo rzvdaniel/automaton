@@ -45,6 +45,55 @@ public sealed class RunnerRuntimeRebootRecoveryTests
     }
 
     [Test]
+    public async Task AnAppHeldByARestoreIsNotStartedUntilTheHoldEnds()
+    {
+        var (fake, registry, workspace, appId, targetId) = Setup();
+        var first = Manager(fake, registry, workspace);
+        await first.StartAsync(CancellationToken.None);
+        await first.ApplyAsync(appId, targetId, RunnerRuntimeContainerManagerTests.Contract(fake.NextPort));
+        await first.StopAsync(CancellationToken.None);
+        fake.Reboot();
+
+        var registryAfter = new RunnerRuntimeRegistry();
+        var restarted = Manager(fake, registryAfter, workspace);
+        string? hold = "A restore is still replacing the data.";
+        restarted.StartHold = id => id == appId ? hold : null;
+        await restarted.StartAsync(CancellationToken.None);
+        await restarted.RetryPendingReconciliationAsync(CancellationToken.None);
+        Assert.That(fake.StartedExisting, Is.Empty);
+
+        hold = null;
+        await restarted.RetryPendingReconciliationAsync(CancellationToken.None);
+        Assert.That(fake.StartedExisting, Is.EqualTo(new[] { "container-1" }));
+        Assert.That(registryAfter.Snapshot(), Has.Count.EqualTo(1));
+        await restarted.StopAsync(CancellationToken.None);
+    }
+
+    [Test]
+    public async Task ADeployEndsTheHoldAndARetryMeanwhileLeavesItsCandidateAlone()
+    {
+        var (fake, registry, workspace, appId, targetId) = Setup();
+        var first = Manager(fake, registry, workspace);
+        await first.StartAsync(CancellationToken.None);
+        await first.ApplyAsync(appId, targetId, RunnerRuntimeContainerManagerTests.Contract(fake.NextPort));
+        await first.StopAsync(CancellationToken.None);
+        fake.Reboot();
+
+        var restarted = Manager(fake, new RunnerRuntimeRegistry(), workspace);
+        var served = new List<Guid>();
+        restarted.StartHold = _ => "Restore it again.";
+        restarted.AppServes = served.Add;
+        await restarted.StartAsync(CancellationToken.None);
+        await restarted.RetryPendingReconciliationAsync(CancellationToken.None);
+        Assert.That(served, Is.Empty);
+
+        fake.WhileStarting = () => restarted.RetryPendingReconciliationAsync(CancellationToken.None);
+        await restarted.ApplyAsync(appId, targetId, RunnerRuntimeContainerManagerTests.Contract(fake.NextPort));
+        Assert.That(served, Is.EqualTo(new[] { appId }));
+        await restarted.StopAsync(CancellationToken.None);
+    }
+
+    [Test]
     public async Task StoppedOwnedContainerIsStartedNotRecreatedAndItsNewPortIsRegistered()
     {
         var (fake, registry, workspace, appId, targetId) = Setup();
@@ -188,6 +237,7 @@ public sealed class RunnerRuntimeRebootRecoveryTests
         public List<string> StartedExisting { get; } = [];
         public List<string> AutoRestart { get; } = [];
         public Exception? StartFailure { get; set; }
+        public Func<Task> WhileStarting { get; set; } = () => Task.CompletedTask;
 
         public int NextPort => CurrentPort = FreePort();
 
@@ -232,13 +282,14 @@ public sealed class RunnerRuntimeRebootRecoveryTests
             return Task.FromResult(new DockerApplicationContainer(id, request.Name, new(request.Image, request.Image + "@sha256:" + new string('a', 64))));
         }
 
-        public Task<ApplicationContainerStartResult> StartApplicationAsync(ApplicationContainerScope scope, string id, CancellationToken cancellationToken = default)
+        public async Task<ApplicationContainerStartResult> StartApplicationAsync(ApplicationContainerScope scope, string id, CancellationToken cancellationToken = default)
         {
             if (StartFailure is not null) throw StartFailure;
             // The first start of a container the Runner just created is part of the deployment, not a recovery.
             if (!started.Add(id)) StartedExisting.Add(id);
             Listen(id);
-            return Task.FromResult(new ApplicationContainerStartResult(true, "127.0.0.1", CurrentPort, 8080));
+            await WhileStarting();
+            return new ApplicationContainerStartResult(true, "127.0.0.1", CurrentPort, 8080);
         }
 
         private readonly HashSet<string> started = [];
