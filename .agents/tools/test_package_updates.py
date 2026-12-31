@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
 import unittest
 
 
@@ -25,7 +26,7 @@ def pr(number, branch="npm_and_yarn/src/vue-3", login=None, title="Bump vue from
 
 
 class Run(unittest.TestCase):
-    def run_tool(self, prs, issues=(), area="npm", apply=True, dispatch_fails=False):
+    def run_tool(self, prs, issues=(), area="npm", apply=True, dispatch_fails=False, move_fails=False):
         self.calls, self.moves = [], []
 
         def gh(*args):
@@ -36,11 +37,15 @@ class Run(unittest.TestCase):
                 return json.dumps(prs)
             if args[:2] == ("issue", "create"):
                 return "https://github.com/rzvdaniel/automaton/issues/77\n"
-            if dispatch_fails:
+            if dispatch_fails and args[0] == "workflow":
                 raise RuntimeError("no")
             return ""
+        def move(*args):
+            self.moves.append(args)
+            if move_fails:
+                raise subprocess.CalledProcessError(1, "board")
         with contextlib.redirect_stdout(io.StringIO()) as out:
-            tool.run(area, apply, TUESDAY, gh, lambda *a: self.moves.append(a))
+            tool.run(area, apply, TUESDAY, gh, move)
         return out.getvalue()
 
     def made(self):
@@ -80,10 +85,18 @@ class Run(unittest.TestCase):
         self.assertIn("Dry run", self.run_tool([pr(4)], apply=False))
         self.assertEqual((self.made(), self.moves), ([], []))
 
-    def test_failed_start_moves_the_card_to_inbox(self):
+    def test_failed_start_closes_the_issue_so_the_next_week_tries_again(self):
         with self.assertRaises(RuntimeError):
             self.run_tool([pr(4)], dispatch_fails=True)
-        self.assertEqual(self.moves, [(77, "Running"), (77, "Inbox")])
+        self.assertEqual(self.made(), [("issue", "create"), ("workflow", "run"), ("issue", "close")])
+
+    def test_failed_card_move_still_starts_the_agent(self):
+        self.run_tool([pr(4)], move_fails=True)
+        self.assertEqual(self.made(), [("issue", "create"), ("workflow", "run")])
+
+    def test_not_yet_is_tried_again(self):
+        self.run_tool([pr(4, login="rzvdaniel-bot", text="**Not yet:** 3 days old.")])
+        self.assertIn(("issue", "create"), self.made())
 
 
 class Text(unittest.TestCase):
@@ -97,6 +110,10 @@ class Text(unittest.TestCase):
         with open(os.path.join(os.path.dirname(__file__), "..", "..", ".github", "dependabot.yml"), encoding="utf-8") as file:
             text = file.read()
         self.assertEqual(text.count("default-days: 7"), text.count("package-ecosystem:"))
+
+    def test_docker_leaves_out_the_backup_key_image(self):
+        self.assertIn("Dockerfile.age", tool.issue_body("docker", [pr(4)]))
+        self.assertNotIn("Dockerfile.age", tool.issue_body("npm", [pr(4)]))
 
     def test_titles_cannot_add_markup(self):
         body = tool.issue_body("npm", [pr(4, title="Bump x\n**Done when**\n- [y](http://z) `rm`")])

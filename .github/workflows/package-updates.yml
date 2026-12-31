@@ -1,10 +1,6 @@
 name: Package updates
 
-# Starts the weekly package updates by itself (#2931): one area a day from Tuesday to
-# Friday, after Dependabot's run on Monday. Files an issue and starts agent-issue.yml for it; the reviews and the merge gate stay as they are.
-#
-# Self-hosted on purpose: the board move and the start need the machine's login, like pr-sweeper.yml. No pull_request
-# trigger, and the checkout is a trusted ref.
+# See docs/maintainers/dependency-audit.md (#2931). Self-hosted: the board move and the start need the machine's login.
 on:
   schedule:
     - cron: '37 7 * * 2-5'

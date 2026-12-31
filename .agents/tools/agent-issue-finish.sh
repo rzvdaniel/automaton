@@ -162,6 +162,8 @@ if [ -n "$merged" ] && [ "${newer:-0}" -le "$merged" ] && ! delivers_whole "$mer
   move_card Inbox || true
 elif [ -n "$merged" ] && [ "${newer:-0}" -le "$merged" ]; then
   move_card Done || true
+elif [ -z "$merged$newer" ] && [ "$(gh issue view "$number" -R "$repo" --json state -q .state 2>/dev/null)" = CLOSED ]; then
+  move_card Done || true
 else
   # A PR whose branch check is running, or that this run left to install-check-finish.py, keeps its card where it is (#2134).
   for pr in $(prs_json open); do

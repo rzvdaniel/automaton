@@ -15,7 +15,7 @@
 `package-updates.yml` starts an agent for them by itself, one area a day: Tuesday npm, Wednesday NuGet, Thursday Docker,
 Friday GitHub Actions. It files one issue with the Dependabot pull requests that have no comment from `rzvdaniel` or
 `rzvdaniel-bot` yet. So **a comment is the answer**: write the reason on every update you leave out, or it is tried again
-the next week. While an area's issue is open, nothing new starts for that area. To stop it, disable the workflow on the
+the next week. A comment that starts with "Not yet" (the version is too new) is no answer. While an area's issue is open, nothing new starts for that area. To stop it, disable the workflow on the
 Actions page. The daily report still lists everything older than a day under **Package updates waiting**.
 
 Whoever handles them, an agent or a person, starts with the packages in the open Dependabot alerts:
