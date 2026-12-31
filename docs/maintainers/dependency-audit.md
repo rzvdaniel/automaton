@@ -3,4 +3,20 @@
 - Pull requests: `tests.yml` runs `scripts/audit-compare.sh`, which fails only on advisories the PR adds versus its base branch: high or critical in shipped packages for Studio, critical for the website until the picomatch advisory is fixed (#1287).
 - Pushes to `main` keep the full `npm audit` gate, so a merged advisory still breaks the build until someone fixes it.
 - Nightly: `dependency-audit.yml` audits all three Vue projects including dev tools. It opens or updates one issue labelled `dependency-advisory` and closes it when the audit is clean. Run it by hand from the Actions tab.
-- Dependabot opens weekly npm updates for the three projects, with dev dependencies grouped.
+- Dependabot checks npm, NuGet, Docker images and GitHub Actions every week (`.github/dependabot.yml`): one pull request per area for minor and patch updates, a separate one for each major. NuGet majors come once per project that uses the package, except test packages, which share one.
+- .NET and MediatR majors are not proposed: we stay on .NET 10 LTS, and newer MediatR majors have a commercial license.
+- An area with 20 open update pull requests (NuGet: 50) gets no new ones until some are merged or closed. Security updates have their own limit.
+- Not covered: the Python packages of the Runner image and the images in the Compose files. Update those by hand.
+
+## Weekly updates
+
+The daily report lists Dependabot pull requests older than a day under **Package updates waiting**. The maintainer, or an
+agent they ask, goes through them once a week, starting with the packages in the open Dependabot alerts:
+
+1. **Minor and patch:** read the release notes of packages that ship, and wait for green CI.
+2. Dependabot's description does not pass the merge gate. Edit it: name an issue (`Part of #N`) and add **How verified**,
+   **Risk**, **How to revert** and **Docs** ([write-pr skill](../../.agents/skills/automaton-write-pr/SKILL.md)). To take several
+   pull requests together, or when code must change too, open your own instead.
+3. Get the independent review and merge through the gate like any other change.
+4. **Major:** create an issue with what breaks and how it is tested, or close the pull request with the reason.
+5. **An alert with no fix:** check whether our code reaches the problem. Dismiss it on GitHub only with that reason written down.

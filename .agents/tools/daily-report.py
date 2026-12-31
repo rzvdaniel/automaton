@@ -242,8 +242,12 @@ def issues_changed(gh, repo, since):
 def old_prs(gh, repo, now):
     limit = stamp(now - dt.timedelta(days=1))
     prs = js(gh, ["pr", "list", "-R", repo, "--state", "open", "--limit", "100", "--json", "number,title,url,createdAt,author"])
-    return [f"- {link(p['url'], '#%d %s' % (p['number'], p['title']))} (open since {p['createdAt'][:10]})"
-            for p in prs if p["createdAt"] <= limit and "dependabot" not in p["author"].get("login", "")]
+    ours, updates = [], []
+    for p in sorted(prs, key=lambda p: p["createdAt"]):
+        if p["createdAt"] <= limit:
+            lines = updates if "dependabot" in p["author"].get("login", "") else ours
+            lines.append(f"- {link(p['url'], '#%d %s' % (p['number'], p['title']))} (open since {p['createdAt'][:10]})")
+    return ours, updates
 
 
 def build(gh, repo, board, now, since, owner, reports_repo):
@@ -260,7 +264,7 @@ def build(gh, repo, board, now, since, owner, reports_repo):
     main_lines, branch_lines, open_main = part("runs", lambda: problems(gh, repo, since, reports_repo), ([], [], 0))
     ships = part("releases", lambda: shipped(gh, repo, since), [])
     changed = part("issues", lambda: issues_changed(gh, repo, since), None)
-    prs = part("pull requests", lambda: old_prs(gh, repo, now), [])
+    prs, updates = part("pull requests", lambda: old_prs(gh, repo, now), ([], []))
     version = part("version", lambda: deployed_version(gh, repo), None)
 
     state = "could not check runs on main and production" if "runs" in unreadable else "all good on main and production" if not open_main else f"{open_main} problem{'s' * (open_main > 1)} on main or production"
@@ -276,6 +280,8 @@ def build(gh, repo, board, now, since, owner, reports_repo):
         out += ["## Shipped", ""] + ships + [""]
     if prs:
         out += ["## Open pull requests older than a day", ""] + prs + [""]
+    if updates:
+        out += ["## Package updates waiting", ""] + updates + [""]
     if changed is not None and (changed["created"] or changed["closed"]):
         o, c = changed["created"], changed["closed"]
         out += [f"Activity: {len(o)} issues opened, {len(c)} closed.", "", "<details><summary>List</summary>", ""]
