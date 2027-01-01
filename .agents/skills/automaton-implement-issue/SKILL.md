@@ -56,7 +56,7 @@ Create a to-do item for each step and tick them off.
    for the PR: the commands and what came back, for a bug the test that failed before and passes now, for a UI change a
    screenshot of this branch running locally. "Done" without output is a claim, not evidence.
    **Before you push**, run the checks CI runs that a plain build skips (#1736), picked from the changed paths:
-   - Description: `bash scripts/ci/pre-pr-check.sh --body <PR description file>` checks it the way the merge gate does (issue, headings, proof), in seconds. It starts no tests (#2689).
+   - Description: `bash scripts/ci/pre-pr-check.sh --body <PR description file>` checks it the way the merge gate does (issue, headings, proof) and looks for a missing `Comments:` line, in seconds. It starts no tests (#2689).
    - Tests: only those for what you changed. CI runs the full sets in minutes and nothing merges before they pass, so do not run whole test projects or the whole solution build. If the host cannot run a test, leave it to CI and say so in the PR.
    - C# (`src/**/*.cs`): `dotnet test src/UnitTests/Automaton.<Project>.Tests --filter <TestClass>`. CI also fails on analyzer errors, such as a method above complexity 15 (CA1502).
    - Scripts: `bash -n <script>` and its own test in `scripts/tests/`.

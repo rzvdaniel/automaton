@@ -33,6 +33,14 @@ expect "a complete draft passes" 0 check
 printf 'README.md\n' >"$tmp/changed"
 printf 'Part of #1\n\n**How verified:** read it\n**Risk:** low\n**How to revert:** revert\n**Docs:** README\n' >"$tmp/draft"
 expect "a docs change needs no proof" 0 check
+
+printf '+++ b/scripts/foo.sh\n+# one\n+# two\n+# three\n+# four\n' >"$tmp/diff"
+with_diff() { bash "$script" --changed "$tmp/changed" --diff "$tmp/diff" --body "$tmp/draft"; }
+expect "many new comments without a reason are refused" 1 with_diff
+has "missing reason named" "FAIL  comments: 4 comment lines added"
+printf '\nComments: they explain the limit\n' >>"$tmp/draft"
+expect "many new comments with a reason pass" 0 with_diff
+
 expect "no draft is a usage error" 2 bash "$script" --changed "$tmp/changed"
 [ ! -e "$tmp/started" ] && echo "ok   no test was started" || { echo "FAIL started: $(cat "$tmp/started")"; failures=1; }
 
