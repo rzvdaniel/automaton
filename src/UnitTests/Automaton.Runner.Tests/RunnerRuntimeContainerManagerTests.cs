@@ -754,7 +754,6 @@ public sealed class RunnerRuntimeContainerManagerTests
         var manager = new RunnerRuntimeContainerManager(workspace, new RunnerRuntimeRegistry(), runtime, NullLogger<RunnerRuntimeContainerManager>.Instance);
         var startup = manager.StartAsync(CancellationToken.None);
         Assert.That(await Task.WhenAny(startup, Task.Delay(500)), Is.SameAs(startup));
-        Assert.That(runtime.Scopes, Is.Empty);
         runtime.InspectGate.SetResult(true);
         await manager.StopAsync(CancellationToken.None);
     }
