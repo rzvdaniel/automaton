@@ -1,8 +1,5 @@
 import { ViteSSG } from 'vite-ssg'
 import { createPinia } from 'pinia'
-import PrimeVue from 'primevue/config'
-import Aura from '@primevue/themes/aura'
-import 'primeicons/primeicons.css'
 import App from './App.vue'
 import { routes, scrollBehavior, seoFor, seoTags } from './router'
 import { applySeo } from './seo/useSeo'
@@ -15,14 +12,6 @@ export const createApp = ViteSSG(App, { routes, scrollBehavior }, ({ app, router
   if (isClient) analytics.init()
 
   app.use(createPinia())
-  app.use(PrimeVue, {
-    theme: {
-      preset: Aura,
-      options: {
-        darkModeSelector: '.dark',
-      },
-    },
-  })
 
   router.afterEach((to) => {
     const seo = seoFor(to)
