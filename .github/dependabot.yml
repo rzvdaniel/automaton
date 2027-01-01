@@ -1,6 +1,7 @@
 version: 2
 # cooldown: agents install and merge these updates unattended (#2931), so a new version waits a week. A hijacked release
 # is usually found by then. Security updates do not wait.
+# rebase-strategy: every refresh after a merge ran all tests again on each open update, and our own work waited for it.
 updates:
   - package-ecosystem: npm
     directories:
@@ -10,6 +11,7 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    rebase-strategy: disabled
     open-pull-requests-limit: 20
     groups:
       npm-minor-and-patch:
@@ -25,6 +27,7 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    rebase-strategy: disabled
     open-pull-requests-limit: 50
     groups:
       nuget-test-packages:
@@ -66,6 +69,7 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    rebase-strategy: disabled
     open-pull-requests-limit: 20
     groups:
       docker-minor-and-patch:
@@ -81,6 +85,7 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    rebase-strategy: disabled
     open-pull-requests-limit: 20
     groups:
       actions-minor-and-patch:
