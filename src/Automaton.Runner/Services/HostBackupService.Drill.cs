@@ -1,12 +1,15 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json;
 using Automaton.Core.Models;
+using Microsoft.Extensions.Logging;
 
 namespace Automaton.Runner.Console.Services;
 
 internal sealed partial class HostBackupService
 {
     private const string AppTagPrefix = "app-";
+    private const string DrillPrefix = "drill-";
 
     public Task<HostDrillResult> DrillAsync(HostDrillRequest request, CancellationToken token) => AloneAsync(() => TestRestoreAsync(request, token), token);
 
@@ -18,6 +21,7 @@ internal sealed partial class HostBackupService
         if (!Directory.Exists(localRepository)) throw new InvalidOperationException("This machine has no backups to test yet.");
         await FindWorkspaceVolumeAsync(token);
         await ClearLocksAsync(localRepository, request.RepositoryPassword, token);
+        await RemoveOldDrillsAsync(token);
         var environment = new Dictionary<string, string> { ["RESTIC_PASSWORD"] = request.RepositoryPassword };
         var none = new AppSources(Guid.Empty, null, []);
         var check = await run(ResticArguments(localRepository, none, localRepository, environment, ["check"], withSources: false, local: true), environment, token);
@@ -26,27 +30,38 @@ internal sealed partial class HostBackupService
         if (apps.Count == 0) throw new InvalidOperationException("The repository holds no app backups to test.");
         foreach (var app in apps)
         {
-            var files = await RestoreAppIntoScratchAsync(app, localRepository, environment, token);
+            var files = await RestoreInContainerAsync(app, localRepository, environment, token);
             if (files > 0) return new(apps.Count, app, files, (int)started.Elapsed.TotalSeconds);
         }
         throw new InvalidOperationException($"The test restore of {apps.Count} app(s) produced no files.");
     }
 
-    private async Task<int> RestoreAppIntoScratchAsync(Guid app, string localRepository, IReadOnlyDictionary<string, string> environment, CancellationToken token)
+    /// <summary>Restores inside the container, so the copy is gone with it. The files keep their owners, so only root there can count them all.</summary>
+    private async Task<int> RestoreInContainerAsync(Guid app, string localRepository, IReadOnlyDictionary<string, string> environment, CancellationToken token)
     {
-        var none = new AppSources(Guid.Empty, null, []);
-        var scratch = Path.Combine(workspace.WorkspaceRoot, "backups", "drill-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(scratch);
-        try
+        var arguments = ResticArguments(localRepository, new(Guid.Empty, null, []), localRepository, environment,
+            ["restore", "latest", "--tag", AppTagPrefix + app.ToString("D"), "--target", DrillTarget], withSources: false, local: true).ToList();
+        arguments[arguments.IndexOf("--entrypoint") + 1] = "sh";
+        arguments.InsertRange(arguments.IndexOf(ResticImage) + 1, ["-c", $"restic \"$@\" >&2 && find {DrillTarget} ! -type d | wc -l", "sh"]);
+        var restore = await run(arguments, environment, token);
+        if (restore.ExitCode != 0) throw new InvalidOperationException($"The test restore of app {app:D} failed: " + Tail(restore.Error));
+        return int.Parse(restore.Output.Trim(), CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>Earlier Runners restored into a folder here and could not delete what root wrote. Only for a caller that holds <c>alone</c>.</summary>
+    private async Task RemoveOldDrillsAsync(CancellationToken token)
+    {
+        foreach (var folder in Directory.GetDirectories(Path.Combine(workspace.WorkspaceRoot, "backups"), DrillPrefix + "*"))
         {
-            var restore = await run(ResticArguments(localRepository, none, localRepository, environment,
-                ["restore", "latest", "--tag", AppTagPrefix + app.ToString("D"), "--target", DrillTarget], withSources: false, local: true, scratch: scratch), environment, token);
-            if (restore.ExitCode != 0) throw new InvalidOperationException($"The test restore of app {app:D} failed: " + Tail(restore.Error));
-            return Directory.EnumerateFiles(scratch, "*", SearchOption.AllDirectories).Count();
-        }
-        finally
-        {
-            try { Directory.Delete(scratch, recursive: true); } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
+            if (!Guid.TryParseExact(Path.GetFileName(folder)[DrillPrefix.Length..], "N", out _)) continue;
+            var none = new Dictionary<string, string>();
+            var emptied = await run(["run", "--rm", "--name", $"{NamePrefix}{Instance}-{Guid.NewGuid():N}", "--network", "none", .. PathMount(folder, DrillTarget, readOnly: false),
+                "--entrypoint", "find", ResticImage, DrillTarget, "-mindepth", "1", "-delete"], none, token);
+            var reason = emptied.ExitCode == 0 ? null : Tail(emptied.Error);
+            try { if (reason is null) Directory.Delete(folder); }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { reason = exception.Message; }
+            if (reason is null) logger?.LogInformation("Removed {Folder}, a copy of app data that an earlier backup test left.", folder);
+            else logger?.LogWarning("{Folder}, a copy of app data that an earlier backup test left, could not be removed: {Reason}", folder, reason);
         }
     }
 
