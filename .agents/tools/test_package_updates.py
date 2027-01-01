@@ -99,6 +99,51 @@ class Run(unittest.TestCase):
         self.assertIn(("issue", "create"), self.made())
 
 
+class Day(unittest.TestCase):
+    PRS = [pr(4), pr(5, "nuget/src/a"), pr(6, "nuget/src/b"), pr(7, "docker/docker/x", login="rzvdaniel"),
+           pr(8, "docker/docker/y", login="rzvdaniel-bot", text="Not yet: too new.")]
+
+    def started(self, day, urgent, seen=9):
+        created = []
+
+        def gh(*args):
+            if args[0] == "api":
+                nodes = [{"dependabotUpdate": {"pullRequest": {"number": n}}} for n in urgent]
+                nodes += [{"dependabotUpdate": None}, {"dependabotUpdate": {"pullRequest": None}}]
+                return json.dumps({"data": {"repository": {"all": {"totalCount": seen}, "vulnerabilityAlerts": {"nodes": nodes}}}})
+            if args[:2] == ("issue", "create"):
+                created.append(args[args.index("--title") + 1].split(": ")[1].split(",")[0] + "".join(
+                    f" #{n}" for n in (4, 5, 6, 7, 8) if f"- #{n} " in args[args.index("--body") + 1]))
+                return "https://github.com/rzvdaniel/automaton/issues/77\n"
+            return {"issue": "[]", "pr": json.dumps(self.PRS)}.get(args[0], "") if args[1] == "list" else ""
+        with contextlib.redirect_stdout(io.StringIO()):
+            tool.run_day(True, day, gh, lambda *args: None)
+        return created
+
+    def test_security_updates_start_on_any_day(self):
+        sunday = TUESDAY - dt.timedelta(days=2)
+        self.assertEqual(self.started(sunday, [5]), [".NET packages #5"])
+
+    def test_one_start_a_day_security_first(self):
+        self.assertEqual(self.started(TUESDAY, [5]), [".NET packages #5"])
+        self.assertEqual(self.started(TUESDAY, [4, 5]), ["web packages #4"])
+
+    def test_without_security_updates_only_the_area_of_the_day_starts(self):
+        self.assertEqual(self.started(TUESDAY - dt.timedelta(days=2), []), [])
+        self.assertEqual(self.started(TUESDAY, []), ["web packages #4"])
+
+    def test_an_answered_security_update_is_not_started_again(self):
+        self.assertEqual(self.started(TUESDAY - dt.timedelta(days=2), [7]), [])
+
+    def test_not_yet_waits_for_the_day_of_its_area(self):
+        self.assertEqual(self.started(TUESDAY, [8]), ["web packages #4"])
+        self.assertEqual(self.started(TUESDAY + dt.timedelta(days=2), [8]), ["Docker images #8"])
+
+    def test_a_login_that_cannot_see_alerts_fails(self):
+        with self.assertRaises(RuntimeError):
+            self.started(TUESDAY, [], seen=0)
+
+
 class Text(unittest.TestCase):
     def test_every_issue_passes_the_issue_check(self):
         for area in tool.AREAS:

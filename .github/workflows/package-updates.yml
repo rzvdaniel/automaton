@@ -3,14 +3,14 @@ name: Package updates
 # See docs/maintainers/dependency-audit.md (#2931). Self-hosted: the board move and the start need the machine's login.
 on:
   schedule:
-    - cron: '37 7 * * 2-5'
+    - cron: '37 7 * * *'
   workflow_dispatch:
     inputs:
       area:
-        description: 'Area to handle'
+        description: 'Area to handle (empty: what the daily run does)'
         type: choice
-        options: [npm, nuget, docker, actions]
-        required: true
+        options: ['', npm, nuget, docker, actions]
+        required: false
       apply:
         description: 'File the issue and start the agent (true) or dry run (false, the default)'
         required: false
