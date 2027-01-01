@@ -26,7 +26,7 @@ def review(kind="main", verdict="approve", commit=HEAD, at="2026-01-01T00:00:00Z
 
 def pr(paths, reviews=(), labels=(), body=BODY, checks=GREEN, author="rzvdaniel-bot"):
     return {"headRefOid": HEAD, "body": body, "paths": list(paths), "reviews": list(reviews), "comments": [], "author": {"login": author},
-            "labels": [{"name": n} for n in labels], "checks": checks, "commits": []}
+            "labels": [{"name": n} for n in labels], "checks": checks, "required_checks": [], "commits": []}
 
 
 def docs_pr(paths, **kw):
@@ -68,6 +68,47 @@ class RerunChecks(unittest.TestCase):
 
     def test_cancelled_alone_is_not_green(self):
         self.assertEqual(self.ci("CANCELLED"), ["ci"])
+
+
+class RequiredChecks(unittest.TestCase):
+    def ci(self, required, checks=GREEN, **kw):
+        result = gate.check({**docs_pr(["README.md"], checks=checks), "required_checks": required}, PATTERNS, **kw)
+        return next((outcome, detail) for outcome, name, detail in result[1] if name == "ci")
+
+    def test_a_required_check_that_has_not_started_fails(self):
+        self.assertEqual(self.ci(["tests", "Studio tests"]), ("FAIL", "required but not started: Studio tests"))
+
+    def test_all_required_checks_green_passes(self):
+        self.assertEqual(self.ci(["tests"])[0], "PASS")
+
+    def test_a_red_and_a_missing_check_are_both_named(self):
+        red = [{"name": "tests", "conclusion": "FAILURE"}]
+        self.assertEqual(self.ci(["Studio tests"], red), ("FAIL", "not green: tests; required but not started: Studio tests"))
+
+    def test_unreadable_rules_fail(self):
+        self.assertEqual(self.ci(None), ("FAIL", "could not read which checks the base branch requires"))
+
+    def test_the_gates_own_check_is_never_missing(self):
+        self.assertEqual(self.ci(["tests", "merge-gate"])[0], "PASS")
+
+    def test_skip_ci_needs_no_rules(self):
+        self.assertEqual(self.ci(None, skip_ci=True)[0], "PASS")
+
+    def test_reads_the_names_from_the_branch_rules(self):
+        rules = [{"type": "pull_request", "parameters": {}},
+                 {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "b"}, {"context": "a"}]}},
+                 {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "a"}]}}]
+        with mock.patch.object(gate, "gh", return_value=json.dumps(rules)) as gh:
+            self.assertEqual(gate.fetch_required_checks("o/r", "release/1"), ["a", "b"])
+        self.assertEqual(gh.call_args.args, ("api", "repos/o/r/rules/branches/release%2F1?per_page=100"))
+        with mock.patch.object(gate, "gh", return_value="[]"):
+            self.assertEqual(gate.fetch_required_checks("o/r", "main"), [])
+
+    def test_a_failed_read_is_not_an_empty_list(self):
+        error = subprocess.CalledProcessError(1, "gh")
+        for answer in ({"side_effect": error}, {"return_value": '{"message": "Not Found"}'}, {"return_value": "not json"}):
+            with mock.patch.object(gate, "gh", **answer):
+                self.assertIsNone(gate.fetch_required_checks("o/r", "main"))
 
 
 class Tier(unittest.TestCase):
