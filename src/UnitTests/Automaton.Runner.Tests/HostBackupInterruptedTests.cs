@@ -94,6 +94,43 @@ public sealed class HostBackupInterruptedTests
     }
 
     [Test]
+    [Platform("Linux")]
+    public async Task ABackupRunsWhenTheRunnerMayNotReadTheLocks()
+    {
+        var locks = Directory.CreateDirectory(Path.Combine(root, "backups", "restic", "locks"));
+        File.SetUnixFileMode(locks.FullName, UnixFileMode.None);
+        try { Assert.That((await Service().RunAsync(Backup, default)).Errors, Is.Empty); }
+        finally { File.SetUnixFileMode(locks.FullName, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); }
+        Assert.That(docker.Calls.IndexOf("run unlock"), Is.InRange(0, docker.Calls.IndexOf("run backup")));
+    }
+
+    [Test]
+    [Platform("Linux")]
+    public async Task RealDocker_ASecondBackupWorksInARepositoryThatResticOwns()
+    {
+        if (!await AppNetworkServiceTests.Docker("info", "--format", "{{.ServerVersion}}").ContinueWith(t => !t.IsFaulted && t.Result.Success))
+        {
+            if (Environment.GetEnvironmentVariable("CI") is not null) Assert.Fail("Docker is required in CI for this proof.");
+            Assert.Ignore("Docker is not available on this host.");
+        }
+        File.WriteAllText(Path.Combine(root, "data", App.ToString(), "note.txt"), "x");
+        var service = new HostBackupService(new RunnerWorkspaceService(), hostPath: path => path);
+        try
+        {
+            foreach (var turn in new[] { "first", "second" })
+            {
+                var result = await service.RunAsync(Backup, default);
+                Assert.That(result.Errors, Is.Empty, turn);
+                Assert.That(result.Apps, Is.EqualTo(1), turn);
+            }
+        }
+        finally
+        {
+            await AppNetworkServiceTests.Docker("run", "--rm", "-v", $"{root}:/work", "--entrypoint", "rm", HostBackupService.ResticImage, "-rf", "/work/backups");
+        }
+    }
+
+    [Test]
     public async Task AnAppStoppedForItsSafetyBackupStartsAgain()
     {
         KilledDuring("backup", service => service.RestoreAsync(Restore, default));

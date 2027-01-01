@@ -176,16 +176,16 @@ internal sealed partial class HostBackupService
     /// <summary>
     /// A machine that stops leaves restic's lock in the local repository, which blocks every later clean-up and restore.
     /// Only this Runner uses that repository, so once nothing of an earlier one runs, every lock in it is old.
+    /// restic runs as root and keeps the folder to itself, so only restic can tell whether a lock is there.
     /// </summary>
     private async Task ClearLocksAsync(string localRepository, string password, CancellationToken token)
     {
-        var locks = Path.Combine(localRepository, "locks");
-        if (!Directory.Exists(locks) || !Directory.EnumerateFiles(locks).Any() || OpenNotes().Any(work => work.Writer is not null) || !await EndLeftoversAsync(token)) return;
+        if (!Directory.Exists(Path.Combine(localRepository, "locks")) || OpenNotes().Any(work => work.Writer is not null) || !await EndLeftoversAsync(token)) return;
         var environment = new Dictionary<string, string> { ["RESTIC_PASSWORD"] = password };
         var unlock = await run(ResticArguments(localRepository, new(Guid.Empty, null, []), localRepository, environment,
             ["unlock", "--remove-all"], withSources: false, local: true), environment, token);
-        if (unlock.ExitCode == 0) logger?.LogInformation("Removed the locks that an interrupted backup left in the local repository.");
-        else logger?.LogWarning("The locks of an interrupted backup could not be removed: {Reason}", Tail(unlock.Error));
+        if (unlock.ExitCode == 0 && unlock.Output.Contains("removed", StringComparison.Ordinal)) logger?.LogInformation("Removed the locks that an interrupted backup left in the local repository.");
+        else if (unlock.ExitCode != 0) logger?.LogWarning("The locks of an interrupted backup could not be removed: {Reason}", Tail(unlock.Error));
     }
 
     /// <summary>After a restart of the machine Docker has already started some of them, or a deploy replaced them: those need nothing.</summary>
