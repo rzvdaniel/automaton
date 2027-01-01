@@ -90,15 +90,28 @@ public sealed class AppRestoreRunner(ApplicationDbContext db, BackupStorageSetti
             while (true)
             {
                 await Task.Delay(presenceInterval, done);
-                // The request's own context is busy with the Runner call, so the check uses a context of its own.
-                using var scope = scopes.CreateScope();
-                var name = await RunnerNameIfOfflineAsync(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(), runnerId, done);
+                var name = await CheckedNameAsync(runnerId, done);
                 if (name is null) continue;
                 await limit.CancelAsync();
                 return name;
             }
         }
         catch (OperationCanceledException) { return null; }
+    }
+
+    private async Task<string?> CheckedNameAsync(Guid runnerId, CancellationToken done)
+    {
+        try
+        {
+            // The request's own context is busy with the Runner call, so the check uses a context of its own.
+            using var scope = scopes.CreateScope();
+            return await RunnerNameIfOfflineAsync(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(), runnerId, done);
+        }
+        catch (Exception exception) when (!done.IsCancellationRequested)
+        {
+            logger.LogWarning(exception, "Could not check whether Runner {Runner} is online during a restore; trying again", runnerId);
+            return null;
+        }
     }
 
     public async Task<IReadOnlyList<ReplacementAppRestore>> RestoreReplacementAsync(Guid runnerId, Guid fromRunnerId, CancellationToken token)

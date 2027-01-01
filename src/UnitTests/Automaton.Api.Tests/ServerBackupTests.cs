@@ -10,6 +10,7 @@ using Automaton.Core.Enums;
 using Automaton.Core.Models;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
@@ -58,6 +59,17 @@ public sealed class ServerBackupTests
 
     private static IServiceScopeFactory Scopes(Automaton.Api.Data.ApplicationDbContext db)
         => new ServiceCollection().AddSingleton(db).BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
+
+    private static IServiceScopeFactory OwnContexts(Automaton.Api.Data.ApplicationDbContext db, int failedReads = 0)
+    {
+        var options = (DbContextOptions<Automaton.Api.Data.ApplicationDbContext>)db.GetService<IDbContextOptions>();
+        return new ServiceCollection().AddScoped(_ =>
+        {
+            var context = new Automaton.Api.Data.ApplicationDbContext(options);
+            if (failedReads-- > 0) context.Dispose();
+            return context;
+        }).BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
+    }
 
     private static AppRestoreRunner Restorer(Automaton.Api.Data.ApplicationDbContext db, BackupStorageSettings settings, FakeRunner fake)
         => new(db, settings, fake, Scopes(db), NullLogger<AppRestoreRunner>.Instance);
@@ -119,8 +131,9 @@ public sealed class ServerBackupTests
         });
     }
 
-    [Test]
-    public async Task ARunnerThatGoesOfflineMidRestoreEndsTheRequestAndReleasesTheLock()
+    [TestCase(0)]
+    [TestCase(1)]
+    public async Task ARunnerThatGoesOfflineMidRestoreEndsTheRequestAndReleasesTheLock(int failedReads)
     {
         var (_, settings, _, _, db) = SetUp();
         var appId = AddApp(db);
@@ -128,7 +141,7 @@ public sealed class ServerBackupTests
         {
             db.Runners.Single().LastHeartbeatAtUtc = DateTime.UtcNow.AddHours(-1);
             db.SaveChanges();
-        }), Scopes(db), NullLogger<AppRestoreRunner>.Instance, TimeSpan.FromMilliseconds(20));
+        }), OwnContexts(db, failedReads), NullLogger<AppRestoreRunner>.Instance, TimeSpan.FromMilliseconds(20));
         var outcome = await restorer.RestoreAsync(appId, null, AppRestoreSource.Local, null, default).WaitAsync(TimeSpan.FromSeconds(30));
         Assert.Multiple(() =>
         {
@@ -147,7 +160,7 @@ public sealed class ServerBackupTests
         {
             db.Runners.Single().LastHeartbeatAtUtc = DateTime.UtcNow.AddHours(-1);
             db.SaveChanges();
-        }), Scopes(db), NullLogger<AppRestoreRunner>.Instance, TimeSpan.FromMilliseconds(20));
+        }), OwnContexts(db), NullLogger<AppRestoreRunner>.Instance, TimeSpan.FromMilliseconds(20));
         var outcome = await restorer.RestoreAsync(appId, null, AppRestoreSource.Local, null, default).WaitAsync(TimeSpan.FromSeconds(30));
         Assert.That(outcome.Error, Does.Contain("runner-01").And.Contain("offline"));
     }
