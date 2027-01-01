@@ -13,20 +13,41 @@ Deploy apps, APIs and jobs on servers you own, with backups, monitoring and logs
 [![Tests](https://github.com/rzvdaniel/automaton/actions/workflows/tests.yml/badge.svg)](https://github.com/rzvdaniel/automaton/actions/workflows/tests.yml)
 [![CLI on NuGet](https://img.shields.io/nuget/v/Automaton.Cli?label=CLI)](https://www.nuget.org/packages/Automaton.Cli)
 
-[Website](https://automaton.monster) · [Docs](https://automaton.monster/docs/) · [Live apps](https://store.automaton.monster) · [Catalog](https://automaton.monster/catalog) · [Roadmap](ROADMAP.md)
+[Website](https://automaton.monster) · [Docs](https://automaton.monster/docs/) · [Live apps](https://store.automaton.monster) · [Blog](https://blog.automaton.monster) · [Roadmap](ROADMAP.md)
 
-<img src="docs/images/studio-catalog.png" width="800" alt="Automaton Studio: the app catalog, with apps you can install in one click">
+<img src="docs/images/studio-home.png" width="800" alt="Automaton Studio: the home page with pinned apps that show disk use, backups, logs, blocked addresses and website checks">
 
 </div>
 
-Install ready-made apps from open catalogs, or deploy your own. **Automaton runs all of them** on servers you own: sign-in, sharing, an app store, secrets, backups and safe updates. Your data stays where you decide, and the cost is the server you rent. Open source under Apache 2.0.
+## What is a small cloud?
+
+A big cloud gives you addresses, sign-in, logs, backups and updates for your apps, and a bill to match. Automaton gives you the same everyday things on a server you own or rent. You pay for the server, and your data stays where you decide.
+
+Every app, yours or one you found on GitHub, is a folder with one small file, `automaton.json`. It says how to start the app, where its data goes and how to check that it is healthy:
+
+```json
+{
+  "name": "Hello",
+  "application": {
+    "runtime": {
+      "image": "node:22-slim",
+      "command": { "executable": "node", "arguments": ["server.mjs"] },
+      "port": 8080
+    },
+    "health": { "path": "/health" },
+    "storage": { "dataDirectory": "data" }
+  }
+}
+```
+
+`automaton new "Hello" --template node` creates the app and writes this file for you. Then run `automaton deploy`, and the app gets its own HTTPS address, sign-in, logs and backups. It stays private until you share it. See [Build an app](https://automaton.monster/docs/build-an-app).
 
 ## Why Automaton
 
-- **Self-hosted first.** Your server, your data, your domain — install from catalogs or deploy with the CLI. Coding agents can drive the same workflows when you use them.
+- **Your apps or ready ones.** Deploy your own with the CLI, or install from a catalog. A coding agent can do both for you.
 - **Private by default.** Nothing is public until you share it, with your team or with everyone.
 - **HTTPS out of the box.** Every app gets its own address, with Let's Encrypt certificates requested and renewed for you.
-- **A catalog of ready apps.** Analytics, monitoring, bookmarks and backups, installed in one click, or install any app straight from a GitHub repository.
+- **A catalog of ready apps.** Install monitoring, backups and more in one click from the [catalog](https://automaton.monster/catalog), or any app straight from a GitHub repository.
 - **Runs any stack.** An app is any language or framework that runs in a container, described in one `automaton.json`.
 - **No lock-in.** Your server, your data, your domain. Open source under Apache 2.0.
 
@@ -54,7 +75,7 @@ Then [create the administrator and add a Runner](https://automaton.monster/docs/
 In our tests, the installer finished in about 2 minutes, and an AI agent went from an empty server to a live app in about 6 ([measurements](https://github.com/rzvdaniel/automaton/issues/561)).
 
 <div align="center">
-<img src="docs/images/website-home.png" width="800" alt="The Automaton website: your AI agent, Studio, the app store, team-only apps and public links around your own server">
+<img src="docs/images/website-home.png" width="800" alt="The Automaton website: your apps, Studio, catalogs, the app store, team-only apps and public links around your own server">
 </div>
 
 ## Is it for you?
@@ -62,6 +83,12 @@ In our tests, the installer finished in about 2 minutes, and an AI agent went fr
 It fits if you build or install many small apps, tools or automations and want them on servers you control, whether you write them by hand or with an AI agent. It does not fit if you need autoscaling, multi-region failover or a hosted service to sign up for.
 
 > **Early access.** Automaton runs our own production server and is ready to use, but it is still growing. Read [What is Automaton](https://automaton.monster/docs/what-is-automaton) before you rely on it.
+
+## From the blog
+
+- [Your own servers, without the DevOps](https://blog.automaton.monster/your-own-servers-without-the-devops/): from an empty server to running apps.
+- [A small cloud of your own](https://blog.automaton.monster/a-small-cloud-of-your-own-any-app-yours-or-theirs-in-one-file/): any app, yours or theirs, in one file.
+- [How I build Automaton with AI agents](https://blog.automaton.monster/how-i-build-automaton-with-ai-agents-from-ticket-to-production/): from ticket to production.
 
 ## For AI agents
 
