@@ -18,6 +18,25 @@ updates:
         update-types:
           - minor
           - patch
+    ignore:
+      # Paused until #2971 does them. Security updates still come.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "pinia"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "eslint"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@eslint/js"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "vite"
+        update-types: ["version-update:semver-major"]
+      # Commercial license; #2928 and #2929 remove both.
+      - dependency-name: "primevue"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "primeicons"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: nuget
     directories:
       - /src/*
@@ -60,6 +79,11 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "MediatR*"
         update-types: ["version-update:semver-major"]
+      # Paused until #2971 does them. Security updates still come.
+      - dependency-name: "NUnit"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "NUnit.Analyzers"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: docker
     directories:
       - /docker
@@ -78,6 +102,13 @@ updates:
           - patch
     ignore:
       - dependency-name: "dotnet/*"
+        update-types: ["version-update:semver-major"]
+      # Paused until #2971 does them. Security updates still come.
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "python"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "python"
         update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
