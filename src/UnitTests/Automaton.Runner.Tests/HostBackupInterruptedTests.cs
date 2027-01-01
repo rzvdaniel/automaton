@@ -114,7 +114,9 @@ public sealed class HostBackupInterruptedTests
             Assert.Ignore("Docker is not available on this host.");
         }
         File.WriteAllText(Path.Combine(root, "data", App.ToString(), "note.txt"), "x");
-        var service = new HostBackupService(new RunnerWorkspaceService(), hostPath: path => path);
+        // Only restic's own containers are real: the apps of the machine that runs this test are never listed, paused or backed up.
+        var service = new HostBackupService(new RunnerWorkspaceService(), (args, environment, token) => args[0] == "run"
+            ? HostBackupService.RunDockerAsync(args, environment, token) : Task.FromResult((0, "", "")), hostPath: path => path);
         try
         {
             foreach (var turn in new[] { "first", "second" })
