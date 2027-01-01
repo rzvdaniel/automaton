@@ -195,9 +195,10 @@ def record_body(kind: str, commit: str, result: dict) -> str:
 
 def review_rows(tier: str, records: list[dict], head: str, needs_security: bool) -> list[tuple[str, str, str]]:
     """Rows from the records on the final commit. High tier needs both approving; other tiers need the main record,
-    which covers security. The latest record of each kind counts."""
+    which covers security. The latest record of each kind counts, but a request for changes stands until a new commit:
+    otherwise an author could ask for reviews of one commit until one approves (#2128)."""
     latest = {}
-    for item in sorted((r for r in records if r["commit"] == head), key=lambda r: r["at"]):
+    for item in sorted((r for r in records if r["commit"] == head), key=lambda r: (r["verdict"] == "changes", r["at"])):
         latest[item["kind"]] = item
     rows = []
     main, sec = latest.get("main"), latest.get("security")

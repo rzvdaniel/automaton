@@ -11,6 +11,10 @@
 /.agents/tools/merge-gate.py                                   @rzvdaniel
 /.agents/tools/review-pr.py                                    @rzvdaniel
 /.github/workflows/review-pr.yml                               @rzvdaniel
+/.agents/jobs/review-main.md                                   @rzvdaniel
+/.agents/jobs/review-security.md                               @rzvdaniel
+/.agents/tools/agent-run.sh                                    @rzvdaniel
+/.agents/tools/agents/claude.sh                                @rzvdaniel
 # Sign-in, tokens, authorization, secrets
 /src/Automaton.Identity/                                       @rzvdaniel
 /src/Automaton.Api/Authentication/                             @rzvdaniel

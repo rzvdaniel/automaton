@@ -370,6 +370,14 @@ class Gate(unittest.TestCase):
         reviews = [review(verdict="approve", at="2026-01-01T00:00:00Z"), review(verdict="changes", at="2026-01-02T00:00:00Z")]
         self.assertEqual(failed(gate.check(pr(["src/a.cs"], reviews), PATTERNS)), ["review"])
 
+    def test_changes_stand_until_a_new_commit(self):
+        for kind, row in (("main", "review"), ("security", "security")):
+            asked = review(kind, "changes")
+            later = [review("main", at="2026-01-02T00:00:00Z"), review("security", at="2026-01-02T00:00:00Z")]
+            self.assertEqual(failed(gate.check(pr(["src/a.cs"], [asked, *later]), PATTERNS)), [row])
+            old = {**review(kind, "changes", commit=OLD)}
+            self.assertEqual(failed(gate.check(pr(["src/a.cs"], [old, *later]), PATTERNS)), [])
+
     def test_a_record_can_raise_the_tier_and_a_later_one_cannot_lower_it(self):
         first = review(tier="high", at="2026-01-01T00:00:00Z")
         later = review(tier="medium", at="2026-01-02T00:00:00Z")

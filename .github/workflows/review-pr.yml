@@ -64,6 +64,7 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           PROMPT_FILE: .agents/jobs/review-${{ inputs.kind }}.md
           PR_URL: https://github.com/${{ inputs.repo }}/pull/${{ inputs.pr }}
+          ISSUE_URL: ${{ steps.target.outputs.issue_url }}
           AGENT_CLI: claude
           AGENT_MODEL: ${{ inputs.model }}
           AGENT_TASK_TIMEOUT: 30m
@@ -90,7 +91,8 @@ jobs:
     needs: review
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    # The environment holds the token and admits only main.
+    # The environment holds the token and admits only main. Its secret has a name no repository secret has, so an unfinished
+    # setup fails instead of using a token that every branch can read.
     environment: review-records
     steps:
       - uses: actions/checkout@v7
@@ -103,9 +105,11 @@ jobs:
       - name: Record the review as rzvdaniel-warden
         env:
           GH_TOKEN: ${{ github.token }}
-          AUTOMATON_REVIEW_TOKEN: ${{ secrets.AGENT_WARDEN_GH_TOKEN }}
+          AUTOMATON_REVIEW_TOKEN: ${{ secrets.REVIEW_RECORD_TOKEN }}
           AGENT_REPO: ${{ inputs.repo }}
           PR: ${{ inputs.pr }}
           KIND: ${{ inputs.kind }}
           COMMIT: ${{ needs.review.outputs.commit }}
-        run: python3 .agents/tools/merge-gate.py "$PR" --repo "$AGENT_REPO" --record "$KIND" --result result/review.json --commit "$COMMIT"
+        run: |
+          [[ -n "$AUTOMATON_REVIEW_TOKEN" ]] || { echo "::error::Set REVIEW_RECORD_TOKEN in the environment review-records (docs/maintainers/agent-machines.md)."; exit 1; }
+          python3 .agents/tools/merge-gate.py "$PR" --repo "$AGENT_REPO" --record "$KIND" --result result/review.json --commit "$COMMIT"
