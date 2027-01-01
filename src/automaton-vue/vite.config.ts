@@ -244,7 +244,9 @@ function readKeyDoc(doc: { file: string }) {
   const raw = fs.readFileSync(doc.file, 'utf-8').replace(/\r\n/g, '\n')
   const match = /^---\n([\s\S]*?)\n---\n/.exec(raw)
   const field = (name: string) => new RegExp(`^${name}: *(.+)$`, 'm').exec(match?.[1] ?? '')?.[1].trim() ?? ''
-  const body = (match ? raw.slice(match[0].length) : raw).trim()
+  const body = (match ? raw.slice(match[0].length) : raw)
+    .replace(/^<\/?(AudienceTabs|template)\b.*>\n/gm, '')
+    .trim()
   const title = field('title') || /^# (.+)$/m.exec(body)?.[1] || ''
   const firstLine = body.split('\n').find(line => line.length > 0 && !line.startsWith('#')) ?? ''
   return { title, description: field('description') || firstLine, body }

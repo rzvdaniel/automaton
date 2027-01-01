@@ -1,12 +1,55 @@
 ---
 title: Install Automaton
-description: From a fresh Linux server to a connected Runner in Studio, on one page.
+description: Let your AI install Automaton on your server, or follow every step yourself.
 order: 6
 ---
 
 # Install Automaton
 
-This page takes you from a fresh server to a Runner that shows as connected in Studio. It takes about ten minutes. Want your AI to do it? Use [Work with AI](./work-with-ai).
+Your AI can install Automaton for you. You do only the parts that need a person: rent a server, point your domain at it, and choose your password.
+
+<AudienceTabs>
+<template v-slot:human>
+
+## Set it up with your AI
+
+You need an AI that can run commands on your computer, such as [Claude Code](https://claude.com/claude-code).
+
+1. **Rent a server.** Any provider works. Choose Ubuntu 24.04, x86_64, with 4 GB of memory, and make sure you can sign in to it over SSH.
+2. **Have a domain.** At your domain provider, add A records for `api`, `studio`, `store`, `apps` and `*.apps` that point at the server's address. Turn any proxy off ("DNS only"). Not sure how? Ask your AI to explain it for your provider.
+3. **Give this to your AI**, with your own server, domain and email:
+
+   ```text
+   Install Automaton on my server root@203.0.113.10 for the domain example.com.
+   Use you@example.com for the certificates and for the administrator.
+   Follow https://automaton.monster/docs/install, section "For AI agents".
+   When you finish, give me the link to choose my password.
+   ```
+
+4. **Open the link and choose your password.** Only you see it. The link works once, for 30 minutes; if it ran out, ask your AI for a new one.
+5. **Save your backup key.** Studio shows it after you sign in. Put it in a password manager: without it, a backup cannot be restored.
+
+That's all. Your server is ready, and your AI can go on from there: [build an app](./work-with-ai), install one from the catalog, or help you with the [first steps](./first-steps).
+
+## Who does what later
+
+| Your AI can | You do |
+|---|---|
+| Build, deploy, share and fix apps | Choose passwords and turn on two-factor |
+| Install apps from the catalog | Save the backup key |
+| Read logs and find what went wrong | Approve what an app may do |
+| Update the server and its Runners | Say yes before a restore or before anything is deleted |
+
+Backups run every night and certificates renew by themselves. You can also do everyday work yourself in Studio: for example, **Server → Update Automaton** updates the server. See [A tour of Studio](./studio-tour).
+
+Want to type the commands yourself? The **For your AI** tab has every step.
+
+</template>
+<template v-slot:ai>
+
+## Install step by step
+
+From a fresh server to a Runner that shows as connected in Studio, in about ten minutes. People can follow the same steps by hand.
 
 > **AI agent? Read this first.** Never print, paste or store a password, the setup token (`/etc/automaton/secrets/setup-token`) or the backup key in your messages. Install with `--quiet`. Finish with `automaton server password-link --email "$EMAIL"` (prefix `sudo` as non-root) and give the user only that link: it works once for 30 minutes, and each new link voids the earlier ones. Tell the user that Studio shows their backup key after they sign in and that they must save it in a password manager. Details are in [For AI agents](#for-ai-agents) below.
 
@@ -171,6 +214,9 @@ sudo -E bash migrate-to-postgresql.sh --version server-vX.Y.Z --run --confirm yo
 ```
 
 The report lists work in flight; wait for it or pass `--discard-in-flight`. The run takes a recovery backup (`backups/mysql-to-postgresql-<time>`), copies everything in one transaction, verifies counts, hashes, foreign keys and sequences, and starts the new API and Worker. If it stops before the switch it returns to MySQL by itself (otherwise fix the problem and run `--rollback`, safe to repeat). After the switch, run `--finish` with the same release and `AUTOMATON_CHECK_*` set. To go back: `sudo bash /opt/automaton-server/migrate-to-postgresql.sh --rollback --confirm your-domain.example` (anything written to PostgreSQL after the switch is lost). An adopted installation needs a rehearsal first. Afterwards sign in, open an app and run an Action that reads a secret.
+
+</template>
+</AudienceTabs>
 
 ## Next
 

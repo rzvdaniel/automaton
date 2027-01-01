@@ -45,6 +45,7 @@ Every app, yours or one you found on GitHub, is a folder with one small file, `a
 ## Why Automaton
 
 - **Your apps or ready ones.** Deploy your own with the CLI, or install from a catalog. A coding agent can do both for you.
+- **Your AI can run it.** An AI agent can install the server, deploy apps, read logs, fix problems and update everything, so little maintenance is left for you. You keep the decisions: passwords, the backup key, permissions and deletions.
 - **Private by default.** Nothing is public until you share it, with your team or with everyone.
 - **HTTPS out of the box.** Every app gets its own address, with Let's Encrypt certificates requested and renewed for you.
 - **A catalog of ready apps.** Install monitoring, backups and more in one click from the [catalog](https://automaton.monster/catalog), or any app straight from a GitHub repository.
@@ -53,14 +54,14 @@ Every app, yours or one you found on GitHub, is a folder with one small file, `a
 
 ## Get started
 
+**With your AI (recommended).** Rent a Linux server, point your domain at it and ask your AI to [install Automaton](https://automaton.monster/docs/install). It does the setup and gives you a one-time link where you choose your password. Then it can [build and deploy your first app](https://automaton.monster/docs/work-with-ai).
+
 **By hand.** Point `your-domain.com` and `*.your-domain.com` to the server (DNS only), open ports 80, 443 and 5671, then:
 
 ```bash
 curl -fL https://raw.githubusercontent.com/rzvdaniel/automaton/main/scripts/install-automaton.sh -o install-automaton.sh
 sudo bash install-automaton.sh --domain your-domain.com --email you@your-domain.com
 ```
-
-**With a coding agent.** Give it a Linux server, a domain and an email, and point it to [Work with AI](https://automaton.monster/docs/work-with-ai). It installs Automaton and hands you a one-time link to choose your password.
 
 **The CLI.** No .NET needed:
 
@@ -69,8 +70,6 @@ curl -fsSL https://github.com/rzvdaniel/automaton/releases/latest/download/insta
 ```
 
 On Windows, in PowerShell: `irm https://github.com/rzvdaniel/automaton/releases/latest/download/install.ps1 | iex`. With the .NET 10 SDK you can use `dotnet tool install -g Automaton.Cli` instead.
-
-Then [create the administrator and add a Runner](https://automaton.monster/docs/install) and [deploy your first app](https://automaton.monster/docs/work-with-ai).
 
 In our tests, the installer finished in about 2 minutes, and an AI agent went from an empty server to a live app in about 6 ([measurements](https://github.com/rzvdaniel/automaton/issues/561)).
 
