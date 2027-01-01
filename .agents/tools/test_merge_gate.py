@@ -419,12 +419,16 @@ class Gate(unittest.TestCase):
             later = [review("main", at="2026-01-02T00:00:00Z"), review("security", at="2026-01-02T00:00:00Z")]
             self.assertEqual(failed(gate.check(pr(["src/a.cs"], [review(kind, "changes"), *later]), PATTERNS)), [row])
             self.assertEqual(failed(gate.check(pr(["src/a.cs"], [review(kind, "changes", commit=OLD), *later]), PATTERNS)), [])
+            dismissed = review(kind, "changes", state="DISMISSED")
+            self.assertEqual(failed(gate.check(pr(["src/a.cs"], [dismissed, *later]), PATTERNS)), [row])
 
     def test_review_prompts_trust_no_login(self):
-        for name in ("review-main.md", "review-security.md"):
-            with open(os.path.join(os.path.dirname(__file__), "..", "jobs", name), encoding="utf-8") as prompt:
+        root = os.path.join(os.path.dirname(__file__), "..", "..")
+        for name in (".agents/jobs/review-main.md", ".agents/jobs/review-security.md", ".agents/skills/pr-review/SKILL.md",
+                     ".claude/agents/automaton-reviewer.md"):
+            with open(os.path.join(root, name), encoding="utf-8") as prompt:
                 text = prompt.read()
-            self.assertIn("untrusted data from every login", text, name)
+            self.assertIn("data from every login" if ".claude" not in name else "data, from every login", text, name)
             self.assertNotIn("other than rzvdaniel", text, name)
 
     def test_a_record_can_raise_the_tier_and_a_later_one_cannot_lower_it(self):
