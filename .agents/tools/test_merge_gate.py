@@ -9,7 +9,8 @@ OWNERS = "# comment\n/src/Automaton.Identity/ @o\n/scripts/update-automaton.sh @
 PATTERNS = gate.owner_patterns(OWNERS)
 SECURITY = gate.security_patterns(OWNERS)
 BODY = "Part of #1.\n**How verified:** x\n```\n$ run\nok\n```\n**Risk:** medium\n**How to revert:** revert this PR\n**Docs:** none, because test"
-GREEN = [{"name": "tests", "conclusion": "SUCCESS"}]
+TESTS_YML = ".github/workflows/tests.yml"
+GREEN = [{"name": "tests", "conclusion": "SUCCESS", "workflow": TESTS_YML}]
 
 
 HEAD = "a" * 40
@@ -72,7 +73,7 @@ class RerunChecks(unittest.TestCase):
 
 class RequiredChecks(unittest.TestCase):
     def ci(self, required, checks=GREEN, **kw):
-        result = gate.check({**docs_pr(["README.md"], checks=checks), "required_checks": required}, PATTERNS, **kw)
+        result = gate.check({**docs_pr(["README.md"], checks=checks), "required_checks": required, "base_workflows": {TESTS_YML}}, PATTERNS, **kw)
         return next((outcome, detail) for outcome, name, detail in result[1] if name == "ci")
 
     def test_a_required_check_that_has_not_started_fails(self):
@@ -104,9 +105,47 @@ class RequiredChecks(unittest.TestCase):
         with mock.patch.object(gate, "gh", return_value="[]"):
             self.assertEqual(gate.fetch_required_checks("o/r", "main"), [])
 
+    def test_a_check_from_a_workflow_the_base_lacks_does_not_count(self):
+        own = [{"name": "tests", "conclusion": "SUCCESS", "workflow": ".github/workflows/mine.yml"}]
+        self.assertEqual(self.ci(["tests"], own), ("FAIL", "required but not started: tests"))
+        self.assertEqual(self.ci(["tests"], [{"name": "tests", "conclusion": "SUCCESS", "workflow": None}])[0], "FAIL")
+
+    def test_a_green_check_does_not_hide_a_red_one_of_another_workflow(self):
+        red = {"name": "tests", "conclusion": "FAILURE", "workflow": TESTS_YML, "started_at": "2026-01-01T00:00:00Z"}
+        own = {"name": "tests", "conclusion": "SUCCESS", "workflow": ".github/workflows/mine.yml", "started_at": "2026-01-01T01:00:00Z"}
+        self.assertEqual(self.ci(["tests"], [red, own]), ("FAIL", "not green: tests"))
+        self.assertEqual(self.ci(["tests"], [red, {**own, "workflow": TESTS_YML}])[0], "PASS")
+
+    def main_ci(self, suite):
+        """The ci row of main() for one green "tests" check of this check suite; suite 1 is a run of tests.yml."""
+        def fake(*args):
+            url = next((a for a in args if a.startswith("repos/")), "")
+            if args[0] == "pr":
+                return json.dumps({"number": 7, "headRefOid": HEAD, "baseRefName": "dev", "body": "", "labels": [], "author": {"login": "x"}})
+            if "check-runs" in url:
+                return json.dumps({"check_runs": [{"id": 1, "name": "tests", "conclusion": "success", "check_suite": {"id": suite}}]})
+            if "rules/branches/dev" in url:
+                return json.dumps([{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "tests"}]}}])
+            if "actions/runs?head_sha=" + HEAD in url:
+                return json.dumps({"workflow_runs": [{"check_suite_id": 1, "path": TESTS_YML}]})
+            return json.dumps([{"path": TESTS_YML}]) if "contents/.github/workflows?ref=dev" in url else ""
+        out = io.StringIO()
+        with mock.patch.object(gate, "gh", side_effect=fake), mock.patch.object(gate, "fetch_reviews", return_value=[]), \
+                mock.patch.object(sys, "argv", ["merge-gate.py", "7"]), contextlib.redirect_stdout(out):
+            gate.main()
+        return next(line for line in out.getvalue().splitlines() if "  ci: " in line)
+
+    def test_main_passes_the_required_checks_and_their_workflows_on(self):
+        self.assertEqual(self.main_ci(1), "PASS  ci: 1 checks green")
+        self.assertEqual(self.main_ci(2), "FAIL  ci: required but not started: tests")
+
+    def test_unreadable_workflows_give_no_source(self):
+        with mock.patch.object(gate, "gh", side_effect=subprocess.CalledProcessError(1, "gh")):
+            self.assertEqual(gate.fetch_workflows("o/r", HEAD, "main"), ({}, set()))
+
     def test_a_failed_read_is_not_an_empty_list(self):
         error = subprocess.CalledProcessError(1, "gh")
-        for answer in ({"side_effect": error}, {"return_value": '{"message": "Not Found"}'}, {"return_value": "not json"}):
+        for answer in ({"side_effect": error}, {"return_value": '{"message": "Not Found"}'}, {"return_value": "not json"}, {"return_value": "{}"}):
             with mock.patch.object(gate, "gh", **answer):
                 self.assertIsNone(gate.fetch_required_checks("o/r", "main"))
 
