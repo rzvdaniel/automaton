@@ -8,7 +8,7 @@ const toast = useToast()
 
 const apiUrl = (import.meta.env.VITE_API_BASE_URL || window.location.origin).replace(/\/+$/, '')
 const mcpAddress = `${apiUrl}/mcp`
-const docsUrl = 'https://automaton.monster/docs/work-with-ai'
+const docsUrl = 'https://automaton.monster/docs/work-with-ai#let-claude-read-and-manage-your-apps'
 const cliDocsUrl = 'https://automaton.monster/docs/cli'
 const isHttps = mcpAddress.startsWith('https://')
 const claudeCodeCommand = `claude mcp add --transport http automaton ${mcpAddress}`

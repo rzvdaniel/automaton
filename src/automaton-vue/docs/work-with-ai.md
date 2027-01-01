@@ -118,7 +118,7 @@ Every page here has a **Copy for AI** button that copies its Markdown. To hand y
 
    Without a browser on this machine, run `automaton login --device --server https://api.yourdomain.com` and give the user the address it prints. They sign in and approve; never ask for their password. Check with `automaton whoami`.
 
-3. In the app's folder, run `automaton new "My App" --template node`, or `automaton link <app-id>` for an app that exists. Read the `AGENTS.md` it writes, then build and run `automaton deploy`. Exact steps: [Build an app](./build-an-app) and [CLI recipes](./cli).
+3. In the app's folder, run `automaton new "My App" --template node`. For an app that exists, run `automaton pull <app>` to get its source, or, in a folder that already has its `automaton.json`, `automaton link <app-id>` and then `automaton sync-ai`. Read `AGENTS.md`, which these commands write, then build and run `automaton deploy`. Exact steps: [Build an app](./build-an-app) and [CLI recipes](./cli).
 
 ## Let Claude read and manage your apps
 

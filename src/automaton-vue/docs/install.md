@@ -192,7 +192,7 @@ Docker stays. Without `--delete-data` your volumes, backups and backup key are k
 
 ## For AI agents
 
-The rules at the top of this page apply to every step. Ask the user only for what they alone can give: root SSH access, the domain (DNS-only A records for `api.`, `studio.`, `store.` and `apps.` plus `*.apps.` under the domain), the certificate email and the administrator's email. Run every step in one root shell. Install `jq curl python3 libicu-dev` first and check `jq --version`. Install the server with `--quiet`: the setup link is not printed and the backup key stays in `/etc/automaton/secrets/backup-key` (root-only, mode 0600) instead of the output.
+The rules in **AI agent? Read this first**, at the start of [Install step by step](#install-step-by-step), apply to every step. Ask the user only for what they alone can give: root SSH access, the domain (DNS-only A records for `api.`, `studio.`, `store.` and `apps.` plus `*.apps.` under the domain), the certificate email and the administrator's email. Run every step in one root shell. Install `jq curl python3 libicu-dev` first and check `jq --version`. Install the server with `--quiet`: the setup link is not printed and the backup key stays in `/etc/automaton/secrets/backup-key` (root-only, mode 0600) instead of the output.
 
 Create the administrator with a password the agent generates and keeps only in a shell variable, then `unset`:
 
