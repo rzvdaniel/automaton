@@ -7,6 +7,8 @@ Usage: python3 .agents/tools/merge-gate.py <pr-number> [--repo owner/name] [--me
 Prints one line per check and exits 0 when the pull request may be merged, 1 when it may not.
 With --merge it also squash-merges the checked commit, and only when every check passes. Agents merge only
 this way, never with gh pr merge directly.
+The "ci" row also fails when a check that the base branch's rules require has not started on the commit (#2937), or when
+those rules cannot be read.
 With --skip-ci the "ci" row is not evaluated: the CI job running the gate uses it, because the other checks are
 required by branch protection and the gate job would otherwise wait for itself.
 Reviews count only as records (#2119): GitHub reviews (approve or request changes) by rzvdaniel-warden whose first line is
@@ -24,6 +26,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 EXIT_WAITING = 3
 REVIEWER = "rzvdaniel-warden"  # the only login whose review records count
@@ -404,12 +407,17 @@ def check(pr: dict, patterns: list[str], security: list[str] = (), skip_ci: bool
     checks = [item for _, item in newest.values()]
     not_green = [item.get("name") or item.get("context") or "?" for item in checks
                  if (item.get("conclusion") or item.get("state") or "PENDING") not in GREEN]
+    required = pr.get("required_checks")
+    missing = [name for name in required or [] if name not in newest and name != "merge-gate"]
     if skip_ci:
         rows.append(("PASS", "ci", "not evaluated here; branch protection requires the other checks"))
     elif not checks:
         rows.append(("FAIL", "ci", "no checks on the final commit yet; an empty list is not a pass"))
-    elif not_green:
-        rows.append(("FAIL", "ci", "not green: " + ", ".join(not_green)))
+    elif required is None:
+        rows.append(("FAIL", "ci", "could not read which checks the base branch requires"))
+    elif not_green or missing:
+        parts = [f"{label}: " + ", ".join(names) for label, names in (("not green", not_green), ("required but not started", missing)) if names]
+        rows.append(("FAIL", "ci", "; ".join(parts)))
     else:
         rows.append(("PASS", "ci", f"{len(checks)} checks green"))
 
@@ -461,6 +469,16 @@ def fetch_reviews(number: int, repo: str | None) -> list[dict]:
     out = gh("api", "graphql", "--paginate", "-F", f"owner={owner}", "-F", f"repo={name}", "-F", f"number={number}",
              "-f", f"query={REVIEWS_QUERY}", "-q", ".data.repository.pullRequest.reviews.nodes[]")
     return [json.loads(line) for line in out.splitlines() if line.strip()]
+
+
+def fetch_required_checks(slug: str, base: str) -> list[str] | None:
+    """Names of the checks the base branch's rules require; None when the rules cannot be read."""
+    try:
+        rules = json.loads(gh("api", f"repos/{slug}/rules/branches/{quote(base, safe='')}?per_page=100"))
+        return sorted({item["context"] for rule in rules if rule["type"] == "required_status_checks"
+                       for item in rule["parameters"]["required_status_checks"]})
+    except (subprocess.CalledProcessError, ValueError, KeyError, TypeError):
+        return None
 
 
 def record(args: list[str]) -> int:
@@ -523,6 +541,7 @@ def main() -> int:
     pr["checks"] = json.loads(gh("api", f"repos/{slug}/commits/{pr['headRefOid']}/check-runs?filter=latest&per_page=100"))["check_runs"]
     for item in pr["checks"]:
         item["conclusion"] = (item.get("conclusion") or "").upper()
+    pr["required_checks"] = None if skip_ci else fetch_required_checks(slug, pr["baseRefName"])
     # Every changed file, with the old path of a rename: a file moved out of a protected folder still counts.
     rows = gh("api", "--paginate", f"repos/{slug}/pulls/{pr['number']}/files?per_page=100",
               "-q", '.[] | [.filename, (.previous_filename // ""), .status, .deletions] | @tsv')

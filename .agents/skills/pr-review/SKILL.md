@@ -109,7 +109,7 @@ python3 .agents/tools/merge-gate.py <N> --merge   # check, then squash-merge the
 The gate has no install-check rule (#2034): the hand-started release install check is the only one, and a failure points at the PRs merged since the last release.
 
 Agents merge only with `--merge`, never with `gh pr merge`: running it is the approval. It checks from GitHub that CI
-is green on the final commit, the main review record (see Who records a review) covers that commit and approves, a high-tier change
+is green on the final commit (every check the base branch requires has run there), the main review record (see Who records a review) covers that commit and approves, a high-tier change
 also has an approving security record, and the description says how the change was verified and how to
 revert it. It merges only on `MERGE GATE: PASS`; paste the output in a PR comment. Read its warnings (no test in the
 diff, comments newer than the last commit) and act on them.
