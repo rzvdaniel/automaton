@@ -471,8 +471,8 @@ public sealed class AppConnectionServiceTests
         Assert.That(tools, Is.EquivalentTo(new[]
         {
             "app_activity", "app_connections", "app_docs", "app_guidance", "app_logs", "app_status",
-            "create_app", "deploy_app", "install_from_catalog", "install_from_git", "list_apps", "list_catalog",
-            "missing_secrets", "pause_app", "resume_app", "share_app", "update_from_git",
+            "create_app", "deploy_app", "install_from_catalog", "install_from_git", "list_apps", "list_catalog", "list_runners",
+            "missing_secrets", "pause_app", "resume_app", "runner_upgrade_status", "share_app", "update_from_git", "upgrade_runner",
         }), "a new tool must not approve, reject, choose or remove a connection; then add it here");
     }
 

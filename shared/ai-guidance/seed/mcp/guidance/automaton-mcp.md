@@ -38,7 +38,9 @@ and pause apps and to read how they are doing, as the signed-in user.
 ## Limits
 
 - You can change only the apps the user's key or sign-in can change.
-- You cannot delete apps and cannot administer the server.
+- You cannot delete apps and cannot administer the server. One exception: with
+  the API key of a system administrator, and only when they ask, upgrade their
+  Runners with `list_runners`, `upgrade_runner` and `runner_upgrade_status`.
 - Secret values never pass through MCP. Tell the user which secrets to set in
   Studio or the CLI.
 

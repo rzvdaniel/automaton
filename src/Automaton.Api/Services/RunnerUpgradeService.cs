@@ -80,6 +80,11 @@ public sealed class RunnerUpgradeService(
         };
     }
 
+    public bool IsUpgradeAvailable(RunnerDetails runner) => IsUpgradeAvailable(runner, hostedRunnerOptions.Value.DockerImage);
+
+    internal static bool IsUpgradeAvailable(RunnerDetails runner, string image)
+        => !string.IsNullOrEmpty(runner.InstallationId) && !IsCurrent(runner.ImageDigest, image);
+
     /// <summary>True when the Runner reports the configured image (compared by digest when one is configured).</summary>
     internal static bool IsCurrent(string? reported, string configured)
     {

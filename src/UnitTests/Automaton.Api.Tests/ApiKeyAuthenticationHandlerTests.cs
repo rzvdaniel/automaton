@@ -64,6 +64,16 @@ public sealed class ApiKeyAuthenticationHandlerTests
         Assert.That((await setup.AuthenticateAsync(path)).Succeeded, Is.True);
     }
 
+    [TestCase(ApiKeySource.McpConnector, true)]
+    [TestCase(ApiKeySource.Manual, false)]
+    [TestCase(ApiKeySource.CliAuthorization, false)]
+    public async Task OnlyAConnectorKeySignsInAsAConnector(ApiKeySource source, bool expected)
+    {
+        await using var setup = await AuthenticationSetup.CreateAsync("SysAdmin", ApiKeyScope.Developer, source: source);
+
+        Assert.That(ApiKeyAuthenticationHandler.IsMcpConnector((await setup.AuthenticateAsync("/mcp")).Principal), Is.EqualTo(expected));
+    }
+
     [TestCase("User")]
     [TestCase("SysAdmin")]
     public async Task ARunnerKey_CannotReachItsOwnersApps(string role)
