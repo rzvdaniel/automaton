@@ -1,7 +1,7 @@
 name: PR sweeper
 
-# Keeps open agent PRs moving without anyone watching (#2075): updates branches behind
-# their base, reruns failed checks once per commit, and after a second failure or on a
+# Keeps open agent PRs moving without anyone watching (#2075): updates failing branches
+# behind their base, reruns failed checks once per commit, and after a second failure or on a
 # merge conflict comments on the PR and the linked issue and moves the linked card to
 # Inbox. Never merges; review queueing is agent-pr-review.yml's job.
 #
