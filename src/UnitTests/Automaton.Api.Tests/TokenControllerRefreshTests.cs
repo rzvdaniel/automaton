@@ -8,7 +8,6 @@ using Automaton.Api.Controllers;
 using Automaton.Api.Data;
 using Automaton.Api.Middleware;
 using Automaton.Api.Services;
-using MediatR;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
@@ -49,7 +48,7 @@ public sealed class TokenControllerRefreshTests
                 services.AddDbContext<ApplicationDbContext>(options => options.UseInMemoryDatabase(dbName));
                 services.AddScoped<IJwtService>(_ => null!);
                 services.AddScoped<UsersService>(_ => null!);
-                services.AddMediatR(cfg => cfg.RegisterServicesFromAssemblyContaining<RefreshAccessTokenQueryHandler>());
+                services.AddTransient<RefreshAccessTokenQueryHandler>();
                 services.AddControllers(options => options.Filters.Add<GlobalExceptionFilter>())
                     .AddApplicationPart(typeof(TokenController).Assembly);
             })

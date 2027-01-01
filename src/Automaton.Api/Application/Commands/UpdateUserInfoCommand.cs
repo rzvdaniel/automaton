@@ -1,10 +1,9 @@
-﻿using MediatR;
-using Newtonsoft.Json;
+﻿using Newtonsoft.Json;
 using System.ComponentModel.DataAnnotations;
 
 namespace Automaton.Api.Application.Commands
 {
-    public class UpdateUserInfoCommand : IRequest
+    public class UpdateUserInfoCommand
     {
         [JsonIgnore]
         public Guid? Id { get; set; }

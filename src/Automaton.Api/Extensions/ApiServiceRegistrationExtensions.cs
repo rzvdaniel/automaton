@@ -19,9 +19,10 @@ using Microsoft.Extensions.FileProviders;
 using Microsoft.EntityFrameworkCore;
 using Serilog;
 using Serilog.Events;
-using System.Reflection;
 using System.Text.Json.Serialization;
 using System.Transactions;
+using Automaton.Api.Application.Commands.Handlers;
+using Automaton.Api.Application.Queries.Handlers;
 using Automaton.Api.Services;
 using Automaton.Api.Controllers.Admin;
 using Automaton.Api.Authentication;
@@ -940,7 +941,17 @@ internal static class ApiFoundationRegistration
             options.CustomSchemaIds(type => type.FullName?.Replace("+", "."));
         });
 
-        services.AddMediatR(cfg => cfg.RegisterServicesFromAssemblies(Assembly.GetExecutingAssembly()));
+        services.AddTransient<AddUserRoleCommandHandler>();
+        services.AddTransient<ForgotUserPasswordHandler>();
+        services.AddTransient<RemoveUserRoleCommandHandler>();
+        services.AddTransient<ResetUserPasswordCommandHandler>();
+        services.AddTransient<RevokeAccessTokenCommandHandler>();
+        services.AddTransient<RevokeRefreshTokenCommandHandler>();
+        services.AddTransient<UpdateUserInfoCommandHandler>();
+        services.AddTransient<FilterUserQueryHandler>();
+        services.AddTransient<RefreshAccessTokenQueryHandler>();
+        services.AddTransient<UserQueryHandler>();
+        services.AddTransient<UserRolesQueryHandler>();
 
         services.AddFluentValidationAutoValidation();
         services.AddValidatorsFromAssemblyContaining<Program>();

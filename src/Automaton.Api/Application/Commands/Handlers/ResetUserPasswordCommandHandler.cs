@@ -2,7 +2,6 @@ using Automaton.Api.Models;
 using Automaton.Api.Services;
 using Automaton.Api.Services.CompanySignIn;
 using Automaton.Api.Services.Interfaces;
-using MediatR;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
@@ -11,7 +10,7 @@ using System.Text;
 
 namespace Automaton.Api.Application.Commands.Handlers
 {
-    public class ResetUserPasswordCommandHandler : IRequestHandler<ResetUserPasswordCommand>
+    public class ResetUserPasswordCommandHandler
     {
         private UsersService UserManagerService { get; set; }
         private ConfigurationService ConfigurationService { get; set; }

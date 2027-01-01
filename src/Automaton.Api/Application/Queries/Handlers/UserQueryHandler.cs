@@ -1,5 +1,4 @@
-﻿using MediatR;
-using Microsoft.AspNetCore.Identity;
+﻿using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Automaton.Api.Models;
 using Automaton.Api.Entities;
@@ -9,7 +8,7 @@ using Automaton.Api.Services;
 
 namespace Automaton.Api.Application.Queries.Handlers
 {
-    public class UserQueryHandler : IRequestHandler<UserQuery, UserDetails>
+    public class UserQueryHandler
     {
         private readonly UsersService _userManagerService;
         private readonly UserManager<ApplicationUser> _userManager;

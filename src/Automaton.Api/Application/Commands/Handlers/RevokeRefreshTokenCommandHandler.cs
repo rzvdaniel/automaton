@@ -1,11 +1,10 @@
 ﻿using Automaton.Api.Authentication;
 using Automaton.Api.Data;
-using MediatR;
 using Microsoft.EntityFrameworkCore;
 
 namespace Automaton.Api.Application.Commands.Handlers
 {
-    public class RevokeRefreshTokenCommandHandler : IRequestHandler<RevokeRefreshTokenCommand>
+    public class RevokeRefreshTokenCommandHandler
     {
         private readonly ApplicationDbContext dataContext;
         private readonly ILogger<RevokeRefreshTokenCommandHandler> logger;

@@ -1,10 +1,9 @@
 ﻿using Automaton.Api.Application.Queries;
 using Automaton.Api.Services;
-using MediatR;
 
 namespace Automaton.Api.Application.Queries.Handlers
 {
-    public class UserRolesQueryHandler : IRequestHandler<UserRolesQuery, IEnumerable<string>>
+    public class UserRolesQueryHandler
     {
         private readonly UsersService _userManagerService;
 

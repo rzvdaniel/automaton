@@ -1,9 +1,8 @@
-using MediatR;
 using System.Text.Json.Serialization;
 
 namespace Automaton.Api.Application.Commands
 {
-    public class RevokeRefreshTokenCommand : IRequest
+    public class RevokeRefreshTokenCommand
     {
         [JsonRequired]
         public Guid UserId { get; set; }
