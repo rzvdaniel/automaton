@@ -19,8 +19,10 @@ def decide(**kw):
 
 
 class Decide(unittest.TestCase):
-    def test_behind_updates(self):
-        self.assertEqual(decide(behind=True)[0], "update")
+    def test_behind_without_failures_is_left_alone(self):
+        self.assertEqual(decide(behind=True), ("nothing", "clean"))
+        self.assertEqual(decide(behind=True, flying=True)[0], "nothing")
+        self.assertEqual(decide(behind=True, flying=True, failed=FAILED)[0], "nothing")
 
     def test_behind_wins_over_failed_checks(self):
         # Updating reruns the suite anyway; the rerun would be on a stale commit.

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Keep open agent PRs moving: update branches behind their base, rerun flaky checks once, escalate the rest.
+"""Keep open agent PRs moving: update failing branches behind their base, rerun flaky checks once, escalate the rest.
 
 For every open agent PR (author rzvdaniel or rzvdaniel-bot, same repository, branch `agent/...`):
-- behind its base -> merge the base into the branch (update-branch API);
+- failed checks and behind its base -> merge the base into the branch (update-branch API), since a fix there may help.
+  Without failed checks the branch is left alone: an update drops its approvals and reruns CI (#2960);
 - failed checks, first time on this commit -> rerun the failed runs once, leave a marker comment;
 - failed checks again on the same commit, or a merge conflict -> comment on the PR and the linked
   issue and move the linked card to Inbox (once per commit and reason).
@@ -118,11 +119,11 @@ def decide(merge_state, behind, failed, flying, head_sha, reran, escalated):
         return ("conflict", "merge conflict with the base branch")
     if (merge_state or "unknown") == "unknown":
         return ("nothing", "GitHub is still computing mergeability")
-    if behind:
-        return ("update", "branch is behind the base branch")
     if flying:
         return ("nothing", "checks still running")
     if failed:
+        if behind:
+            return ("update", "checks failed and the branch is behind the base branch")
         if reran == head_sha:
             if escalated:
                 return ("nothing", "second failure already escalated on this commit")
