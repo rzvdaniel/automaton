@@ -1,8 +1,6 @@
-using MediatR;
-
 namespace Automaton.Api.Application.Commands
 {
-    public class RevokeAccessTokenCommand : IRequest
+    public class RevokeAccessTokenCommand
     {
         public Guid UserId { get; }
         public string AccessToken { get; }

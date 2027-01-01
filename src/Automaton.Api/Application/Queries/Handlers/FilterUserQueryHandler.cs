@@ -3,12 +3,11 @@ using Automaton.Api.Data;
 using Automaton.Api.Entities;
 using Automaton.Api.Models;
 using Automaton.Api.Services;
-using MediatR;
 using Microsoft.EntityFrameworkCore;
 
 namespace Automaton.Api.Application.Queries.Handlers
 {
-    public class FilterUserQueryHandler : IRequestHandler<FilterUserQuery, AdminUserListResponse>
+    public class FilterUserQueryHandler
     {
         private readonly UsersService _userManagerService;
         private readonly ApplicationDbContext _db;

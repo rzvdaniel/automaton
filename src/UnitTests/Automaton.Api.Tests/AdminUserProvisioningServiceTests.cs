@@ -1,5 +1,4 @@
 using Microsoft.Extensions.DependencyInjection;
-using MediatR;
 using System.Security.Claims;
 using System.Text;
 using Automaton.Api.Application.Commands;
@@ -478,10 +477,9 @@ public sealed class AdminUserProvisioningServiceTests
         fixture.Db.UserRoles.Add(new ApplicationUserRole { UserId = target.Id, RoleId = role.Id });
         await fixture.Db.SaveChangesAsync();
         var controller = Controller(fixture, callerRole);
-        controller.HttpContext.RequestServices = new ServiceCollection()
-            .AddSingleton<IMediator>(new UpdateMediator(new UpdateUserInfoCommandHandler(fixture.Db, fixture.UsersService))).BuildServiceProvider();
 
-        var result = await controller.UpdateUser(target.Id, new UpdateUserInfoCommand(null, "Changed", "changed@example.com"), default);
+        var result = await controller.UpdateUser(target.Id, new UpdateUserInfoCommand(null, "Changed", "changed@example.com"),
+            new UpdateUserInfoCommandHandler(fixture.Db, fixture.UsersService), default);
 
         Assert.That((result as ObjectResult)?.StatusCode, Is.EqualTo(allowed ? null : StatusCodes.Status403Forbidden));
         Assert.That((await fixture.Users.FindByIdAsync(target.Id.ToString()))!.Email, Is.EqualTo(allowed ? "changed@example.com" : "target@example.com"));
@@ -733,17 +731,4 @@ public sealed class AdminUserProvisioningServiceTests
     {
         public HttpContext? HttpContext { get; set; }
     }
-}
-
-file sealed class UpdateMediator(UpdateUserInfoCommandHandler handler) : IMediator
-{
-    public Task Send<TRequest>(TRequest request, CancellationToken cancellationToken = default) where TRequest : IRequest
-        => handler.Handle((UpdateUserInfoCommand)(object)request, cancellationToken);
-
-    public Task<TResponse> Send<TResponse>(IRequest<TResponse> request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-    public Task<object?> Send(object request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-    public IAsyncEnumerable<TResponse> CreateStream<TResponse>(IStreamRequest<TResponse> request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-    public IAsyncEnumerable<object?> CreateStream(object request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-    public Task Publish(object notification, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-    public Task Publish<TNotification>(TNotification notification, CancellationToken cancellationToken = default) where TNotification : INotification => throw new NotSupportedException();
 }

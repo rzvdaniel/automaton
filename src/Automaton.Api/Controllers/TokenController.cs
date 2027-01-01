@@ -6,8 +6,10 @@ using System.Security.Authentication;
 using Automaton.Api.Services;
 using Automaton.Api.Constants;
 using Automaton.Api.Application.Commands;
+using Automaton.Api.Application.Commands.Handlers;
 using Automaton.Api.Security;
 using Automaton.Api.Application.Queries;
+using Automaton.Api.Application.Queries.Handlers;
 
 namespace Automaton.Api.Controllers;
 
@@ -23,7 +25,7 @@ public class TokenController : BaseController
     [HttpPost]
     [AllowAnonymous]
     [EnableRateLimiting(RateLimitPolicyNames.AuthRefreshToken)]
-    public async Task<IActionResult> RefreshAccessToken(RefreshAccessTokenCommand command, CancellationToken cancellationToken)
+    public async Task<IActionResult> RefreshAccessToken(RefreshAccessTokenCommand command, [FromServices] RefreshAccessTokenQueryHandler handler, CancellationToken cancellationToken)
     {
         try
         {
@@ -35,7 +37,7 @@ public class TokenController : BaseController
             }
 
             var refreshAccessTokenQuery = new RefreshAccessTokenQuery(configurationService.RefreshTokenLifetime, refreshToken);
-            var jwt = await Mediator.Send(refreshAccessTokenQuery, cancellationToken);
+            var jwt = await handler.Handle(refreshAccessTokenQuery, cancellationToken);
             RefreshTokenCookieService.AppendRefreshToken(HttpContext, jwt.RefreshToken, configurationService.RefreshTokenLifetime);
             jwt.RefreshToken = string.Empty;
 
@@ -61,16 +63,16 @@ public class TokenController : BaseController
         && token.All(c => char.IsAsciiLetterOrDigit(c) || c is '+' or '/' or '=' or '-' or '_');
 
     [HttpPost]
-    public async Task<IActionResult> RevokeAccessToken(RevokeAccessTokenCommand command, CancellationToken ct)
+    public async Task<IActionResult> RevokeAccessToken(RevokeAccessTokenCommand command, [FromServices] RevokeAccessTokenCommandHandler handler, CancellationToken ct)
     {
-        await Mediator.Send(command, ct);
+        await handler.Handle(command, ct);
 
         return NoContent();
     }
 
     [HttpPost]
     [AllowAnonymous]
-    public async Task<IActionResult> RevokeRefreshToken(RevokeRefreshTokenCommand command, CancellationToken ct)
+    public async Task<IActionResult> RevokeRefreshToken(RevokeRefreshTokenCommand command, [FromServices] RevokeRefreshTokenCommandHandler handler, CancellationToken ct)
     {
         var refreshToken = command.Token ?? RefreshTokenCookieService.GetRefreshToken(HttpContext);
         if (string.IsNullOrWhiteSpace(refreshToken))
@@ -85,7 +87,7 @@ public class TokenController : BaseController
         }
 
         command.Token = refreshToken;
-        await Mediator.Send(command, ct);
+        await handler.Handle(command, ct);
         RefreshTokenCookieService.ClearRefreshToken(HttpContext);
 
         return NoContent();
@@ -93,13 +95,13 @@ public class TokenController : BaseController
 
     [HttpPost]
     [AllowAnonymous]
-    public async Task<IActionResult> Logout(CancellationToken ct)
+    public async Task<IActionResult> Logout([FromServices] RevokeRefreshTokenCommandHandler handler, CancellationToken ct)
     {
         var refreshToken = RefreshTokenCookieService.GetRefreshToken(HttpContext);
         if (!string.IsNullOrWhiteSpace(refreshToken))
         {
             var userId = User.Identity?.IsAuthenticated == true ? GetUserId() : Guid.Empty;
-            await Mediator.Send(new RevokeRefreshTokenCommand(userId, refreshToken), ct);
+            await handler.Handle(new RevokeRefreshTokenCommand(userId, refreshToken), ct);
         }
 
         RefreshTokenCookieService.ClearRefreshToken(HttpContext);

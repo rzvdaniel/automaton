@@ -1,9 +1,8 @@
 ﻿using Automaton.Api.Authentication;
-using MediatR;
 
 namespace Automaton.Api.Application.Commands.Handlers
 {
-    public class RevokeAccessTokenCommandHandler : IRequestHandler<RevokeAccessTokenCommand>
+    public class RevokeAccessTokenCommandHandler
     {
         private readonly ILogger<RevokeAccessTokenCommandHandler> logger;
         private readonly IAccessTokenManagerService accessTokenManagerService;

@@ -62,7 +62,7 @@ updates:
           - minor
           - patch
     ignore:
-      # We stay on .NET 10 LTS, and newer MediatR majors have a commercial license (#2870).
+      # We stay on .NET 10 LTS.
       - dependency-name: "Microsoft.AspNetCore.*"
         update-types: ["version-update:semver-major"]
       - dependency-name: "Microsoft.EntityFrameworkCore*"
@@ -76,8 +76,6 @@ updates:
       - dependency-name: "System.*"
         update-types: ["version-update:semver-major"]
       - dependency-name: "Npgsql*"
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "MediatR*"
         update-types: ["version-update:semver-major"]
       # Paused until #2971 does them, also for a security update that needs the new major. Test packages only.
       - dependency-name: "NUnit"

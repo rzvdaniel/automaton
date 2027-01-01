@@ -109,10 +109,10 @@ public sealed class DistributedPlatformArchitectureTests
     }
 
     [Test]
-    public void TwoFactorFilesDoNotUseMvcApiOrMediatR()
+    public void TwoFactorFilesDoNotUseMvcOrApi()
     {
         var folder = Path.Combine(FindRepositoryRoot(), "src", "Automaton.Identity", "TwoFactor");
-        var forbidden = new System.Text.RegularExpressions.Regex(@"Microsoft\.AspNetCore\.Mvc|MediatR|Automaton\.Api(?!\.(Entities|Data)\b)");
+        var forbidden = new System.Text.RegularExpressions.Regex(@"Microsoft\.AspNetCore\.Mvc|Automaton\.Api(?!\.(Entities|Data)\b)");
         var offenders = Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories)
             .Where(path => forbidden.IsMatch(File.ReadAllText(path)))
             .Select(Path.GetFileName)
