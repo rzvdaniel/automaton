@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   dotnet:
-    name: .NET tests (${{ matrix.name || matrix.project }})
+    name: .NET tests (${{ matrix.project }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     services:
@@ -37,17 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The two slowest projects run as two jobs with opposite filters, so every test runs in exactly one of them.
-        include:
-          - { project: Api, filter: "FullyQualifiedName!~ActiveApi&FullyQualifiedName!~PostgresTests" }
-          - { project: Api, name: "Api, database", filter: "FullyQualifiedName~ActiveApi|FullyQualifiedName~PostgresTests" }
-          - { project: Cli }
-          - { project: Core }
-          - { project: Runner, filter: "FullyQualifiedName!~RunnerRuntime" }
-          - { project: Runner, name: "Runner, runtime", filter: "FullyQualifiedName~RunnerRuntime" }
-          - { project: Worker }
-          - { project: Ai }
-          - { project: Architecture }
+        project: [Api, Cli, Core, Runner, Worker, Ai, Architecture]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
@@ -64,7 +54,6 @@ jobs:
           dotnet test src/UnitTests/Automaton.${{ matrix.project }}.Tests
           -p:WarningsAsErrors=nullable%3BNU1902%3BNU1903%3BNU1904
           --logger "console;verbosity=minimal"
-          ${{ matrix.filter && format('--filter "{0}"', matrix.filter) }}
 
   docs:
     name: Documentation links
