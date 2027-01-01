@@ -570,6 +570,17 @@ class Record(unittest.TestCase):
         self.assertEqual(kwargs["env"]["GH_TOKEN"], "token")
         return json.loads(kwargs["input"])
 
+    def test_the_token_from_the_environment_needs_no_login(self):
+        calls = []
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"AUTOMATON_REVIEW_TOKEN": "env-token"}), \
+                mock.patch.object(gate, "gh", return_value='{"author": {"login": "rzvdaniel-bot"}, "number": 7}'), \
+                mock.patch.object(gate.subprocess, "run", lambda cmd, **kw: calls.append((cmd, kw))):
+            result = os.path.join(folder, "r.json")
+            with open(result, "w") as out:
+                json.dump({"verdict": "approve", "tier": "low", "findings": []}, out)
+            self.assertEqual(gate.record(["--record", "main", "--result", result, "--commit", HEAD, "7"]), 0)
+        self.assertEqual([kw["env"]["GH_TOKEN"] for _, kw in calls], ["env-token"])
+
     def test_posts_a_formal_review_of_the_commit(self):
         for verdict, event in (("approve", "APPROVE"), ("changes", "REQUEST_CHANGES")):
             sent = self.post(verdict)

@@ -51,6 +51,8 @@ GitHub's branch rule looks only at a reviewer's latest review, so a security app
 
 For a PR opened outside the agent runs, a reviewer who has the result file records it the same way: `python3 .agents/tools/merge-gate.py <N> --record main|security --result review.json --commit <final sha>` (needs the `rzvdaniel-warden` login in `gh auth status`; exit 3 means the file is malformed, nothing was posted).
 
+Or let GitHub do both (#2128): `gh workflow run review-pr.yml -f repo=<owner/repo> -f pr=<N> -f kind=main|security` runs the review on a fresh GitHub machine and a separate job records it. It takes no verdict from whoever starts it, and only its `record` job reads the `rzvdaniel-warden` token.
+
 **Known limit.** The login check is not proof of independence. The implementer runs on the same machine, as the same user, where the `rzvdaniel-warden` token is reachable, so it (or text injected into its session) could record its own approval. Until the token is moved out of its reach (#2128), independence rests on the process.
 
 **Confirm before posting.** For each Important finding, reproduce it when that is cheap (a failing test, a command and

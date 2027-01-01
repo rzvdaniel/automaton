@@ -9,6 +9,8 @@
 /REVIEW.md                                                     @rzvdaniel
 /.agents/skills/pr-review/                                     @rzvdaniel
 /.agents/tools/merge-gate.py                                   @rzvdaniel
+/.agents/tools/review-pr.py                                    @rzvdaniel
+/.github/workflows/review-pr.yml                               @rzvdaniel
 # Sign-in, tokens, authorization, secrets
 /src/Automaton.Identity/                                       @rzvdaniel
 /src/Automaton.Api/Authentication/                             @rzvdaniel

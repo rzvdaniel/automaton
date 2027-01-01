@@ -505,7 +505,9 @@ def record(args: list[str]) -> int:
     if author == REVIEWER:
         print(f"{REVIEWER} opened this PR; its reviews cannot count")
         return 2
-    token = subprocess.run(["gh", "auth", "token", "-u", REVIEWER], check=True, capture_output=True, text=True).stdout.strip()
+    # review-pr.yml hands the token over in the environment (#2128); elsewhere it comes from this machine's gh login.
+    token = os.environ.get("AUTOMATON_REVIEW_TOKEN") or subprocess.run(
+        ["gh", "auth", "token", "-u", REVIEWER], check=True, capture_output=True, text=True).stdout.strip()
     env = {**os.environ, "GH_TOKEN": token}
     slug = repo[1] if repo else "{owner}/{repo}"
     event = "APPROVE" if result["verdict"] == "approve" else "REQUEST_CHANGES"

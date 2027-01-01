@@ -1,0 +1,111 @@
+name: Review pull request
+run-name: Review ${{ inputs.kind }} ${{ inputs.repo }}#${{ inputs.pr }} ${{ inputs.request }}
+
+# The independent review of a pull request (#2128). Anyone who may start it can ask for a review, but nobody can hand in a verdict:
+# the review runs on a fresh GitHub machine, and only the record job reads the rzvdaniel-warden token.
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: 'Repository of the pull request'
+        type: choice
+        options: [rzvdaniel/automaton, rzvdaniel/automaton-apps, rzvdaniel/automaton-monster]
+        required: true
+      pr:
+        description: 'Pull request number'
+        required: true
+      kind:
+        description: 'Main review or the separate security pass'
+        type: choice
+        options: [main, security]
+        required: true
+      model:
+        description: 'Claude model'
+        type: choice
+        options: [opus, sonnet]
+        default: opus
+      request:
+        description: 'Any id, shown in the run name so that the caller finds its run'
+        required: false
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+
+jobs:
+  review:
+    if: github.ref == 'refs/heads/main' && contains(fromJSON('["rzvdaniel","rzvdaniel-bot"]'), github.actor)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    outputs:
+      commit: ${{ steps.target.outputs.commit }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      AGENT_REPO: ${{ inputs.repo }}
+      PR: ${{ inputs.pr }}
+      KIND: ${{ inputs.kind }}
+    steps:
+      - name: Find the commit and the earlier review
+        id: target
+        run: |
+          set -euo pipefail
+          [[ "$PR" =~ ^[0-9]+$ ]] || { echo "::error::The pull request must be a number."; exit 1; }
+          git clone -q https://github.com/rzvdaniel/automaton "$HOME/automaton"
+          [[ "$AGENT_REPO" == rzvdaniel/automaton ]] || git clone -q "https://github.com/$AGENT_REPO" "$HOME/${AGENT_REPO#*/}"
+          commit=$(gh pr view "$PR" -R "$AGENT_REPO" --json headRefOid -q .headRefOid)
+          git -C "$HOME/${AGENT_REPO#*/}" fetch -q origin "$commit"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          python3 "$HOME/automaton/.agents/tools/review-pr.py" previous "$AGENT_REPO" "$PR" "$KIND" "$commit" "$RUNNER_TEMP/previous.md" >> "$GITHUB_OUTPUT"
+      - name: Install Claude Code
+        run: npm install -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.352
+      - name: Review
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          PROMPT_FILE: .agents/jobs/review-${{ inputs.kind }}.md
+          PR_URL: https://github.com/${{ inputs.repo }}/pull/${{ inputs.pr }}
+          AGENT_CLI: claude
+          AGENT_MODEL: ${{ inputs.model }}
+          AGENT_TASK_TIMEOUT: 30m
+          REVIEW_COMMIT: ${{ steps.target.outputs.commit }}
+          REVIEW_PREVIOUS_FINDINGS: ${{ steps.target.outputs.previous_file }}
+          REVIEW_PREVIOUS_COMMIT: ${{ steps.target.outputs.previous_commit }}
+          REVIEW_RESULT_FILE: ${{ runner.temp }}/review.json
+        run: |
+          set -uo pipefail
+          for attempt in 1 2; do
+            rm -f "$REVIEW_RESULT_FILE"
+            bash "$HOME/automaton/.agents/tools/agent-run.sh" || true
+            python3 "$HOME/automaton/.agents/tools/review-pr.py" check "$REVIEW_RESULT_FILE" && exit 0
+          done
+          echo "::error::The reviewer left no valid result twice."
+          exit 1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: review
+          path: ${{ runner.temp }}/review.json
+          retention-days: 7
+
+  record:
+    needs: review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # The environment holds the token and admits only main.
+    environment: review-records
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: review
+          path: result
+      - name: Record the review as rzvdaniel-warden
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUTOMATON_REVIEW_TOKEN: ${{ secrets.AGENT_WARDEN_GH_TOKEN }}
+          AGENT_REPO: ${{ inputs.repo }}
+          PR: ${{ inputs.pr }}
+          KIND: ${{ inputs.kind }}
+          COMMIT: ${{ needs.review.outputs.commit }}
+        run: python3 .agents/tools/merge-gate.py "$PR" --repo "$AGENT_REPO" --record "$KIND" --result result/review.json --commit "$COMMIT"
