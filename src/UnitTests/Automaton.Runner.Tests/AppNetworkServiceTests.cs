@@ -318,6 +318,14 @@ public sealed class AppNetworkServiceTests
     private static async Task<string> DefaultRoute(string container)
         => string.Join('\n', (await Docker("exec", container, "ip", "route")).Output.Split('\n').Where(line => line.StartsWith("default")).Select(line => line.Trim()));
 
+    // Any one answer proves the route out; a single site can be down.
+    private static async Task<bool> ReachesTheInternet(string container)
+    {
+        foreach (var url in new[] { "http://example.com/", "http://www.msftconnecttest.com/connecttest.txt", "http://detectportal.firefox.com/success.txt" })
+            if ((await Docker("exec", container, "wget", "-q", "-O-", "-T", "10", url)).Success) return true;
+        return false;
+    }
+
     [Test]
     public async Task RealDocker_TwoAppsOnTheirOwnNetworks_AreReachedByTheRunnerAndNotByEachOther()
     {
@@ -328,6 +336,7 @@ public sealed class AppNetworkServiceTests
         }
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var runner = "automaton-appnet-runner-" + suffix;
+        var offline = "automaton-appnet-offline-" + suffix;
         var ownNetwork = $"automaton-self-hosted-sh_{suffix}-runtime";
         var target = Guid.NewGuid();
         var apps = new[] { Guid.NewGuid(), Guid.NewGuid() }.Select(id => (Id: id, Name: $"automaton-app-{id:N}-{target:N}-{Guid.NewGuid():N}")).ToArray();
@@ -356,16 +365,18 @@ public sealed class AppNetworkServiceTests
                 var endpoint = HostContainerRuntimeEndpoint.Read(root, app.Name, true, labels, appNetwork: AppNetworkService.NetworkName(app.Id, target));
                 Assert.That((await Docker("exec", runner, "wget", "-q", "-O-", "-T", "5", $"http://{endpoint.HostAddress}:{endpoint.HostPort}/index.html")).Output, Does.Contain(app.Name));
             }
-            Assert.That((await Docker("exec", runner, "wget", "-q", "-O-", "-T", "10", "http://example.com/")).Success, "outbound internet");
+            Assert.That(await ReachesTheInternet(runner), "outbound internet");
+            Assert.That((await Docker("run", "-d", "--name", offline, "--network", "none", "busybox", "sleep", "120")).Success);
+            Assert.That(await ReachesTheInternet(offline), Is.False, "a container without a network");
 
             var otherIp = (await Docker("inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", apps[1].Name)).Output.Split(' ', StringSplitOptions.RemoveEmptyEntries)[0];
             Assert.That((await Docker("exec", apps[0].Name, "wget", "-q", "-O-", "-T", "3", $"http://{HostContainerRuntimeEndpoint.NetworkAlias(apps[1].Name)}:8080/")).Success, Is.False, "by name");
             Assert.That((await Docker("exec", apps[0].Name, "wget", "-q", "-O-", "-T", "3", $"http://{otherIp}:8080/")).Success, Is.False, "by address");
-            Assert.That((await Docker("exec", apps[0].Name, "wget", "-q", "-O-", "-T", "10", "http://example.com/")).Success, "outbound internet from an app");
+            Assert.That(await ReachesTheInternet(apps[0].Name), "outbound internet from an app");
         }
         finally
         {
-            await Docker("rm", "-f", runner, apps[0].Name, apps[1].Name);
+            await Docker("rm", "-f", runner, offline, apps[0].Name, apps[1].Name);
             foreach (var app in apps) await service.RemoveAsync(app.Id, target, default);
             await Docker("network", "rm", ownNetwork);
         }
