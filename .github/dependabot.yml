@@ -79,7 +79,7 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "MediatR*"
         update-types: ["version-update:semver-major"]
-      # Paused until #2971 does them. Security updates still come.
+      # Paused until #2971 does them, also for a security update that needs the new major. Test packages only.
       - dependency-name: "NUnit"
         update-types: ["version-update:semver-major"]
       - dependency-name: "NUnit.Analyzers"
