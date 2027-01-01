@@ -107,7 +107,7 @@ class RequiredChecks(unittest.TestCase):
 
     def test_a_check_from_a_workflow_the_base_lacks_does_not_count(self):
         own = [{"name": "tests", "conclusion": "SUCCESS", "workflow": ".github/workflows/mine.yml"}]
-        self.assertEqual(self.ci(["tests"], own), ("FAIL", "required but not started: tests"))
+        self.assertEqual(self.ci(["tests"], own), ("FAIL", "required but not from a workflow file of the base branch: tests"))
         self.assertEqual(self.ci(["tests"], [{"name": "tests", "conclusion": "SUCCESS", "workflow": None}])[0], "FAIL")
 
     def test_a_green_check_does_not_hide_a_red_one_of_another_workflow(self):
@@ -116,18 +116,19 @@ class RequiredChecks(unittest.TestCase):
         self.assertEqual(self.ci(["tests"], [red, own]), ("FAIL", "not green: tests"))
         self.assertEqual(self.ci(["tests"], [red, {**own, "workflow": TESTS_YML}])[0], "PASS")
 
-    def main_ci(self, suite):
-        """The ci row of main() for one green "tests" check of this check suite; suite 1 is a run of tests.yml."""
+    def main_ci(self, *checks, required=("tests",)):
+        """The ci row of main() for these (check suite, conclusion) runs of "tests", oldest first; suite 1 is a run of tests.yml, 2 of mine.yml."""
         def fake(*args):
             url = next((a for a in args if a.startswith("repos/")), "")
             if args[0] == "pr":
                 return json.dumps({"number": 7, "headRefOid": HEAD, "baseRefName": "dev", "body": "", "labels": [], "author": {"login": "x"}})
             if "check-runs" in url:
-                return json.dumps({"check_runs": [{"id": 1, "name": "tests", "conclusion": "success", "check_suite": {"id": suite}}]})
+                return json.dumps({"check_runs": [{"id": at, "name": "tests", "conclusion": conclusion, "check_suite": {"id": suite}}
+                                                  for at, (suite, conclusion) in enumerate(checks)]})
             if "rules/branches/dev" in url:
-                return json.dumps([{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "tests"}]}}])
+                return json.dumps([{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": name} for name in required]}}])
             if "actions/runs?head_sha=" + HEAD in url:
-                return json.dumps({"workflow_runs": [{"check_suite_id": 1, "path": TESTS_YML}]})
+                return json.dumps({"workflow_runs": [{"check_suite_id": 1, "path": TESTS_YML}, {"check_suite_id": 2, "path": "mine.yml"}]})
             return json.dumps([{"path": TESTS_YML}]) if "contents/.github/workflows?ref=dev" in url else ""
         out = io.StringIO()
         with mock.patch.object(gate, "gh", side_effect=fake), mock.patch.object(gate, "fetch_reviews", return_value=[]), \
@@ -136,8 +137,12 @@ class RequiredChecks(unittest.TestCase):
         return next(line for line in out.getvalue().splitlines() if "  ci: " in line)
 
     def test_main_passes_the_required_checks_and_their_workflows_on(self):
-        self.assertEqual(self.main_ci(1), "PASS  ci: 1 checks green")
-        self.assertEqual(self.main_ci(2), "FAIL  ci: required but not started: tests")
+        self.assertEqual(self.main_ci((1, "success")), "PASS  ci: 1 checks green")
+        self.assertEqual(self.main_ci((2, "success")), "FAIL  ci: required but not from a workflow file of the base branch: tests")
+
+    def test_main_shows_a_hidden_red_check_where_nothing_is_required(self):
+        self.assertEqual(self.main_ci((1, "failure"), (2, "success"), required=()), "FAIL  ci: not green: tests")
+        self.assertEqual(self.main_ci((1, "failure"), (1, "success"), required=()), "PASS  ci: 1 checks green")
 
     def test_unreadable_workflows_give_no_source(self):
         with mock.patch.object(gate, "gh", side_effect=subprocess.CalledProcessError(1, "gh")):

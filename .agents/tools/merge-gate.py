@@ -411,15 +411,19 @@ def check(pr: dict, patterns: list[str], security: list[str] = (), skip_ci: bool
                  if (item.get("conclusion") or item.get("state") or "PENDING") not in GREEN]
     required = pr.get("required_checks")
     started = {name for name, workflow in newest if workflow in pr.get("base_workflows", ())}
-    missing = [name for name in required or [] if name not in started and name != "merge-gate"]
+    absent = [name for name in required or [] if name not in started and name != "merge-gate"]
+    missing = [name for name in absent if name not in {found for found, _ in newest}]
+    foreign = [name for name in absent if name not in missing]
     if skip_ci:
         rows.append(("PASS", "ci", "not evaluated here; branch protection requires the other checks"))
     elif not checks:
         rows.append(("FAIL", "ci", "no checks on the final commit yet; an empty list is not a pass"))
     elif required is None:
         rows.append(("FAIL", "ci", "could not read which checks the base branch requires"))
-    elif not_green or missing:
-        parts = [f"{label}: " + ", ".join(names) for label, names in (("not green", not_green), ("required but not started", missing)) if names]
+    elif not_green or absent:
+        parts = [f"{label}: " + ", ".join(names) for label, names in (
+            ("not green", not_green), ("required but not started", missing),
+            ("required but not from a workflow file of the base branch", foreign)) if names]
         rows.append(("FAIL", "ci", "; ".join(parts)))
     else:
         rows.append(("PASS", "ci", f"{len(checks)} checks green"))
@@ -557,7 +561,7 @@ def main() -> int:
     for item in pr["checks"]:
         item["conclusion"] = (item.get("conclusion") or "").upper()
     pr["required_checks"] = None if skip_ci else fetch_required_checks(slug, pr["baseRefName"])
-    if pr["required_checks"]:
+    if not skip_ci:
         sources, pr["base_workflows"] = fetch_workflows(slug, pr["headRefOid"], pr["baseRefName"])
         for item in pr["checks"]:
             item["workflow"] = sources.get((item.get("check_suite") or {}).get("id"))
