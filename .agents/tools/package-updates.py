@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Start an agent for the Dependabot updates nobody has answered (#2931): one area a day, and every day the
-security updates of all areas. Dry run without --apply.
+"""Start an agent for the Dependabot updates nobody has answered (#2931): every day the security updates of one
+area, else the area of the day. Dry run without --apply.
 
 A comment by us on the pull request is the answer, except a command to Dependabot or one that starts with "Not yet"."""
 import argparse
@@ -108,7 +108,7 @@ def run(area, apply, today, gh=gh, move=move, only=None):
     still_open = next((i for i in issues if i["title"].startswith(title_start(area))), None)
     if still_open:
         print(f"{name}: issue #{still_open['number']} is still open, nothing started.")
-        return
+        return False
     prs = json.loads(gh("pr", "list", "-R", REPO, "--state", "open", "--author", "app/dependabot", "--limit", "200",
                         "--json", "number,title,headRefName,comments"))
     waiting = unanswered(prs, area)
@@ -116,12 +116,12 @@ def run(area, apply, today, gh=gh, move=move, only=None):
         waiting = [p for p in waiting if p["number"] in only and not any(answers(c, "@dependabot") for c in p["comments"])]
     if not waiting:
         print(f"{name}: no {'update' if only is None else 'security update'} waits for an answer.")
-        return
+        return False
     print(f"{name}: {len(waiting)} waiting: {', '.join('#%d' % p['number'] for p in waiting)}")
     title, body = f"{title_start(area)}, {today:%Y-%m-%d}", issue_body(area, waiting)
     if not apply:
         print(f"Dry run. Would file this issue and start agent-issue.yml for it:\n\n{title}\n\n{body}")
-        return
+        return True
     url = gh("issue", "create", "-R", REPO, "--title", title, "--label", "enhancement", "--label", "dependencies",
              "--body", body).strip()
     number = int(url.rsplit("/", 1)[-1])
@@ -136,16 +136,17 @@ def run(area, apply, today, gh=gh, move=move, only=None):
            "The agent could not be started. The next run files a new issue.")
         raise
     print(f"Filed {url} and started the agent.")
+    return True
 
 
 def run_day(apply, today, gh=gh, move=move):
+    # One start a day: a second waiting agent-issue.yml run would cancel the first one.
+    urgent = security_prs(gh)
+    if any(run(area, apply, today, gh, move, only=urgent) for area in AREAS):
+        return
     of_day = area_of_day(today)
     if of_day:
         run(of_day, apply, today, gh, move)
-    urgent = security_prs(gh)
-    for area in AREAS:
-        if area != of_day:
-            run(area, apply, today, gh, move, only=urgent)
 
 
 def main():

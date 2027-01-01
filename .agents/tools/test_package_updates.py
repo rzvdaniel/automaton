@@ -123,7 +123,10 @@ class Day(unittest.TestCase):
     def test_security_updates_start_on_any_day(self):
         sunday = TUESDAY - dt.timedelta(days=2)
         self.assertEqual(self.started(sunday, [5]), [".NET packages #5"])
-        self.assertEqual(self.started(TUESDAY, [5]), ["web packages #4", ".NET packages #5"])
+
+    def test_one_start_a_day_security_first(self):
+        self.assertEqual(self.started(TUESDAY, [5]), [".NET packages #5"])
+        self.assertEqual(self.started(TUESDAY, [4, 5]), ["web packages #4"])
 
     def test_without_security_updates_only_the_area_of_the_day_starts(self):
         self.assertEqual(self.started(TUESDAY - dt.timedelta(days=2), []), [])
