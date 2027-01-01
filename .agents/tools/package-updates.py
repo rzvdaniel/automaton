@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Start an agent for the Dependabot updates nobody has answered, one area a day (#2931). Dry run without --apply.
+"""Start an agent for the Dependabot updates nobody has answered (#2931): one area a day, and every day the
+security updates of all areas. Dry run without --apply.
 
 A comment by us on the pull request is the answer, except a command to Dependabot or one that starts with "Not yet"."""
 import argparse
@@ -46,9 +47,20 @@ def title_start(area):
     return f"Package updates: {AREAS[area][1]}"
 
 
-def answers(comment):
+def answers(comment, no_answer=("@dependabot", "not yet")):
     return ((comment.get("author") or {}).get("login") in TRUSTED
-            and not (comment.get("body") or "").lstrip("* \n").lower().startswith(("@dependabot", "not yet")))
+            and not (comment.get("body") or "").lstrip("* \n").lower().startswith(no_answer))
+
+
+def security_prs(gh=gh):
+    owner, name = REPO.split("/")
+    query = ('{repository(owner:"%s",name:"%s"){all:vulnerabilityAlerts{totalCount} vulnerabilityAlerts(first:100,states:OPEN)'
+             '{nodes{dependabotUpdate{pullRequest{number}}}}}}' % (owner, name))
+    found = json.loads(gh("api", "graphql", "-f", f"query={query}"))["data"]["repository"]
+    if not found["all"]["totalCount"]:
+        raise RuntimeError("this login sees no security alerts, not even old ones")
+    updates = [node["dependabotUpdate"] or {} for node in found["vulnerabilityAlerts"]["nodes"]]
+    return {update["pullRequest"]["number"] for update in updates if update.get("pullRequest")}
 
 
 def unanswered(prs, area):
@@ -89,7 +101,7 @@ Dependabot proposed these updates and nobody has answered them yet:
 """
 
 
-def run(area, apply, today, gh=gh, move=move):
+def run(area, apply, today, gh=gh, move=move, only=None):
     name = AREAS[area][1]
     issues = json.loads(gh("issue", "list", "-R", REPO, "--state", "open", "--label", "dependencies", "--limit", "100",
                            "--json", "number,title"))
@@ -100,8 +112,10 @@ def run(area, apply, today, gh=gh, move=move):
     prs = json.loads(gh("pr", "list", "-R", REPO, "--state", "open", "--author", "app/dependabot", "--limit", "200",
                         "--json", "number,title,headRefName,comments"))
     waiting = unanswered(prs, area)
+    if only is not None:  # "Not yet" waits for the area's own day, so that it does not start an agent every day
+        waiting = [p for p in waiting if p["number"] in only and not any(answers(c, "@dependabot") for c in p["comments"])]
     if not waiting:
-        print(f"{name}: no update waits for an answer.")
+        print(f"{name}: no {'update' if only is None else 'security update'} waits for an answer.")
         return
     print(f"{name}: {len(waiting)} waiting: {', '.join('#%d' % p['number'] for p in waiting)}")
     title, body = f"{title_start(area)}, {today:%Y-%m-%d}", issue_body(area, waiting)
@@ -124,18 +138,27 @@ def run(area, apply, today, gh=gh, move=move):
     print(f"Filed {url} and started the agent.")
 
 
+def run_day(apply, today, gh=gh, move=move):
+    of_day = area_of_day(today)
+    if of_day:
+        run(of_day, apply, today, gh, move)
+    urgent = security_prs(gh)
+    for area in AREAS:
+        if area != of_day:
+            run(area, apply, today, gh, move, only=urgent)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--area", choices=AREAS)
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
     today = dt.datetime.now(dt.timezone.utc).date()
-    area = args.area or area_of_day(today)
-    if not area:
-        print("No area today.")
-        return
     try:
-        run(area, args.apply, today)
+        if args.area:
+            run(args.area, args.apply, today)
+        else:
+            run_day(args.apply, today)
     except (RuntimeError, subprocess.CalledProcessError) as error:
         sys.exit(f"package-updates: {error}")
 
