@@ -698,7 +698,8 @@ internal static class ApiAppExecutionRegistration
         services.AddScoped<AppOutputReader>();
         services.AddScoped<Automaton.Api.Mcp.AppMcpReader>();
         services.AddScoped<Automaton.Api.Mcp.AppMcpManager>();
-        services.AddMcpServer().WithHttpTransport(options => options.Stateless = true).WithTools<Automaton.Api.Mcp.AppMcpTools>().WithTools<Automaton.Api.Mcp.AppMcpManageTools>();
+        services.AddScoped<Automaton.Api.Mcp.RunnerMcpManager>();
+        services.AddMcpServer().WithHttpTransport(options => options.Stateless = true).WithTools<Automaton.Api.Mcp.AppMcpTools>().WithTools<Automaton.Api.Mcp.AppMcpManageTools>().WithTools<Automaton.Api.Mcp.RunnerMcpTools>();
         services.AddScoped<AppActionRunnerGateway>();
         services.AddScoped<IAppActionExecutionGateway>(sp => sp.GetRequiredService<AppActionRunnerGateway>());
         services.AddScoped<IRunnerActionCommands>(sp => sp.GetRequiredService<AppActionRunnerGateway>());

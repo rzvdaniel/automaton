@@ -27,8 +27,7 @@ public class RunnersController : BaseController
         foreach (var runner in await runnersService.List(projectId, cancellationToken))
             if (await runnersService.IsOwnRunnerAsync(RunnerKey.IdOf(User), runner.Id, cancellationToken)) runners.Add(runner);
         foreach (var runner in runners)
-            runner.UpgradeAvailable = !string.IsNullOrEmpty(runner.InstallationId)
-                && !RunnerUpgradeService.IsCurrent(runner.ImageDigest, currentImage);
+            runner.UpgradeAvailable = RunnerUpgradeService.IsUpgradeAvailable(runner, currentImage);
         return Ok(runners);
     }
 
