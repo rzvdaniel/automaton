@@ -96,9 +96,6 @@ jobs:
       - run: bash scripts/tests/website-image-test.sh
       - run: bash scripts/tests/agent-studio-check-test.sh
       - run: bash scripts/tests/verify-release-website-test.sh
-      - run: |
-          sudo apt-get install -y python3-cryptography
-          sudo python3 scripts/tests/server-updater-test.py
       - run: sudo bash scripts/tests/studio-side-by-side-test.sh
 
   scripts-2:
@@ -150,11 +147,13 @@ jobs:
   updater-previous-release:
     # #2020: the updater's guards (manifest, image, service, volume) against the real latest published release, not fixtures.
     # Runs on every pull request, so a change to update-automaton.sh, a compose.yaml or the release.env keys is always covered.
-    name: Updater accepts the latest release
+    name: Updater tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+      - run: sudo apt-get install -y python3-cryptography
+      - run: sudo python3 scripts/tests/server-updater-test.py
       - name: Download the latest published server bundle
         env:
           GH_TOKEN: ${{ github.token }}
@@ -166,7 +165,6 @@ jobs:
           (cd "$RUNNER_TEMP/previous-release" && sha256sum -c automaton-server.tar.gz.sha256)
           echo "AUTOMATON_PREVIOUS_BUNDLE=$RUNNER_TEMP/previous-release/automaton-server.tar.gz" >> "$GITHUB_ENV"
       - run: |
-          sudo apt-get install -y python3-cryptography
           sudo --preserve-env=AUTOMATON_PREVIOUS_BUNDLE python3 scripts/tests/server-updater-previous-release-test.py
 
   action-pins:
