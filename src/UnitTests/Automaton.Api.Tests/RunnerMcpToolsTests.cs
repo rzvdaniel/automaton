@@ -1,3 +1,4 @@
+using Automaton.Api.Authentication;
 using Automaton.Api.Config;
 using Automaton.Api.Data;
 using Automaton.Api.Entities;
@@ -12,20 +13,19 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
 using ModelContextProtocol;
 using NUnit.Framework;
+using System.Security.Claims;
 using System.Text.Json;
 
 namespace Automaton.Api.Tests;
 
-/// <summary>Runner upgrades over MCP: only a system administrator, only their own Runners, and always on record.</summary>
 [TestFixture]
 public sealed class RunnerMcpToolsTests
 {
     private const string Image = "ghcr.io/rzvdaniel/automaton-runner@sha256:9c03fb8f4b85f227ed741fd7e5e51e0fddc64a9a700725900ce8ca4ffd226338";
     private const string Old = "ghcr.io/rzvdaniel/automaton-runner@sha256:1111111111111111111111111111111111111111111111111111111111111111";
 
-    // Synchronous on purpose: the signed-in user lives in an AsyncLocal that an async helper would lose.
     private static (RunnerMcpTools Tools, FakeRunner Fake, Guid Runner, Guid User, ApplicationDbContext Db) SetUp(
-        bool administrator = true, bool owner = true, string digest = Old)
+        bool administrator = true, bool owner = true, string digest = Old, ApiKeySource source = ApiKeySource.Manual)
     {
         var db = AppAuthorizationTestData.CreateDbContext();
         Guid runner = Guid.NewGuid(), user = Guid.NewGuid();
@@ -51,7 +51,9 @@ public sealed class RunnerMcpToolsTests
         var runners = new RunnerService(db, users, authorization, null!, sessions, new RunnerQueryService(db, authorization, users, sessions), null!);
         var history = new ServerMaintenanceHistory(db, new ConfigurationBuilder().Build(), upgrades);
         var audit = new AuditEventService(db, users, new HttpContextAccessor());
-        return (new RunnerMcpTools(new RunnerMcpManager(runners, upgrades, history, authorization, users, db, audit)), fake, runner, user, db);
+        var http = new HttpContextAccessor { HttpContext = new DefaultHttpContext
+            { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ApiKeyAuthenticationHandler.KeySourceClaim, source.ToString()), new Claim(ClaimTypes.NameIdentifier, user.ToString())], "Test")) } };
+        return (new RunnerMcpTools(new RunnerMcpManager(runners, upgrades, history, authorization, users, db, http, audit)), fake, runner, user, db);
     }
 
     [Test]
@@ -105,6 +107,17 @@ public sealed class RunnerMcpToolsTests
 
         Assert.That(Assert.ThrowsAsync<McpException>(() => tools.UpgradeRunner(runner, default))!.Message, Is.EqualTo(message));
         Assert.That(Assert.ThrowsAsync<McpException>(() => tools.RunnerUpgradeStatus(runner, default))!.Message, Is.EqualTo(message));
+        Assert.That(fake.Kind, Is.Null);
+        Assert.That(db.AuditEvents.Count() + db.ServerMaintenanceRuns.Count(), Is.Zero);
+    }
+
+    [Test]
+    public void TheClaudeConnectorOfAnAdministratorIsRefused()
+    {
+        var (tools, fake, runner, _, db) = SetUp(source: ApiKeySource.McpConnector);
+
+        foreach (var call in new Func<Task<object>>[] { () => tools.ListRunners(default), () => tools.UpgradeRunner(runner, default), () => tools.RunnerUpgradeStatus(runner, default) })
+            Assert.That(Assert.ThrowsAsync<McpException>(() => call())!.Message, Is.EqualTo(RunnerMcpManager.NoConnectors));
         Assert.That(fake.Kind, Is.Null);
         Assert.That(db.AuditEvents.Count() + db.ServerMaintenanceRuns.Count(), Is.Zero);
     }

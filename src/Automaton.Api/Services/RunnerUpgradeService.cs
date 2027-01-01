@@ -80,7 +80,6 @@ public sealed class RunnerUpgradeService(
         };
     }
 
-    /// <summary>True when this Machine Management Runner is not on the server's configured image.</summary>
     public bool IsUpgradeAvailable(RunnerDetails runner) => IsUpgradeAvailable(runner, hostedRunnerOptions.Value.DockerImage);
 
     internal static bool IsUpgradeAvailable(RunnerDetails runner, string image)

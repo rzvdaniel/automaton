@@ -124,6 +124,11 @@ public class ApiKeyAuthenticationHandler : AuthenticationHandler<ApiKeyAuthentic
     /// <summary>A key issued by the connector sign-in (Claude) is valid on the MCP endpoint only, not on the REST API.</summary>
     internal static bool IsMcpConnectorPath(PathString path) => path.StartsWithSegments("/mcp", StringComparison.OrdinalIgnoreCase);
 
+    internal const string KeySourceClaim = "api_key_source";
+
+    internal static bool IsMcpConnector(ClaimsPrincipal? caller)
+        => caller?.FindFirst(KeySourceClaim)?.Value == nameof(Automaton.Core.Enums.ApiKeySource.McpConnector);
+
     private async Task<(Guid UserId, ApplicationUser? User)> LoadApiKeyUserAsync(Guid apiKeyId)
     {
         var userId = await dbContext.ApiKeyUsers
@@ -152,6 +157,7 @@ public class ApiKeyAuthenticationHandler : AuthenticationHandler<ApiKeyAuthentic
             new(ClaimTypes.Name, user.UserName ?? user.Email ?? userId.ToString()),
             new("api_key_scope", apiKeyEntity.Scope.ToString()),
             new("api_key_id", apiKeyEntity.Id.ToString()),
+            new(KeySourceClaim, apiKeyEntity.Source.ToString()),
             new("uid", userId.ToString())
         };
 
