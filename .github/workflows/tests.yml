@@ -123,6 +123,7 @@ jobs:
       - run: bash scripts/tests/uninstall-automaton-test.sh
       - run: bash -n scripts/ci/release-install-check.sh scripts/ci/destructive-checks.sh
       - run: python3 scripts/tests/server-release-cli-test.py
+      - run: bash scripts/tests/new-user-check-test.sh
       - run: python3 scripts/tests/cli-changed-test.py
       - run: python3 scripts/tests/side-by-side-from-test.py
       - run: python3 scripts/tests/workflow-names-test.py
