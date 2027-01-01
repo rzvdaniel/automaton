@@ -1,10 +1,9 @@
-﻿using MediatR;
-using Newtonsoft.Json;
+﻿using Newtonsoft.Json;
 using System.ComponentModel.DataAnnotations;
 
 namespace Automaton.Api.Application.Commands;
 
-public class ResetUserPasswordCommand : IRequest
+public class ResetUserPasswordCommand
 {
     [EmailAddress(ErrorMessage = "Invalid email address")]
     public string Email { get; }

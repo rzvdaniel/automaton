@@ -1,10 +1,9 @@
 ﻿using Automaton.Api.Data;
 using Automaton.Api.Services;
-using MediatR;
 
 namespace Automaton.Api.Application.Commands.Handlers
 {
-    public class UpdateUserInfoCommandHandler : IRequestHandler<UpdateUserInfoCommand>
+    public class UpdateUserInfoCommandHandler
     {
         private readonly ApplicationDbContext dataContext;
         private readonly UsersService userManager;

@@ -2,14 +2,13 @@ using Automaton.Api.Authentication;
 using Automaton.Api.Data;
 using Automaton.Api.Services;
 using Automaton.Api.Services.CompanySignIn;
-using MediatR;
 using Microsoft.EntityFrameworkCore;
 using System.Collections.Immutable;
 using System.Security.Authentication;
 
 namespace Automaton.Api.Application.Queries.Handlers
 {
-    public class RefreshAccessTokenQueryHandler : IRequestHandler<RefreshAccessTokenQuery, JsonWebToken>
+    public class RefreshAccessTokenQueryHandler
     {
         private readonly ApplicationDbContext dataContext;
         private readonly IJwtService jwtService;

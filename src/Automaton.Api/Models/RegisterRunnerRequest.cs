@@ -1,8 +1,6 @@
-﻿using MediatR;
-
-namespace Automaton.Api.Models
+﻿namespace Automaton.Api.Models
 {
-    public class RegisterRunnerRequest : IRequest
+    public class RegisterRunnerRequest
     {
         [System.ComponentModel.DataAnnotations.Required]
         public string Name { get; set; } = string.Empty;

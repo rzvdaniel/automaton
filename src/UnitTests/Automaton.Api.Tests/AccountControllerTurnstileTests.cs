@@ -1,4 +1,3 @@
-using MediatR;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
@@ -6,6 +5,11 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Automaton.Api.Services.Interfaces;
 using Automaton.Api.Application.Commands;
+using Automaton.Api.Application.Commands.Handlers;
+using Automaton.Api.Data;
+using Automaton.Api.Entities;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Automaton.Api.Controllers;
 using Automaton.Api.Services;
 using Automaton.Api.Security;
@@ -48,21 +52,22 @@ public class AccountControllerTurnstileTests
     {
         var controller = CreateRecoveryController(new StubTurnstileService(false));
 
-        var result = await controller.ForgotUserPassword(new ForgotUserPasswordCommand("user@example.com", "bad-token"), CancellationToken.None);
+        var result = await controller.ForgotUserPassword(new ForgotUserPasswordCommand("user@example.com", "bad-token"), null!, CancellationToken.None);
 
         Assert.That(result, Is.InstanceOf<BadRequestObjectResult>());
     }
 
     [Test]
-    public async Task ForgotUserPassword_WhenTurnstileValidationSucceeds_DelegatesToMediator()
+    public async Task ForgotUserPassword_WhenTurnstileValidationSucceeds_CallsTheHandler()
     {
-        var mediator = new StubMediator();
-        var controller = CreateRecoveryController(new StubTurnstileService(true), mediator);
+        using var users = new LookedUpUsers();
+        var handler = new ForgotUserPasswordHandler(CreateConfiguration(), null!, users, NullLogger<ForgotUserPasswordHandler>.Instance);
+        var controller = CreateRecoveryController(new StubTurnstileService(true));
 
-        var result = await controller.ForgotUserPassword(new ForgotUserPasswordCommand("user@example.com", "good-token"), CancellationToken.None);
+        var result = await controller.ForgotUserPassword(new ForgotUserPasswordCommand("user@example.com", "good-token"), handler, CancellationToken.None);
 
         Assert.That(result, Is.InstanceOf<NoContentResult>());
-        Assert.That(mediator.LastRequest, Is.InstanceOf<ForgotUserPasswordCommand>());
+        Assert.That(users.LookedUp, Is.EqualTo("user@example.com"));
     }
 
     private static AccountRegistrationController CreateRegistrationController(ICloudflareTurnstileService turnstileService, bool enabled = true)
@@ -84,16 +89,11 @@ public class AccountControllerTurnstileTests
     }
 
     private static AccountPasswordRecoveryController CreateRecoveryController(
-        ICloudflareTurnstileService turnstileService,
-        IMediator? mediator = null)
+        ICloudflareTurnstileService turnstileService)
     {
-        var services = new ServiceCollection();
-        if (mediator != null)
-            services.AddSingleton(mediator);
-
         return new AccountPasswordRecoveryController(turnstileService)
         {
-            ControllerContext = CreateControllerContext(services.BuildServiceProvider())
+            ControllerContext = CreateControllerContext()
         };
     }
 
@@ -133,58 +133,16 @@ public class AccountControllerTurnstileTests
         }
     }
 
-    private sealed class StubMediator : IMediator
+    private sealed class LookedUpUsers() : UserManager<ApplicationUser>(
+        new UserStore<ApplicationUser, ApplicationRole, ApplicationDbContext, Guid>(AppAuthorizationTestData.CreateDbContext()),
+        null!, null!, null!, null!, null!, null!, null!, NullLogger<UserManager<ApplicationUser>>.Instance)
     {
-        public object? LastRequest { get; private set; }
+        public string? LookedUp { get; private set; }
 
-        public Task Publish(object notification, CancellationToken cancellationToken = default)
+        public override Task<ApplicationUser?> FindByEmailAsync(string email)
         {
-            LastRequest = notification;
-            return Task.CompletedTask;
-        }
-
-        public Task Publish<TNotification>(TNotification notification, CancellationToken cancellationToken = default)
-            where TNotification : INotification
-        {
-            LastRequest = notification;
-            return Task.CompletedTask;
-        }
-
-        public Task<TResponse> Send<TResponse>(IRequest<TResponse> request, CancellationToken cancellationToken = default)
-        {
-            LastRequest = request;
-            return Task.FromResult(default(TResponse)!);
-        }
-
-        public Task Send<TRequest>(TRequest request, CancellationToken cancellationToken = default)
-            where TRequest : IRequest
-        {
-            LastRequest = request;
-            return Task.CompletedTask;
-        }
-
-        public Task<object?> Send(object request, CancellationToken cancellationToken = default)
-        {
-            LastRequest = request;
-            return Task.FromResult<object?>(null);
-        }
-
-        public IAsyncEnumerable<TResponse> CreateStream<TResponse>(IStreamRequest<TResponse> request, CancellationToken cancellationToken = default)
-        {
-            LastRequest = request;
-            return EmptyAsync<TResponse>();
-        }
-
-        public IAsyncEnumerable<object?> CreateStream(object request, CancellationToken cancellationToken = default)
-        {
-            LastRequest = request;
-            return EmptyAsync<object?>();
-        }
-
-        private static async IAsyncEnumerable<T> EmptyAsync<T>()
-        {
-            await Task.CompletedTask;
-            yield break;
+            LookedUp = email;
+            return Task.FromResult<ApplicationUser?>(null);
         }
     }
 }

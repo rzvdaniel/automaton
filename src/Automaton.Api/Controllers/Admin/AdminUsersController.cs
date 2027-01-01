@@ -1,5 +1,7 @@
 using Automaton.Api.Application.Commands;
+using Automaton.Api.Application.Commands.Handlers;
 using Automaton.Api.Application.Queries;
+using Automaton.Api.Application.Queries.Handlers;
 using Automaton.Api.Attributes;
 using Automaton.Api.Constants;
 using Automaton.Api.Entities;
@@ -88,15 +90,15 @@ public class AdminUsersController : BaseController
     }
 
     [HttpGet]
-    public async Task<ActionResult<AdminUserListResponse>> GetUsers([FromQuery] FilterUserQuery filterUserQuery, CancellationToken cancellationToken)
+    public async Task<ActionResult<AdminUserListResponse>> GetUsers([FromQuery] FilterUserQuery filterUserQuery, [FromServices] FilterUserQueryHandler handler, CancellationToken cancellationToken)
     {
-        return Ok(await Mediator.Send(filterUserQuery, cancellationToken));
+        return Ok(await handler.Handle(filterUserQuery, cancellationToken));
     }
 
     [HttpGet("{userId:guid}", Name = "User")]
-    public async Task<ActionResult<UserDetails>> GetUser([FromRoute, NotEmptyGuid] Guid userId)
+    public async Task<ActionResult<UserDetails>> GetUser([FromRoute, NotEmptyGuid] Guid userId, [FromServices] UserQueryHandler handler)
     {
-        return Ok(await Mediator.Send(new UserQuery { Id = userId }));
+        return Ok(await handler.Handle(new UserQuery { Id = userId }, CancellationToken.None));
     }
 
     [HttpGet("{userId:guid}/apps")]
@@ -106,23 +108,23 @@ public class AdminUsersController : BaseController
     }
 
     [HttpPut("{userId:guid}")]
-    public async Task<IActionResult> UpdateUser([FromRoute, NotEmptyGuid] Guid userId, [FromBody] UpdateUserInfoCommand profileUpdateCommand, CancellationToken cancellationToken)
+    public async Task<IActionResult> UpdateUser([FromRoute, NotEmptyGuid] Guid userId, [FromBody] UpdateUserInfoCommand profileUpdateCommand, [FromServices] UpdateUserInfoCommandHandler handler, CancellationToken cancellationToken)
     {
         if (!await MayManageAsync(userId, cancellationToken)) return SystemAdministratorOnly();
         profileUpdateCommand.Id = userId;
-        await Mediator.Send(profileUpdateCommand, cancellationToken);
+        await handler.Handle(profileUpdateCommand, cancellationToken);
         return Ok();
     }
 
     [HttpGet("{userId:guid}/roles", Name = "Roles")]
-    public async Task<ActionResult<IEnumerable<string>>> GetUserRoles([FromRoute, NotEmptyGuid] Guid userId)
+    public async Task<ActionResult<IEnumerable<string>>> GetUserRoles([FromRoute, NotEmptyGuid] Guid userId, [FromServices] UserRolesQueryHandler handler)
     {
-        var data = await Mediator.Send(new UserRolesQuery { UserId = userId });
+        var data = await handler.Handle(new UserRolesQuery { UserId = userId }, CancellationToken.None);
         return Ok(data);
     }
 
     [HttpDelete("{userId:guid}/roles/{roleName}")]
-    public async Task<IActionResult> RemoveUserRole([FromRoute, NotEmptyGuid] Guid userId, [FromRoute, Required] string roleName, CancellationToken cancellationToken)
+    public async Task<IActionResult> RemoveUserRole([FromRoute, NotEmptyGuid] Guid userId, [FromRoute, Required] string roleName, [FromServices] RemoveUserRoleCommandHandler handler, CancellationToken cancellationToken)
     {
         try
         {
@@ -133,7 +135,7 @@ public class AdminUsersController : BaseController
                 User.IsInRole(UserRole.SystemAdministrator),
                 cancellationToken);
 
-            await Mediator.Send(new RemoveUserRoleCommand(userId, roleName), cancellationToken);
+            await handler.Handle(new RemoveUserRoleCommand(userId, roleName), cancellationToken);
             return NoContent();
         }
         catch (InvalidOperationException ex)
@@ -143,7 +145,7 @@ public class AdminUsersController : BaseController
     }
 
     [HttpPut("{userId:guid}/roles/{roleName}")]
-    public async Task<IActionResult> AddUserRole([FromRoute, NotEmptyGuid] Guid userId, [FromRoute, Required] string roleName, CancellationToken cancellationToken)
+    public async Task<IActionResult> AddUserRole([FromRoute, NotEmptyGuid] Guid userId, [FromRoute, Required] string roleName, [FromServices] AddUserRoleCommandHandler handler, CancellationToken cancellationToken)
     {
         try
         {
@@ -154,7 +156,7 @@ public class AdminUsersController : BaseController
                 User.IsInRole(UserRole.SystemAdministrator),
                 cancellationToken);
 
-            await Mediator.Send(new AddUserRoleCommand(userId, roleName), cancellationToken);
+            await handler.Handle(new AddUserRoleCommand(userId, roleName), cancellationToken);
             return NoContent();
         }
         catch (InvalidOperationException ex)

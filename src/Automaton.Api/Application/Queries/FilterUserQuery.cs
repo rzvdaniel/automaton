@@ -1,9 +1,8 @@
 ﻿using Automaton.Api.Models;
-using MediatR;
 
 namespace Automaton.Api.Application.Queries
 {
-    public class FilterUserQuery : IRequest<AdminUserListResponse>
+    public class FilterUserQuery
     {
         public string? Search { get; set; }
         public string? Name { get; set; }

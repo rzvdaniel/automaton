@@ -7,7 +7,7 @@ Status: Accepted (25 December 2026). Part of #1720, built in #2624. The owner ap
 - Password sign-in goes through `AccountController` to `PasswordSignInService`, then `AuthTokenService.IssueForUserAsync` (our JWT plus a stored refresh token). Two-factor ([ADR 0001](0001-two-factor-sign-in.md)) sits in between and issues the session through `ISessionIssuer`. No other path issues a session since GitHub sign-in was removed (#2272).
 - Sessions are our JWT and refresh token, not the Identity cookie. A refresh token is a row in `RefreshToken`; renewing a session reads it, so one check there reaches every renewal.
 - An invitation is an `ApplicationUser` created by `AdminUserProvisioningService.InviteAsync` with registration provider `Invitation` and no password yet. Sign-up is off on purpose and stays off.
-- `Automaton.Identity` cannot reference Api; entities live in `Automaton.Infrastructure`. The `ISecretProtector` (Data Protection, key volume already required and backed up) is in Api. MediatR is being removed.
+- `Automaton.Identity` cannot reference Api; entities live in `Automaton.Infrastructure`. The `ISecretProtector` (Data Protection, key volume already required and backed up) is in Api.
 
 ## Decision
 
@@ -51,7 +51,7 @@ sequenceDiagram
 - **Back to Studio.** The callback puts a single-use ticket, valid for one minute, in an HttpOnly cookie and redirects to the sign-in page. Studio exchanges it with a POST for the same answer as a password sign-in: a session or a two-factor challenge. No token or code goes in an address.
 - **API keys** do not pass through the provider. They stop when an administrator disables the account in Automaton, not when only the company account is disabled; the security page says so.
 - **Rate limits** on start and callback, keyed by IP.
-- **Small methods.** Complexity below 15, no MediatR; source-scan tests as in ADR 0001 (no `Microsoft.AspNetCore.Mvc` in the module, only the session issuer issues sessions).
+- **Small methods.** Complexity below 15; source-scan tests as in ADR 0001 (no `Microsoft.AspNetCore.Mvc` in the module, only the session issuer issues sessions).
 
 ## Tests
 

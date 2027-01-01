@@ -1,10 +1,9 @@
 ﻿using Automaton.Api.Data;
 using Automaton.Api.Services;
-using MediatR;
 
 namespace Automaton.Api.Application.Commands.Handlers
 {
-    public class RemoveUserRoleCommandHandler : IRequestHandler<RemoveUserRoleCommand>
+    public class RemoveUserRoleCommandHandler
     {
         private readonly ApplicationDbContext dataContext;
         private readonly UsersService userManagerService;

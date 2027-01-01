@@ -4,11 +4,10 @@ Status: accepted and built (8 December 2026): released in 0.2.227. Requiring two
 
 ## Context
 
-- Password sign-in: `AccountController.LoginUser` sends `SignInUserQuery` through MediatR to `SignInUserQueryHandler`, which calls `SignInManager.CheckPasswordSignInAsync(lockoutOnFailure: true)` and then `AuthTokenService.IssueForUserAsync`. GitHub sign-in was removed in #2272, so no other path issues a session. This context describes the code before the module.
+- Password sign-in: `AccountController.LoginUser` sends `SignInUserQuery` to `SignInUserQueryHandler`, which calls `SignInManager.CheckPasswordSignInAsync(lockoutOnFailure: true)` and then `AuthTokenService.IssueForUserAsync`. GitHub sign-in was removed in #2272, so no other path issues a session. This context describes the code before the module.
 - Sessions are our JWT plus refresh token, not the Identity cookie, so `TwoFactorSignInAsync` does not apply. `ApplicationUser.TwoFactorEnabled` exists, nothing uses it, and it stays unused: our own table is the source of truth.
 - `Automaton.Identity` is referenced by Api and Worker and cannot reference Api. `AuthTokenService`, `JsonWebToken`, `IAuditEventService` and the existing `ISecretProtector` (Data Protection) are in Api. Entities and migrations live in `Automaton.Infrastructure`.
 - Installs already persist Data Protection keys (`DataProtection__KeysPath`, a volume) and the readiness check reports "Persistent keys" when missing; GitHub tokens and MCP login already depend on them.
-- MediatR is being removed. New code does not use it.
 
 ## Decision
 
@@ -76,12 +75,12 @@ Everything else (database, time via `TimeProvider`, `UserManager`) is used direc
 - **Enrolment needs a session.** Only a signed-in user can start it. The secret stays pending until a valid code confirms it. `ApplicationUser.TwoFactorEnabled` stays false, so Identity's own behaviour does not change. Requiring two-factor for administrators is not in this release: it needs forced enrolment, which an attacker with only the password could claim.
 - **Reset.** An administrator can reset another user (not themselves; a system administrator only when they are one too) and must send their own current code with the request; the reset is audited and revokes the target's refresh tokens. Disabling two-factor also revokes the user's refresh tokens, and enabling it revokes their other ones. The host operator runs `docker/install/reset-two-factor.sh <email>`, which runs `docker compose exec api dotnet Automaton.Api.dll reset-two-factor <email>`. `Program.cs` gets one branch: for those arguments it builds the app without the migrate and initialise steps, resolves `TwoFactorReset`, runs it as the host operator and exits with a status code. There is no watcher and no mounted folder. Access tokens already issued stay valid until they expire, as after a password reset today; this is documented.
 - **Rate limits.** ASP.NET rate limiting on the two-factor endpoints, keyed by IP and, once a challenge is resolved, by its user id.
-- **Small methods.** Complexity below 15 (`CA1502`). No MediatR.
+- **Small methods.** Complexity below 15 (`CA1502`).
 
 ## Tests
 
 - **Unit, no server:** `TotpAlgorithm` against the RFC vectors; the verifier, enrolment and reset against SQLite in memory (the EF InMemory provider cannot run the conditional updates) and a fake clock. Each outcome: no two-factor, challenge, right code, wrong code, replayed step, recovery code once, expired or reused challenge, locked account, five wrong codes, password login not clearing the counter, a recovery code accepted during the delay, a reset racing a verification, a phone one step ahead, undecryptable secret with recovery code, concurrent use of one code.
-- **`Automaton.Architecture.Tests`:** `Automaton.Identity` does not reference `Automaton.Api` (exists). New source-scan tests: files under `TwoFactor` use none of `Microsoft.AspNetCore.Mvc`, `MediatR` or `Automaton.Api` (except the two Infrastructure namespaces above); only `AuthTokenSessionIssuer` calls `IssueForUserAsync`.
+- **`Automaton.Architecture.Tests`:** `Automaton.Identity` does not reference `Automaton.Api` (exists). New source-scan tests: files under `TwoFactor` use none of `Microsoft.AspNetCore.Mvc` or `Automaton.Api` (except the two Infrastructure namespaces above); only `AuthTokenSessionIssuer` calls `IssueForUserAsync`.
 - **Release check:** a real install proves enrol, challenge, wrong code, recovery code once, and the host reset (#2266).
 
 ## Alternatives rejected

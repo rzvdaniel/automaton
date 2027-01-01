@@ -1,10 +1,9 @@
 using Automaton.Api.Application.Commands;
 using Automaton.Api.Authentication;
-using MediatR;
 
 namespace Automaton.Api.Application.Queries
 {
-    public class RefreshAccessTokenQuery : RefreshAccessTokenCommand, IRequest<JsonWebToken>
+    public class RefreshAccessTokenQuery : RefreshAccessTokenCommand
     {
         public int RefreshTokenExpirationDays { get; }
 

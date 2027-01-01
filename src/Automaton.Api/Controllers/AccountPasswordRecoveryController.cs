@@ -1,4 +1,5 @@
 using Automaton.Api.Application.Commands;
+using Automaton.Api.Application.Commands.Handlers;
 using Automaton.Api.Constants;
 using Automaton.Api.Middleware;
 using Automaton.Api.Services.Interfaces;
@@ -17,6 +18,7 @@ public sealed class AccountPasswordRecoveryController(ICloudflareTurnstileServic
     [EmailRateLimit("auth:forgot-password:email", 3, 3600)]
     public async Task<IActionResult> ForgotUserPassword(
         ForgotUserPasswordCommand forgotUserPassword,
+        [FromServices] ForgotUserPasswordHandler handler,
         CancellationToken cancellationToken)
     {
         var isValid = await cloudflareTurnstileService.ValidateAsync(
@@ -26,7 +28,7 @@ public sealed class AccountPasswordRecoveryController(ICloudflareTurnstileServic
         if (!isValid)
             return BadRequest(new { message = "Verification failed. Please try again." });
 
-        await Mediator.Send(forgotUserPassword, cancellationToken);
+        await handler.Handle(forgotUserPassword, cancellationToken);
         return NoContent();
     }
 
@@ -35,9 +37,10 @@ public sealed class AccountPasswordRecoveryController(ICloudflareTurnstileServic
     [EnableRateLimiting(RateLimitPolicyNames.AuthResetPassword)]
     public async Task<IActionResult> ResetUserPassword(
         ResetUserPasswordCommand resetUserPassword,
+        [FromServices] ResetUserPasswordCommandHandler handler,
         CancellationToken cancellationToken)
     {
-        await Mediator.Send(resetUserPassword, cancellationToken);
+        await handler.Handle(resetUserPassword, cancellationToken);
         return NoContent();
     }
 }

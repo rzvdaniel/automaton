@@ -1,11 +1,10 @@
 ﻿using System;
 using System.ComponentModel.DataAnnotations;
-using MediatR;
 using Newtonsoft.Json;
 
 namespace Automaton.Api.Application.Commands
 {
-    public class AddUserRoleCommand : IRequest
+    public class AddUserRoleCommand
     {
         [JsonIgnore] 
         public Guid UserId { get; }
