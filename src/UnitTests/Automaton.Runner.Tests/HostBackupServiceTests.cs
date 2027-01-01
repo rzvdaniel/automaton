@@ -1,5 +1,6 @@
 using Automaton.Core.Models;
 using Automaton.Runner.Console.Services;
+using Microsoft.Extensions.Logging;
 using NUnit.Framework;
 
 namespace Automaton.Runner.Console.Tests;
@@ -291,7 +292,7 @@ public sealed class HostBackupServiceTests
         => Assert.ThrowsAsync<InvalidOperationException>(() => new HostBackupService(new(), (args, env, _) => Task.FromResult(Reply(args)), _ => long.MaxValue, p => p)
             .RestoreAsync(new(Guid.NewGuid(), Guid.NewGuid(), "pw", null, Guid.NewGuid(), "pw"), default));
 
-    private (HostBackupService Service, List<IReadOnlyList<string>> Calls) DrillService(int checkExit, int restoreExit, bool writeFile)
+    private (HostBackupService Service, List<IReadOnlyList<string>> Calls) DrillService(int checkExit, int restoreExit, bool writeFile, bool emptyFolders = false, ILogger<HostBackupService>? log = null)
     {
         Directory.CreateDirectory(Path.Combine(root, "backups", "restic"));
         var calls = new List<IReadOnlyList<string>>();
@@ -301,20 +302,25 @@ public sealed class HostBackupServiceTests
             calls.Add(args);
             if (args[0] != "run") return Task.FromResult((0, "", ""));
             if (args.Contains("check")) return Task.FromResult((checkExit, "", "damaged"));
+            if (args.Contains("find"))
+            {
+                if (!emptyFolders) return Task.FromResult((1, "", "not removable"));
+                var folder = args.Single(a => a.EndsWith(":/drill"))[..^":/drill".Length];
+                foreach (var file in Directory.GetFiles(folder)) File.Delete(file);
+                return Task.FromResult((0, "", ""));
+            }
             if (args.Contains("snapshots")) return Task.FromResult((0, snapshots, ""));
             if (args.Contains("restore"))
             {
-                var mount = args.Single(a => a.EndsWith(":/drill"));
-                if (writeFile) File.WriteAllText(Path.Combine(mount[..mount.LastIndexOf(":/drill")], "f.txt"), "x");
-                return Task.FromResult((restoreExit, "", "restore broke"));
+                return Task.FromResult((restoreExit, writeFile ? "1\n" : "0\n", "restore broke"));
             }
             return Task.FromResult((0, "", ""));
-        }, _ => long.MaxValue, p => p);
+        }, _ => long.MaxValue, p => p, log);
         return (service, calls);
     }
 
     [Test]
-    public async Task DrillChecksTheRepositoryRestoresTheNewestAppIntoAThrowawayFolderAndRemovesIt()
+    public async Task DrillChecksTheRepositoryAndRestoresTheNewestAppInsideTheContainerOnly()
     {
         var (service, calls) = DrillService(0, 0, true);
         var result = await service.DrillAsync(new(Guid.NewGuid(), "pw"), default);
@@ -322,7 +328,7 @@ public sealed class HostBackupServiceTests
         Assert.That(result.AppRestored, Is.EqualTo(App));
         Assert.That(result.FilesRestored, Is.EqualTo(1));
         Assert.That(calls.Any(c => c.Contains("--delete")), Is.False);
-        Assert.That(Directory.GetDirectories(Path.Combine(root, "backups"), "drill-*"), Is.Empty);
+        Assert.That(calls.Single(c => c.Contains("restore")).Count(a => a.Contains("/drill")), Is.EqualTo(2), "the target and the count, but no mount");
     }
 
     [Test]
@@ -335,11 +341,7 @@ public sealed class HostBackupServiceTests
         {
             if (args[0] != "run") return Task.FromResult((0, "", ""));
             if (args.Contains("snapshots")) return Task.FromResult((0, snapshots, ""));
-            if (args.Contains("restore") && args.Contains("app-" + withFiles.ToString("D")))
-            {
-                var mount = args.Single(a => a.EndsWith(":/drill"));
-                File.WriteAllText(Path.Combine(mount[..mount.LastIndexOf(":/drill")], "f.txt"), "x");
-            }
+            if (args.Contains("restore")) return Task.FromResult((0, args.Contains("app-" + withFiles.ToString("D")) ? "1\n" : "0\n", ""));
             return Task.FromResult((0, "", ""));
         }, _ => long.MaxValue, p => p);
         var result = await service.DrillAsync(new(Guid.NewGuid(), "pw"), default);
@@ -354,12 +356,51 @@ public sealed class HostBackupServiceTests
     }
 
     [Test]
-    public void DrillFailsWhenTheRestoreFailsOrProducesNothing_AndStillRemovesTheFolder()
+    public void DrillFailsWhenTheRestoreFailsOrProducesNothing()
     {
         var (broken, _) = DrillService(0, 1, false);
         Assert.That(async () => await broken.DrillAsync(new(Guid.NewGuid(), "pw"), default), Throws.TypeOf<InvalidOperationException>());
         var (empty, _) = DrillService(0, 0, false);
         Assert.That(async () => await empty.DrillAsync(new(Guid.NewGuid(), "pw"), default), Throws.TypeOf<InvalidOperationException>().With.Message.Contains("no files"));
-        Assert.That(Directory.GetDirectories(Path.Combine(root, "backups"), "drill-*"), Is.Empty);
+    }
+
+    private string LeaveDrill(string name)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(root, "backups", name)).FullName;
+        File.WriteAllText(Path.Combine(folder, "f.txt"), "x");
+        return folder;
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task ABackupAndADrillRemoveWhatEarlierDrillsLeft(bool drill)
+    {
+        var (service, _) = DrillService(0, 0, true, emptyFolders: true);
+        var old = LeaveDrill("drill-" + Guid.NewGuid().ToString("N"));
+        var other = LeaveDrill("drill-notes");
+        if (drill) await service.DrillAsync(new(Guid.NewGuid(), "pw"), default);
+        else await service.RunAsync(new(Guid.NewGuid(), "pw", null, 7), default);
+        Assert.That(Directory.Exists(old), Is.False);
+        Assert.That(File.Exists(Path.Combine(other, "f.txt")), Is.True, "not a folder of ours");
+    }
+
+    [Test]
+    public async Task AnOldDrillFolderThatStaysIsLoggedAndTheDrillGoesOn()
+    {
+        var log = new ListLogger();
+        var (service, _) = DrillService(0, 0, true, log: log);
+        var old = LeaveDrill("drill-" + Guid.NewGuid().ToString("N"));
+        var result = await service.DrillAsync(new(Guid.NewGuid(), "pw"), default);
+        Assert.That(result.FilesRestored, Is.EqualTo(1));
+        Assert.That(log.Lines.Single(), Does.Contain(old).And.Contain("not removable"));
+    }
+
+    private sealed class ListLogger : ILogger<HostBackupService>
+    {
+        public List<string> Lines { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        { if (logLevel >= LogLevel.Warning) Lines.Add(formatter(state, exception)); }
     }
 }

@@ -108,15 +108,9 @@ public sealed class HostBackupInterruptedTests
     [Platform("Linux")]
     public async Task RealDocker_ASecondBackupWorksInARepositoryThatResticOwns()
     {
-        if (!await AppNetworkServiceTests.Docker("info", "--format", "{{.ServerVersion}}").ContinueWith(t => !t.IsFaulted && t.Result.Success))
-        {
-            if (Environment.GetEnvironmentVariable("CI") is not null) Assert.Fail("Docker is required in CI for this proof.");
-            Assert.Ignore("Docker is not available on this host.");
-        }
+        await RequireDockerAsync();
         File.WriteAllText(Path.Combine(root, "data", App.ToString(), "note.txt"), "x");
-        // Only restic's own containers are real: the apps of the machine that runs this test are never listed, paused or backed up.
-        var service = new HostBackupService(new RunnerWorkspaceService(), (args, environment, token) => args[0] == "run"
-            ? HostBackupService.RunDockerAsync(args, environment, token) : Task.FromResult((0, "", "")), hostPath: path => path);
+        var service = RealRestic();
         try
         {
             foreach (var turn in new[] { "first", "second" })
@@ -131,6 +125,46 @@ public sealed class HostBackupInterruptedTests
             await AppNetworkServiceTests.Docker("run", "--rm", "-v", $"{root}:/work", "--entrypoint", "rm", HostBackupService.ResticImage, "-rf", "/work/backups");
         }
     }
+
+    [Test]
+    [Platform("Linux")]
+    public async Task RealDocker_ABackupTestReadsAPrivateFolderAndLeavesNoCopy()
+    {
+        await RequireDockerAsync();
+        var backups = Path.Combine(root, "backups");
+        var old = Directory.CreateDirectory(Path.Combine(backups, "drill-" + Guid.NewGuid().ToString("N"))).FullName;
+        File.WriteAllText(Path.Combine(root, "data", App.ToString(), "note.txt"), "x");
+        try
+        {
+            // A database's folder: another user owns it and nobody else may open it. An earlier test left a copy of one.
+            await AppNetworkServiceTests.Docker("run", "--rm", "-v", $"{root}:/work", "--entrypoint", "sh", HostBackupService.ResticImage, "-c",
+                $"for d in /work/data/{App} /work/backups/{Path.GetFileName(old)}; do mkdir $d/pg && echo x > $d/pg/base && chown -R 999:999 $d/pg && chmod 700 $d/pg; done");
+            var service = RealRestic();
+            Assert.That((await service.RunAsync(Backup, default)).Errors, Is.Empty);
+            Assert.That(Directory.Exists(old), Is.False, "the copy of an earlier test");
+            var result = await service.DrillAsync(new(Guid.NewGuid(), Backup.RepositoryPassword), default);
+            Assert.That(result.AppRestored, Is.EqualTo(App));
+            Assert.That(result.FilesRestored, Is.EqualTo(Directory.GetFiles(Path.Combine(root, "data", App.ToString())).Length + 1));
+            Assert.That(Directory.GetDirectories(backups, "drill-*"), Is.Empty);
+        }
+        finally
+        {
+            await AppNetworkServiceTests.Docker("run", "--rm", "-v", $"{root}:/work", "--entrypoint", "sh", HostBackupService.ResticImage, "-c", $"rm -rf /work/backups /work/data/{App}/pg");
+        }
+    }
+
+    private static async Task RequireDockerAsync()
+    {
+        if (!await AppNetworkServiceTests.Docker("info", "--format", "{{.ServerVersion}}").ContinueWith(t => !t.IsFaulted && t.Result.Success))
+        {
+            if (Environment.GetEnvironmentVariable("CI") is not null) Assert.Fail("Docker is required in CI for this proof.");
+            Assert.Ignore("Docker is not available on this host.");
+        }
+    }
+
+    // Only restic's own containers are real: the apps of the machine that runs this test are never listed, paused or backed up.
+    private static HostBackupService RealRestic() => new(new RunnerWorkspaceService(), (args, environment, token) => args[0] == "run"
+            ? HostBackupService.RunDockerAsync(args, environment, token) : Task.FromResult((0, "", "")), hostPath: path => path);
 
     [Test]
     public async Task AnAppStoppedForItsSafetyBackupStartsAgain()

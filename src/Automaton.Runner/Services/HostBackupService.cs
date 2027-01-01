@@ -58,6 +58,7 @@ internal sealed partial class HostBackupService(RunnerWorkspaceService workspace
         await FindWorkspaceVolumeAsync(token);
         var environment = Environment(request);
         await ClearLocksAsync(localRepository, request.RepositoryPassword, token);
+        await RemoveOldDrillsAsync(token);
         foreach (var app in await FindAppsAsync(token))
         {
             var needed = app.DataFolder is null ? 0 : DirectoryBytes(app.DataFolder);
@@ -164,14 +165,13 @@ internal sealed partial class HostBackupService(RunnerWorkspaceService workspace
         => [.. (app.DataFolder is null ? [] : new[] { SourceData }), .. app.Volumes.Select(name => SourceVolumes + "/" + name)];
 
     private IReadOnlyList<string> ResticArguments(string repository, AppSources app, string localRepository, IReadOnlyDictionary<string, string> environment,
-        IReadOnlyList<string> command, bool withSources, bool local, bool writable = false, bool mountLocal = false, string? scratch = null)
+        IReadOnlyList<string> command, bool withSources, bool local, bool writable = false, bool mountLocal = false)
     {
         var arguments = new List<string> { "run", "--rm", "--name", $"{NamePrefix}{Instance}-{Guid.NewGuid():N}" };
         if (local) arguments.AddRange(["--network", "none"]);
         foreach (var name in environment.Keys) arguments.AddRange(["-e", name]);
         var usesLocalRepository = local || mountLocal || command.Contains("--from-repo");
         if (usesLocalRepository) arguments.AddRange(PathMount(localRepository, FromRepository, readOnly: false));
-        if (scratch is not null) arguments.AddRange(PathMount(scratch, DrillTarget, readOnly: false));
         if (withSources)
         {
             if (app.DataFolder is not null) arguments.AddRange(PathMount(app.DataFolder, SourceData, readOnly: !writable));
