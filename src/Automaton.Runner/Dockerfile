@@ -43,7 +43,7 @@ RUN dotnet publish Automaton.Runner/Automaton.Runner.csproj \
 # =============================================================================
 # Stage 2: Runtime image with Python 3.13 + .NET 10
 # =============================================================================
-FROM python:3.13-slim AS final
+FROM python:3.15-slim AS final
 
 # Install .NET 10 runtime dependencies. Docker CLI and the Compose plugin only. The Runner controls the
 # host Docker daemon through the mounted /var/run/docker.sock; it does not run
