@@ -40,7 +40,7 @@ Every app, yours or one you found on GitHub, is a folder with one small file, `a
 }
 ```
 
-Run `automaton deploy`, and the app gets its own HTTPS address, sign-in, logs and backups. It stays private until you share it.
+`automaton new "Hello" --template node` creates the app and writes this file for you. Then run `automaton deploy`, and the app gets its own HTTPS address, sign-in, logs and backups. It stays private until you share it. See [Build an app](https://automaton.monster/docs/build-an-app).
 
 ## Why Automaton
 
