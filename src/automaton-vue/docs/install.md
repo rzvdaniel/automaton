@@ -51,7 +51,7 @@ Want to type the commands yourself? The **For your AI** tab has every step.
 
 From a fresh server to a Runner that shows as connected in Studio, in about ten minutes. People can follow the same steps by hand.
 
-> **AI agent? Read this first.** Never print, paste or store a password, the setup token (`/etc/automaton/secrets/setup-token`) or the backup key in your messages. Install with `--quiet`. Finish with `automaton server password-link --email "$EMAIL"` (prefix `sudo` as non-root) and give the user only that link: it works once for 30 minutes, and each new link voids the earlier ones. Tell the user that Studio shows their backup key after they sign in and that they must save it in a password manager. Details are in [For AI agents](#for-ai-agents) below.
+> **AI agent? Read this first.** Never print, paste or store a password, the setup token (`/etc/automaton/secrets/setup-token`) or the backup key in your messages. Install with the command in [For AI agents](#for-ai-agents), not the one in step 2: with `--admin-email` nobody knows the administrator's password, so you could not sign in the CLI. Finish with `automaton server password-link --email "$EMAIL"` (prefix `sudo` as non-root) and give the user only that link: it works once for 30 minutes, and each new link voids the earlier ones. Tell the user that Studio shows their backup key after they sign in and that they must save it in a password manager.
 
 ## You need
 
@@ -84,7 +84,7 @@ You should see `"status":"ok"`.
 
 ## 3. Create the first administrator
 
-Skip this step if you gave the installer an administrator email in step 2 (and did not use `--no-runner` or `--quiet`).
+Skip this step if you gave the installer an administrator email in step 2 (and did not use `--no-runner`).
 
 Run this on the server in Bash. It asks for your email and a password at a hidden prompt (12 or more characters with upper and lower case, a number and a symbol). The email you type is your sign-in; it is not the certificate email.
 
@@ -192,9 +192,20 @@ Docker stays. Without `--delete-data` your volumes, backups and backup key are k
 
 ## For AI agents
 
-The rules in **AI agent? Read this first**, at the start of [Install step by step](#install-step-by-step), apply to every step. Ask the user only for what they alone can give: root SSH access, the domain (DNS-only A records for `api.`, `studio.`, `store.` and `apps.` plus `*.apps.` under the domain), the certificate email and the administrator's email. Run every step in one root shell. Install `jq curl python3 libicu-dev` first and check `jq --version`. Install the server with `--quiet`: the setup link is not printed and the backup key stays in `/etc/automaton/secrets/backup-key` (root-only, mode 0600) instead of the output.
+The rules in **AI agent? Read this first**, at the start of [Install step by step](#install-step-by-step), apply to every step. Ask the user only for what they alone can give: root SSH access, the domain (DNS-only A records for `api.`, `studio.`, `store.` and `apps.` plus `*.apps.` under the domain), the certificate email and the administrator's email. Run every step in one root shell. Install `jq curl python3 libicu-dev` first and check `jq --version`. Then install the server:
 
-Create the administrator with a password the agent generates and keeps only in a shell variable, then `unset`:
+```bash
+curl -fL https://raw.githubusercontent.com/rzvdaniel/automaton/main/scripts/install-automaton.sh -o install-automaton.sh
+bash install-automaton.sh --quiet --domain example.com --email you@example.com
+```
+
+Leave `--admin-email` out: you create the administrator yourself in the next step. With `--quiet` the setup link is not printed and the backup key stays in `/etc/automaton/secrets/backup-key` (root-only, mode 0600) instead of the output.
+
+Install the CLI with the first two lines of [step 4](#4-sign-in-the-cli).
+
+**If the administrator already exists** (you did use `--admin-email`, or someone finished the setup), do not set a password yourself and skip the password steps below. If nobody knows the password yet, run `automaton server password-link --email "$EMAIL"`, give the user that link and wait until they have chosen one. Then sign in the CLI with `automaton login --device --server https://api.DOMAIN`: the user opens the address it prints and approves within 10 minutes; if it ran out, run it again.
+
+Otherwise create the administrator with a password the agent generates and keeps only in a shell variable, then `unset`:
 
 ```bash
 PASSWORD=$(printf 'Aa1!'; openssl rand -base64 24 | tr -d '\n=')
