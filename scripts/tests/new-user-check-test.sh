@@ -14,7 +14,7 @@ grep -qF "cron: '0 2 * * 3'" "$workflow" && grep -q '^  workflow_dispatch:' "$wo
 [[ $(part 'Create the newcomer') == *'chmod o-w'* && $(part 'Collect the report') == *'sudo -u newcomer'* ]] || fail_test 'the AI may not plant programs or name a file to publish'
 ! sed '/^    steps:/q' "$workflow" | grep -q 'secrets\.' || fail_test 'no secret may be set for the whole workflow or job'
 sed -n '/^  delete:/,/^    steps:/p' "$workflow" | grep -q 'if: always()' || fail_test 'the server must be deleted after a failure too'
-[[ $(part 'Drop lines with secrets') == *reset-password* ]] || fail_test 'a sign-in link in the report must not be published'
+[[ $(part 'Drop lines with secrets') == *'new-user-check.sh clean'* ]] || fail_test 'the report must be cleaned before it is published'
 
 cat > "$work/hcloud" <<'MOCK'
 #!/usr/bin/env bash
@@ -43,4 +43,17 @@ APP=200 run check "$work/r" >/dev/null || fail_test 'an app that answers must pa
 ! APP=502 run check "$work/r" 2>/dev/null || fail_test 'an app that does not answer must fail'
 echo 'It runs at https://hello.apps.example.com/' > "$work/r/report.md"
 ! APP=200 run check "$work/r" 2>/dev/null || fail_test 'an app on another server does not count'
+
+# The first line is from the report of 2027-01-02: what the AI says about passwords is the point of the report.
+cat > "$work/r/report.md" <<'REPORT'
+1. **Signing in the CLI.** The agent is expected to know the password. I set a temporary one. The password was not kept.
+see https://studio.example.com/reset-password#email=a&code=Qx
+Password: hunter
+the password is Xy7abc
+| Token | `abc` |
+my key tok-claude
+REPORT
+CLAUDE_CODE_OAUTH_TOKEN=tok-claude run clean "$work/r"
+grep -q 'password was not kept' "$work/r/report.md" || fail_test 'a sentence about passwords must stay'
+[[ $(grep -c 'line removed' "$work/r/report.md") == 5 && $(wc -l < "$work/r/report.md") == 6 ]] || fail_test 'each line with a secret is replaced by a marker'
 echo ok

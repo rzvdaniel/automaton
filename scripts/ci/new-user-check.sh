@@ -2,8 +2,9 @@
 # The server side of the weekly new-user test (.github/workflows/new-user-check.yml, docs/maintainers/release-install-check.md).
 #   new-user-check.sh create <user>   an empty Hetzner server with its DNS names; <user> may sign in with "ssh server"
 #   new-user-check.sh check <folder>  the install in that folder's report.md answers from outside
+#   new-user-check.sh clean <folder>  replaces lines that hold a secret in that folder's *.md files
 #   new-user-check.sh delete          the server, SSH key and DNS records of this run
-# Environment: RUN_ID; create also STATE (the file it writes the domain to); create and delete HCLOUD_TOKEN and CLOUDFLARE_DNS_TOKEN.
+# Environment: RUN_ID; create also STATE (the file it writes the domain to); clean CLAUDE_CODE_OAUTH_TOKEN; create and delete HCLOUD_TOKEN and CLOUDFLARE_DNS_TOKEN.
 set -euo pipefail
 
 fail() { printf '::error::%s\n' "$*" >&2; exit 1; }
@@ -54,6 +55,14 @@ check() {
     echo "Automaton and the app at $url answer ($code)"
 }
 
+clean() {
+    local f secret='sk-ant|age-secret-key|private key|reset-password|[#&?]code=|(password|token)[`* ]*[:=|]|(password|token) (is|was) [^ ]*[0-9]'
+    for f in "$1"/*.md; do
+        SECRET="$secret" awk '{ l = tolower($0) } index($0, ENVIRON["CLAUDE_CODE_OAUTH_TOKEN"]) || l ~ ENVIRON["SECRET"] { print "[line removed: it may hold a secret]"; next } 1' "$f" > "$1/clean"
+        mv "$1/clean" "$f"
+    done
+}
+
 delete() {
     local id zone_id ids
     ids=$(hcloud server list -l "automaton-ci=true,run=$RUN_ID,part=newuser" -o json | jq -r '.[].id')
@@ -66,7 +75,7 @@ delete() {
 }
 
 case "${1:-}" in
-    create|check) [[ -n "${2:-}" ]] || fail "$1 needs an argument"; "$1" "$2" ;;
+    create|check|clean) [[ -n "${2:-}" ]] || fail "$1 needs an argument"; "$1" "$2" ;;
     delete) delete ;;
-    *) echo 'Usage: new-user-check.sh create <user> | check <folder> | delete' >&2; exit 2 ;;
+    *) echo 'Usage: new-user-check.sh create <user> | check <folder> | clean <folder> | delete' >&2; exit 2 ;;
 esac
