@@ -34,6 +34,8 @@ if "macos" in text:
 mac = (repo / ".github/workflows/mac-cli-test.yml").read_text()
 if "mac-signature.py" not in build or "workflows: [Release]" not in mac or any(f"rid: {rid}" not in mac for rid in ("osx-arm64", "osx-x64")):
     fail("the release must check that the Mac files are signed, and mac-cli-test.yml must run them")
+if "gh release view" in re.sub(r"#.*", "", mac) or "gh release list" not in mac or "isPrerelease" in mac or "conclusion" in mac:
+    fail("mac-cli-test.yml must run the newest release, also when it is a pre-release or a later release step failed")
 if ".sha256" not in build or "--version" not in build:
     fail("cli-build must smoke test and write checksums")
 if "cli-build" not in needs("promote") or "needs.cli-build.result == 'success'" not in promote:

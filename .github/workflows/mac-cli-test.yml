@@ -10,7 +10,6 @@ permissions:
   contents: read
 jobs:
   run:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     strategy:
       fail-fast: false
       matrix:
@@ -26,7 +25,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
           FILE: automaton-${{ matrix.rid }}
         run: |
-          tag=$(gh release view --json tagName --jq .tagName)
+          # A release that is held back is a pre-release, which "gh release view" skips.
+          tag=$(gh release list --limit 30 --json tagName,publishedAt,isDraft --jq '[.[] | select((.isDraft | not) and (.tagName | startswith("server-v")))] | sort_by(.publishedAt) | last.tagName')
           gh release download "$tag" --pattern "$FILE" --pattern "$FILE.sha256"
           shasum -a 256 -c "$FILE.sha256"
           codesign --verify --strict "$FILE"
