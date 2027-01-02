@@ -166,7 +166,8 @@ internal static class ServerCommand
     // Under sudo the login of the person who installed is not found, so the server's own installation.json comes first.
     internal static string SetupTokenServer(ConfigService config, string? named, string configDir, string directory)
     {
-        if ((named ?? InstalledApiUrl(configDir)) is { } chosen) return chosen;
+        if (!string.IsNullOrWhiteSpace(named)) return named;
+        if (InstalledApiUrl(configDir) is { } installed) return installed;
         var url = config.ResolveCredentials(directory: directory).server;
         if (string.IsNullOrWhiteSpace(url))
             throw new InvalidOperationException("Pass --server with the API URL, or run automaton login first.");
