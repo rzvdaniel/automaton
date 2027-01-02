@@ -10,8 +10,10 @@ part() { awk -v n="      - name: $1" '$0==n{p=1;print;next} /^      - /{p=0} p' 
 grep -qF "cron: '0 2 * * 3'" "$workflow" && grep -q '^  workflow_dispatch:' "$workflow" || fail_test 'it must start every Wednesday and by hand'
 [[ $(part 'Let the newcomer install Automaton') == *CLAUDE_CODE_OAUTH_TOKEN* ]] || fail_test 'the newcomer step is missing'
 [[ $(part 'Let the newcomer install Automaton') != *@(HCLOUD_TOKEN|CLOUDFLARE|GH_TOKEN|github.token)* ]] || fail_test 'the newcomer must not get a server or GitHub key'
-! sed -n '/^  newcomer:/,/^    steps:/p' "$workflow" | grep -q 'secrets\.' || fail_test 'no secret may be set for the whole job'
-[[ $(part 'Delete the server') == *'if: always()'* ]] || fail_test 'the server must be deleted after a failure too'
+[[ $(sed -n '/^  newcomer:/,/^  delete:/p' "$workflow") != *'new-user-check.sh delete'* ]] || fail_test 'the keys that delete servers may not be used where the AI ran'
+[[ $(part 'Create the newcomer') == *'chmod o-w'* && $(part 'Collect the report') == *'sudo -u newcomer'* ]] || fail_test 'the AI may not plant programs or name a file to publish'
+! sed '/^    steps:/q' "$workflow" | grep -q 'secrets\.' || fail_test 'no secret may be set for the whole workflow or job'
+sed -n '/^  delete:/,/^    steps:/p' "$workflow" | grep -q 'if: always()' || fail_test 'the server must be deleted after a failure too'
 [[ $(part 'Drop lines with secrets') == *reset-password* ]] || fail_test 'a sign-in link in the report must not be published'
 
 cat > "$work/hcloud" <<'MOCK'
@@ -22,19 +24,17 @@ MOCK
 cat > "$work/curl" <<'MOCK'
 #!/usr/bin/env bash
 echo "curl $*" >> "$LOG"
-case "$*" in *zones\?name*) echo '{"result":[{"id":"z"}]}' ;; *dns_records\?*) echo '{"result":[{"id":"r1"}]}' ;; *http_code*) printf %s "$APP" ;; esac
+case "$*" in *zones\?name*) echo '{"result":[{"id":"z"}]}' ;; *dns_records\?*) echo '{"result":[{"id":"r1","name":"api.nu5.automatontest.fyi"},{"id":"r2","name":"api.nu55.automatontest.fyi"}]}' ;; *http_code*) printf %s "$APP" ;; esac
 MOCK
 chmod +x "$work/hcloud" "$work/curl"
-export PATH="$work:$PATH" LOG="$work/log" STATE="$work/state" RUN_ID=5 CLOUDFLARE_DNS_TOKEN=x
+export PATH="$work:$PATH" LOG="$work/log" RUN_ID=5 CLOUDFLARE_DNS_TOKEN=secret-x
 run() { bash "$repo/scripts/ci/new-user-check.sh" "$@"; }
-printf 'ip=192.0.2.1\ndomain=nu5.automatontest.fyi\n' > "$STATE"
 
 run delete
 grep -q 'server list -l automaton-ci=true,run=5,part=newuser' "$LOG" && grep -qx 'hcloud server delete 7' "$LOG" || fail_test 'the server of this run must be deleted'
 grep -qx 'hcloud ssh-key delete 8' "$LOG" && ! grep -q 'ssh-key delete 9' "$LOG" || fail_test 'only the SSH key of this run may be deleted'
-grep -q 'dns_records?type=A&content=192.0.2.1' "$LOG" && grep -q -- '-X DELETE .*/dns_records/r1' "$LOG" || fail_test 'the DNS records of this server must be deleted'
-mv "$STATE" "$work/kept"; : > "$LOG"; run delete; mv "$work/kept" "$STATE"
-grep -qx 'hcloud server delete 7' "$LOG" && ! grep -q curl "$LOG" || fail_test 'without an address the server goes, and no DNS record is touched'
+grep -q -- '-X DELETE .*/dns_records/r1' "$LOG" && ! grep -q 'dns_records/r2' "$LOG" || fail_test 'only the DNS records of this run may be deleted'
+! grep -q secret-x "$LOG" || fail_test 'the Cloudflare key may not be on a command line, where every user can read it'
 
 mkdir "$work/r"
 ! APP=200 run check "$work/r" 2>/dev/null || fail_test 'a run without a report must fail'

@@ -24,7 +24,7 @@ Every release candidate is installed on a throwaway Hetzner server and checked b
 
 ## New-user check
 
-`.github/workflows/new-user-check.yml` (Wednesday 02:00 UTC, or by hand) finds the gaps that scripts and agents who know this repository miss. `scripts/ci/new-user-check.sh` creates an empty Hetzner server and its DNS names, a Claude session installs Automaton there with the public website as its only help, and the script checks from outside that Automaton and the deployed app answer. The session runs as a user who cannot read this repository or the Hetzner and Cloudflare keys. The report is a comment on the open issue `new-user-check` and an artifact. Each run uses some of the Claude subscription behind `CLAUDE_CODE_OAUTH_TOKEN`.
+`.github/workflows/new-user-check.yml` (Wednesday 02:00 UTC, or by hand) finds the gaps that scripts and agents who know this repository miss. `scripts/ci/new-user-check.sh` creates an empty Hetzner server and its DNS names, a Claude session installs Automaton there with the public website as its only help, and the script checks from outside that Automaton and the deployed app answer. The session runs as a user who cannot read this repository or the Hetzner and Cloudflare keys, and the server is deleted from another runner. The report is a comment on the open issue `new-user-check` and an artifact. Each run uses some of the Claude subscription behind `CLAUDE_CODE_OAUTH_TOKEN`.
 
 ## Destructive checks
 
