@@ -656,6 +656,16 @@ public class ConfigService
             ? (current, profile) : (null, new GlobalConfig());
     }
 
+    /// <summary>A folder's own config may come from someone else, so it alone never decides where a password goes.</summary>
+    internal void RequireServerYouChose(string server)
+    {
+        if (SameServer(Environment.GetEnvironmentVariable("AUTOMATON_SERVER"), server)
+            || LoadProfilesConfig().Profiles.Values.Any(profile => SameServer(profile.Server, server)))
+            return;
+        throw new InvalidOperationException(
+            $"Only this folder's settings name {server}; you are not signed in there. To send your password to it, pass --server {server}.");
+    }
+
     private static bool SameServer(string? first, string? second)
         => first != null && second != null && string.Equals(first.TrimEnd('/'), second.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
 

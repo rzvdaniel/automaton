@@ -87,6 +87,8 @@ With no one to approve in a browser (an AI agent installing the server), pipe th
 
 `automaton logout` only forgets the key on this computer; the key itself keeps working. To remove it, find its ID with `automaton keys list --email you@example.com < password-file` and run `automaton keys delete ID --email you@example.com < password-file` (after a logout, add `--server https://api.example.com` to both), or delete it in Studio under **API Keys**.
 
+The CLI sends your password only to a server you are signed in to or name with `--server`, never to one that only the current folder's settings name.
+
 For unattended jobs, create a key in Studio (**API Keys**; shown once) and run `automaton login --server https://api.example.com --key`, which asks for it at a hidden prompt. Or set `AUTOMATON_SERVER` and `AUTOMATON_API_KEY` in the process environment. Never put a key in an argument, a log or an AI conversation.
 
 ## Publish, pause and delete

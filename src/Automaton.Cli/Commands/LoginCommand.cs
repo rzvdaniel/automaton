@@ -50,7 +50,7 @@ public static class LoginCommand
             var cwd = Directory.GetCurrentDirectory();
             var global = !local;
             var existing = config.ResolveExistingConfig(global, cwd);
-            server = ResolveServer(server, existing.Server);
+            server = ResolveServer(config, server, existing.Server, withPassword: !string.IsNullOrWhiteSpace(email));
             if (global)
             {
                 var name = config.ProfileOverride ?? Environment.GetEnvironmentVariable("AUTOMATON_PROFILE")
@@ -96,10 +96,12 @@ public static class LoginCommand
             ?? throw new InvalidOperationException("The server did not return an API key.");
     }
 
-    private static string ResolveServer(string? server, string? savedServer)
-        => string.IsNullOrWhiteSpace(server)
-            ? savedServer ?? ConfigService.DefaultHostedServer
-            : server.TrimEnd('/');
+    private static string ResolveServer(ConfigService config, string? server, string? savedServer, bool withPassword)
+    {
+        if (!string.IsNullOrWhiteSpace(server)) return server.TrimEnd('/');
+        if (withPassword && savedServer != null) config.RequireServerYouChose(savedServer);
+        return savedServer ?? ConfigService.DefaultHostedServer;
+    }
 
     private static async Task CompletePendingAuthorizationAsync(
         ConfigService config,

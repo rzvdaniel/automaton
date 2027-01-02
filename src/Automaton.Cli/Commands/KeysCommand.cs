@@ -17,9 +17,10 @@ public static class KeysCommand
         var output = new Option<string?>("--out", "Write the key to this file (owner-only) instead of printing it");
         var email = new Option<string>("--email", "Your email; the password is read from standard input (a saved key cannot create keys)") { IsRequired = true };
         var json = new Option<bool>("--json", "Print the result as JSON");
-        var create = new Command("create", "Create an API key; the key is shown once") { name, email, scope, output, json };
-        create.SetHandler((string keyName, string mail, string keyScope, string? path, bool asJson) =>
-            CreateAsync(config, keyName, mail, keyScope, path, asJson), name, email, scope, output, json);
+        var server = ServerOption();
+        var create = new Command("create", "Create an API key; the key is shown once") { name, email, scope, output, server, json };
+        create.SetHandler((string keyName, string mail, string keyScope, string? path, string? address, bool asJson) =>
+            CreateAsync(config, keyName, mail, keyScope, path, address, asJson), name, email, scope, output, server, json);
         command.AddCommand(create);
         command.AddCommand(BuildList(config));
         command.AddCommand(BuildDelete(config));
@@ -98,12 +99,18 @@ public static class KeysCommand
 
     private static (AutomatonApiClient Client, string Password) Connect(ConfigService config, string? server, string usage)
     {
-        var address = string.IsNullOrWhiteSpace(server)
-            ? config.ResolveContext(directory: Directory.GetCurrentDirectory(), environmentName: null).Server
-            : server;
+        var address = PasswordServer(config, server, Directory.GetCurrentDirectory());
+        return (new AutomatonApiClient(address), ReadPassword(usage));
+    }
+
+    internal static string PasswordServer(ConfigService config, string? server, string directory)
+    {
+        if (!string.IsNullOrWhiteSpace(server)) return server;
+        var address = config.ResolveContext(directory: directory, environmentName: null).Server;
         if (string.IsNullOrWhiteSpace(address))
             throw new InvalidOperationException("No server is configured. Pass --server with the API address, or run automaton login first.");
-        return (new AutomatonApiClient(address), ReadPassword(usage));
+        config.RequireServerYouChose(address);
+        return address;
     }
 
     private static string ReadPassword(string usage)
@@ -136,11 +143,11 @@ public static class KeysCommand
         _ => throw new InvalidOperationException("Scope must be developer or runner.")
     };
 
-    private static Task CreateAsync(ConfigService config, string name, string email, string scope, string? path, bool asJson)
+    private static Task CreateAsync(ConfigService config, string name, string email, string scope, string? path, string? server, bool asJson)
         => RunAsync(asJson, async () =>
         {
             var value = ParseScope(scope);
-            var (client, password) = Connect(config, null, "create --name mcp");
+            var (client, password) = Connect(config, server, "create --name mcp");
             using var _ = client;
             var token = await client.SignInWithPasswordAsync(email.Trim(), password);
             var created = await client.CreateApiKeyWithAccessTokenAsync(token, name, value);
