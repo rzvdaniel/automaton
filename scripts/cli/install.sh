@@ -54,4 +54,4 @@ case ":$PATH:" in
   *":$dir:"*) ;;
   *) echo "Add $dir to your PATH, for example: export PATH=\"\$PATH:$dir\"" ;;
 esac
-echo "Next: automaton config --server https://your-automaton-server --key ak_execute_xxx"
+echo "Next: automaton login --server https://api.your-domain"

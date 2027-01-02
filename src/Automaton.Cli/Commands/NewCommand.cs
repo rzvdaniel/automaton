@@ -16,7 +16,7 @@ public static class NewCommand
         var jsonOption = new Option<bool>("--json", "Print the result as JSON");
         var environmentOption = new Option<string?>("--env", "Local project profile to link, for example local or live");
         var templateOption = new Option<string?>("--template", "Generate a runnable starter: node, python, dotnet, or static");
-        var command = new Command("new", "Create a new Automaton app and link this directory")
+        var command = new Command("new", "Create a new Automaton app in the current directory")
         {
             nameArgument,
             nameOption,

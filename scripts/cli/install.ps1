@@ -43,4 +43,4 @@ if (($userPath -split ";") -notcontains $dir) {
 }
 
 Write-Host "Installed: $(& (Join-Path $dir 'automaton.exe') --version | Select-Object -First 1)" -ForegroundColor Green
-Write-Host "Next: automaton config --server https://your-automaton-server --key ak_execute_xxx"
+Write-Host "Next: automaton login --server https://api.your-domain"

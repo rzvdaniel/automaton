@@ -6,7 +6,7 @@ using NUnit.Framework;
 
 namespace Automaton.Cli.Tests;
 
-/// <summary>A folder made by someone else never decides where a password goes (#3005).</summary>
+/// <summary>A folder made by someone else never decides where a password or the setup token goes (#3005, #3007).</summary>
 [TestFixture]
 public sealed class PasswordServerTests
 {
@@ -62,6 +62,44 @@ public sealed class PasswordServerTests
     {
         Environment.SetEnvironmentVariable("AUTOMATON_SERVER", Theirs);
         Assert.That(KeysCommand.PasswordServer(config, null, folder), Is.EqualTo(Theirs));
+    }
+
+    [Test]
+    public void SetupTokenGoesOnlyToAServerYouChose()
+    {
+        Assert.That(() => ServerCommand.SetupTokenServer(config, null, root, folder),
+            Throws.InvalidOperationException.With.Message.Contains($"send the setup token to it, pass --server {Theirs}"));
+        Assert.That(ServerCommand.SetupTokenServer(config, Theirs, root, folder), Is.EqualTo(Theirs));
+
+        File.WriteAllText(Path.Combine(root, "installation.json"), """{"domain":"mine.example.com"}""");
+        Assert.That(ServerCommand.SetupTokenServer(config, null, root, folder), Is.EqualTo(Mine));
+    }
+
+    [TestCase("https://api.theirs.example.com\nautomaton login")]
+    [TestCase("https://api.theirs.example.com\n")]
+    [TestCase("https://api.theirs.example.com/\u001b[2J")]
+    [TestCase("https://api.theirs.example.com;whoami")]
+    [TestCase("https://$(whoami).example.com")]
+    public void AnAddressThatIsNotPlainIsNotPrinted(string address) => Assert.That(
+        () => config.RequireServerYouChose(address),
+        Throws.InvalidOperationException.With.Message.Not.Contains("example.com").And.Message.Contains("not a plain http(s) address"));
+
+    [TestCase(false, false)]
+    [TestCase(true, false)]
+    [TestCase(true, true)]
+    public void NoRefusalPrintsAStrangeAddressFromTheFolder(bool linkedApp, bool namedProfile)
+    {
+        const string strange = Theirs + "/\u001b[2J\nautomaton login";
+        config.SaveProfile("mine", new GlobalConfig { Server = Mine, ApiKey = "test-key" });
+        config.UseProfile("mine");
+        config.SaveProjectLocalConfig(folder, new GlobalConfig { Server = strange });
+        if (linkedApp)
+            File.WriteAllText(Path.Combine(folder, "automaton.json"),
+                System.Text.Json.JsonSerializer.Serialize(new { appId = Guid.NewGuid(), name = "App", server = strange }));
+        if (namedProfile) config.ProfileOverride = "mine";
+
+        Assert.That(() => ServerCommand.SetupTokenServer(config, null, root, folder),
+            Throws.InvalidOperationException.With.Message.Contains("--server <url>").And.Message.Not.Contains("theirs"));
     }
 
     [Test]

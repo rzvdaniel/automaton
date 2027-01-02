@@ -142,12 +142,8 @@ internal static class ServerCommand
                 if (!File.Exists(tokenPath))
                     throw new InvalidOperationException($"Cannot read {tokenPath}. Run this on the server as root (sudo), or pass --config-dir.");
                 var setupToken = (await File.ReadAllTextAsync(tokenPath, context.GetCancellationToken())).Trim();
-                // Under sudo the login of the person who installed is not found, so the server's own installation.json comes first.
-                var url = context.ParseResult.GetValueForOption(server)
-                    ?? InstalledApiUrl(context.ParseResult.GetValueForOption(configDir)!)
-                    ?? config.ResolveCredentials(directory: Directory.GetCurrentDirectory()).server;
-                if (string.IsNullOrWhiteSpace(url))
-                    throw new InvalidOperationException("Pass --server with the API URL, or run automaton login first.");
+                var url = SetupTokenServer(config, context.ParseResult.GetValueForOption(server),
+                    context.ParseResult.GetValueForOption(configDir)!, Directory.GetCurrentDirectory());
                 using var client = new AutomatonApiClient(url);
                 var (link, expiresAt) = await client.CreatePasswordLinkAsync(context.ParseResult.GetValueForOption(email)!, setupToken, context.GetCancellationToken());
                 if (asJson) CliJson.Write(new { success = true, url = link, expiresAt });
@@ -165,6 +161,18 @@ internal static class ServerCommand
             }
         });
         return command;
+    }
+
+    // Under sudo the login of the person who installed is not found, so the server's own installation.json comes first.
+    internal static string SetupTokenServer(ConfigService config, string? named, string configDir, string directory)
+    {
+        if (!string.IsNullOrWhiteSpace(named)) return named;
+        if (InstalledApiUrl(configDir) is { } installed) return installed;
+        var url = config.ResolveCredentials(directory: directory).server;
+        if (string.IsNullOrWhiteSpace(url))
+            throw new InvalidOperationException("Pass --server with the API URL, or run automaton login first.");
+        config.RequireServerYouChose(url, "the setup token");
+        return url;
     }
 
     /// <summary>The API address of the server installed in this configuration directory (https://api.DOMAIN), if there is one.</summary>

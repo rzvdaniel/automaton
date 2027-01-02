@@ -14,7 +14,7 @@ namespace Automaton.Cli.Services;
 /// Explicit CLI and AUTOMATON_PROFILE selections take precedence over the app binding.
 /// Resolution order for app-id: named environment.
 /// </summary>
-public class ConfigService
+public partial class ConfigService
 {
     public const string DefaultHostedServer = "https://api.automaton.monster";
     public const string DefaultEnvironmentName = "live";
@@ -589,8 +589,8 @@ public class ConfigService
                 "A profile (--profile or AUTOMATON_PROFILE) cannot be combined with AUTOMATON_SERVER or AUTOMATON_API_KEY; unset one of them.");
         if (linkedServer != null && !SameServer(global.Server, linkedServer))
             throw new InvalidOperationException(
-                $"This app is on {linkedServer}, but profile '{profileName}' is on {global.Server}. " +
-                $"Omit --profile or run `automaton login --server {linkedServer}`.");
+                $"This app is on {Shown(linkedServer)}, but profile '{profileName}' is on {global.Server}. " +
+                $"Omit --profile or run `automaton login --server {Shown(linkedServer)}`.");
         return new CredentialSelection(profileName, global.Server, global.ApiKey, CliCredentialSource.Global, global);
     }
 
@@ -609,9 +609,9 @@ public class ConfigService
     {
         // Existing project-local logins remain usable when they already provide a key for this server.
         if (linkedServer != null && profileName == null && selected.ApiKey == null && envApiKey == null)
-            throw new InvalidOperationException($"This app is on {linkedServer}; run `automaton login --server {linkedServer}`.");
+            throw new InvalidOperationException($"This app is on {Shown(linkedServer)}; run `automaton login --server {Shown(linkedServer)}`.");
         if (selected.Server != null && server != null && !SameServer(selected.Server, server) && envApiKey == null)
-            throw new InvalidOperationException($"No credential matches {server}. Run `automaton login --server {server}`.");
+            throw new InvalidOperationException($"No credential matches {Shown(server)}. Run `automaton login --server {Shown(server)}`.");
     }
 
     private static (CliCredentialSource Source, GlobalConfig Config) PickCredentialSource(
@@ -656,15 +656,22 @@ public class ConfigService
             ? (current, profile) : (null, new GlobalConfig());
     }
 
-    /// <summary>A folder's own config may come from someone else, so it alone never decides where a password goes.</summary>
-    internal void RequireServerYouChose(string server)
+    /// <summary>A folder's own config may come from someone else, so it alone never decides where a secret goes.</summary>
+    internal void RequireServerYouChose(string server, string secret = "your password")
     {
         if (SameServer(Environment.GetEnvironmentVariable("AUTOMATON_SERVER"), server)
             || LoadProfilesConfig().Profiles.Values.Any(profile => SameServer(profile.Server, server)))
             return;
-        throw new InvalidOperationException(
-            $"Only this folder's settings name {server}; you are not signed in there. To send your password to it, pass --server {server}.");
+        throw new InvalidOperationException(PlainAddress().IsMatch(server)
+            ? $"Only this folder's settings name {server}; you are not signed in there. To send {secret} to it, pass --server {server}."
+            : $"This folder's settings name a server whose address is not a plain http(s) address. Nothing was sent. To send {secret}, pass --server with the right address.");
     }
+
+    // A folder's address can hold control characters or shell commands, and people and AI agents copy the suggested command.
+    private static string Shown(string address) => PlainAddress().IsMatch(address) ? address : "<url>";
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\Ahttps?://[A-Za-z0-9.:\[\]/_-]+\z")]
+    private static partial System.Text.RegularExpressions.Regex PlainAddress();
 
     private static bool SameServer(string? first, string? second)
         => first != null && second != null && string.Equals(first.TrimEnd('/'), second.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);

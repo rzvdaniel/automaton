@@ -12,4 +12,7 @@ for option in --domain --email; do grep -qE "^bash install-automaton\.sh .*$opti
 grep -q 'administrator already exists.*automaton login --device' <<< "$section" || fail_test 'the AI section must say how to sign in when the administrator exists'
 grep -q 'Install the CLI with' <<< "$section" || fail_test 'the AI section must say how to install the CLI'
 grep -q 'AI agent? Read this first.*#for-ai-agents' "$page" || fail_test 'the note at the top must send the AI to its own install command'
+for installer in install.sh install.ps1; do
+  grep -q 'Next: automaton login --server' "${page%/src/automaton-vue/*}/scripts/cli/$installer" || fail_test "$installer must end with the sign-in command of the docs (#3012)"
+done
 echo ok
