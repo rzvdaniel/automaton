@@ -61,6 +61,27 @@ public class RateLimitingPipelineTests
     }
 
     [Test]
+    public async Task RefusedClient_IsAcceptedAgainInTheNextWindow_AndLimitedThereToo()
+    {
+        using var host = await CreateHostAsync(configureOptions: options => options.GlobalAnonymous = new RateLimitPolicyOptions(1, 2));
+        var client = host.GetTestClient();
+        async Task<(HttpStatusCode Status, double? Wait)> Call()
+        {
+            var response = await client.GetAsync("/test-auth/global-anonymous");
+            return (response.StatusCode, response.Headers.RetryAfter?.Delta?.TotalSeconds);
+        }
+
+        for (var window = 0; window < 2; window++)
+        {
+            Assert.That((await Call()).Status, Is.Not.EqualTo(HttpStatusCode.TooManyRequests), $"window {window}");
+            var refused = await Call();
+            Assert.That(refused.Status, Is.EqualTo(HttpStatusCode.TooManyRequests), $"window {window}");
+            Assert.That(refused.Wait, Is.InRange(1, 2));
+            await Task.Delay(TimeSpan.FromSeconds(refused.Wait!.Value + 0.5));
+        }
+    }
+
+    [Test]
     public async Task RunnerApiCalls_WithAnAcceptedKeyHaveTheirOwnBucket_ButAnyOtherKeyValueDoesNot()
     {
         using var host = await CreateHostAsync(configureOptions: options =>
