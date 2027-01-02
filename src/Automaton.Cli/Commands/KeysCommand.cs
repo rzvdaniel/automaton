@@ -1,3 +1,4 @@
+using Automaton.Core.Models;
 using System.CommandLine;
 using Automaton.Cli.Models;
 using Automaton.Cli.Services;
@@ -10,7 +11,7 @@ public static class KeysCommand
 {
     public static Command Build(ConfigService config)
     {
-        var command = new Command("keys", "Create API keys, for example for an MCP client");
+        var command = new Command("keys", "Create, list and delete your API keys, for example for an MCP client");
         var name = new Option<string>("--name", "Name of the key") { IsRequired = true };
         var scope = new Option<string>("--scope", () => "developer", "developer or runner");
         var output = new Option<string?>("--out", "Write the key to this file (owner-only) instead of printing it");
@@ -20,7 +21,112 @@ public static class KeysCommand
         create.SetHandler((string keyName, string mail, string keyScope, string? path, bool asJson) =>
             CreateAsync(config, keyName, mail, keyScope, path, asJson), name, email, scope, output, json);
         command.AddCommand(create);
+        command.AddCommand(BuildList(config));
+        command.AddCommand(BuildDelete(config));
         return command;
+    }
+
+    private static Option<string> EmailOption() =>
+        new("--email", "Your email; the password is read from standard input (a saved key cannot manage keys)") { IsRequired = true };
+
+    private static Option<string?> ServerOption() => new("--server", "API address, for example after automaton logout (default: the server you are signed in to)");
+
+    private static Command BuildList(ConfigService config)
+    {
+        var email = EmailOption();
+        var server = ServerOption();
+        var json = new Option<bool>("--json", "Print the result as JSON");
+        var list = new Command("list", "List your API keys with their IDs; never shows a key itself") { email, server, json };
+        list.SetHandler((string mail, string? address, bool asJson) => RunAsync(asJson, async () =>
+        {
+            var (client, password) = Connect(config, address, "list");
+            using (client)
+            {
+                var keys = await ListAsync(client, mail, password);
+                if (asJson) CliJson.Write(new { success = true, keys });
+                else Console.WriteLine(FormatList(keys));
+            }
+        }), email, server, json);
+        return list;
+    }
+
+    private static Command BuildDelete(ConfigService config)
+    {
+        var id = new Argument<Guid>("id", "ID of the key, from automaton keys list");
+        var email = EmailOption();
+        var server = ServerOption();
+        var json = new Option<bool>("--json", "Print the result as JSON");
+        var delete = new Command("delete", "Delete one of your API keys; whatever uses it stops working") { id, email, server, json };
+        delete.SetHandler((Guid keyId, string mail, string? address, bool asJson) => RunAsync(asJson, async () =>
+        {
+            var (client, password) = Connect(config, address, "delete ID");
+            using (client)
+            {
+                await DeleteAsync(client, mail, password, keyId);
+                if (asJson) CliJson.Write(new { success = true, id = keyId });
+                else Console.WriteLine($"Key {keyId} deleted.");
+            }
+        }), id, email, server, json);
+        return delete;
+    }
+
+    internal sealed record KeyInfo(Guid Id, string Name, string Scope, DateTime CreatedAt, DateTime? LastUsedAt);
+
+    internal static async Task<List<KeyInfo>> ListAsync(AutomatonApiClient client, string email, string password)
+    {
+        var token = await client.SignInWithPasswordAsync(email.Trim(), password);
+        var keys = await client.GetApiKeysWithAccessTokenAsync(token);
+        return keys.EnumerateArray().Select(key => new KeyInfo(
+            key.GetProperty("id").GetGuid(),
+            PlainText.Clean(key.GetProperty("name").GetString()),
+            key.GetProperty("scope").ToString().ToLowerInvariant(),
+            key.GetProperty("createdAt").GetDateTime(),
+            key.TryGetProperty("lastUsedAt", out var used) && used.ValueKind == System.Text.Json.JsonValueKind.String ? used.GetDateTime() : null)).ToList();
+    }
+
+    internal static string FormatList(IReadOnlyCollection<KeyInfo> keys) => keys.Count == 0
+        ? "You have no API keys."
+        : string.Join(Environment.NewLine, keys.Select(key =>
+            $"{key.Id}  {key.Name} ({key.Scope}), created {key.CreatedAt:yyyy-MM-dd}, {(key.LastUsedAt is { } used ? $"last used {used:yyyy-MM-dd}" : "never used")}"));
+
+    internal static async Task DeleteAsync(AutomatonApiClient client, string email, string password, Guid id)
+    {
+        var token = await client.SignInWithPasswordAsync(email.Trim(), password);
+        if (!await client.DeleteApiKeyWithAccessTokenAsync(token, id))
+            throw new InvalidOperationException($"You have no API key with ID {id}. See automaton keys list.");
+    }
+
+    private static (AutomatonApiClient Client, string Password) Connect(ConfigService config, string? server, string usage)
+    {
+        var address = string.IsNullOrWhiteSpace(server)
+            ? config.ResolveContext(directory: Directory.GetCurrentDirectory(), environmentName: null).Server
+            : server;
+        if (string.IsNullOrWhiteSpace(address))
+            throw new InvalidOperationException("No server is configured. Pass --server with the API address, or run automaton login first.");
+        return (new AutomatonApiClient(address), ReadPassword(usage));
+    }
+
+    private static string ReadPassword(string usage)
+    {
+        if (!Console.IsInputRedirected)
+            throw new InvalidOperationException($"Pipe the password on standard input, for example: automaton keys {usage} --email E < password-file");
+        var password = Console.In.ReadToEnd().TrimEnd('\r', '\n');
+        return password.Length > 0 ? password : throw new InvalidOperationException("No password was read from standard input.");
+    }
+
+    private static async Task RunAsync(bool asJson, Func<Task> action)
+    {
+        try
+        {
+            await action();
+            Environment.ExitCode = 0;
+        }
+        catch (Exception exception)
+        {
+            if (asJson) CliJson.Write(new { success = false, error = exception.Message });
+            else AnsiConsole.MarkupLine($"[red]Error:[/] {Markup.Escape(exception.Message)}");
+            Environment.ExitCode = 1;
+        }
     }
 
     internal static int ParseScope(string scope) => scope.Trim().ToLowerInvariant() switch
@@ -30,19 +136,12 @@ public static class KeysCommand
         _ => throw new InvalidOperationException("Scope must be developer or runner.")
     };
 
-    private static async Task CreateAsync(ConfigService config, string name, string email, string scope, string? path, bool asJson)
-    {
-        try
+    private static Task CreateAsync(ConfigService config, string name, string email, string scope, string? path, bool asJson)
+        => RunAsync(asJson, async () =>
         {
             var value = ParseScope(scope);
-            var context = config.ResolveContext(directory: Directory.GetCurrentDirectory(), environmentName: null);
-            if (string.IsNullOrWhiteSpace(context.Server))
-                throw new InvalidOperationException("No server is configured. Run automaton login first.");
-            if (!Console.IsInputRedirected)
-                throw new InvalidOperationException("Pipe the password on standard input, for example: automaton keys create --name mcp --email E < password-file");
-            var password = Console.In.ReadToEnd().TrimEnd('\r', '\n');
-            if (password.Length == 0) throw new InvalidOperationException("No password was read from standard input.");
-            using var client = new AutomatonApiClient(context.Server);
+            var (client, password) = Connect(config, null, "create --name mcp");
+            using var _ = client;
             var token = await client.SignInWithPasswordAsync(email.Trim(), password);
             var created = await client.CreateApiKeyWithAccessTokenAsync(token, name, value);
             var key = created.GetProperty("apiKey").GetString()
@@ -55,15 +154,7 @@ public static class KeysCommand
             }
             else if (asJson) CliJson.Write(new { success = true, name, scope, apiKey = key });
             else Console.WriteLine(key);
-            Environment.ExitCode = 0;
-        }
-        catch (Exception exception)
-        {
-            if (asJson) CliJson.Write(new { success = false, error = exception.Message });
-            else AnsiConsole.MarkupLine($"[red]Error:[/] {Markup.Escape(exception.Message)}");
-            Environment.ExitCode = 1;
-        }
-    }
+        });
 
     /// <summary>Creates the file owner-only in one step and refuses an existing path (no symlink or reused file).</summary>
     internal static void WritePrivateFile(string path, string content)

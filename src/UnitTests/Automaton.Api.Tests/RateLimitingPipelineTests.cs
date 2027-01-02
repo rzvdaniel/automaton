@@ -47,6 +47,20 @@ public class RateLimitingPipelineTests
     }
 
     [Test]
+    public async Task RefusedRequest_SaysTheTimeThatIsLeftInTheWindow()
+    {
+        using var host = await CreateHostAsync(configureOptions: options => options.GlobalAnonymous = new RateLimitPolicyOptions(1, 3600));
+        var client = host.GetTestClient();
+
+        await client.GetAsync("/test-auth/global-anonymous");
+        await Task.Delay(1200);
+        var blocked = await client.GetAsync("/test-auth/global-anonymous");
+
+        Assert.That(blocked.StatusCode, Is.EqualTo(HttpStatusCode.TooManyRequests));
+        Assert.That(blocked.Headers.RetryAfter?.Delta?.TotalSeconds, Is.InRange(3500, 3599));
+    }
+
+    [Test]
     public async Task RunnerApiCalls_WithAnAcceptedKeyHaveTheirOwnBucket_ButAnyOtherKeyValueDoesNot()
     {
         using var host = await CreateHostAsync(configureOptions: options =>

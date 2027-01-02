@@ -61,6 +61,20 @@ public class EmailRateLimitFilterTests
     }
 
     [Test]
+    public async Task OnActionExecutionAsync_SaysTheTimeThatIsLeft()
+    {
+        var filter = CreateFilter(permitLimit: 1);
+        var first = CreateContext(new SignInUserCommand("user@example.com", "pw"));
+        var second = CreateContext(new SignInUserCommand("user@example.com", "pw"));
+
+        await filter.OnActionExecutionAsync(first, () => Task.FromResult(CreateExecutedContext(first)));
+        await Task.Delay(1200);
+        await filter.OnActionExecutionAsync(second, () => Task.FromResult(CreateExecutedContext(second)));
+
+        Assert.That(int.Parse(second.HttpContext.Response.Headers.RetryAfter.ToString()), Is.InRange(30, 59));
+    }
+
+    [Test]
     public async Task OnActionExecutionAsync_NormalizesEmailCasingAndWhitespace()
     {
         var filter = CreateFilter(permitLimit: 1);

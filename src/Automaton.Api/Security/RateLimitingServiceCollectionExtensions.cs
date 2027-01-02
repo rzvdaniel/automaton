@@ -57,7 +57,7 @@ public static class RateLimitingServiceCollectionExtensions
             // use up the visitor's general allowance. Everything else, including the API, keeps the normal limits.
             if (IsAppStaticAssetRequest(httpContext.Request))
             {
-                return RateLimitPartition.GetFixedWindowLimiter(
+                return FixedWindow(
                     GetRemoteIpPartitionKey(httpContext, "global:app-assets"),
                     _ => CreatePolicyOptions(options.AppStaticAssets));
             }
@@ -67,7 +67,7 @@ public static class RateLimitingServiceCollectionExtensions
             // because of other traffic, and cannot use up the visitors' allowance.
             if (IsRunnerApiRequest(httpContext.Request) && RateLimitedApiKeys.Recognise(httpContext) is { } runnerKey)
             {
-                return RateLimitPartition.GetFixedWindowLimiter(
+                return FixedWindow(
                     "global:runner-api:" + runnerKey,
                     _ => CreatePolicyOptions(options.RunnerApi));
             }
@@ -75,12 +75,12 @@ public static class RateLimitingServiceCollectionExtensions
             var identity = httpContext.User.Identity;
             if (identity?.IsAuthenticated == true)
             {
-                return RateLimitPartition.GetFixedWindowLimiter(
+                return FixedWindow(
                     GetAuthenticatedPartitionKey(httpContext),
                     _ => CreatePolicyOptions(options.GlobalAuthenticated));
             }
 
-            return RateLimitPartition.GetFixedWindowLimiter(
+            return FixedWindow(
                 GetRemoteIpPartitionKey(httpContext, "global:anonymous"),
                 _ => CreatePolicyOptions(options.GlobalAnonymous));
         });
@@ -116,7 +116,8 @@ public static class RateLimitingServiceCollectionExtensions
         OnRejectedContext context,
         CancellationToken cancellationToken)
     {
-        context.HttpContext.Response.Headers.RetryAfter = "60";
+        var wait = context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var left) ? left : TimeSpan.FromSeconds(60);
+        context.HttpContext.Response.Headers.RetryAfter = Math.Max(1, (int)Math.Ceiling(wait.TotalSeconds)).ToString();
         return new ValueTask(context.HttpContext.Response.WriteAsJsonAsync(
             new { message = "Too many requests. Please try again later." },
             cancellationToken));
@@ -150,7 +151,7 @@ public static class RateLimitingServiceCollectionExtensions
             var partitionKey = GetRemoteIpPartitionKey(
                 context,
                 $"{RateLimitPolicyNames.PublicMarketplaceAppLaunch}:{appId}");
-            return RateLimitPartition.GetFixedWindowLimiter(
+            return FixedWindow(
                 partitionKey,
                 _ => CreatePolicyOptions(configuredOptions.PublicMarketplaceAppLaunch));
         });
@@ -161,9 +162,12 @@ public static class RateLimitingServiceCollectionExtensions
         string name,
         RateLimitPolicyOptions policy)
         => options.AddPolicy(name, context =>
-            RateLimitPartition.GetFixedWindowLimiter(
+            FixedWindow(
                 GetRemoteIpPartitionKey(context, name),
                 _ => CreatePolicyOptions(policy)));
+
+    private static RateLimitPartition<string> FixedWindow(string key, Func<string, FixedWindowRateLimiterOptions> options)
+        => RateLimitPartition.Get<string>(key, name => new FixedWindowWithTimeLeft(options(name)));
 
     private static FixedWindowRateLimiterOptions CreatePolicyOptions(RateLimitPolicyOptions policy)
     {
@@ -172,7 +176,7 @@ public static class RateLimitingServiceCollectionExtensions
             PermitLimit = policy.PermitLimit,
             Window = TimeSpan.FromSeconds(policy.WindowSeconds),
             QueueLimit = 0,
-            AutoReplenishment = true
+            AutoReplenishment = false // The limiter that holds all partitions replenishes them from one timer.
         };
     }
 

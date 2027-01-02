@@ -85,6 +85,8 @@ Over SSH or for an AI agent: `automaton login --device --server https://api.exam
 
 With no one to approve in a browser (an AI agent installing the server), pipe the password on standard input: `automaton login --server https://api.example.com --email you@example.com < password-file`. The CLI signs in, creates a developer key named for the machine and saves it; the password is never an argument or stored. Create a further key (for MCP) with `automaton keys create --name mcp --email you@example.com < password-file` (password on standard input again: a saved key cannot create keys), which prints it once, or add `--out FILE` to write it to an owner-only file instead.
 
+`automaton logout` only forgets the key on this computer; the key itself keeps working. To remove it, find its ID with `automaton keys list --email you@example.com < password-file` and run `automaton keys delete ID --email you@example.com < password-file` (after a logout, add `--server https://api.example.com` to both), or delete it in Studio under **API Keys**.
+
 For unattended jobs, create a key in Studio (**API Keys**; shown once) and run `automaton login --server https://api.example.com --key`, which asks for it at a hidden prompt. Or set `AUTOMATON_SERVER` and `AUTOMATON_API_KEY` in the process environment. Never put a key in an argument, a log or an AI conversation.
 
 ## Publish, pause and delete
@@ -135,6 +137,7 @@ Run `automaton <command> --help` for a command's options.
 | `automaton login` | Authorize the Automaton CLI or validate an existing API key |
 | `automaton profiles` | List and select server profiles |
 | `automaton logout` | Clear stored CLI credentials |
+| `automaton keys` | Create, list and delete your API keys, for example for an MCP client |
 | `automaton whoami` | Show the current authenticated Automaton user |
 | `automaton create` | Create a remote Automaton app for the current folder and link the selected local profile |
 | `automaton delete` | Delete the remote app linked to this folder |

@@ -645,6 +645,29 @@ public class AutomatonApiClient : IDisposable
         return await ReadJsonAsync(resp, ct);
     }
 
+    public async Task<JsonElement> GetApiKeysWithAccessTokenAsync(string accessToken, CancellationToken ct = default)
+    {
+        using var resp = await SendWithAccessTokenAsync(HttpMethod.Get, "api/ApiKeys", accessToken, ct);
+        await EnsureSuccessAsync(resp);
+        return await ReadJsonAsync(resp, ct);
+    }
+
+    /// <summary>False when the user has no key with this ID.</summary>
+    public async Task<bool> DeleteApiKeyWithAccessTokenAsync(string accessToken, Guid id, CancellationToken ct = default)
+    {
+        using var resp = await SendWithAccessTokenAsync(HttpMethod.Delete, $"api/ApiKeys/{id}", accessToken, ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.NotFound) return false;
+        await EnsureSuccessAsync(resp);
+        return true;
+    }
+
+    private async Task<HttpResponseMessage> SendWithAccessTokenAsync(HttpMethod method, string path, string accessToken, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(method, path);
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", accessToken);
+        return await _http.SendAsync(request, ct);
+    }
+
     public async Task<CliAuthorizationResponse> CreateCliAuthorizationRequestAsync(string deviceName, CancellationToken ct = default, string? scope = null)
     {
         var payload = JsonSerializer.Serialize(new { deviceName, scope }, JsonOptions);
@@ -1332,11 +1355,22 @@ public class AutomatonApiClient : IDisposable
         if (!resp.IsSuccessStatusCode)
         {
             var body = await resp.Content.ReadAsStringAsync();
-            var reason = ServerReason(body);
+            var reason = resp.StatusCode == System.Net.HttpStatusCode.TooManyRequests && RetryHint(resp.Headers.RetryAfter) is { } hint
+                ? $"Too many requests. {hint}"
+                : ServerReason(body);
             throw new HttpRequestException(
                 reason ?? $"API error {(int)resp.StatusCode} {resp.ReasonPhrase}: {body}",
                 null, resp.StatusCode);
         }
+    }
+
+    internal static string? RetryHint(System.Net.Http.Headers.RetryConditionHeaderValue? retryAfter)
+    {
+        if ((retryAfter?.Delta ?? retryAfter?.Date - DateTimeOffset.UtcNow) is not { } wait || wait <= TimeSpan.Zero) return null;
+        var (count, unit) = wait <= TimeSpan.FromSeconds(90)
+            ? ((int)Math.Ceiling(wait.TotalSeconds), "second")
+            : ((int)Math.Ceiling(wait.TotalMinutes), "minute");
+        return $"Try again in {count} {unit}{(count == 1 ? "" : "s")}.";
     }
 
     /// <summary>The server's own reason from a problem or error body (detail, message, error, errors, then title), or null.</summary>
