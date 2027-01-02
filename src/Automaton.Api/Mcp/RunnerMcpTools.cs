@@ -19,11 +19,11 @@ public sealed class RunnerMcpTools(RunnerMcpManager manager)
     [McpServerTool(Name = "list_runners", ReadOnly = true), Description("For a system administrator: the Runners (machines) you can upgrade, whether each is online and whether an upgrade is available.")]
     public Task<object> ListRunners(CancellationToken token) => Run(() => manager.ListAsync(token));
 
-    [McpServerTool(Name = "upgrade_runner", Destructive = false), Description("For a system administrator: upgrade one Runner to the server's current Runner image. Call it only when the person asked for the upgrade. Apps keep running. It returns at once. Do not call it again for the same Runner while an upgrade is in progress; call runner_upgrade_status every 15 seconds until the state is Reconnected or RolledBack.")]
+    [McpServerTool(Name = "upgrade_runner", Destructive = false), Description("For a system administrator: upgrade one Runner to the server's current Runner image. Call it only when the person asked for the upgrade. Apps keep running. It returns at once. Do not call it again for the same Runner while an upgrade is in progress; call runner_upgrade_status every 15 seconds until the state is Reconnected, RolledBack or Unknown.")]
     public Task<object> UpgradeRunner([Description("The Runner id from list_runners")] Guid runnerId, CancellationToken token)
         => Run(() => manager.UpgradeAsync(runnerId, token));
 
-    [McpServerTool(Name = "runner_upgrade_status", ReadOnly = true), Description("For a system administrator: how a started Runner upgrade is going: InProgress, Reconnected (done) or RolledBack (the previous version runs again).")]
+    [McpServerTool(Name = "runner_upgrade_status", ReadOnly = true), Description("For a system administrator: how a started Runner upgrade is going: InProgress, Reconnected (done), RolledBack (the previous version runs again) or Unknown (no upgrade is running; stop asking).")]
     public Task<object> RunnerUpgradeStatus([Description("The Runner id from list_runners")] Guid runnerId, CancellationToken token)
         => Run(() => manager.StatusAsync(runnerId, token));
 

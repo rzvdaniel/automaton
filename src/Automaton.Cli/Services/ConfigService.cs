@@ -793,10 +793,15 @@ public partial class ConfigService
 
     private string CreateMissingEnvironmentMessage(string directory, string environmentName)
     {
+        if (!PlainName().IsMatch(environmentName))
+            return "The chosen environment was not found, and its name has characters that are not shown. Check this folder's .automaton/environment.json, or choose another environment.";
         var projectRoot = FindNearestProjectRoot(directory) ?? directory;
         var environmentPath = GetProjectEnvironmentConfigPath(projectRoot, environmentName);
         return $"Environment '{environmentName}' was not found. Create '{environmentPath}' or choose a different environment.";
     }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\A[\w .-]+\z")]
+    private static partial System.Text.RegularExpressions.Regex PlainName();
 
     private static IEnumerable<string> EnumerateDirectoryAndParents(string directory)
     {
