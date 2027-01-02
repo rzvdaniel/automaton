@@ -1,0 +1,35 @@
+name: Mac CLI test
+# The release builds the Mac CLI on Linux, because GitHub's Mac machines can keep a release waiting until it fails.
+# This runs the published files on real Macs afterwards; no release waits for it.
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  run:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: osx-arm64, os: macos-15 }
+          - { rid: osx-x64, os: macos-15-intel }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - name: Run the published CLI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FILE: automaton-${{ matrix.rid }}
+        run: |
+          tag=$(gh release view --json tagName --jq .tagName)
+          gh release download "$tag" --pattern "$FILE" --pattern "$FILE.sha256"
+          shasum -a 256 -c "$FILE.sha256"
+          codesign --verify --strict "$FILE"
+          chmod +x "$FILE"
+          DOTNET_ROOT=/nonexistent "./$FILE" --version | tee version
+          grep -q "^Version: ${tag#server-v}" version

@@ -394,8 +394,8 @@ jobs:
         include:
           - { rid: linux-x64, os: ubuntu-24.04, ext: '' }
           - { rid: linux-arm64, os: ubuntu-24.04-arm, ext: '' }
-          - { rid: osx-arm64, os: macos-15, ext: '' }
-          - { rid: osx-x64, os: macos-15-intel, ext: '' }
+          - { rid: osx-arm64, os: ubuntu-24.04, ext: '' }  # both Mac files are run by mac-cli-test.yml
+          - { rid: osx-x64, os: ubuntu-24.04, ext: '' }
           - { rid: win-x64, os: windows-2025, ext: '.exe' }
     steps:
       - uses: actions/checkout@v7
@@ -417,10 +417,14 @@ jobs:
           cp "publish/automaton$EXT" "dist/automaton-$RID$EXT"
           # The binary is self-contained, so it must run without the .NET SDK or runtime.
           export DOTNET_ROOT=/nonexistent DOTNET_ROOT_X64=/nonexistent
-          "./dist/automaton-$RID$EXT" --help
-          out=$("./dist/automaton-$RID$EXT" --version)
-          echo "$out"
-          grep -q "^Version: $VERSION" <<< "$out"
+          if [[ "$RID" == osx-* ]]; then
+            python3 scripts/ci/mac-signature.py "dist/automaton-$RID"
+          else
+            "./dist/automaton-$RID$EXT" --help
+            out=$("./dist/automaton-$RID$EXT" --version)
+            echo "$out"
+            grep -q "^Version: $VERSION" <<< "$out"
+          fi
           cd dist
           if command -v sha256sum >/dev/null; then sha256sum "automaton-$RID$EXT" > "automaton-$RID$EXT.sha256"; else shasum -a 256 "automaton-$RID$EXT" > "automaton-$RID$EXT.sha256"; fi
       - uses: actions/upload-artifact@v7
