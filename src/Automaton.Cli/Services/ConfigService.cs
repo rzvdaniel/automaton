@@ -14,7 +14,7 @@ namespace Automaton.Cli.Services;
 /// Explicit CLI and AUTOMATON_PROFILE selections take precedence over the app binding.
 /// Resolution order for app-id: named environment.
 /// </summary>
-public class ConfigService
+public partial class ConfigService
 {
     public const string DefaultHostedServer = "https://api.automaton.monster";
     public const string DefaultEnvironmentName = "live";
@@ -656,15 +656,19 @@ public class ConfigService
             ? (current, profile) : (null, new GlobalConfig());
     }
 
-    /// <summary>A folder's own config may come from someone else, so it alone never decides where a password goes.</summary>
-    internal void RequireServerYouChose(string server)
+    /// <summary>A folder's own config may come from someone else, so it alone never decides where a secret goes.</summary>
+    internal void RequireServerYouChose(string server, string secret = "your password")
     {
         if (SameServer(Environment.GetEnvironmentVariable("AUTOMATON_SERVER"), server)
             || LoadProfilesConfig().Profiles.Values.Any(profile => SameServer(profile.Server, server)))
             return;
-        throw new InvalidOperationException(
-            $"Only this folder's settings name {server}; you are not signed in there. To send your password to it, pass --server {server}.");
+        throw new InvalidOperationException(PlainAddress().IsMatch(server)
+            ? $"Only this folder's settings name {server}; you are not signed in there. To send {secret} to it, pass --server {server}."
+            : $"This folder's settings name a server whose address is not a plain http(s) address. Nothing was sent. To send {secret}, pass --server with the right address.");
     }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\Ahttps?://[A-Za-z0-9.:\[\]/_-]+\z")]
+    private static partial System.Text.RegularExpressions.Regex PlainAddress();
 
     private static bool SameServer(string? first, string? second)
         => first != null && second != null && string.Equals(first.TrimEnd('/'), second.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);

@@ -30,9 +30,10 @@ It prints an address and a code. Open it, approve, and the CLI notices within se
 
 ## Deploy a folder
 
-New app:
+New app. `new` writes its files into the current folder, so start in an empty one:
 
 ```bash
+mkdir my-app && cd my-app
 automaton new "My App" --template node   # or python, dotnet, static
 automaton validate
 automaton deploy
@@ -134,7 +135,7 @@ Run `automaton <command> --help` for a command's options.
 
 | Command | What it does |
 | --- | --- |
-| `automaton new <name>` | Create a new Automaton app and link this directory |
+| `automaton new <name>` | Create a new Automaton app in the current directory |
 | `automaton sync-ai` | Refresh the generated local AI guidance files in this folder |
 | `automaton login` | Authorize the Automaton CLI or validate an existing API key |
 | `automaton profiles` | List and select server profiles |
