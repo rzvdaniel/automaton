@@ -48,9 +48,10 @@ internal static class LogoutCommandHandler
         if (envOverridesActive)
             checks.Add(new CommandDiagnosticCheck(CommandDiagnosticCheckNames.Credentials,
                 true, "environment variables still provide credentials", IsWarning: true));
-        var nextSteps = envOverridesActive
-            ? new[] { "Unset AUTOMATON_SERVER and/or AUTOMATON_API_KEY if you want a fully logged-out state" }
-            : [];
+        var nextSteps = new List<string>();
+        if (clearedLocal || clearedGlobal) nextSteps.Add(KeyStillWorks);
+        if (envOverridesActive)
+            nextSteps.Add("Unset AUTOMATON_SERVER and/or AUTOMATON_API_KEY if you want a fully logged-out state");
         return new LogoutResult(scope, clearLocal, clearGlobal, clearedLocal, clearedGlobal,
             envServer, envApiKey, checks, nextSteps,
             config.GetProjectLocalConfigPath(cwd), config.GlobalConfigPath);
@@ -85,9 +86,15 @@ internal static class LogoutCommandHandler
             AnsiConsole.MarkupLine(CredentialsMessage(result.ClearedLocal, "project-local", result.LocalPath));
         if (result.ClearGlobal)
             AnsiConsole.MarkupLine(CredentialsMessage(result.ClearedGlobal, "global", result.GlobalPath));
+        if (result.ClearedLocal || result.ClearedGlobal)
+            Console.WriteLine(result.NextSteps[0]);
         if (result.EnvOverridesActive)
             WriteEnvironmentWarning(result.EnvServer, result.EnvApiKey);
     }
+
+    internal const string KeyStillWorks = "The key itself still works until you delete it: in Studio under API Keys, or find its ID with "
+        + "'automaton keys list --server API-ADDRESS --email EMAIL < password-file' and run "
+        + "'automaton keys delete ID --server API-ADDRESS --email EMAIL < password-file'.";
 
     internal static string CredentialsMessage(bool cleared, string kind, string path) => cleared
         ? $"[green]✓[/] Cleared {kind} credentials from {Markup.Escape(path)}"
@@ -122,7 +129,7 @@ internal static class LogoutCommandHandler
 
     private sealed record LogoutResult(
         string Scope, bool ClearLocal, bool ClearGlobal, bool ClearedLocal, bool ClearedGlobal,
-        bool EnvServer, bool EnvApiKey, List<CommandDiagnosticCheck> Checks, string[] NextSteps,
+        bool EnvServer, bool EnvApiKey, List<CommandDiagnosticCheck> Checks, List<string> NextSteps,
         string LocalPath, string GlobalPath)
     {
         internal bool EnvOverridesActive => EnvServer || EnvApiKey;

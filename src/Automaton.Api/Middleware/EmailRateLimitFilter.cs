@@ -40,7 +40,7 @@ public class EmailRateLimitFilter : IAsyncActionFilter
         var counter = memoryCache.GetOrCreate(cacheKey, entry =>
         {
             entry.AbsoluteExpirationRelativeToNow = window;
-            return new EmailRateLimitCounter();
+            return new EmailRateLimitCounter { EndsAt = DateTimeOffset.UtcNow + window };
         })!;
 
         lock (counter)
@@ -54,7 +54,7 @@ public class EmailRateLimitFilter : IAsyncActionFilter
                     keyPrefix,
                     normalizedEmail);
 
-                context.HttpContext.Response.Headers.RetryAfter = Math.Max(1, (int)Math.Ceiling(window.TotalSeconds)).ToString();
+                context.HttpContext.Response.Headers.RetryAfter = Math.Max(1, (int)Math.Ceiling((counter.EndsAt - DateTimeOffset.UtcNow).TotalSeconds)).ToString();
                 context.Result = new ObjectResult(new { message = "Too many requests. Please try again later." })
                 {
                     StatusCode = StatusCodes.Status429TooManyRequests
@@ -94,6 +94,7 @@ public class EmailRateLimitFilter : IAsyncActionFilter
     private sealed class EmailRateLimitCounter
     {
         public int Count { get; set; }
+        public DateTimeOffset EndsAt { get; init; }
     }
 }
 
