@@ -78,6 +78,8 @@
 /.github/workflows/restore-drill.yml                            @rzvdaniel
 /.github/workflows/runner-image.yml                             @rzvdaniel
 /scripts/ci/restore-drill.sh                                    @rzvdaniel
+/.github/workflows/new-user-check.yml                           @rzvdaniel
+/scripts/ci/new-user-check.sh                                   @rzvdaniel
 # The Runner signs in, receives app secrets and runs commands on the machine
 /src/Automaton.Runner/                                         @rzvdaniel
 # --- security pass ---

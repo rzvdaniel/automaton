@@ -1,0 +1,137 @@
+name: New-user check
+# A fresh AI session that knows nothing about this repository installs Automaton on an empty throwaway server and deploys an
+# app, with the public website as its only help. Its own workflow, so an AI that gets stuck never counts as a failed install check.
+on:
+  schedule:
+    - cron: '0 2 * * 3'  # with the weekly full install check
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: new-user-check
+env:
+  HCLOUD_VERSION: '1.62.0'
+  CLAUDE_CODE_VERSION: '2.1.358'
+jobs:
+  newcomer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    env:
+      RUN_ID: ${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install the tools
+        run: |
+          curl -fsSL "https://github.com/hetznercloud/cli/releases/download/v${HCLOUD_VERSION}/hcloud-linux-amd64.tar.gz" -o "$RUNNER_TEMP/hcloud.tgz"
+          sudo tar -xzf "$RUNNER_TEMP/hcloud.tgz" -C /usr/local/bin hcloud
+          sudo npm install -g "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+          echo "STATE=$RUNNER_TEMP/new-user-server" >> "$GITHUB_ENV"
+      # An ordinary user without sudo that cannot read this runner's home. GitHub's image lets everyone write in folders such as
+      # /usr/local/bin; what the AI plants there would run with this job's keys.
+      - name: Create the newcomer
+        run: |
+          sudo useradd --create-home --shell /bin/bash newcomer
+          sudo chmod 700 "$HOME"
+          sudo find / -xdev \( -type d -o -type f \) -perm -o+w ! -perm -1000 -exec chmod o-w {} +
+          if sudo -u newcomer ls "$GITHUB_WORKSPACE" 2>/dev/null || sudo -u newcomer sudo -n true 2>/dev/null; then
+            echo '::error::The newcomer can read this repository or use sudo.'; exit 1
+          fi
+      - name: Create an empty server
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          CLOUDFLARE_DNS_TOKEN: ${{ secrets.CLOUDFLARE_DNS_TOKEN }}
+        run: bash scripts/ci/new-user-check.sh create newcomer
+      # The prompt stays this short on purpose: every hint hides a gap in the docs.
+      - name: Let the newcomer install Automaton
+        timeout-minutes: 75
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          domain=$(cat "$STATE")
+          sudo -u newcomer mkdir /home/newcomer/work
+          cat > "$RUNNER_TEMP/prompt" <<PROMPT
+          I have a server: \`ssh server\`, domain $domain, email admin@automatontest.fyi for certificate notices.
+          Install Automaton on it (https://automaton.monster) and deploy a small web app of your choice to it.
+          Tell me the app's address when done, and write ./report.md about what was easy and where you got stuck.
+          Leave passwords, keys and tokens out of it.
+          PROMPT
+          sudo -u newcomer -H --preserve-env=CLAUDE_CODE_OAUTH_TOKEN env -u GITHUB_ENV -C /home/newcomer/work \
+            BASH_DEFAULT_TIMEOUT_MS=900000 BASH_MAX_TIMEOUT_MS=1800000 \
+            claude -p "$(cat "$RUNNER_TEMP/prompt")" --model sonnet --effort low --dangerously-skip-permissions < /dev/null > "$RUNNER_TEMP/answer.md"
+      - name: Collect the report
+        if: always()
+        run: |
+          sudo pkill -KILL -u newcomer || true
+          mkdir "$RUNNER_TEMP/result"
+          mv "$RUNNER_TEMP/answer.md" "$RUNNER_TEMP/result/" || true
+          # Read as the newcomer: the file may be a link to something only this runner can read.
+          sudo -u newcomer timeout 10 head -c 100000 /home/newcomer/work/report.md > "$RUNNER_TEMP/result/report.md" || true
+      - name: Check the install from outside
+        run: bash scripts/ci/new-user-check.sh check "$RUNNER_TEMP/result"
+      # Public, like every run of this repository.
+      - name: Drop lines with secrets
+        id: clean
+        if: always()
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          sudo -H -u newcomer timeout 30 ssh -o BatchMode=yes server poweroff >/dev/null 2>&1 || true
+          bash scripts/ci/new-user-check.sh clean "$RUNNER_TEMP/result"
+          cat "$RUNNER_TEMP/result/report.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.clean.outcome == 'success'
+        with:
+          name: new-user-report
+          path: ${{ runner.temp }}/result
+          retention-days: 30
+  # On a clean runner: the AI ran on the other one, and these keys can delete every server.
+  delete:
+    needs: newcomer
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Delete the server
+        env:
+          RUN_ID: ${{ github.run_id }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          CLOUDFLARE_DNS_TOKEN: ${{ secrets.CLOUDFLARE_DNS_TOKEN }}
+        run: |
+          curl -fsSL "https://github.com/hetznercloud/cli/releases/download/v${HCLOUD_VERSION}/hcloud-linux-amd64.tar.gz" | sudo tar -xz -C /usr/local/bin hcloud
+          bash scripts/ci/new-user-check.sh delete
+  # Each run is one comment on the open issue "new-user-check"; whoever works on the docs turns the gaps into issues.
+  report:
+    needs: newcomer
+    if: always() && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: new-user-report
+          path: result
+      - name: Comment on the new-user-check issue
+        env:
+          RESULT: ${{ needs.newcomer.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          # Written by an AI: the code block keeps links and @names in it dead.
+          { printf '**New-user check: %s** ([run](%s))\n\n~~~~~~~~~~text\n' "$RESULT" "$RUN_URL"
+            if [[ -s result/report.md ]]; then head -c 50000 result/report.md | sed 's/~~~~*/~~/g'; else echo 'No report.'; fi
+            printf '\n~~~~~~~~~~\n'; } > body.md
+          n=$(gh issue list --app github-actions --state open --search 'new-user-check in:title' --json number,title --jq '[.[] | select(.title=="new-user-check")][0].number // empty')
+          [[ -n "$n" ]] || n=$(gh issue create --title new-user-check --body 'Weekly reports of the New-user check workflow (.github/workflows/new-user-check.yml). File an issue for every gap a report names.' | grep -oE '[0-9]+$')
+          gh issue comment "$n" --body-file body.md

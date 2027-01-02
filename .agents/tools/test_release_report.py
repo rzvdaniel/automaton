@@ -96,7 +96,7 @@ class Secrets(unittest.TestCase):
         folder = os.path.join(HERE, "..", "..", ".github", "workflows")
         for name in os.listdir(folder):
             text = open(os.path.join(folder, name), encoding="utf-8").read()
-            if name not in ("server-release.yml", "agent-issue.yml", "verify-release.yml"):
+            if name not in ("server-release.yml", "agent-issue.yml", "verify-release.yml", "new-user-check.yml"):
                 self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", text, name)
             elif "CLAUDE_CODE_OAUTH_TOKEN" in text:
                 self.assertNotRegex(text, r"(?m)^  pull_request", name)
