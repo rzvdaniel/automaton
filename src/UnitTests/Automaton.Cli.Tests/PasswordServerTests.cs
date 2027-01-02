@@ -102,6 +102,17 @@ public sealed class PasswordServerTests
             Throws.InvalidOperationException.With.Message.Contains("--server <url>").And.Message.Not.Contains("theirs"));
     }
 
+    [TestCase("staging", "Environment 'staging' was not found")]
+    [TestCase("x\u001b[2J", "characters that are not shown")]
+    [TestCase("x\n`whoami`", "characters that are not shown")]
+    public void AMissingEnvironmentShowsOnlyAPlainName(string name, string expected)
+    {
+        File.WriteAllText(Path.Combine(folder, ".automaton", "environment.json"), System.Text.Json.JsonSerializer.Serialize(new { @default = name }));
+        var message = Assert.Throws<InvalidOperationException>(() => ServerCommand.SetupTokenServer(config, null, root, folder))!.Message;
+        Assert.That(message, Does.Contain(expected));
+        Assert.That(message.Any(char.IsControl) || message.Contains("whoami", StringComparison.Ordinal), Is.False);
+    }
+
     [Test]
     public async Task LocalPasswordLoginRefusesAServerThatOnlyTheFolderNames()
     {

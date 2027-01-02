@@ -16,6 +16,8 @@ public sealed class RunnerUpgradeService(
     IOptions<HostedRunnerOptions> hostedRunnerOptions)
 {
     private static readonly TimeSpan BusyWindow = TimeSpan.FromHours(6);
+    // An upgrade reconnects or rolls back within minutes; a Runner away for longer is simply offline.
+    private static readonly TimeSpan LongestReconnect = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan StatusWait = TimeSpan.FromSeconds(30);
 
     /// <summary>The host command for an offline or broken Runner.</summary>
@@ -60,7 +62,9 @@ public sealed class RunnerUpgradeService(
             && RunnerPresenceEvaluator.IsOnline(entity.ConnectionId, entity.LastHeartbeatAtUtc, DateTime.UtcNow))
             return new(id, RunnerUpgradeStates.Reconnected, "The Runner reconnected on the current image.", entity.ImageDigest);
         if (!RunnerPresenceEvaluator.IsOnline(entity.ConnectionId, entity.LastHeartbeatAtUtc, DateTime.UtcNow))
-            return new(id, RunnerUpgradeStates.InProgress, "Waiting for the Runner to reconnect.", entity.ImageDigest);
+            return entity.LastHeartbeatAtUtc > DateTime.UtcNow - LongestReconnect
+                ? new(id, RunnerUpgradeStates.InProgress, "Waiting for the Runner to reconnect.", entity.ImageDigest)
+                : new(id, RunnerUpgradeStates.Unknown, "The Runner is offline and no upgrade is running. Check its server, or run the manual upgrade command there.", entity.ImageDigest);
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         limit.CancelAfter(StatusWait);
         RunnerUpgradeHelperStatus helper;

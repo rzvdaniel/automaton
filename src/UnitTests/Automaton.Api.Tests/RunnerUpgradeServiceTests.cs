@@ -147,10 +147,20 @@ public sealed class RunnerUpgradeServiceTests
     }
 
     [Test]
-    public async Task AnOfflineRunnerIsStillInProgress()
+    public async Task ARunnerThatJustWentAwayIsInProgressAndALongOfflineOneIsNot()
     {
-        var (service, _, runner, _) = SetUp(online: false);
-        Assert.That((await service.StatusAsync(runner, default)).State, Is.EqualTo(RunnerUpgradeStates.InProgress));
+        var (service, _, runner, db) = SetUp(online: false);
+        foreach (var (lastSeen, expected) in new (DateTime?, string)[]
+        {
+            (DateTime.UtcNow.AddMinutes(-5), RunnerUpgradeStates.InProgress),
+            (DateTime.UtcNow.AddMinutes(-20), RunnerUpgradeStates.Unknown),
+            (null, RunnerUpgradeStates.Unknown)
+        })
+        {
+            db.Runners.Single(entity => entity.Id == runner).LastHeartbeatAtUtc = lastSeen;
+            await db.SaveChangesAsync();
+            Assert.That((await service.StatusAsync(runner, default)).State, Is.EqualTo(expected));
+        }
     }
 }
 
