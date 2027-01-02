@@ -1,3 +1,4 @@
+using System.CommandLine;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -53,14 +54,95 @@ public sealed class KeysListDeleteTests
     }
 
     [Test]
-    public void LogoutSaysTheKeyStillWorksAndHowToDeleteIt()
-        => Assert.That(LogoutCommandHandler.KeyStillWorks("https://api.example.com"),
-            Does.Contain("still works").And.Contain("automaton keys delete ID --server https://api.example.com"));
+    public void AnotherReasonForTheLimitIsKept()
+    {
+        using var server = new FakeServer { LimitedFor = 1, Reason = "Multipart upload capacity is busy." };
+        using var client = server.Client();
+
+        var error = Assert.ThrowsAsync<HttpRequestException>(() => client.CreatePasswordLinkAsync("a@b.c", "setup"));
+
+        Assert.That(error!.Message, Is.EqualTo("Multipart upload capacity is busy. Try again in 1 second."));
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task RefusedPasswordLinkCommandPrintsTheWaitingTime(bool asJson)
+    {
+        using var port = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        port.Start();
+        var address = $"http://localhost:{((IPEndPoint)port.LocalEndpoint).Port}/";
+        port.Stop();
+        using var listener = new HttpListener();
+        listener.Prefixes.Add(address);
+        listener.Start();
+        var answer = Task.Run(async () =>
+        {
+            var context = await listener.GetContextAsync();
+            context.Response.StatusCode = 429;
+            context.Response.Headers["Retry-After"] = "2520";
+            context.Response.Close(Encoding.UTF8.GetBytes("{\"message\":\"Too many requests. Please try again later.\"}"), false);
+        });
+        var directory = Directory.CreateTempSubdirectory().FullName;
+        Directory.CreateDirectory(Path.Combine(directory, "secrets"));
+        await File.WriteAllTextAsync(Path.Combine(directory, "secrets", "setup-token"), "setup");
+        string[] arguments = ["password-link", "--email", "a@b.c", "--config-dir", directory, "--server", address];
+
+        var (output, exitCode) = await CaptureAsync(() => ServerCommand.Build(new ConfigService()).InvokeAsync(asJson ? [.. arguments, "--json"] : arguments));
+        await answer;
+        Directory.Delete(directory, recursive: true);
+
+        Assert.That(exitCode, Is.EqualTo(1));
+        Assert.That(output, Does.Contain("Too many requests. Try again in 42 minutes.").And.Contain(asJson ? "\"error\"" : "Too"));
+    }
+
+    [TestCase("{\"server\":\"https://a.example.com\",\"apiKey\":\"test-key\"}", false)]
+    [TestCase("not json", true)]
+    public async Task LogoutClearsCredentialsThatDoNotResolve_AndSaysTheKeyStillWorks(string stored, bool all)
+    {
+        var directory = Directory.CreateTempSubdirectory().FullName;
+        var file = Path.Combine(directory, "config.json");
+        await File.WriteAllTextAsync(file, stored);
+        var before = (Environment.GetEnvironmentVariable("AUTOMATON_CONFIG_DIR"), Environment.GetEnvironmentVariable("AUTOMATON_SERVER"));
+        Environment.SetEnvironmentVariable("AUTOMATON_CONFIG_DIR", directory);
+        Environment.SetEnvironmentVariable("AUTOMATON_SERVER", "https://b.example.com");
+        try
+        {
+            var (output, _) = await CaptureAsync(async () => { await LogoutCommandHandler.HandleAsync(new ConfigService(), false, all, true); return 0; });
+
+            Assert.That(File.Exists(file) ? await File.ReadAllTextAsync(file) : "", Does.Not.Contain("test-key").And.Not.Contain("not json"));
+            Assert.That(output, Does.Contain("still works").And.Contain("automaton keys delete ID"));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("AUTOMATON_CONFIG_DIR", before.Item1);
+            Environment.SetEnvironmentVariable("AUTOMATON_SERVER", before.Item2);
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static async Task<(string Output, int ExitCode)> CaptureAsync(Func<Task<int>> run)
+    {
+        var (output, error) = (Console.Out, Console.Error);
+        using var text = new StringWriter();
+        Console.SetOut(text);
+        Console.SetError(text);
+        try
+        {
+            var exitCode = await run();
+            return (text.ToString(), exitCode);
+        }
+        finally
+        {
+            Console.SetOut(output);
+            Console.SetError(error);
+        }
+    }
 
     private sealed class FakeServer : HttpMessageHandler
     {
         private bool deleted;
         internal int LimitedFor { get; init; }
+        internal string Reason { get; init; } = "Too many requests. Please try again later.";
 
         internal AutomatonApiClient Client(string? key = null)
             => new(new HttpClient(this, disposeHandler: false) { BaseAddress = new Uri("https://api.example.com/") }, key);
@@ -73,7 +155,7 @@ public sealed class KeysListDeleteTests
             var path = request.RequestUri!.AbsolutePath;
             if (path == "/api/install/password-link")
             {
-                var limited = Json(HttpStatusCode.TooManyRequests, "{\"message\":\"Too many requests. Please try again later.\"}");
+                var limited = Json(HttpStatusCode.TooManyRequests, $"{{\"message\":\"{Reason}\"}}");
                 if (LimitedFor > 0) limited.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(LimitedFor));
                 return limited;
             }

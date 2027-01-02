@@ -35,7 +35,6 @@ internal static class LogoutCommandHandler
         var cwd = Directory.GetCurrentDirectory();
         var clearLocal = local || all;
         var clearGlobal = !local || all;
-        var server = config.ResolveCredentials(directory: cwd).server;
         var clearedLocal = clearLocal && config.ClearProjectLocalConfig(cwd);
         var clearedGlobal = clearGlobal && (all ? config.ClearGlobalConfig() : config.RemoveSelectedProfile(cwd));
         var envServer = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("AUTOMATON_SERVER"));
@@ -50,7 +49,7 @@ internal static class LogoutCommandHandler
             checks.Add(new CommandDiagnosticCheck(CommandDiagnosticCheckNames.Credentials,
                 true, "environment variables still provide credentials", IsWarning: true));
         var nextSteps = new List<string>();
-        if (clearedLocal || clearedGlobal) nextSteps.Add(KeyStillWorks(server));
+        if (clearedLocal || clearedGlobal) nextSteps.Add(KeyStillWorks);
         if (envOverridesActive)
             nextSteps.Add("Unset AUTOMATON_SERVER and/or AUTOMATON_API_KEY if you want a fully logged-out state");
         return new LogoutResult(scope, clearLocal, clearGlobal, clearedLocal, clearedGlobal,
@@ -93,12 +92,9 @@ internal static class LogoutCommandHandler
             WriteEnvironmentWarning(result.EnvServer, result.EnvApiKey);
     }
 
-    internal static string KeyStillWorks(string? server)
-    {
-        var options = $"{(string.IsNullOrWhiteSpace(server) ? "" : $"--server {server} ")}--email EMAIL < password-file";
-        return "The key itself still works until you delete it: in Studio under API Keys, or find its ID with "
-            + $"'automaton keys list {options}' and run 'automaton keys delete ID {options}'.";
-    }
+    internal const string KeyStillWorks = "The key itself still works until you delete it: in Studio under API Keys, or find its ID with "
+        + "'automaton keys list --server API-ADDRESS --email EMAIL < password-file' and run "
+        + "'automaton keys delete ID --server API-ADDRESS --email EMAIL < password-file'.";
 
     internal static string CredentialsMessage(bool cleared, string kind, string path) => cleared
         ? $"[green]✓[/] Cleared {kind} credentials from {Markup.Escape(path)}"

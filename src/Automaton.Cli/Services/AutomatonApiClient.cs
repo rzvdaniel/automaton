@@ -1355,9 +1355,10 @@ public class AutomatonApiClient : IDisposable
         if (!resp.IsSuccessStatusCode)
         {
             var body = await resp.Content.ReadAsStringAsync();
-            var reason = resp.StatusCode == System.Net.HttpStatusCode.TooManyRequests && RetryHint(resp.Headers.RetryAfter) is { } hint
-                ? $"Too many requests. {hint}"
-                : ServerReason(body);
+            var reason = ServerReason(body);
+            if (resp.StatusCode == System.Net.HttpStatusCode.TooManyRequests && RetryHint(resp.Headers.RetryAfter) is { } hint
+                && reason?.Contains("try again in", StringComparison.OrdinalIgnoreCase) != true)
+                reason = $"{(reason ?? "Too many requests.").Replace(" Please try again later.", "", StringComparison.OrdinalIgnoreCase)} {hint}";
             throw new HttpRequestException(
                 reason ?? $"API error {(int)resp.StatusCode} {resp.ReasonPhrase}: {body}",
                 null, resp.StatusCode);
