@@ -84,7 +84,7 @@ You should see `"status":"ok"`.
 
 ## 3. Create the first administrator
 
-Skip this step if you gave the installer an administrator email in step 2 (and did not use `--no-runner` or `--quiet`).
+Skip this step if you gave the installer an administrator email in step 2 (and did not use `--no-runner`).
 
 Run this on the server in Bash. It asks for your email and a password at a hidden prompt (12 or more characters with upper and lower case, a number and a symbol). The email you type is your sign-in; it is not the certificate email.
 
@@ -201,7 +201,9 @@ bash install-automaton.sh --quiet --domain example.com --email you@example.com
 
 Leave `--admin-email` out: you create the administrator yourself in the next step. With `--quiet` the setup link is not printed and the backup key stays in `/etc/automaton/secrets/backup-key` (root-only, mode 0600) instead of the output.
 
-**If the administrator already exists** (you did use `--admin-email`, or someone finished the setup), you do not know the password, and you should not reset it. Run `automaton server password-link --email "$EMAIL"`, give the user that link, and then sign in the CLI with `automaton login --device --server https://api.DOMAIN`: the user opens the address it prints and approves. Skip the password steps below.
+Install the CLI with the first two lines of [step 4](#4-sign-in-the-cli).
+
+**If the administrator already exists** (you did use `--admin-email`, or someone finished the setup), do not set a password yourself and skip the password steps below. If nobody knows the password yet, run `automaton server password-link --email "$EMAIL"`, give the user that link and wait until they have chosen one. Then sign in the CLI with `automaton login --device --server https://api.DOMAIN`: the user opens the address it prints and approves within 10 minutes; if it ran out, run it again.
 
 Otherwise create the administrator with a password the agent generates and keeps only in a shell variable, then `unset`:
 

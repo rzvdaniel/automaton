@@ -10,5 +10,6 @@ grep -qE '^bash install-automaton\.sh .*--quiet' <<< "$commands" || fail_test 't
 for option in --domain --email; do grep -qE "^bash install-automaton\.sh .*$option " <<< "$commands" || fail_test "the AI's install command has no $option"; done
 ! grep -q -- '--admin-email' <<< "$commands" || fail_test "the AI's install command may not use --admin-email: nobody knows that password"
 grep -q 'administrator already exists.*automaton login --device' <<< "$section" || fail_test 'the AI section must say how to sign in when the administrator exists'
+grep -q 'Install the CLI with' <<< "$section" || fail_test 'the AI section must say how to install the CLI'
 grep -q 'AI agent? Read this first.*#for-ai-agents' "$page" || fail_test 'the note at the top must send the AI to its own install command'
 echo ok
